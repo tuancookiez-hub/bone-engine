@@ -1,0 +1,109 @@
+/// Pictures for the scene, worked out while the game starts: grass, stone, wood, leaves and ripples. All of them repeat without a seam.
+namespace example_looks
+
+@overflow(wrap)
+fn dice(x: i32, y: i32, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393u32 + y.to_u32() * 668265263u32 + seed * 2246822519u32
+    h = (h ^ (h >> 13u32)) * 1274126177u32
+    ((h ^ (h >> 16u32)) & 0xffffu32).to_f32() / 65535.0f32
+}
+
+/// Soft spots from 0 to 1 that repeat after `round` of them, in four sizes.
+fn spots(x: f32, y: f32, round: i32, seed: u32) -> f32 {
+    let (sum, k, px, py, r): (f32, f32, f32, f32, i32) = (0.0, 0.5333333, x, y, round)
+    for _ in 0..4 {
+        let (ix, iy) = (px.floor(), py.floor())
+        let (fx, fy) = (px - ix, py - iy)
+        let (ux, uy) = (fx * fx * (3.0f32 - 2.0f32 * fx), fy * fy * (3.0f32 - 2.0f32 * fy))
+        let (x0, y0) = (((ix.to_i32() % r) + r) % r, ((iy.to_i32() % r) + r) % r)
+        let (x1, y1) = ((x0 + 1i32) % r, (y0 + 1i32) % r)
+        sum += k * std.f32.lerp(std.f32.lerp(dice(x0, y0, seed), dice(x1, y0, seed), ux), std.f32.lerp(dice(x0, y1, seed), dice(x1, y1, seed), ux), uy)
+        k = k * 0.5f32
+        px = px * 2.0f32
+        py = py * 2.0f32
+        r = r * 2i32
+    }
+    sum
+}
+
+/// Heights from 0 to 1 become bumps.
+fn bumps(high: [f32], w: u64, strong: f32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let h = high.len() / w
+    for y in 0..h { for x in 0..w {
+        let (dx, dy) = (high[y * w + (x + 1) % w] - high[y * w + (x + w - 1) % w], high[(y + 1) % h * w + x] - high[(y + h - 1) % h * w + x])
+        let n = games.v3(-dx * strong, dy * strong, 1.0).unit()
+        out.push(games.tint(n.x * 0.5f32 + 0.5f32, n.y * 0.5f32 + 0.5f32, n.z * 0.5f32 + 0.5f32))
+    } }
+    out
+}
+
+const PAPER: u64 = 256
+fn paper_spots(count: f32, seed: u32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for y in 0..PAPER { for x in 0..PAPER { out.push(spots(x.to_f32() / PAPER.to_f32() * count, y.to_f32() / PAPER.to_f32() * count, count.to_i32(), seed)) } }
+    out
+}
+
+/// Rows of stones with joints between them: how high, and how bright.
+fn stones() -> (Vec<f32>, Vec<u32>) {
+    let (high, dots): (Vec<f32>, Vec<u32>) = ([], [])
+    for y in 0..PAPER { for x in 0..PAPER {
+        let row = y / 32
+        let px = (x + row % 2 * 32) % PAPER
+        let (sx, sy) = ((px % 64).to_f32(), (y % 32).to_f32())
+        let edge = std.num.min(std.num.min(sx, 63.0f32 - sx), std.num.min(sy, 31.0f32 - sy))
+        let rough = spots(x.to_f32() / 16.0f32, y.to_f32() / 16.0f32, 16i32, 3u32)
+        let stone = std.f32.smoothstep(0.5, 5.0, edge + (rough - 0.5f32) * 4.0f32)
+        high.push(stone * (0.75f32 + 0.25f32 * rough))
+        let tone = 0.42f32 + 0.22f32 * dice((px / 64).to_i32(), row.to_i32(), 9u32) + (rough - 0.5f32) * 0.25f32
+        let k = 0.45f32 + 0.55f32 * stone
+        dots.push(games.tint(tone * k * 1.05f32, tone * k, tone * k * 0.92f32))
+    } }
+    (high, dots)
+}
+/// Boards beside each other, with their grain.
+fn boards() -> (Vec<f32>, Vec<u32>) {
+    let (high, dots): (Vec<f32>, Vec<u32>) = ([], [])
+    for y in 0..PAPER { for x in 0..PAPER {
+        let (board, sy) = (y / 32, (y % 32).to_f32())
+        let grain = spots(x.to_f32() / 64.0f32, y.to_f32() / 4.0f32, 4i32 * 16i32, 5u32 + board.to_u32())
+        let edge = std.f32.smoothstep(0.0, 3.0, std.num.min(sy, 31.0f32 - sy))
+        high.push(edge * (0.8f32 + 0.2f32 * grain))
+        let tone = (0.55f32 + 0.2f32 * dice(board.to_i32(), 1i32, 4u32) + (grain - 0.5f32) * 0.5f32) * (0.4f32 + 0.6f32 * edge)
+        dots.push(games.tint(tone, tone * 0.76f32, tone * 0.55f32))
+    } }
+    (high, dots)
+}
+/// Leaves on a twig, or blades of grass, with holes between them.
+fn leaves(blades: bool) -> Vec<u32> {
+    let dots: Vec<u32> = []
+    for _ in 0..128 * 128 { dots.push(0u32) }
+    for n in 0i32..(if blades { 26i32 } else { 34i32 }) {
+        let (a, b, c, d) = (dice(n, 1i32, 7u32), dice(n, 2i32, 7u32), dice(n, 3i32, 7u32), dice(n, 4i32, 7u32))
+        let tone = 0.62f32 + 0.38f32 * d
+        for i in 0u64..240 {
+            let t = i.to_f32() / 239.0f32
+            // Along the middle of the leaf, and how wide it is there.
+            let (x, y, wide) = if blades {
+                (10.0f32 + a * 108.0f32 + (b - 0.5f32) * 50.0f32 * t * t, 127.0f32 - t * (60.0f32 + 64.0f32 * c), 3.4f32 * (1.0f32 - t) + 0.5f32)
+            } else {
+                let far = 44.0f32 * std.f32.sqrt(a)
+                let (s, k) = std.f32.sin_cos(b * std.f32.TAU)
+                let (ds, dk) = std.f32.sin_cos(b * std.f32.TAU + (c - 0.5f32) * 1.8f32)
+                (64.0f32 + k * far + dk * (t - 0.5f32) * 32.0f32, 64.0f32 + s * far + ds * (t - 0.5f32) * 32.0f32, 7.0f32 * std.f32.sqrt(std.num.max(4.0f32 * t * (1.0f32 - t), 0.0f32)) * (1.15f32 - 0.5f32 * t))
+            }
+            let r = wide.ceil().to_i32() + 1i32
+            for oy in -r..r + 1i32 { for ox in -r..r + 1i32 {
+                let (px, py) = (x.to_i32() + ox, y.to_i32() + oy)
+                if px < 1i32 || py < 1i32 || px > 126i32 || py > 127i32 { continue }
+                let (dx, dy) = (px.to_f32() - x, py.to_f32() - y)
+                let off = std.f32.sqrt(dx * dx + dy * dy)
+                if off > wide { continue }
+                let shade = tone * (if blades { 0.45f32 + 0.55f32 * t } else { 0.82f32 + 0.18f32 * off / wide })
+                dots[(py * 128i32 + px).to_u64()] = games.tint(shade, shade, shade * 0.9f32)
+            } }
+        }
+    }
+    dots
+}

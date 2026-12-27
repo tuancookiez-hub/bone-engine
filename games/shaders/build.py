@@ -2,9 +2,18 @@
 import pathlib, struct, subprocess
 here = pathlib.Path(__file__).parent
 out = ["// Written by shaders/build.py from shaders/*.vert and *.frag: programs for the graphics card.", "namespace games", ""]
-for name, file in (("PICTURE_CORNERS", "picture.vert"), ("PICTURE_DOTS", "picture.frag"), ("SHAPE_CORNERS", "shape.vert"), ("SHAPE_DOTS", "shape.frag"),
-                   ("SOLID_CORNERS", "solid.vert"), ("SOLID_DOTS", "solid.frag"), ("SHADE_CORNERS", "shade.vert")):
-    code = subprocess.run(["glslc", "-O", "--target-env=vulkan1.0", str(here / file), "-o", "-"], check=True, stdout=subprocess.PIPE).stdout
+# Name, file, and words that switch parts of it on.
+for name, file, *on in (
+    ("PICTURE_CORNERS", "picture.vert"), ("PICTURE_DOTS", "picture.frag"), ("SHAPE_CORNERS", "shape.vert"), ("SHAPE_DOTS", "shape.frag"),
+    ("SOLID_CORNERS", "solid.vert"), ("SOLID_DOTS", "solid.frag"), ("SOLID_CUT_DOTS", "solid.frag", "CUT"),
+    ("SHADE_CORNERS", "shade.vert"), ("CUT_DOTS", "cut.frag"),
+    ("LINE_CORNERS", "line.vert"), ("LINE_DOTS", "line.frag"),
+    ("FULL_CORNERS", "full.vert"), ("FAR_DOTS", "far.frag"), ("CORNER_DOTS", "corner.frag"), ("CORNER_SOFT_DOTS", "corner_soft.frag"),
+    ("GLOW_DOWN_DOTS", "glow_down.frag"), ("GLOW_UP_DOTS", "glow_up.frag"), ("FINISH_DOTS", "finish.frag"),
+    ("FLECK_CORNERS", "fleck.vert"), ("FLECK_DOTS", "fleck.frag"),
+    ("SKY_DOTS", "sky.frag"), ("SKY_GLOBE_DOTS", "sky.frag", "GLOBE"), ("SKY_SOFT_DOTS", "sky_soft.frag"),
+):
+    code = subprocess.run(["glslc", "-O", "--target-env=vulkan1.0", *("-D" + w for w in on), str(here / file), "-o", "-"], check=True, stdout=subprocess.PIPE).stdout
     words = struct.unpack(f"<{len(code) // 4}I", code)
     out.append(f"pub const {name}: [u32; {len(words)}] = [")
     out += ["    " + ", ".join(f"0x{w:08x}" for w in words[i:i + 12]) + "," for i in range(0, len(words), 12)]

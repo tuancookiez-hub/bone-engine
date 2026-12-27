@@ -23,7 +23,7 @@
 namespace games
 
 /// What a function of a game needs when it calls `next`, `show`, `image`, `sound` or `font`: `needs { games.Machine }`.
-pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe }
+pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe, std.tasks.Tasks }
 
 /// The font of the words, as long as the game brings none.
 const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"

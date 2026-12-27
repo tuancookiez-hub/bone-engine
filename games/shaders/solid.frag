@@ -1,8 +1,16 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "solid.glsl"
+#include "cut.glsl"
+#include "sky_read.glsl"
+#include "lights.glsl"
 layout(set = 0, binding = 0) uniform sampler2D sheet;
-layout(set = 1, binding = 1) uniform sampler2DShadow shade;
+layout(set = 0, binding = 1) uniform sampler2D bumps;
+layout(set = 0, binding = 2) uniform sampler2D parts;
+layout(set = 0, binding = 3) uniform sampler2D glows;
+layout(set = 1, binding = 5) uniform sampler2D corners;
+layout(set = 1, binding = 6) uniform sampler2D fars;
+layout(push_constant) uniform Paint { layout(offset = 64) vec4 paint; vec4 more; };  // cut at, what there is, bumps, glow; how often the picture repeats, how deep water has to be for its colour
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 at;
@@ -10,53 +18,104 @@ layout(location = 3) flat in vec4 colour;
 layout(location = 4) flat in vec4 made;
 layout(location = 0) out vec4 dot_;
 
-// Light that comes back from a surface: a matt part and a shine (GGX).
-vec3 lit(vec3 base, float rough, float metal, vec3 n, vec3 v, vec3 l) {
-    float nl = dot(n, l);
-    if (nl <= 0.0) return vec3(0.0);
-    vec3 h = normalize(v + l);
-    float nv = max(dot(n, v), 0.001), nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
-    float a = rough * rough, a2 = a * a;
-    float d = nh * nh * (a2 - 1.0) + 1.0;
-    float shine = a2 / (3.14159265 * d * d);
-    float hide = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
-    vec3 f0 = mix(vec3(0.04), base, metal);
-    vec3 f = f0 + (1.0 - f0) * pow(max(1.0 - vh, 0.0), 5.0);
-    return ((1.0 - f) * (1.0 - metal) * base / 3.14159265 + shine * hide * f) * nl;
-}
-
-// How much of the sun arrives, from nine soft looks.
-float sunlight(vec3 n) {
-    if (scene.sun_tint.w == 0.0) return 1.0;
-    float slope = sqrt(max(1.0 - pow(max(dot(n, scene.sun.xyz), 0.0), 2.0), 0.0));
-    vec4 p = scene.sun_see * vec4(world + n * scene.sun.w * (1.0 + 2.5 * slope), 1.0);
-    vec2 uv = p.xy * 0.5 + 0.5;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
-    vec2 step_ = 1.0 / vec2(textureSize(shade, 0));
-    float sum = 0.0;
-    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) sum += texture(shade, vec3(uv + vec2(x, y) * step_, clamp(p.z, 0.0, 1.0)));
-    return sum / 9.0;
+// How much light from all around reaches a corner between things. It was worked out with half as many dots, so the nearest ones at the same distance count.
+float open_here(float far) {
+    if (scene.extra.x <= 0.0) return 1.0;
+    vec2 p = gl_FragCoord.xy * 0.5 - 0.5, f = fract(p);
+    ivec2 low = ivec2(floor(p)), end = textureSize(corners, 0) - 1;
+    float sum = 0.0, all = 0.0;
+    for (int i = 0; i < 4; i++) {
+        ivec2 c = ivec2(i & 1, i >> 1);
+        vec2 s = texelFetch(corners, clamp(low + c, ivec2(0), end), 0).rg;
+        float w = (c.x == 0 ? 1.0 - f.x : f.x) * (c.y == 0 ? 1.0 - f.y : f.y) / (0.02 + abs(s.g - far) / far) + 0.0001;
+        sum += s.r * w; all += w;
+    }
+    return sum / all;
 }
 
 void main() {
-    vec4 paint = texture(sheet, at) * colour;
-    vec3 base = pow(paint.rgb, vec3(2.2));
-    float rough = max(made.x, 0.05), metal = made.y;
-    vec3 n = normalize(normal), v = normalize(scene.eye.xyz - world);
-    vec3 light = lit(base, rough, metal, n, v, scene.sun.xyz) * scene.sun_tint.rgb * sunlight(n);
-    for (int i = 0; i < int(scene.eye.w); i++) {
-        vec3 way = scene.lamps[i].place.xyz - world;
-        float far = length(way), left = clamp(1.0 - pow(far / scene.lamps[i].place.w, 4.0), 0.0, 1.0);
-        light += lit(base, rough, metal, n, v, way / max(far, 0.0001)) * scene.lamps[i].tint.rgb * left * left / max(far * far, 0.01);
+    vec2 uv = at * more.x;
+    int has = int(paint.y);
+    vec4 cover = texture(sheet, uv) * colour;
+#ifdef CUT
+    gl_SampleMask[0] = cut_samples(cover.a, paint.x, fwidth(cover.a));
+    cover.a = max(cover.a, 0.01);
+#endif
+    // The colour comes multiplied by how solid it is.
+    vec3 base = pow(cover.rgb / max(cover.a, 0.004), vec3(2.2));
+    float solid = (has & 16) != 0 ? cover.a : 1.0;
+    vec4 air = haze_to(world);
+    if ((has & 8) != 0) {
+        // Its own colour is what the screen shows in the end, so the last step is taken back beforehand. It glows only when it was told to.
+        vec3 own = base;
+        if (made.z > 0.0) own *= 1.0 + made.z * 4.0;
+        else if (scene.haze.w > 0.0) {
+            vec3 a = 2.43 * base - 2.51, b = 0.59 * base - 0.03, c = 0.14 * base;
+            own = (-b - sqrt(b * b - 4.0 * a * c)) / (2.0 * a);
+        }
+        own /= abs(scene.haze.w);
+        dot_ = vec4((own * air.a + air.rgb * (1.0 - air.a)) * solid, (has & 16) == 0 && made.z == 0.0 ? 0.0 : solid);
+        return;
     }
-    vec3 around = mix(scene.ground.rgb, scene.sky.rgb, n.y * 0.5 + 0.5);
-    vec3 r = reflect(-v, n);
-    vec3 mirrored = mix(scene.ground.rgb, scene.sky.rgb, smoothstep(-rough - 0.1, rough + 0.1, r.y));
-    light += around * base * (1.0 - metal) + mirrored * mix(vec3(0.04), base, metal) * (1.0 - 0.5 * rough);
-    light += base * made.z * 4.0;
-    // Very bright light goes softly into white.
-    light = clamp(light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14), 0.0, 1.0);
-    // The haze has exactly the colour of the background, so it comes after that.
-    light = mix(scene.fog.rgb, light, exp(-scene.fog.w * length(scene.eye.xyz - world)));
-    dot_ = vec4(pow(light, vec3(1.0 / 2.2)), 1.0);
+
+    vec3 n = normalize(normal), v = normalize(scene.eye.xyz - world);
+    if (!gl_FrontFacing) n = -n;
+    vec3 flat_ = n;
+    if ((has & 1) != 0) {
+        // Which way the picture runs over the surface, from its change between neighbouring dots.
+        vec3 dx = dFdx(world), dy = dFdy(world);
+        vec2 ux = dFdx(uv), uy = dFdy(uv);
+        vec3 a = cross(dy, n), b = cross(n, dx);
+        vec3 t = a * ux.x + b * uy.x, s = a * ux.y + b * uy.y;
+        float k = max(dot(t, t), dot(s, s));
+        if (k > 0.0) {
+            vec3 m = texture(bumps, uv).xyz * 2.0 - 1.0;
+            m.xy *= paint.z;
+            // In the picture up is green, but its rows go down.
+            n = normalize((t * m.x - s * m.y) * inversesqrt(k) * (dot(cross(dx, dy), n) < 0.0 ? -1.0 : 1.0) + n * max(m.z, 0.05));
+        }
+    }
+    float rough = made.x, metal = made.y;
+    if ((has & 2) != 0) { vec4 p = texture(parts, uv); rough *= p.g; metal *= p.b; }
+    // Where a surface bends within one dot, its shine would flicker.
+    vec3 bend_x = dFdx(n), bend_y = dFdy(n);
+    rough = clamp(sqrt(sqrt(pow(max(rough, 0.05), 4.0) + min(dot(bend_x, bend_x) + dot(bend_y, bend_y), 0.18))), 0.05, 1.0);
+
+    float far = dot(scene.eye.xyz - world, scene.back.xyz);
+    vec3 shine;
+    vec3 matt = lit(rough, mix(vec3(0.04), base, metal), n, v, scene.sun.xyz, shine);
+    vec3 sun = scene.sun_tint.rgb * sunlight(world, flat_, far);
+    vec3 under = matt * sun, over = shine * sun;
+    lamps_at(world, n, flat_, v, far, rough, mix(vec3(0.04), base, metal), under, over);
+    vec3 matt_base = base * (1.0 - metal);
+    under *= matt_base;
+
+    // From all around: matt, and mirrored.
+    float open = open_here(far);
+    vec3 r = reflect(-v, n), around, mirrored;
+    if (scene.above.w > 0.0) {
+        around = sky_row(n, 5.0);
+        mirrored = sky_mirrored(r, rough);
+    } else {
+        around = mix(scene.below.rgb, scene.above.rgb, n.y * 0.5 + 0.5);
+        mirrored = mix(scene.below.rgb, scene.above.rgb, smoothstep(-rough - 0.1, rough + 0.1, r.y));
+    }
+    float nv = max(dot(n, v), 0.001);
+    vec4 q = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float w = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
+    vec2 ab = vec2(-1.04, 1.04) * w + q.zw;
+    under += around * matt_base * open;
+    // A surface cannot mirror what lies behind its own flat side.
+    over += mirrored * (mix(vec3(0.04), base, metal) * ab.x + ab.y * clamp(1.2 - rough, 0.15, 1.0)) * clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0) * clamp(1.0 + dot(r, flat_), 0.0, 1.0);
+
+    vec3 own = base * made.z * 4.0;
+    if ((has & 4) != 0) own += pow(texture(glows, uv).rgb, vec3(2.2)) * paint.w;
+    if (more.y > 0.0 && scene.extra.y > 0.0) {
+        float deep = max(texelFetch(fars, ivec2(gl_FragCoord.xy), 0).r - far, 0.0);
+        solid *= 1.0 - exp(-3.0 * deep / more.y);
+        over *= clamp(deep * 12.0, 0.0, 1.0);
+    }
+    // What shines on glass is as bright as on anything else, however little there is of the glass.
+    vec3 light = (under + own) * solid + over;
+    dot_ = vec4(light * air.a + air.rgb * (1.0 - air.a) * solid, solid);
 }

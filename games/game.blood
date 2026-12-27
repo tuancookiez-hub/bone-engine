@@ -172,7 +172,7 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
     // Pads speak to every program at once: only the one that is played listens.
     if listens { pads_read(mut g.pads, g.pads_ask, m + 768, g.time, mut g.pads_next) } else { for n in 0u64..4 { g.pads[n] = pad_silent(g.pads[n]) } }
     g.clear()
-    space_clear(mut g.space)
+    space_clear(mut g.space, g.time)
     true
 }
 
@@ -184,7 +184,7 @@ pub fn Game.show(mut g: Game) needs { Machine } {
 }
 
 /// Shows it and gives the image back, for checking.
-pub fn Game.shot(mut g: Game) -> Option<Shot> needs { Card, std.Unsafe } { g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, true) }
+pub fn Game.shot(mut g: Game) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } { g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, true) }
 
 pub fn Game.close(g: Game) needs { Os, Card } {
     g.painter.rest()

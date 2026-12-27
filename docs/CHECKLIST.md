@@ -61,9 +61,11 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [ ] Race: Bevy's `many_cubes` against the same scene here
 - [ ] Models from glTF files, with their pictures; pictures that repeat and get smaller far away
 - [ ] Figures with bones that move
-- [ ] Leaving out what the camera does not see
+- [x] Leaving out what the camera, the sun and lamps do not see (`solid_see`)
 - [ ] Physics, rays and a character that walks, in 3D
-- [ ] Sky pictures, glow around bright things, see-through things, particles in 3D, shadows far away
+- [x] Sky for every hour or from a picture, light and mirroring from it, glow, grading, see-through and cut-out things, bumps, 1024 lamps with cones and shadows, sun shadows in four steps,
+  shade in corners, haze near the ground, particles in 3D, lines and rays (`sky`, `glow`, `solid*`, `particles3`, `examples/looks`). Seen in pictures it took of itself.
+  Missing: mirrors of nearby things, light that bounces off things, decals, shafts of light, shadows of glass, sorting glass against particles
 
 ## Editor and scenes
 - [~] Scene files, loading, showing, changing, inner scenes. Missing: the new looks, particles, sounds and animations in the file

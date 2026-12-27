@@ -1,0 +1,145 @@
+/// What the camera, the sun and the lamps see of all things. Only that is handed to the card.
+namespace games
+
+/// What is seen by one of them: inside of five flat sides, four numbers each (which way is in, and how far).
+@derive(Copy)
+struct SeenBy { sides: [f32; 20] }
+
+/// One go of drawing: things that have the same model and lie one after the other.
+@derive(Copy)
+struct SolidRun { model: u32, first: u32, count: u32 }
+
+/// The camera, four steps of the sun, sixteen tiles of lamps, and last what can be seen through.
+const SEEN_SUN: u64 = 1
+const SEEN_LAMPS: u64 = 5
+const SEEN_THROUGH: u64 = 21
+
+struct SolidSeen {
+    /// Who looks this time, and for each thing one bit for everybody who sees it.
+    views: Vec<SeenBy> = []
+    masks: Vec<u32> = []
+    /// Where the things of each model begin in `masks`.
+    starts: Vec<u64> = []
+    runs: Vec<SolidRun> = []
+    /// For each view the first of its runs, and one more for the end.
+    from: Vec<u64> = []
+    /// See-through things: how far, then which.
+    through: Vec<u64> = []
+}
+
+priv fn solid_side(mut s: SeenBy, n: u64, way: V3, on: V3) {
+    s.sides[n * 4] = way.x
+    s.sides[n * 4 + 1] = way.y
+    s.sides[n * 4 + 2] = way.z
+    s.sides[n * 4 + 3] = -way.dot(on)
+}
+/// Everything from `place` on, between four slanted sides: `x` and `y` lead to the right and upper edge one metre along `ahead`. Not farther than `reach`, or without end at 0.
+priv fn solid_cone(place: V3, x: V3, y: V3, ahead: V3, reach: f32) -> SeenBy {
+    let s = SeenBy { sides: [0.0; 20] }
+    let (r, u) = (x.unit(), y.unit())
+    let (kx, ky) = (x.long(), y.long())
+    solid_side(mut s, 0, ahead.times(kx).minus(r).unit(), place)
+    solid_side(mut s, 1, ahead.times(kx).plus(r).unit(), place)
+    solid_side(mut s, 2, ahead.times(ky).minus(u).unit(), place)
+    solid_side(mut s, 3, ahead.times(ky).plus(u).unit(), place)
+    if reach > 0.0f32 { solid_side(mut s, 4, ahead.times(-1.0), place.plus(ahead.times(reach))) } else { solid_side(mut s, 4, ahead, place) }
+    s
+}
+/// What can throw a shadow into the ball around `middle`: a shaft towards the sun.
+priv fn solid_shaft(sun: V3, middle: V3, reach: f32) -> SeenBy {
+    let s = SeenBy { sides: [0.0; 20] }
+    let (r, u, b) = space_ways(sun)
+    solid_side(mut s, 0, r, middle.minus(r.times(reach)))
+    solid_side(mut s, 1, r.times(-1.0), middle.plus(r.times(reach)))
+    solid_side(mut s, 2, u, middle.minus(u.times(reach)))
+    solid_side(mut s, 3, u.times(-1.0), middle.plus(u.times(reach)))
+    solid_side(mut s, 4, b, middle.minus(b.times(reach)))
+    s
+}
+priv fn solid_inside(s: SeenBy, p: V3, radius: f32) -> bool {
+    for i in 0u64..5 { if s.sides[i * 4] * p.x + s.sides[i * 4 + 1] * p.y + s.sides[i * 4 + 2] * p.z + s.sides[i * 4 + 3] < -radius { return false } }
+    true
+}
+
+/// Which views see a thing, with bit 31 for one that can be seen through.
+priv fn solid_mask(t: Solid, m: ModelRoom, views: [SeenBy]) -> u32 {
+    let (x, y, z) = (t.size.x.abs(), t.size.y.abs(), t.size.z.abs())
+    let most = if x > y { if x > z { x } else { z } } else if y > z { y } else { z }
+    let at = t.place.plus(t.spin.turn(v3(m.middle.x * t.size.x, m.middle.y * t.size.y, m.middle.z * t.size.z)))
+    let radius = m.radius * most
+    let through = m.through || t.tint >> 24u32 != 255u32 && !m.cut
+    let mask: u32 = if through { 0x80000000 } else { 0 }
+    for i in 0..views.len() {
+        if i > 0 && (through || !m.shades) { break }
+        if solid_inside(views[i], at, radius) { mask |= 1u32 << i.to_u32() }
+    }
+    mask
+}
+
+/// Finds out who sees what, on all cores when there is much. How many things have to be handed over comes back: each once for every view that sees it.
+priv fn solid_look(mut e: SolidSeen, models: [ModelRoom], things: [Vec<Solid>]) -> u64 needs { std.tasks.Tasks } {
+    let all: u64 = 0
+    e.starts.clear()
+    for i in 0..things.len() { e.starts.push(all); all += things[i].len() }
+    while e.masks.len() < all { e.masks.push(0u32) }
+    let views = e.views.view_of()
+    for i in 0..things.len() {
+        let n = things[i].len()
+        if n == 0 { continue }
+        let (m, list) = (models[i], things[i].view_of())
+        solid_look_at(mut e.masks[e.starts[i]..e.starts[i] + n], list, m, views)
+    }
+    let count: u64 = 0
+    for i in 0..all { let b = e.masks[i] & 0x7fffffffu32; while b != 0u32 { b = b & (b - 1u32); count += 1 } }
+    count
+}
+priv fn solid_look_at(mut masks: [u32], list: [Solid], m: ModelRoom, views: [SeenBy]) needs { std.tasks.Tasks } {
+    if masks.len() < 3000 {
+        for k in 0..masks.len() { masks[k] = solid_mask(list[k], m, views) }
+        return
+    }
+    std.tasks.par_for_chunks_mut(mut masks, 1024) { part, mut some => for k in 0..some.len() { some[k] = solid_mask(list[part * 1024 + k], m, views) } }
+}
+
+/// Writes the things to the card, one view after the other, and notes what has to be drawn. See-through ones come last, the farthest first.
+priv fn solid_hand_over(mut e: SolidSeen, things: [Vec<Solid>], eye: V3, to: u64) needs { std.Unsafe } {
+    let next: u64 = 0
+    e.runs.clear()
+    e.from.clear()
+    e.through.clear()
+    for view in 0..SEEN_THROUGH {
+        e.from.push(e.runs.len())
+        if view >= e.views.len() { continue }
+        let bit = 1u32 << view.to_u32()
+        for i in 0..things.len() {
+            let (first, start) = (next, e.starts[i])
+            for k in 0..things[i].len() {
+                let mask = e.masks[start + k]
+                if mask & bit == 0u32 { continue }
+                let t = things[i][k]
+                if mask >> 31u32 == 1u32 {
+                    let d = t.place.minus(eye)
+                    e.through.push((std.f32.to_bits(d.dot(d)).to_u64() << 32) | (start + k))
+                    continue
+                }
+                std.ffi.MutPtr.from_raw<Solid>(to + next * 48).write(t)
+                next += 1
+            }
+            if next > first { e.runs.push(SolidRun { model: i.to_u32(), first: first.to_u32(), count: (next - first).to_u32() }) }
+        }
+    }
+    e.from.push(e.runs.len())
+    if e.through.len() > 1 { e.through.sort_unstable() }
+    let k = e.through.len()
+    while k > 0 {
+        k -= 1
+        let n = e.through[k] & 0xffffffff
+        let i = things.len() - 1
+        while e.starts[i] > n || things[i].len() == 0 { i -= 1 }
+        std.ffi.MutPtr.from_raw<Solid>(to + next * 48).write(things[i][n - e.starts[i]])
+        let last = e.runs.len()
+        if last > e.from[SEEN_THROUGH] && e.runs[last - 1].model == i.to_u32() { e.runs[last - 1].count += 1 } else { e.runs.push(SolidRun { model: i.to_u32(), first: next.to_u32(), count: 1 }) }
+        next += 1
+    }
+    e.from.push(e.runs.len())
+}

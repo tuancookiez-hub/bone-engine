@@ -1,413 +1,334 @@
-/// The card's side of 3D: first the sun looks at the things, for the shadows, then the camera does. Pictures and words come over that.
+/// The card's side of 3D: what is kept there, and how it is made. In which order it draws is in `solid_draw.blood`.
+///
+/// Weak cards: `finish.occlusion = 0` leaves out the pass that draws distances beforehand, `finish.glow = 0` eleven small ones; then fewer and smaller steps of shadows.
 namespace games
 
-const SHADE_DOTS: u32 = 2048
-const SCENE_BYTES: u64 = 736
-/// How distances are kept: one number with a point for each dot.
+const SCENE_BYTES: u64 = 624
+/// How distances are kept: one number with a point for each dot. And colours: four numbers of 16 bits with a point, without an upper end.
 const FAR_FORMAT: u32 = 126
+const LIGHT_FORMAT: u32 = 97
+
+/// The four pictures of a surface under one name: colour, bumps, parts, glow. Their sheets may be given anew, then the name is written again.
+@derive(Copy)
+struct Dress { set: u64 = 0, sheets: [u32; 4] = [0, 0, 0, 0], views: [u64; 4] = [0, 0, 0, 0] }
 
 /// A model on the card.
 @derive(Copy)
-struct ModelRoom { corners: Room, order: Room, count: u32, sheet: u32 }
+struct ModelRoom {
+    corners: Room, order: Room, count: u32, dress: Dress
+    /// A ball around it, for what is seen.
+    middle: V3, radius: f32
+    cut: bool, through: bool, both_sides: bool, shades: bool
+    /// Eight numbers for the programs: `Paint` in solid.frag.
+    paint: [f32; 8]
+}
 
 @derive(Copy)
 struct CardImage { image: u64 = 0, memory: u64 = 0, view: u64 = 0 }
 
 /// What belongs to one of the two pictures that are made in turns.
 @derive(Copy)
-struct SpaceTurn { scene: Room, set: u64, things: Room = Room {} }
+struct SpaceTurn { scene: Room, lamps: Room, set: u64, things: Room = Room {}, lines: Room = Room {}, flecks: Room = Room {} }
 
 /// Everything for 3D. Made with the first model, so games without one pay nothing.
 struct SpaceCard {
     ready: bool = false
-    scene_layout: u64 = 0
-    layout: u64 = 0
-    pass: u64 = 0
-    shade_pass: u64 = 0
-    pipeline: u64 = 0
-    shade_pipeline: u64 = 0
-    shade: CardImage = CardImage {}
-    shade_frame: u64 = 0
+    /// Some water asks how deep it is.
+    deep: bool = false
+    /// The names and numbers programs are given, and rooms for them.
+    scene_names: u64 = 0, dress_names: u64 = 0
+    layout: u64 = 0, glow_layout: u64 = 0
+    dress_pool: u64 = 0, dress_left: u32 = 0, page_pool: u64 = 0
+    /// How images are read.
+    near_reads: u64 = 0, globe_reads: u64 = 0, dress_reads: u64 = 0
+    /// Distances for the sun and lamps; distances for the camera; light, with and without distances from before; one image; one image over what is there; the window's.
+    shade_pass: u64 = 0, far_pass: u64 = 0, pass: u64 = 0, pass_alone: u64 = 0
+    paint_pass: u64 = 0, over_pass: u64 = 0, metres_pass: u64 = 0, corner_pass: u64 = 0, finish_pass: u64 = 0
+    /// Programs. Where there are four: from outside or from both sides, then the same for what can be seen through.
+    solid: [u64; 4] = [0, 0, 0, 0], solid_cut: u64 = 0
+    fars: [u64; 2] = [0, 0], fars_cut: u64 = 0
+    shade: u64 = 0, shade_cut: u64 = 0
+    sky: u64 = 0, sky_globe: u64 = 0, sky_soft_program: u64 = 0
+    metres: u64 = 0, corner: u64 = 0, corner_soft: u64 = 0
+    glow_down: u64 = 0, glow_up: u64 = 0, finish: u64 = 0, line: u64 = 0
+
     turns: Vec<SpaceTurn> = []
     models: Vec<ModelRoom> = []
-    /// In the size of the window: colours and distances with four samples for each dot.
-    colours: CardImage = CardImage {}
-    fars: CardImage = CardImage {}
+    plain: Sheet = Sheet { n: 0u32, w: 0u32, h: 0u32 }
+    plain_dress: Dress = Dress {}
+    sky_dress: Dress = Dress {}
+    sky_sharp: CardImage = CardImage {}, sky_soft: CardImage = CardImage {}
+    sky_sharp_frame: u64 = 0, sky_soft_frame: u64 = 0
+    sky_was: [f32; 20] = [-1.0; 20]
+    /// The sun's steps and the lamps' tiles, all in one image.
+    shades: CardImage = CardImage {}
+    shade_frame: u64 = 0
+    shade_dots: u32 = 0
+
+    /// In the size of the window: light and distances with four samples for each dot, then the light of each dot, its distance in metres, and the shade in corners.
+    colours: CardImage = CardImage {}, depths: CardImage = CardImage {}
+    light: CardImage = CardImage {}, metre: CardImage = CardImage {}, corner_raw: CardImage = CardImage {}, corners: CardImage = CardImage {}
+    glows: Vec<CardImage> = []
+    light_frame: u64 = 0, far_frame: u64 = 0, metre_frame: u64 = 0, corner_raw_frame: u64 = 0, corner_frame: u64 = 0
+    glow_frames: Vec<u64> = []
     frames: Vec<u64> = []
-    bind_order: u64 = 0
-    draw: u64 = 0
+    light_set: u64 = 0
+    glow_sets: Vec<u64> = []
+
+    seen: SolidSeen = SolidSeen {}
+    light_plan: SolidShade = SolidShade {}
+    flecks: FleckCard = FleckCard {}
+    bind_order: u64 = 0, draw: u64 = 0
 }
 
-priv fn solid_model(mut p: Painter, mesh: Mesh, sheet: u32) needs { Card, std.Unsafe } {
-    if !p.solids.ready { solid_begin(mut p) }
+priv fn solid_sheet(p: Painter, s: Option<Sheet>) -> u32 { let n = p.solids.plain.n; if s is .Some(x) { n = x.n }; n }
+
+/// A name for four sheets.
+priv fn solid_dress(mut p: Painter, sheets: [u32; 4]) -> Dress needs { Card, std.Unsafe } {
+    if p.solids.dress_left == 0u32 { p.solids.dress_pool = solid_pool(mut p, 64u32, 4u32, []); p.solids.dress_left = 64 }
+    p.solids.dress_left -= 1u32
+    p.desk.used = 0
+    let set = solid_set(mut p, p.solids.dress_pool, p.solids.dress_names)
+    solid_dress_again(mut p, Dress { set, sheets })
+}
+/// Writes the name anew when one of its sheets is another image now. Somebody who gives a sheet back has waited for the card.
+priv fn solid_dress_again(mut p: Painter, before: Dress) -> Dress needs { Card, std.Unsafe } {
+    let d = before
+    for i in 0u64..4 {
+        let view = p.sheets[d.sheets[i].to_u64()].view
+        // A sheet that is gone is shown plain.
+        if view == 0 { view = p.sheets[p.solids.plain.n.to_u64()].view }
+        if view == d.views[i] { continue }
+        d.views[i] = view
+        solid_name_image(mut p, d.set, i.to_u32(), p.solids.dress_reads, view)
+    }
+    d
+}
+
+priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.Unsafe } {
     assert mesh.corners.len() > 0 && mesh.order.len() > 0
     let corners = card_room(mut p, Room {}, mesh.corners.len() * 32, 0x80u32)
     let order = card_room(mut p, Room {}, mesh.order.len() * 4, 0x40u32)
     let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * 32)
     let _ = Card.copy_dots(order.at, mesh.order.view_of(), mesh.order.len() * 4)
-    p.solids.models.push(ModelRoom { corners, order, count: mesh.order.len().to_u32(), sheet })
+    let dress = solid_dress(mut p, [solid_sheet(p, paint.sheet), solid_sheet(p, paint.bumps), solid_sheet(p, paint.parts), solid_sheet(p, paint.glows)])
+    let (middle, radius) = solid_ball(mesh)
+    let has: u32 = 0
+    if paint.bumps is .Some(_) { has |= 1u32 }
+    if paint.parts is .Some(_) { has |= 2u32 }
+    if paint.glows is .Some(_) { has |= 4u32 }
+    if !paint.lit { has |= 8u32 }
+    let (cut, through) = (paint.cover is .Cut, paint.cover is .Through)
+    p.solids.models.push(ModelRoom {
+        corners, order, count: mesh.order.len().to_u32(), dress, middle, radius, cut, through, both_sides: paint.both_sides, shades: paint.throws_shadows
+        paint: [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, paint.deep, 0.0, 0.0]
+    })
+    if paint.deep > 0.0f32 { p.solids.deep = true }
 }
-
-/// An image that the card draws on. `side`: 1 for colours, 2 for distances.
-priv fn solid_image(mut p: Painter, format: u32, use_: u32, samples: u32, side: u32, w: u32, h: u32) -> CardImage needs { Card, std.Unsafe } {
-    let v = p.v
-    p.desk.used = 0
-    let out = p.desk.block(8, 0u32)
-    let order = p.desk.block(88, 14u32)
-    put(order + 20, 1u32)
-    put(order + 24, format)
-    put(order + 28, w)
-    put(order + 32, h)
-    put(order + 36, 1u32)
-    put(order + 40, 1u32)
-    put(order + 44, 1u32)
-    put(order + 48, samples)
-    put(order + 56, use_)
-    good(Card.c4(vk(v, c"vkCreateImage"), v.device, order, 0, out))
-    let image = get_long(out)
-    let wants = p.desk.block(24, 0u32)
-    let _ = Card.c3(vk(v, c"vkGetImageMemoryRequirements"), v.device, image, wants)
-    let ask = p.desk.block(32, 5u32)
-    put_long(ask + 16, get_long(wants))
-    put(ask + 24, card_kind(p, get(wants + 16), 1u32))
-    good(Card.c4(vk(v, c"vkAllocateMemory"), v.device, ask, 0, out))
-    let memory = get_long(out)
-    good(Card.c4(vk(v, c"vkBindImageMemory"), v.device, image, memory, 0))
-    let look = p.desk.block(80, 15u32)
-    put_long(look + 24, image)
-    put(look + 32, 1u32)
-    put(look + 36, format)
-    put(look + 56, side)
-    put(look + 64, 1u32)
-    put(look + 72, 1u32)
-    good(Card.c4(vk(v, c"vkCreateImageView"), v.device, look, 0, out))
-    CardImage { image, memory, view: get_long(out) }
-}
-
-priv fn solid_image_free(p: Painter, i: CardImage) needs { Card } {
-    if i.image == 0 { return }
-    let _ = Card.c3(vk(p.v, c"vkDestroyImageView"), p.v.device, i.view, 0)
-    let _ = Card.c3(vk(p.v, c"vkDestroyImage"), p.v.device, i.image, 0)
-    let _ = Card.c3(vk(p.v, c"vkFreeMemory"), p.v.device, i.memory, 0)
-}
-
-/// A pass with `images` (nine numbers each), its one part, and what has to be done before and after (seven numbers each).
-priv fn solid_pass(mut p: Painter, images: [u32], part: u64, waits: [u32]) -> u64 needs { Card, std.Unsafe } {
-    let order = p.desk.block(64, 38u32)
-    put(order + 20, (images.len() / 9).to_u32())
-    put_long(order + 24, p.desk.numbers(images))
-    put(order + 32, 1u32)
-    put_long(order + 40, part)
-    put(order + 48, (waits.len() / 7).to_u32())
-    put_long(order + 56, p.desk.numbers(waits))
-    let out = p.desk.block(8, 0u32)
-    good(Card.c4(vk(p.v, c"vkCreateRenderPass"), p.v.device, order, 0, out))
-    get_long(out)
-}
-
-priv fn solid_frame(mut p: Painter, pass: u64, views: [u64], w: u32, h: u32) -> u64 needs { Card, std.Unsafe } {
-    let list = p.desk.block(views.len() * 8, 0u32)
-    for i in 0..views.len() { put_long(list + i * 8, views[i]) }
-    let frame = p.desk.block(64, 37u32)
-    put_long(frame + 24, pass)
-    put(frame + 32, views.len().to_u32())
-    put_long(frame + 40, list)
-    put(frame + 48, w)
-    put(frame + 52, h)
-    put(frame + 56, 1u32)
-    let out = p.desk.block(8, 0u32)
-    good(Card.c4(vk(p.v, c"vkCreateFramebuffer"), p.v.device, frame, 0, out))
-    get_long(out)
-}
-
-/// The program for the camera, or with `shade` the one for the sun.
-priv fn solid_pipeline(mut p: Painter, shade: bool) -> u64 needs { Card, std.Unsafe } {
-    let v = p.v
-    p.desk.used = 0
-    let stages = p.desk.block(96, 18u32)
-    let corners = if shade { p.shader(SHADE_CORNERS) } else { p.shader(SOLID_CORNERS) }
-    put(stages + 20, 1u32)
-    put_long(stages + 24, corners)
-    put_long(stages + 32, c"main".as_ptr())
-    if !shade {
-        let dots = p.shader(SOLID_DOTS)
-        put(stages + 48, 18u32)
-        put(stages + 68, 16u32)
-        put_long(stages + 72, dots)
-        put_long(stages + 80, c"main".as_ptr())
+/// A ball around all corners.
+priv fn solid_ball(mesh: Mesh) -> (V3, f32) {
+    let c = mesh.corners[0]
+    let (low, high) = (v3(c.x, c.y, c.z), v3(c.x, c.y, c.z))
+    for c in mesh.corners {
+        low = v3(std.num.min(low.x, c.x), std.num.min(low.y, c.y), std.num.min(low.z, c.z))
+        high = v3(std.num.max(high.x, c.x), std.num.max(high.y, c.y), std.num.max(high.z, c.z))
     }
-    // `Corner`, 32 bytes, for each corner, and `Solid`, 48 bytes, for each thing.
-    let bindings = p.desk.numbers([0u32, 32u32, 0u32, 1u32, 48u32, 1u32])
-    let fields = p.desk.numbers([
-        0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 106u32, 12u32, 2u32, 0u32, 103u32, 24u32, 3u32, 1u32, 106u32, 0u32,
-        4u32, 1u32, 37u32, 12u32, 5u32, 1u32, 109u32, 16u32, 6u32, 1u32, 106u32, 32u32, 7u32, 1u32, 37u32, 44u32,
-    ])
-    let input = p.desk.block(48, 19u32)
-    put(input + 20, 2u32)
-    put_long(input + 24, bindings)
-    put(input + 32, 8u32)
-    put_long(input + 40, fields)
-    let shape = p.desk.block(32, 20u32)
-    put(shape + 20, 3u32)
-    let view = p.desk.block(48, 22u32)
-    put(view + 20, 1u32)
-    put(view + 32, 1u32)
-    let fill = p.desk.block(64, 23u32)
-    // The camera leaves out what looks away. The sun sees both sides, a little farther off, so that nothing shades itself.
-    if shade {
-        put(fill + 40, 1u32)
-        put_float(fill + 44, 1.0)
-        put_float(fill + 52, 1.5)
-    } else { put(fill + 32, 2u32) }
-    put_float(fill + 56, 1.0)
-    let samples = p.desk.block(48, 24u32)
-    put(samples + 20, if shade { 1u32 } else { 4u32 })
-    let fars = p.desk.block(104, 25u32)
-    put(fars + 20, 1u32)
-    put(fars + 24, 1u32)
-    put(fars + 28, if shade { 3u32 } else { 4u32 })
-    let mix = p.desk.numbers([0u32, 1u32, 0u32, 0u32, 1u32, 0u32, 0u32, 15u32])
-    let blend = p.desk.block(56, 26u32)
-    put(blend + 28, if shade { 0u32 } else { 1u32 })
-    put_long(blend + 32, mix)
-    let later = p.desk.numbers([0u32, 1u32])
-    let dynamic = p.desk.block(32, 27u32)
-    put(dynamic + 20, 2u32)
-    put_long(dynamic + 24, later)
-    let order = p.desk.block(144, 28u32)
-    put(order + 20, if shade { 1u32 } else { 2u32 })
-    put_long(order + 24, stages)
-    put_long(order + 32, input)
-    put_long(order + 40, shape)
-    put_long(order + 56, view)
-    put_long(order + 64, fill)
-    put_long(order + 72, samples)
-    put_long(order + 80, fars)
-    put_long(order + 88, blend)
-    put_long(order + 96, dynamic)
-    put_long(order + 104, p.solids.layout)
-    put_long(order + 112, if shade { p.solids.shade_pass } else { p.solids.pass })
-    let out = p.desk.block(8, 0u32)
-    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
-    get_long(out)
+    let middle = low.plus(high).times(0.5)
+    let most: f32 = 0.0
+    for c in mesh.corners { let d = v3(c.x, c.y, c.z).minus(middle); most = std.num.max(most, d.dot(d)) }
+    (middle, std.f32.sqrt(most))
 }
 
 priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
-    let v = p.v
-    p.solids.bind_order = vk(v, c"vkCmdBindIndexBuffer")
-    p.solids.draw = vk(v, c"vkCmdDrawIndexed")
+    p.solids.bind_order = vk(p.v, c"vkCmdBindIndexBuffer")
+    p.solids.draw = vk(p.v, c"vkCmdDrawIndexed")
+    // The scene: 0 its numbers, 1 shadows, 2 lamps, 3 and 4 the sky, 5 shade in corners, 6 metres, 7 distances, 8 the raw shade.
+    p.solids.scene_names = solid_names(mut p, [
+        0u32, 6u32, 1u32, 17u32, 1u32, 1u32, 1u32, 16u32, 2u32, 7u32, 1u32, 16u32, 3u32, 1u32, 1u32, 17u32, 4u32, 1u32, 1u32, 17u32,
+        5u32, 1u32, 1u32, 16u32, 6u32, 1u32, 1u32, 16u32, 7u32, 1u32, 1u32, 16u32, 8u32, 1u32, 1u32, 16u32,
+    ])
+    p.solids.dress_names = solid_names(mut p, [0u32, 1u32, 1u32, 16u32, 1u32, 1u32, 1u32, 16u32, 2u32, 1u32, 1u32, 16u32, 3u32, 1u32, 1u32, 16u32])
+    let names = [p.solids.dress_names, p.solids.scene_names]
+    // 64 bytes for the corners: who looks. 32 for the dots: the paint.
+    p.solids.layout = solid_layout(mut p, names, [1u32, 0u32, 64u32, 16u32, 64u32, 32u32])
+    let names = [p.set_layout, p.set_layout]
+    p.solids.glow_layout = solid_layout(mut p, names, [16u32, 0u32, 48u32])
+    p.solids.near_reads = solid_reads(mut p, true, false, false, true)
+    p.solids.globe_reads = solid_reads(mut p, true, true, false, false)
+    p.solids.dress_reads = solid_reads(mut p, true, true, true, false)
 
-    // What the programs are given: a sheet, then the scene and the sun's distances.
-    p.desk.used = 0
-    let out = p.desk.block(8, 0u32)
-    let parts = p.desk.numbers([0u32, 6u32, 1u32, 17u32, 0u32, 0u32, 1u32, 1u32, 1u32, 16u32, 0u32, 0u32])
-    let sets = p.desk.block(32, 32u32)
-    put(sets + 20, 2u32)
-    put_long(sets + 24, parts)
-    good(Card.c4(vk(v, c"vkCreateDescriptorSetLayout"), v.device, sets, 0, out))
-    p.solids.scene_layout = get_long(out)
-    let both = p.desk.block(16, 0u32)
-    put_long(both, p.set_layout)
-    put_long(both + 8, p.solids.scene_layout)
-    let layout = p.desk.block(48, 30u32)
-    put(layout + 20, 2u32)
-    put_long(layout + 24, both)
-    good(Card.c4(vk(v, c"vkCreatePipelineLayout"), v.device, layout, 0, out))
-    p.solids.layout = get_long(out)
+    solid_passes(mut p)
+    solid_programs(mut p)
 
-    // The camera's pass: four samples for each dot, put together into the window's image.
+    p.solids.plain = p.add_sheet([0xffffffffu32], 1u32, 1u32)
+    let n = p.solids.plain.n
+    p.solids.plain_dress = solid_dress(mut p, [n, n, n, n])
+    p.solids.sky_dress = solid_dress(mut p, [n, n, n, n])
+    fleck_begin(mut p)
+    p.solids.sky_sharp = solid_image(mut p, LIGHT_FORMAT, 0x14u32, 1u32, 1u32, 512u32, 256u32)
+    p.solids.sky_soft = solid_image(mut p, LIGHT_FORMAT, 0x14u32, 1u32, 1u32, 128u32, 384u32)
     p.desk.used = 0
-    let colour = p.desk.numbers([0u32, 2u32])
-    let far = p.desk.numbers([1u32, 3u32])
-    let whole = p.desk.numbers([2u32, 2u32])
-    let part = p.desk.block(72, 0u32)
-    put(part + 24, 1u32)
-    put_long(part + 32, colour)
-    put_long(part + 40, whole)
-    put_long(part + 48, far)
-    p.solids.pass = solid_pass(mut p, [
-        0u32, p.format, 4u32, 1u32, 1u32, 2u32, 1u32, 0u32, 2u32,
-        0u32, FAR_FORMAT, 4u32, 1u32, 1u32, 2u32, 1u32, 0u32, 3u32,
-        0u32, p.format, 1u32, 2u32, 0u32, 2u32, 1u32, 0u32, 2u32,
-    ], part, [0xffffffffu32, 0u32, 0x700u32, 0x700u32, 0x500u32, 0x780u32, 0u32, 0u32, 0xffffffffu32, 0x400u32, 0x400u32, 0x100u32, 0x180u32, 0u32])
-    // The sun's pass keeps only distances.
-    p.desk.used = 0
-    let far = p.desk.numbers([0u32, 3u32])
-    let part = p.desk.block(72, 0u32)
-    put_long(part + 48, far)
-    p.solids.shade_pass = solid_pass(mut p, [0u32, FAR_FORMAT, 1u32, 1u32, 0u32, 2u32, 1u32, 0u32, 5u32], part,
-        [0xffffffffu32, 0u32, 0x80u32, 0x300u32, 0x20u32, 0x600u32, 0u32, 0u32, 0xffffffffu32, 0x200u32, 0x80u32, 0x400u32, 0x20u32, 0u32])
-    p.solids.pipeline = solid_pipeline(mut p, false)
-    p.solids.shade_pipeline = solid_pipeline(mut p, true)
+    p.solids.sky_sharp_frame = solid_frame(mut p, p.solids.paint_pass, [p.solids.sky_sharp.view], 512u32, 256u32)
+    p.solids.sky_soft_frame = solid_frame(mut p, p.solids.paint_pass, [p.solids.sky_soft.view], 128u32, 384u32)
 
-    p.solids.shade = solid_image(mut p, FAR_FORMAT, 0x24u32, 1u32, 2u32, SHADE_DOTS, SHADE_DOTS)
-    p.desk.used = 0
-    p.solids.shade_frame = solid_frame(mut p, p.solids.shade_pass, [p.solids.shade.view], SHADE_DOTS, SHADE_DOTS)
-
-    // Reads tell how much of a dot is nearer to the sun.
-    let out = p.desk.block(8, 0u32)
-    let sampler = p.desk.block(80, 31u32)
-    put(sampler + 20, 1u32)
-    put(sampler + 24, 1u32)
-    for at in [32u64, 36u64, 40u64] { put(sampler + at, 2u32) }
-    put(sampler + 56, 1u32)
-    put(sampler + 60, 3u32)
-    good(Card.c4(vk(v, c"vkCreateSampler"), v.device, sampler, 0, out))
-    let reads = get_long(out)
-    let sizes = p.desk.numbers([6u32, 2u32, 1u32, 2u32])
-    let pool_order = p.desk.block(40, 33u32)
-    put(pool_order + 20, 2u32)
-    put(pool_order + 24, 2u32)
-    put_long(pool_order + 32, sizes)
-    good(Card.c4(vk(v, c"vkCreateDescriptorPool"), v.device, pool_order, 0, out))
-    let pool = get_long(out)
+    let pool = solid_pool(mut p, 2u32, 7u32, [6u32, 2u32, 7u32, 2u32])
     for _ in 0..2 {
         let scene = card_room(mut p, Room {}, SCENE_BYTES, 0x10u32)
+        let lamps = card_room(mut p, Room {}, LAMP_BYTES, 0x20u32)
         p.desk.used = 0
-        let out = p.desk.block(8, 0u32)
-        let layouts = p.desk.long(p.solids.scene_layout)
-        let set_order = p.desk.block(40, 34u32)
-        put_long(set_order + 16, pool)
-        put(set_order + 24, 1u32)
-        put_long(set_order + 32, layouts)
-        good(Card.c3(vk(v, c"vkAllocateDescriptorSets"), v.device, set_order, out))
-        let set = get_long(out)
-        let block = p.desk.block(24, 0u32)
-        put_long(block, scene.buffer)
-        put_long(block + 16, SCENE_BYTES)
-        let image = p.desk.block(24, 0u32)
-        put_long(image, reads)
-        put_long(image + 8, p.solids.shade.view)
-        put(image + 16, 5u32)
+        let set = solid_set(mut p, pool, p.solids.scene_names)
         for n in 0u32..2u32 {
-            let write = p.desk.block(64, 35u32)
-            put_long(write + 16, set)
-            put(write + 24, n)
-            put(write + 32, 1u32)
-            put(write + 36, if n == 0u32 { 6u32 } else { 1u32 })
-            if n == 0u32 { put_long(write + 48, block) } else { put_long(write + 40, image) }
-            let _ = Card.c5(vk(v, c"vkUpdateDescriptorSets"), v.device, 1, write, 0, 0)
+            let block = p.desk.block(24, 0u32)
+            put_long(block, if n == 0u32 { scene.buffer } else { lamps.buffer })
+            put_long(block + 16, if n == 0u32 { SCENE_BYTES } else { LAMP_BYTES })
+            solid_name(mut p, set, n * 2u32, 6u32 + n, 0, block)
         }
-        p.solids.turns.push(SpaceTurn { scene, set })
+        solid_name_image(mut p, set, 3u32, p.solids.globe_reads, p.solids.sky_sharp.view)
+        solid_name_image(mut p, set, 4u32, p.solids.globe_reads, p.solids.sky_soft.view)
+        p.solids.turns.push(SpaceTurn { scene, lamps, set })
     }
     p.solids.ready = true
 }
 
+priv fn solid_passes(mut p: Painter) needs { Card, std.Unsafe } {
+    for alone in [false, true] {
+        // Four samples for each dot, put together into the image of the light. Distances were drawn before, or are cleared.
+        p.desk.used = 0
+        let colour = p.desk.numbers([0u32, 2u32])
+        let far = p.desk.numbers([1u32, 3u32])
+        let whole = p.desk.numbers([2u32, 2u32])
+        let part = p.desk.block(72, 0u32)
+        put(part + 24, 1u32)
+        put_long(part + 32, colour)
+        put_long(part + 40, whole)
+        put_long(part + 48, far)
+        let made = solid_pass(mut p, [
+            0u32, LIGHT_FORMAT, 4u32, 1u32, 1u32, 2u32, 1u32, 0u32, 2u32,
+            0u32, FAR_FORMAT, 4u32, if alone { 1u32 } else { 0u32 }, 1u32, 2u32, 1u32, if alone { 0u32 } else { 4u32 }, 3u32,
+            0u32, LIGHT_FORMAT, 1u32, 2u32, 0u32, 2u32, 1u32, 0u32, 5u32,
+        ], part, [0xffffffffu32, 0u32, 0x780u32, 0x780u32, 0x520u32, 0x7A0u32, 0u32, 0u32, 0xffffffffu32, 0x400u32, 0x480u32, 0x100u32, 0x1A0u32, 0u32])
+        if alone { p.solids.pass_alone = made } else { p.solids.pass = made }
+    }
+    for shade in [false, true] {
+        // Only distances: for the sun and lamps, or for the camera.
+        p.desk.used = 0
+        let far = p.desk.numbers([0u32, 3u32])
+        let part = p.desk.block(72, 0u32)
+        put_long(part + 48, far)
+        let made = solid_pass(mut p, [0u32, FAR_FORMAT, if shade { 1u32 } else { 4u32 }, 1u32, 0u32, 2u32, 1u32, 0u32, if shade { 5u32 } else { 4u32 }], part,
+            [0xffffffffu32, 0u32, 0x380u32, 0x300u32, 0x420u32, 0x600u32, 0u32, 0u32, 0xffffffffu32, 0x300u32, 0x380u32, 0x400u32, 0x220u32, 0u32])
+        if shade { p.solids.shade_pass = made } else { p.solids.far_pass = made }
+    }
+    p.solids.paint_pass = solid_paint_pass(mut p, LIGHT_FORMAT, 2u32, false)
+    p.solids.over_pass = solid_paint_pass(mut p, LIGHT_FORMAT, 0u32, false)
+    p.solids.metres_pass = solid_paint_pass(mut p, 100u32, 1u32, false)
+    p.solids.corner_pass = solid_paint_pass(mut p, 83u32, 1u32, false)
+    p.solids.finish_pass = solid_paint_pass(mut p, p.format, 2u32, true)
+}
+
+priv fn solid_programs(mut p: Painter) needs { Card, std.Unsafe } {
+    let (layout, pass, shade, far, paint) = (p.solids.layout, p.solids.pass, p.solids.shade_pass, p.solids.far_pass, p.solids.paint_pass)
+    for i in 0u64..4 {
+        let through = i >= 2
+        p.solids.solid[i] = solid_program(mut p, SOLID_CORNERS, SOLID_DOTS, SOLID_ROWS, SOLID_FIELDS,
+            SolidPlan { pass, layout, samples: 4, outside: i % 2 == 0, far_test: 6, keep_far: !through, mix: if through { 1u32 } else { 0u32 } })
+    }
+    p.solids.solid_cut = solid_program(mut p, SOLID_CORNERS, SOLID_CUT_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass, layout, samples: 4, far_test: 6, keep_far: true })
+    for i in 0u64..2 {
+        p.solids.fars[i] = solid_program(mut p, SHADE_CORNERS, [], SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, outside: i == 0, colours: 0, far_test: 6, keep_far: true })
+    }
+    p.solids.fars_cut = solid_program(mut p, SHADE_CORNERS, CUT_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, colours: 0, far_test: 6, keep_far: true })
+    p.solids.shade = solid_program(mut p, SHADE_CORNERS, [], SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
+    p.solids.shade_cut = solid_program(mut p, SHADE_CORNERS, CUT_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
+    // What covers a whole image.
+    p.solids.sky = solid_program(mut p, FULL_CORNERS, SKY_DOTS, [], [], SolidPlan { pass, layout, samples: 4, far_test: 6 })
+    p.solids.sky_globe = solid_program(mut p, FULL_CORNERS, SKY_GLOBE_DOTS, [], [], SolidPlan { pass: paint, layout })
+    p.solids.sky_soft_program = solid_program(mut p, FULL_CORNERS, SKY_SOFT_DOTS, [], [], SolidPlan { pass: paint, layout })
+    let (metres_pass, corner_pass) = (p.solids.metres_pass, p.solids.corner_pass)
+    p.solids.metres = solid_program(mut p, FULL_CORNERS, FAR_DOTS, [], [], SolidPlan { pass: metres_pass, layout })
+    p.solids.corner = solid_program(mut p, FULL_CORNERS, CORNER_DOTS, [], [], SolidPlan { pass: corner_pass, layout })
+    p.solids.corner_soft = solid_program(mut p, FULL_CORNERS, CORNER_SOFT_DOTS, [], [], SolidPlan { pass: corner_pass, layout })
+    let (glow_layout, over, finish_pass) = (p.solids.glow_layout, p.solids.over_pass, p.solids.finish_pass)
+    p.solids.glow_down = solid_program(mut p, FULL_CORNERS, GLOW_DOWN_DOTS, [], [], SolidPlan { pass: paint, layout: glow_layout })
+    p.solids.glow_up = solid_program(mut p, FULL_CORNERS, GLOW_UP_DOTS, [], [], SolidPlan { pass: over, layout: glow_layout, mix: 2 })
+    p.solids.finish = solid_program(mut p, FULL_CORNERS, FINISH_DOTS, [], [], SolidPlan { pass: finish_pass, layout: glow_layout })
+    p.solids.line = solid_program(mut p, LINE_CORNERS, LINE_DOTS, [0u32, 32u32, 1u32], [0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 37u32, 12u32, 2u32, 0u32, 106u32, 16u32, 3u32, 0u32, 100u32, 28u32],
+        SolidPlan { pass: finish_pass, layout, strip: true, mix: 1 })
+}
+
 /// The images in the size of the window go with the window's own.
 priv fn solid_forget(mut p: Painter) needs { Card } {
-    for f in p.solids.frames { let _ = Card.c3(vk(p.v, c"vkDestroyFramebuffer"), p.v.device, f, 0) }
+    if p.solids.frames.len() == 0 { return }
+    for f in p.solids.frames { solid_frame_free(p, f) }
+    for f in p.solids.glow_frames { solid_frame_free(p, f) }
+    for f in [p.solids.light_frame, p.solids.far_frame, p.solids.metre_frame, p.solids.corner_raw_frame, p.solids.corner_frame] { solid_frame_free(p, f) }
+    for i in p.solids.glows { solid_image_free(p, i) }
+    for i in [p.solids.colours, p.solids.depths, p.solids.light, p.solids.metre, p.solids.corner_raw, p.solids.corners] { solid_image_free(p, i) }
+    let _ = Card.c3(vk(p.v, c"vkDestroyDescriptorPool"), p.v.device, p.solids.page_pool, 0)
     p.solids.frames.clear()
-    solid_image_free(p, p.solids.colours)
-    solid_image_free(p, p.solids.fars)
-    p.solids.colours = CardImage {}
-    p.solids.fars = CardImage {}
+    p.solids.glow_frames.clear()
+    p.solids.glows.clear()
+    p.solids.glow_sets.clear()
+}
+priv fn solid_frame_free(p: Painter, f: u64) needs { Card } { let _ = Card.c3(vk(p.v, c"vkDestroyFramebuffer"), p.v.device, f, 0) }
+
+/// One image to paint on and read from, and its frame.
+priv fn solid_paper(mut p: Painter, format: u32, pass: u64, w: u32, h: u32) -> (CardImage, u64) needs { Card, std.Unsafe } {
+    let image = solid_image(mut p, format, 0x14u32, 1u32, 1u32, w, h)
+    p.desk.used = 0
+    (image, solid_frame(mut p, pass, [image.view], w, h))
 }
 
-priv fn put_v3(at: u64, a: V3, k: f32, last: f32) needs { std.Unsafe } {
-    put_float(at, a.x * k)
-    put_float(at + 4, a.y * k)
-    put_float(at + 8, a.z * k)
-    put_float(at + 12, last)
-}
-
-/// Brings the scene and all things to the card. Comes before any order of this picture is written, because it uses the desk from the front.
-priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Card, std.Unsafe } {
+/// Makes what the window's size and the settings ask for, when it is not there yet.
+priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
     let (w, h) = (p.pages.w, p.pages.h)
-    if p.solids.frames.len() == 0 {
-        p.solids.colours = solid_image(mut p, p.format, 0x50u32, 4u32, 1u32, w, h)
-        p.solids.fars = solid_image(mut p, FAR_FORMAT, 0x60u32, 4u32, 2u32, w, h)
-        for i in 0..p.pages.views.len() {
-            p.desk.used = 0
-            let frame = solid_frame(mut p, p.solids.pass, [p.solids.colours.view, p.solids.fars.view, p.pages.views[i]], w, h)
-            p.solids.frames.push(frame)
-        }
+    let dots = std.num.clamp(s.shadow_dots / 8u32 * 8u32, 256u32, 4096u32)
+    if p.solids.shade_dots != dots {
+        p.rest()
+        if p.solids.shade_dots != 0u32 { solid_frame_free(p, p.solids.shade_frame); solid_image_free(p, p.solids.shades) }
+        p.solids.shades = solid_image(mut p, FAR_FORMAT, 0x24u32, 1u32, 2u32, dots * 2u32, dots * 5u32 / 2u32)
+        p.desk.used = 0
+        p.solids.shade_frame = solid_frame(mut p, p.solids.shade_pass, [p.solids.shades.view], dots * 2u32, dots * 5u32 / 2u32)
+        p.solids.shade_dots = dots
+        for i in 0u64..2 { solid_name_image(mut p, p.solids.turns[i].set, 1u32, p.solids.near_reads, p.solids.shades.view) }
     }
-    let count: u64 = 0
-    for list in s.things { count += list.len() }
-    let t = p.solids.turns[p.turn]
-    t.things = card_room(mut p, t.things, count * 48, 0x80u32)
-    p.solids.turns[p.turn] = t
-    let at = t.things.at
-    for i in 0..s.things.len() {
-        let bytes = s.things[i].len() * 48
-        if bytes > 0 { let _ = Card.copy_solids(at, s.things[i].view_of(), bytes) }
-        at += bytes
+    if p.solids.frames.len() > 0 { return }
+    p.solids.colours = solid_image(mut p, LIGHT_FORMAT, 0x50u32, 4u32, 1u32, w, h)
+    p.solids.depths = solid_image(mut p, FAR_FORMAT, 0x24u32, 4u32, 2u32, w, h)
+    p.solids.light = solid_image(mut p, LIGHT_FORMAT, 0x14u32, 1u32, 1u32, w, h)
+    let (metre, metre_frame) = solid_paper(mut p, 100u32, p.solids.metres_pass, w, h)
+    let (raw, raw_frame) = solid_paper(mut p, 83u32, p.solids.corner_pass, solid_part(w, 1), solid_part(h, 1))
+    let (soft, soft_frame) = solid_paper(mut p, 83u32, p.solids.corner_pass, solid_part(w, 1), solid_part(h, 1))
+    p.solids.metre = metre
+    p.solids.metre_frame = metre_frame
+    p.solids.corner_raw = raw
+    p.solids.corner_raw_frame = raw_frame
+    p.solids.corners = soft
+    p.solids.corner_frame = soft_frame
+    p.desk.used = 0
+    p.solids.light_frame = solid_frame(mut p, p.solids.pass, [p.solids.colours.view, p.solids.depths.view, p.solids.light.view], w, h)
+    p.solids.far_frame = solid_frame(mut p, p.solids.far_pass, [p.solids.depths.view], w, h)
+    for i in 0..p.pages.views.len() {
+        p.desk.used = 0
+        let frame = solid_frame(mut p, p.solids.finish_pass, [p.pages.views[i]], w, h)
+        p.solids.frames.push(frame)
     }
-
-    let to = t.scene.at
-    let see = s.eye.matrix(w.to_f32() / h.to_f32())
-    let (_, _, behind) = s.eye.ways()
-    let far = s.eye.place.minus(s.eye.to).long()
-    let middle = s.eye.place.minus(behind.times(if far < s.shadow_reach { far } else { s.shadow_reach }))
-    let sun = s.sun.unit()
-    let sun_see = sun_matrix(sun, middle, s.shadow_reach, SHADE_DOTS.to_f32())
-    for i in 0u64..16 { put_float(to + i * 4, see[i]); put_float(to + 64 + i * 4, sun_see[i]) }
-    let lamps = std.num.min(s.lamps.len(), 16)
-    put_v3(to + 128, s.eye.place, 1.0, lamps.to_f32())
-    put_v3(to + 144, sun, 1.0, 2.0f32 * s.shadow_reach / SHADE_DOTS.to_f32())
-    put_v3(to + 160, s.sun_colour, s.sun_power, if s.shadows { 1.0 } else { 0.0 })
-    put_v3(to + 176, s.sky, 1.0, 0.0)
-    put_v3(to + 192, s.ground, 1.0, 0.0)
-    put_v3(to + 208, v3(std.f32.pow(back.0, 2.2), std.f32.pow(back.1, 2.2), std.f32.pow(back.2, 2.2)), 1.0, s.fog)
-    for i in 0..lamps {
-        let l = s.lamps[i]
-        put_v3(to + 224 + i * 32, l.place, 1.0, l.reach)
-        put_v3(to + 240 + i * 32, l.colour, l.power, 0.0)
+    p.solids.page_pool = solid_pool(mut p, 8u32, 1u32, [])
+    p.solids.light_set = solid_set(mut p, p.solids.page_pool, p.set_layout)
+    solid_name_image(mut p, p.solids.light_set, 0u32, p.smooth, p.solids.light.view)
+    for i in 0..GLOW_STEPS {
+        let (image, frame) = solid_paper(mut p, LIGHT_FORMAT, p.solids.paint_pass, solid_part(w, i + 1), solid_part(h, i + 1))
+        let set = solid_set(mut p, p.solids.page_pool, p.set_layout)
+        solid_name_image(mut p, set, 0u32, p.smooth, image.view)
+        p.solids.glows.push(image)
+        p.solids.glow_frames.push(frame)
+        p.solids.glow_sets.push(set)
     }
-}
-
-/// Writes the orders of both passes. `page` is the image of the window.
-priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f32, f32, f32)) needs { Card, std.Unsafe } {
-    let v = p.v
-    let t = p.solids.turns[p.turn]
-    for shade in [true, false] {
-        let (w, h) = if shade { (SHADE_DOTS, SHADE_DOTS) } else { (p.pages.w, p.pages.h) }
-        let clear = p.desk.block(48, 0u32)
-        if shade { put_float(clear, 1.0) } else {
-            put_float(clear, back.0)
-            put_float(clear + 4, back.1)
-            put_float(clear + 8, back.2)
-            put_float(clear + 12, 1.0)
-        }
-        let pass = p.desk.block(64, 43u32)
-        put_long(pass + 16, if shade { p.solids.shade_pass } else { p.solids.pass })
-        put_long(pass + 24, if shade { p.solids.shade_frame } else { p.solids.frames[page] })
-        put(pass + 40, w)
-        put(pass + 44, h)
-        put(pass + 48, if shade { 1u32 } else { 2u32 })
-        put_long(pass + 56, clear)
-        let _ = Card.c3(v.pass_begin, orders, pass, 0)
-        let view = p.desk.block(24, 0u32)
-        put_float(view + 8, w.to_f32())
-        put_float(view + 12, h.to_f32())
-        put_float(view + 20, 1.0)
-        let _ = Card.c4(v.view, orders, 0, 1, view)
-        let cut = p.desk.numbers([0u32, 0u32, w, h])
-        let _ = Card.c4(v.cut, orders, 0, 1, cut)
-        if !shade || s.shadows {
-            let _ = Card.c3(v.bind, orders, 0, if shade { p.solids.shade_pipeline } else { p.solids.pipeline })
-            let set = p.desk.long(t.set)
-            let _ = Card.c8(v.bind_set, orders, 0, p.solids.layout, 1, 1, set, 0, 0)
-            let sheet = p.desk.block(8, 0u32)
-            let buffers = p.desk.block(16, 0u32)
-            let offsets = p.desk.block(16, 0u32)
-            let first: u64 = 0
-            for i in 0..s.things.len() {
-                let count = s.things[i].len()
-                if count == 0 { continue }
-                let m = p.solids.models[i]
-                if !shade {
-                    put_long(sheet, p.sheets[m.sheet.to_u64()].set)
-                    let _ = Card.c8(v.bind_set, orders, 0, p.solids.layout, 0, 1, sheet, 0, 0)
-                }
-                put_long(buffers, m.corners.buffer)
-                put_long(buffers + 8, t.things.buffer)
-                let _ = Card.c5(v.bind_corners, orders, 0, 2, buffers, offsets)
-                let _ = Card.c4(p.solids.bind_order, orders, m.order.buffer, 0, 1)
-                let _ = Card.c6(p.solids.draw, orders, m.count.to_u64(), count, 0, 0, first)
-                first += count
-            }
-        }
-        let _ = Card.c1(v.pass_end, orders)
+    for i in 0u64..2 {
+        let set = p.solids.turns[i].set
+        solid_name_image(mut p, set, 5u32, p.crisp, p.solids.corners.view)
+        solid_name_image(mut p, set, 6u32, p.crisp, p.solids.metre.view)
+        solid_name_image(mut p, set, 7u32, p.crisp, p.solids.depths.view, 4u32)
+        solid_name_image(mut p, set, 8u32, p.crisp, p.solids.corner_raw.view)
     }
 }

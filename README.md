@@ -111,7 +111,10 @@ Each file has a sample on top.
 |---|---|
 | Entities, and who is near whom among thousands | `entities`, `grid` |
 | Pictures, sheets, layers, stretched panels, frames | `sprite`, `sprite_sheet`, `sprite_film`, `image` |
-| 3D: shapes, things, camera, sun, shadows, lamps | `solid`, `mesh`, `space` |
+| 3D: shapes, things, camera, sun, shadows, lamps, glass, leaves, bumps | `solid`, `mesh`, `space` |
+| Sky for every hour, light from it, clouds, stars; glow, brightness and colours | `sky`, `glow` |
+| Fire, smoke and rain in 3D | `particles3` |
+| From a click to a place in the world and back; lines and boxes to look for faults | `solid_ray`, `solid_line` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
 | Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
 | Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |

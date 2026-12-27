@@ -1,0 +1,113 @@
+/// The sky, worked out from where the sun stands: blue at noon, red in the evening, stars at night. Everything is lit by it from all around, and metals mirror it.
+///
+///     g.space.sun = games.sun_at(17.5)                       // half past five in the afternoon
+///     g.space.air.clouds = 0.6
+///     g.space.air = games.Air { kind: .Picture, picture: .Some(sheet) }      // twice as wide as high, all around
+///     g.space.air.kind = .Plain                              // no sky: `g.back` behind everything
+///
+/// Once the sun is down the moon gives a little light, from the other side. `g.space.sun` always stays where you put it.
+namespace games
+
+pub enum SkyKind { Day, Picture, Plain }
+
+pub struct Air {
+    pub kind: SkyKind = .Day
+    /// How bright it is, and a tint over it.
+    pub power: f32 = 1.0
+    pub tint: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Dust in the air: more makes it paler and widens the glow around the sun.
+    pub dust: f32 = 1.0
+    /// How much of the sky they cover, 0 to 1, and how fast the wind takes them.
+    pub clouds: f32 = 0.45
+    pub wind: f32 = 1.0
+    pub stars: f32 = 1.0
+    /// How bright nights are.
+    pub night: f32 = 1.0
+    /// For `.Picture`, and how far it is turned, in radians.
+    pub picture: Option<Sheet> = .None
+    pub turn: f32 = 0.0
+}
+
+/// The way to the sun at an hour of the day, from 0 to 24. It rises in the east, where x grows, at six, and is highest in the south, where z grows. `lean` in
+/// radians is how far it stays away from the top at noon.
+pub fn sun_at(hour: f32, lean: f32 = 0.6) -> V3 {
+    let (up, east) = std.f32.sin_cos((hour - 6.0f32) / 24.0f32 * std.f32.TAU)
+    let (s, c) = std.f32.sin_cos(lean)
+    v3(east, up * c, up * s).unit()
+}
+
+/// The light that falls straight on things: from the sun, or at night from the moon.
+@derive(Copy)
+struct SkyLight { way: V3, colour: V3, sun_colour: V3, moon: V3, night: f32, wide_eyes: f32 = 1.0 }
+
+/// The same formula as `slant` in sky.glsl, for a place on the ground.
+priv fn sky_slant(x: f32, c: f32) -> f32 {
+    let k = std.f32.sqrt(x)
+    if c >= 0.0f32 { return k / (k * c + 1.0f32) }
+    let low = std.f32.sqrt(1.0f32 - c * c) * x
+    let far = if x - low > 40.0f32 { 40.0f32 } else { x - low }
+    2.0f32 * std.f32.sqrt(low) * std.f32.exp(far) - k / (1.0f32 - k * c)
+}
+/// What is left of the sun's light on its way down, when it stands so high.
+priv fn sky_left(up: f32, dust: f32) -> V3 {
+    let (a, m, o) = (0.008f32 * sky_slant(796.4, up), 0.0012f32 * 4.4f32 * dust * sky_slant(5309.0, up), 0.015f32 * sky_slant(424.7, up))
+    v3(std.f32.exp(-5.802f32 * a - m - 0.65f32 * o), std.f32.exp(-13.558f32 * a - m - 1.881f32 * o), std.f32.exp(-33.1f32 * a - m - 0.085f32 * o))
+}
+priv fn sky_ease(from: f32, to: f32, x: f32) -> f32 {
+    let t = (x - from) / (to - from)
+    if t <= 0.0f32 { return 0.0 }
+    if t >= 1.0f32 { return 1.0 }
+    t * t * (3.0f32 - 2.0f32 * t)
+}
+
+priv fn sky_now(s: Space) -> SkyLight {
+    let sun = s.sun.unit()
+    let full = s.sun_colour.times(s.sun_power)
+    if s.air.kind is .Day {} else { return SkyLight { way: sun, colour: full, sun_colour: full, moon: sun.times(-1.0), night: 0.0 } }
+    let (now, best) = (sky_left(sun.y, s.air.dust), sky_left(1.0, s.air.dust))
+    // Eyes and cameras open wider in the evening, and more once the sun is gone.
+    let wide_eyes = 1.0f32 + 0.7f32 * sky_ease(0.5, 0.0, sun.y) + 10.0f32 * sky_ease(0.03, -0.14, sun.y)
+    let evening = 1.0f32 + 0.7f32 * sky_ease(0.5, 0.0, sun.y)
+    let sun_colour = v3(full.x * now.x / best.x, full.y * now.y / best.y, full.z * now.z / best.z).times(evening)
+    let day = sky_ease(-0.03, 0.05, sun.y)
+    let night = sky_ease(0.05, -0.2, sun.y)
+    // Opposite of the sun, but never flat over the ground while it is needed.
+    let moon = v3(-sun.x, 0.35f32 - sun.y * 0.75f32, -sun.z + 0.25f32).unit()
+    let moon_light = v3(0.55, 0.72, 1.0).times(s.sun_power * 0.09f32 * s.air.night * sky_ease(-0.05, -0.2, sun.y))
+    if day > 0.0f32 { return SkyLight { way: sun, colour: sun_colour.times(day), sun_colour, moon, night, wide_eyes } }
+    SkyLight { way: moon, colour: moon_light, sun_colour: V3 {}, moon, night, wide_eyes }
+}
+
+/// Whether the sky looks so different from the last time that the light from all around has to be worked out again.
+priv fn sky_changed(mut p: Painter, s: Space, sun: V3) -> bool {
+    let sheet: f32 = 0.0
+    if s.air.picture is .Some(x) { sheet = x.n.to_f32() + 1.0f32 }
+    let kind: f32 = if s.air.kind is .Day { 0.0 } else if s.air.kind is .Picture { 1.0 } else { 2.0 }
+    let a = s.air
+    let now: [f32; 20] = [kind, sheet, a.power, a.tint.x, a.tint.y, a.tint.z, a.dust, a.clouds, a.night, a.turn, sun.x, sun.y, sun.z, s.sun_power, s.sun_colour.x, s.sun_colour.y, s.sun_colour.z,
+        // The clouds wander slowly, so in what is lit by them they do it in steps.
+        std.f32.floor(s.time * 4.0f32 * a.wind) , s.ground.x + s.ground.y * 7.0f32, s.ground.z]
+    let same = true
+    for i in 0u64..20 { if p.solids.sky_was[i] != now[i] { same = false; p.solids.sky_was[i] = now[i] } }
+    !same
+}
+
+/// Draws the sky unrolled, and then blurred for everything that is lit by it.
+priv fn sky_orders(mut p: Painter, s: Space, orders: u64) needs { Card, std.Unsafe } {
+    let used = p.desk.used
+    if !sky_changed(mut p, s, s.sun.unit()) { return }
+    for soft in [false, true] {
+        p.desk.used = used
+        let (w, h): (u32, u32) = if soft { (128u32, 384u32) } else { (512u32, 256u32) }
+        solid_pass_begin(mut p, orders, p.solids.paint_pass, if soft { p.solids.sky_soft_frame } else { p.solids.sky_sharp_frame }, w, h, 0, 0u32)
+        let _ = Card.c3(p.v.bind, orders, 0, if soft { p.solids.sky_soft_program } else { p.solids.sky_globe })
+        solid_bind(mut p, orders, 0, sky_set(p, s))
+        solid_bind(mut p, orders, 1, p.solids.turns[p.turn].set)
+        let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
+        let _ = Card.c1(p.v.pass_end, orders)
+    }
+    p.desk.used = used
+}
+priv fn sky_picture(s: Space) -> bool { if s.air.kind is .Picture { s.air.picture is .Some(_) } else { false } }
+/// The picture of the sky, dressed as a surface is, or the plain one.
+priv fn sky_set(p: Painter, s: Space) -> u64 { if sky_picture(s) { p.solids.sky_dress.set } else { p.solids.plain_dress.set } }
