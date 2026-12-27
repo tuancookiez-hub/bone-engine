@@ -5,7 +5,7 @@
 ///     family.put(tower, games.Spot { y: -10.0 })
 ///     let ok = family.tie(tower, tank)                // false when that would make a circle
 ///
-///     if family.spot(tank) is .Some(s) { s.turn += 0.02; family.put(tank, s) }
+///     if family.spot(tank) is .Some(at) { family.put(tank, games.Spot { turn: at.turn + 0.02, ..at }) }
 ///     family.follow(all)                              // once for each picture, when everything has moved
 ///     if family.seen(tower) is .Some(s) { draw(s.x, s.y, s.turn, s.size) }
 ///

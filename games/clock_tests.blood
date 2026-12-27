@@ -2,7 +2,7 @@ namespace games
 
 test "the rules go 60 times a second on any screen" {
     for shown in [30.0f32, 60.0, 75.0, 144.0, 240.0] {
-        let c = Clock.new()
+        let c = Clock.new(60.0)
         for _ in 0u64..(shown * 10.0f32).to_u64() { c.add(1.0f32 / shown); while c.due() {} }
         assert c.steps >= 599 && c.steps <= 600 && c.lost == 0.0
         assert c.rest() >= 0.0f32 && c.rest() <= 1.0f32
@@ -10,7 +10,7 @@ test "the rules go 60 times a second on any screen" {
 }
 
 test "a slow picture causes no landslide" {
-    let c = Clock.new()
+    let c = Clock.new(60.0)
     c.add(3.0)
     let n: u64 = 0
     while c.due() { n += 1 }

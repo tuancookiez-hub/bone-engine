@@ -89,7 +89,7 @@ pub struct Particles {
     priv dice: u32 = 1
 }
 
-pub fn Particles.new(most: u64 = 20000) -> Particles { Particles { most } }
+pub fn Particles.new(most: u64) -> Particles { Particles { most } }
 pub fn Particles.len(p: Particles) -> u64 { p.specks.len() }
 pub fn Particles.limit(p: Particles) -> u64 { (p.most.to_f32() * p.plenty).to_u64() }
 pub fn Particles.clear(mut p: Particles) { p.specks.clear() }

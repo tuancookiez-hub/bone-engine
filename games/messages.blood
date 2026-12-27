@@ -30,7 +30,7 @@ pub struct Messages<T: std.Copy> {
     priv ears: Vec<MessageEar>
 }
 
-pub fn Messages.new<T: std.Copy>(most: u64 = 65536) -> Messages<T> { Messages { items: [], most, missed: 0, ears: [] } }
+pub fn Messages.new<T: std.Copy>() -> Messages<T> { Messages { items: [], most: 65536, missed: 0, ears: [] } }
 
 pub fn Messages.send<T: std.Copy>(mut m: Messages<T>, item: T) { m.items.push(item.clone()) }
 

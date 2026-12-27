@@ -1,6 +1,6 @@
 /// Simple physics: speed, gravity, friction, bounce and weight, for circles, boxes and turned boxes.
 ///
-///     let bodies = games.Bodies.new()
+///     let bodies = games.Bodies.new(1200.0)
 ///     bodies.list.put(floor, games.Body.wall(640.0, 700.0, 1280.0, 40.0))
 ///     bodies.list.put(crate, games.Body.box(600.0, 100.0, 40.0, 40.0))
 ///     bodies.list.put(ball, games.Body { bounce: 0.7, ..games.Body.ball(640.0, 0.0, 16.0) })
@@ -81,12 +81,14 @@ pub struct Bodies {
     priv shapes: Vec<Shape> = []
     priv moves: Vec<BodyMove> = []
     priv joins: Vec<BodyJoin> = []
+    priv hot: Vec<BodyHot> = []
     /// The joins of the last step, and for each number of an entity the first of them.
     priv old: Vec<BodyOld> = []
     priv first: Vec<u32> = []
 }
 
-pub fn Bodies.new(pull_y: f32 = 1200.0) -> Bodies { Bodies { pull_y } }
+/// With this gravity: about 1200 for a game seen from the side, 0 for one seen from above.
+pub fn Bodies.new(pull_y: f32) -> Bodies { Bodies { pull_y } }
 
 /// One step. Give it the same time each step.
 pub fn Bodies.step(mut w: Bodies, step: f32) {
@@ -122,7 +124,7 @@ pub fn Bodies.step(mut w: Bodies, step: f32) {
         if w.moves[i].inverse > 0.0f32 { w.moves[i].dx = b.dx; w.moves[i].dy = b.dy }
         i += 1
     }
-    body_solve(mut w.moves, mut w.joins, w.list.items.view_of(), w.pull_x, w.pull_y, step, w.parts, w.slack)
+    body_solve(mut w.moves.view_of_mut(), mut w.joins.view_of_mut(), mut w.hot, w.list.items.view_of(), w.pull_x, w.pull_y, step, w.parts, w.slack)
     for i in 0..count {
         let m = w.moves[i]
         let b = w.list.items[i]

@@ -1,0 +1,142 @@
+/// A small world that uses every part of the rules once.
+namespace example_rules
+
+@derive(Copy, Eq)
+enum Scene { Play, Pause }
+
+/// Something hit the ground hard. The physics say it, the sparks hear it.
+@derive(Copy)
+struct Thud { x: f32, y: f32, hard: f32 }
+
+struct World {
+    all: games.Entities = games.Entities.new()
+    bodies: games.Bodies = games.Bodies.new(1200.0)
+    colours: games.Parts<u32> = games.Parts.new()
+    /// Where the bodies were before the last step, for smooth pictures.
+    was: Vec<games.Place> = []
+    family: games.Family = games.Family.new()
+    crane: Vec<games.Entity> = []
+    thuds: games.Messages<Thud> = games.Messages.new()
+    sparks: games.Particles = games.Particles.new(20000)
+    torch: games.Emitter = games.Emitter { look: 0 }
+    fire: u32 = 0
+    dust: u32 = 0
+    drops: games.Timer = games.Timer.every(0.35)
+    slides: Vec<games.Tween> = []
+    lift: Option<games.Entity> = .None
+    ear: Option<games.Ear> = .None
+    time: f32 = 0.0
+    dropped: i64 = 0
+}
+
+const WARM: [(f32, f32, f32); 5] = [(0.91, 0.62, 0.32), (0.86, 0.42, 0.34), (0.55, 0.70, 0.52), (0.42, 0.62, 0.72), (0.90, 0.80, 0.55)]
+
+fn colour(n: u64) -> u32 { let (r, g, b) = WARM[n % 5]; games.tint(r, g, b) }
+
+fn World.add(mut w: World, b: games.Body, tint: u32) -> games.Entity {
+    let e = w.all.spawn()
+    w.bodies.list.put(e, b)
+    w.colours.put(e, tint)
+    e
+}
+
+fn World.start() -> World {
+    let w = World {}
+    let stone = games.tint(0.24, 0.25, 0.29)
+    for i in 0u64..28 { let _ = w.add(games.Body.wall(20.0f32 + i.to_f32() * 32.0f32, 690.0, 31.0, 32.0), stone) }
+    let _ = w.add(games.Body { rough: 0.1, ..games.Body.wall(150.0, 420.0, 300.0, 16.0, 0.45) }, stone)
+    let _ = w.add(games.Body { rough: 0.1, ..games.Body.wall(480.0, 250.0, 260.0, 16.0, -0.35) }, stone)
+    let _ = w.add(games.Body.wall(900.0, 560.0, 20.0, 292.0), stone)
+    let _ = w.add(games.Body.wall(6.0, 400.0, 12.0, 612.0), stone)
+    w.lift = .Some(w.add(games.Body.wall(820.0, 640.0, 110.0, 14.0), games.tint(0.55, 0.57, 0.64)))
+    let _ = w.add(games.Body.box(820.0, 610.0, 34.0, 34.0), colour(3))
+    // A pyramid.
+    for row in 0u64..7 { for col in 0u64..(7 - row) {
+        let _ = w.add(games.Body.box(520.0f32 + (col.to_f32() + row.to_f32() / 2.0f32) * 31.0f32, 659.0f32 - row.to_f32() * 30.0f32, 30.0, 30.0), colour(row))
+    } }
+    // Three arms, each on the end of the one before, and a lamp on the last one.
+    for i in 0u64..4 {
+        let e = w.all.spawn()
+        w.family.put(e, if i == 0 { games.Spot { x: 1090.0, y: 210.0 } } else { games.Spot { x: 110.0, size: 0.72 } })
+        if i > 0 { let _ = w.family.tie(e, w.crane[i - 1]) }
+        w.crane.push(e)
+    }
+    let (from, to) = cut(LIGHT)
+    let gone = games.Shade { r: 0.7, g: 0.05, b: 0.0, solid: 0.0 }
+    w.fire = w.sparks.look(games.Look { from, to, glow: 0.9, first: games.Shade { r: 1.0, g: 0.85, b: 0.45, solid: 0.9 }, middle: .Some(games.Shade { r: 1.0, g: 0.4, b: 0.1, solid: 0.55 }), last: gone,
+        size: 34.0, size_last: 8.0, life: 0.5, life_most: 1.1, speed: 60.0, speed_most: 150.0, turn: -std.f32.HALF_PI, spread: 0.28, pull_y: -60.0, drag: 0.8 })
+    w.dust = w.sparks.look(games.Look { from, to, first: games.Shade { r: 0.8, g: 0.76, b: 0.68, solid: 0.5 }, last: games.Shade { r: 0.6, g: 0.58, b: 0.55, solid: 0.0 },
+        size: 8.0, size_last: 30.0, life: 0.3, life_most: 0.8, speed: 20.0, speed_most: 110.0, turn: -std.f32.HALF_PI, spread: 1.5, drag: 3.0 })
+    w.torch = games.Emitter { look: w.fire, x: 960.0, y: 660.0, rate: 260.0, wide: 26.0 }
+    w.ear = .Some(w.thuds.listen())
+    let curves: Vec<games.Curve> = [.Line, .Square, .Cube, .Fifth, .Sine, .Circle, .Power, .Back, .Spring, .Bounce]
+    for c in curves { w.slides.push(games.Tween.new(1010.0, 1230.0, 1.6, c, .End, .Swing)) }
+    w
+}
+
+/// One step of the rules, always equally long.
+fn World.live(mut w: World, step: f32) {
+    w.time += step
+    for _ in 0u32..w.drops.tick(step) {
+        w.dropped += 1
+        let n = w.dropped.to_u64()
+        let x = 80.0f32 + (n * 37 % 60).to_f32()
+        let size = 11.0f32 + (n * 13 % 9).to_f32()
+        let _ = w.add(if n % 3 == 0 { games.Body { turn: 0.45, ..games.Body.box(x, -30.0, size * 2.0f32, size * 1.6f32) } } else { games.Body { bounce: 0.55, rough: 0.2, ..games.Body.ball(x, -30.0, size) } }, colour(n))
+    }
+    // The lift goes up and down by its speed, so that it carries what stands on it.
+    if w.lift is .Some(e) { if w.bodies.list.find(e) is .Some(i) { w.bodies.list.items[i].dy = -std.f32.sin(w.time * 1.3f32) * 110.0f32 } }
+    for i in 0..w.bodies.list.len() { if w.bodies.list.items[i].y > 900.0f32 { let _ = w.all.remove(w.bodies.list.owners[i]) } }
+    w.bodies.list.sweep(w.all)
+    w.colours.sweep(w.all)
+    w.was.clear()
+    for b in w.bodies.list.items { w.was.push(games.Place { x: b.x, y: b.y }) }
+    w.bodies.step(step)
+    for t in w.bodies.touches { if t.fresh && t.hard > 260.0f32 { w.thuds.send(Thud { x: t.x, y: t.y, hard: t.hard }) } }
+    for i in 0..w.crane.len() {
+        let e = w.crane[i]
+        let turn = if i == 0 { w.time * 0.6f32 } else { std.f32.sin(w.time * 1.7f32 + i.to_f32()) * 0.9f32 }
+        if w.family.spot(e) is .Some(s) { w.family.put(e, games.Spot { turn, ..s }) }
+    }
+    w.family.follow(w.all)
+}
+
+/// What only pleases the eye goes with the pictures and not with the steps.
+fn World.shine(mut w: World, step: f32) {
+    w.sparks.spare(step)
+    if w.ear is .Some(ear) {
+        let (from, to) = w.thuds.read(ear)
+        for k in from..to { let t = w.thuds.items[k]; let _ = w.sparks.burst(w.dust, t.x, t.y, std.num.min((t.hard / 45.0f32).to_u64(), 24)) }
+    }
+    w.thuds.sweep()
+    w.sparks.pour(mut w.torch, step)
+    w.sparks.live(step)
+    for i in 0..w.slides.len() { let _ = w.slides[i].tick(step) }
+}
+
+fn World.draw(w: World, mut out: Vec<games.Picture>, rest: f32) {
+    let list = w.bodies.list
+    for i in 0..list.len() {
+        let b = list.items[i]
+        // Between the last step and this one.
+        let (x, y) = if i < w.was.len() { (std.f32.lerp(w.was[i].x, b.x, rest), std.f32.lerp(w.was[i].y, b.y, rest)) } else { (b.x, b.y) }
+        let tint = w.colours.get(list.owners[i]) ?? games.WHITE
+        out.push(piece(if b.round { BALL } else { FULL }, x, y, b.w, b.h, b.turn, tint))
+    }
+    for i in 0..w.crane.len() {
+        let .Some(s) = w.family.seen(w.crane[i]) else { continue }
+        let last = i + 1 == w.crane.len()
+        if !last {
+            let arm = games.Spot { x: 55.0 }.on(s)
+            out.push(piece(FULL, arm.x, arm.y, 110.0f32 * s.size, 14.0f32 * s.size, s.turn, games.tint(0.42, 0.44, 0.5)))
+        }
+        out.push(piece(BALL, s.x, s.y, 34.0f32 * s.size, 34.0f32 * s.size, 0.0, colour(i)))
+        if last { out.push(piece(LIGHT, s.x, s.y, 190.0, 190.0, 0.0, games.tint(1.0, 0.8, 0.45, 0.45))) }
+    }
+    for i in 0..w.slides.len() {
+        let y = 400.0f32 + i.to_f32() * 20.0f32
+        out.push(piece(FULL, 1120.0, y, 220.0, 1.0, 0.0, games.tint(0.2, 0.21, 0.24)))
+        out.push(piece(BALL, w.slides[i].value(), y, 13.0, 13.0, 0.0, colour(i)))
+    }
+    w.sparks.draw(mut out, 0.0, 0.0, 1280.0, 720.0)
+}

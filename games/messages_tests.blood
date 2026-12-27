@@ -32,7 +32,8 @@ test "sending takes no memory once warm" {
 }
 
 test "who stopped reading does not fill the memory, and who left keeps nothing" {
-    let m: Messages<u64> = Messages.new(50)
+    let m: Messages<u64> = Messages.new()
+    m.most = 50
     let e = m.listen()
     for i in 0u64..500 { m.send(i); m.sweep() }
     assert m.items.len() == 50 && m.missed == 450 && m.items[0] == 450

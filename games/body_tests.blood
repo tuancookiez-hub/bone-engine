@@ -1,7 +1,7 @@
 namespace games
 
 priv fn body_room() -> (Entities, Bodies, Entity) {
-    let (all, w) = (Entities.new(), Bodies.new())
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
     let floor = all.spawn()
     w.list.put(floor, Body.wall(0.0, 100.0, 4000.0, 200.0))
     (all, w, floor)
@@ -78,7 +78,7 @@ test "friction stops, ice does not, and a slope holds what is rough enough" {
 }
 
 test "a floor of tiles is as smooth as one piece" {
-    let (all, w) = (Entities.new(), Bodies.new())
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
     for i in 0u64..80 { w.list.put(all.spawn(), Body.wall(i.to_f32() * 32.0f32, 16.0, 32.0, 32.0)) }
     for i in 0u64..40 { w.list.put(all.spawn(), Body.wall(-100.0, -i.to_f32() * 32.0f32, 32.0, 32.0)) }
     let runners: Vec<Entity> = []
@@ -142,7 +142,7 @@ test "layers ignore each other, hollow ones only tell, heavy ones push light one
 }
 
 test "a lift carries, and what is removed is forgotten" {
-    let (all, w) = (Entities.new(), Bodies.new())
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
     let (lift, rider) = (all.spawn(), all.spawn())
     w.list.put(lift, Body { dx: 60.0, dy: -30.0, ..Body.wall(0.0, 0.0, 200.0, 20.0) })
     w.list.put(rider, Body.box(0.0, -30.0, 40.0, 40.0))

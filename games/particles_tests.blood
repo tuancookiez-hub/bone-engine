@@ -4,7 +4,7 @@ priv fn particle_plain(life: f32) -> Look { Look { from: 0u32, to: 0u32, life, l
 
 test "an emitter gives its rate however the time is cut" {
     for shown in [20.0f32, 60.0, 333.0] {
-        let p = Particles.new()
+        let p = Particles.new(20000)
         let e = Emitter { look: p.look(particle_plain(100.0)), rate: 250.0 }
         for _ in 0u64..(shown * 2.0f32).to_u64() { p.pour(mut e, 1.0f32 / shown); p.live(1.0f32 / shown) }
         assert p.len() >= 498 && p.len() <= 501
@@ -15,7 +15,7 @@ test "an emitter gives its rate however the time is cut" {
 }
 
 test "they fly within their spread, live as long as they should, and change on the way" {
-    let p = Particles.new()
+    let p = Particles.new(20000)
     let look = p.look(Look { turn: std.f32.HALF_PI, spread: 0.2, speed: 100.0, speed_most: 100.0, size: 10.0, size_last: 20.0, vary: 0.0,
         first: Shade { r: 1.0, g: 0.0, b: 0.0 }, last: Shade { r: 0.0, g: 0.0, b: 1.0 }, ..particle_plain(1.0) })
     assert p.burst(look, 50.0, 0.0, 100) == 100
@@ -34,7 +34,7 @@ test "they fly within their spread, live as long as they should, and change on t
 }
 
 test "what glows covers nothing but keeps its colour" {
-    let p = Particles.new()
+    let p = Particles.new(20000)
     let look = p.look(Look { glow: 1.0, ..particle_plain(1.0) })
     let _ = p.burst(look, 0.0, 0.0, 1)
     let out: Vec<Picture> = []

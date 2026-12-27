@@ -2,7 +2,7 @@
 ///
 /// The screen shows 60, 144 or 40 pictures a second; the rules always go 60 times a second, so the game plays the same everywhere:
 ///
-///     let clock = games.Clock.new()
+///     let clock = games.Clock.new(60.0)
 ///     while g.next() {
 ///         clock.add(g.step)
 ///         while clock.due() { w.live(clock.size) }
@@ -26,7 +26,7 @@ pub struct Clock {
     priv left: f64 = 0.0
 }
 
-pub fn Clock.new(each_second: f32 = 60.0) -> Clock { Clock { size: 1.0f32 / each_second } }
+pub fn Clock.new(each_second: f32) -> Clock { Clock { size: 1.0f32 / each_second } }
 
 /// Adds the time since the last picture.
 pub fn Clock.add(mut c: Clock, step: f32) {

@@ -54,7 +54,7 @@ pub struct Buttons {
     priv outside: bool = false
 }
 
-pub fn Buttons.new(finger: bool = false) -> Buttons { Buttons { finger } }
+pub fn Buttons.new() -> Buttons { Buttons {} }
 pub fn Buttons.add(mut m: Buttons, b: Button) -> u64 { m.list.push(b); m.list.len() - 1 }
 
 /// Forgets what is held, for example when the menu is left while a finger is down. The buttons stay.
