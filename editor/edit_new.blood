@@ -31,14 +31,19 @@ fn open_project(mut e: Edit, path: str) -> bool needs { games.Machine } {
     e.alone = games.Level.new(e.assets)
     e.files = Files {}
     read_files(mut e)
-    if scene == "" { for r in e.files.all { if r.kind == .Scene && scene == "" { scene = r.name.clone() } } }
     e.recent.retain { r => r != folder }
     let lately: Vec<str> = [folder.clone()]
     for r in e.recent { if lately.len() < 8 { lately.push(r.clone()) } }
     e.recent = lately
     keep_recent(e)
     e.file = ""
-    if scene == "" { new_scene(mut e) } else { open_scene(mut e, scene) }
+    new_scene(mut e)
+    if scene != "" { open_scene(mut e, scene) } else {
+        // The first one that can be read.
+        let all: Vec<str> = []
+        for r in e.files.all { if r.kind == .Scene { all.push(r.name.clone()) } }
+        for s in all { if e.file == "" { open_scene(mut e, s) } }
+    }
     find_program(mut e)
     true
 }

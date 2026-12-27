@@ -109,7 +109,7 @@ fn draw_marks(mut e: Edit, mut g: games.Game) {
         for i in e.chosen.clone() {
             if e.doc.things[i].kind.flat() { continue }
             let lead = first(e) == .Some(i)
-            frame_solid(mut e, mut g, i, if lead { games.tint(0.94, 0.27, 0.31) } else { games.tint(0.86, 0.62, 0.58) }, if lead { 1.8f32 } else { 1.2f32 })
+            frame_solid(mut e, mut g, i, if lead { games.tint(0.97, 0.94, 0.88) } else { games.tint(0.74, 0.71, 0.66) }, if lead { 1.8f32 } else { 1.2f32 })
         }
     }
     if e.drag.kind == .Frame && e.drag.moved {
@@ -172,7 +172,7 @@ priv fn draw_page(mut e: Edit, mut g: games.Game) {
         let s = stands(e, i).spot
         let (x, y, w, h) = flat_box(e, i)
         let lead = first(e) == .Some(i)
-        let tint = if on { if lead { games.tint(0.94, 0.27, 0.31) } else { games.tint(0.86, 0.62, 0.58) } } else { games.tint(0.62, 0.6, 0.56, 0.7) }
+        let tint = if on { if lead { games.tint(0.97, 0.94, 0.88) } else { games.tint(0.74, 0.71, 0.66) } } else { games.tint(0.62, 0.6, 0.56, 0.7) }
         frame_flat(mut g, c, s, x, y, w, h, if lead { 1.8f32 } else { 1.2f32 }, tint)
         if marked { let (mx, my) = c.to_page(s.x, s.y); e.ui.sign(mut g, kind_sign(t.kind), games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }
         if empty && !on { let (mx, my) = c.to_page(s.x + x, s.y + y); e.ui.sign(mut g, kind_sign(t.kind), games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }

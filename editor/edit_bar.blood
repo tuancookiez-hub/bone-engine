@@ -16,7 +16,7 @@ fn bar(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.Process } 
     if e.ui.button(mut g, "", games.area(94.0, y, 30.0, h), sign: 0xE7A7u32, quiet: true, off: e.undo.len() == 0, name: "Undo", hint: if e.undo.len() > 0 { "Undo: ${e.undo[e.undo.len() - 1].what}  (Ctrl Z)" } else { "Undo  (Ctrl Z)" }) { go_back(mut e) }
     if e.ui.button(mut g, "", games.area(126.0, y, 30.0, h), sign: 0xE7A6u32, quiet: true, off: e.redo.len() == 0, name: "Redo", hint: if e.redo.len() > 0 { "Redo: ${e.redo[e.redo.len() - 1].what}  (Ctrl Y)" } else { "Redo  (Ctrl Y)" }) { go_on(mut e) }
     let x = 172.0f32
-    let name = if e.file == "" { "Not saved yet" } else { file_stem(e.file) }
+    let name = if e.file == "" { "New scene" } else { file_stem(e.file) }
     let w = std.f32.min(e.ui.wide(mut g, name, true), LEFT - 20.0f32 - (x - 8.0f32))
     e.ui.say(mut g, name, games.area(x, y, w, h), strong: true)
     if e.unsaved { g.circle(x + w + 9.0f32, y + h / 2.0f32 + 1.0f32, 3.5, e.ui.tone.red_over); e.ui.hint(games.area(x, y, w + 16.0f32, h), "There is something unsaved") }

@@ -9,7 +9,7 @@ pub fn main() -> u8 {
         let g = games.Game.start("NAME")
         let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
         let level = g.scene("level1.scene")
-        let score: f64 = 0.0
+        let score: u64 = 0
         while g.next() {
             let (dx, dy) = g.steer()
             if level.find("Hero") is .Some(hero) {
@@ -20,7 +20,7 @@ pub fn main() -> u8 {
                     // Everything with a value "coin" can be collected.
                     if level.things[i].number("coin") is .Some(worth) {
                         level.things[i].turn.y += 120.0f32 * g.step
-                        if !level.things[i].hidden && level.places[i].place.minus(here).long() < 0.9f32 { level.things[i].hidden = true; score += worth; let _ = g.play(ding) }
+                        if !level.things[i].hidden && level.places[i].place.minus(here).long() < 0.9f32 { level.things[i].hidden = true; score += worth.to_u64(); let _ = g.play(ding) }
                     }
                 }
             }
@@ -42,7 +42,7 @@ pub fn main() -> u8 {
         let g = games.Game.start("NAME")
         let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
         let level = g.scene("level1.scene")
-        let score: f64 = 0.0
+        let score: u64 = 0
         while g.next() {
             let (dx, _) = g.steer()
             if level.find("Hero") is .Some(hero) {
@@ -54,7 +54,7 @@ pub fn main() -> u8 {
                     // Everything with a value "coin" can be collected.
                     if level.things[i].number("coin") is .Some(worth) {
                         let there = level.places[i].spot
-                        if !level.things[i].hidden && (there.x - here.x).abs() + (there.y - here.y).abs() < 50.0f32 { level.things[i].hidden = true; score += worth; let _ = g.play(ding) }
+                        if !level.things[i].hidden && (there.x - here.x).abs() + (there.y - here.y).abs() < 50.0f32 { level.things[i].hidden = true; score += worth.to_u64(); let _ = g.play(ding) }
                     }
                 }
             }

@@ -7,6 +7,8 @@ const RED: u32 = 0xff5a4ee8
 const GREEN: u32 = 0xff62b26a
 const BLUE: u32 = 0xffee9558
 const LIT: u32 = 0xffa8f0ff
+/// Black, half solid.
+const SHADE: u32 = 0x70000000
 
 fn axis_tint(axis: u32) -> u32 { match axis { 1u32 | 4u32 => RED, 2u32 | 5u32 => GREEN, 3u32 | 6u32 => BLUE, _ => 0xffd6e3e9u32 } }
 fn axis_way(axis: u32) -> games.V3 { match axis { 1u32 | 4u32 => games.v3(1.0, 0.0, 0.0), 2u32 | 5u32 => games.v3(0.0, 1.0, 0.0), _ => games.v3(0.0, 0.0, 1.0) } }
@@ -52,7 +54,8 @@ priv fn handles_solid(mut e: Edit, mut g: games.Game, i: u64) {
     let lit = if busy { e.drag.axis } else { e.near }
     let (_, _, back) = g.space.eye.ways()
     if e.tool == .Turn {
-        for axis in 1u32..4u32 {
+        // First what is dark behind them, then the rings themselves.
+        for shade in [true, false] { for axis in 1u32..4u32 {
             let n = spin.turn(axis_way(axis))
             let (u, v) = around(n)
             let tint = if lit == axis { LIT } else { axis_tint(axis) }
@@ -65,11 +68,12 @@ priv fn handles_solid(mut e: Edit, mut g: games.Game, i: u64) {
                 let front = out.dot(back) > -0.12f32
                 if on_page(g, last) is .Some((ax, ay, _)) { if on_page(g, next) is .Some((bx, by, _)) {
                     if front { let d = far_from(x, y, ax, ay, bx, by); if d < near_far { near_far = d; near = axis } }
-                    g.line(ax, ay, bx, by, if front { 2.2f32 } else { 1.0f32 }, if front { tint } else { fade(tint, 0.35) })
+                    if shade { if front { g.line(ax, ay, bx, by, 4.6, 0xff302a28u32) } }
+                    else { g.line(ax, ay, bx, by, if front { 2.2f32 } else { 1.0f32 }, if front { tint } else { fade(tint, 0.35) }) }
                 } }
                 last = next
             }
-        }
+        } }
     } else {
         let sizes = has_size(e.doc.things[i].kind)
         if e.tool == .Move { for axis in 4u32..7u32 {
@@ -89,6 +93,9 @@ priv fn handles_solid(mut e: Edit, mut g: games.Game, i: u64) {
             // An arrow that points at the eye is only in the way.
             if std.f32.hypot(ex - cx, ey - cy) < 12.0f32 { continue }
             let tint = if lit == axis { LIT } else { axis_tint(axis) }
+            // Something dark behind it, so that red is seen on red.
+            g.line(cx, cy, ex, ey, 5.4, SHADE)
+            if e.tool == .Size { g.box(ex, ey, 13.0, 13.0, SHADE, round: 3.0) }
             g.line(cx, cy, ex, ey, if lit == axis { 3.4f32 } else { 2.4f32 }, tint)
             if e.tool == .Move { arrow(mut g, cx, cy, ex, ey, tint) } else { g.box(ex, ey, 10.0, 10.0, tint, round: 2.0) }
             let d = far_from(x, y, cx + (ex - cx) * 0.2f32, cy + (ey - cy) * 0.2f32, ex, ey)
@@ -123,6 +130,9 @@ priv fn handles_flat(mut e: Edit, mut g: games.Game, i: u64) {
             let (sin, cos) = std.f32.sin_cos(turn + if axis == 2u32 { 1.5707964f32 } else { 0.0f32 })
             let (ex, ey) = (cx + cos * long, cy + sin * long)
             let tint = if lit == axis { LIT } else { axis_tint(axis) }
+            // Something dark behind it, so that red is seen on red.
+            g.line(cx, cy, ex, ey, 5.4, SHADE)
+            if e.tool == .Size { g.box(ex, ey, 13.0, 13.0, SHADE, round: 3.0) }
             g.line(cx, cy, ex, ey, if lit == axis { 3.4f32 } else { 2.4f32 }, tint)
             if e.tool == .Move { arrow(mut g, cx, cy, ex, ey, tint) } else { g.box(ex, ey, 10.0, 10.0, tint, round: 2.0, turn: turn) }
             let d = far_from(x, y, cx + (ex - cx) * 0.15f32, cy + (ey - cy) * 0.15f32, ex, ey)
@@ -142,6 +152,7 @@ fn fade(tint: u32, k: f32) -> u32 {
 priv fn arrow(mut g: games.Game, ax: f32, ay: f32, bx: f32, by: f32, tint: u32) {
     let long = std.f32.max(std.f32.hypot(bx - ax, by - ay), 0.001)
     let (dx, dy) = ((bx - ax) / long, (by - ay) / long)
+    g.line(bx - dy * 6.0f32 - dx * 2.0f32, by + dx * 6.0f32 - dy * 2.0f32, bx + dy * 6.0f32 - dx * 2.0f32, by - dx * 6.0f32 - dy * 2.0f32, 4.6, SHADE)
     // A filled point, of strokes that get shorter.
     for k in 0..7 {
         let t = k.to_f32()
@@ -220,10 +231,8 @@ priv fn pull_handle(mut e: Edit, g: games.Game) {
         return
     }
     if e.tool == .Turn { turn_all(mut e, g, now - e.drag.from, axis); return }
-    // Larger by the share the handle was pulled out.
-    let k: f32 = 1.0
-    if axis == 7u32 { k = std.f32.exp(((g.touch.x - e.drag.x) - (g.touch.y - e.drag.y)) * 0.006f32) } else if e.drag.from.abs() > 0.0001f32 { k = now / e.drag.from }
-    size_all(mut e, g, std.f32.max(k, 0.01), axis)
+    // From the middle by a share, along an axis by as much as the handle was pulled.
+    size_all(mut e, g, if axis == 7u32 { std.f32.exp(((g.touch.x - e.drag.x) - (g.touch.y - e.drag.y)) * 0.006f32) } else { 1.0f32 }, now - e.drag.from, axis)
 }
 priv fn handle_spin_of(e: Edit, s: Start) -> games.Spin { if e.own { s.stood.spin } else { games.Spin {} } }
 
@@ -281,7 +290,7 @@ priv fn turn_all(mut e: Edit, g: games.Game, by: f32, axis: u32) {
     touch(mut e, "Turn")
 }
 
-priv fn size_all(mut e: Edit, g: games.Game, by: f32, axis: u32) {
+priv fn size_all(mut e: Edit, g: games.Game, by: f32, pulled: f32, axis: u32) {
     let step: f32 = if !snapping(e, g) { 0.0 } else if e.flat { e.snap_dots } else { e.snap_move }
     for j in 0..e.drag.starts.len() {
         let s = e.drag.starts[j]
@@ -290,10 +299,12 @@ priv fn size_all(mut e: Edit, g: games.Game, by: f32, axis: u32) {
         // A picture without a size of its own starts from that of its file.
         if kind == .Picture { if shown(e, s.i) is .Some(k) { let (w, h) = e.level.flat_size(k); if from.x == 0.0f32 { from.x = w }; if from.y == 0.0f32 { from.y = h } } }
         let least: f32 = if e.flat { 1.0 } else { 0.01 }
-        let (x, y, z) = (larger(from.x, by, step, least), larger(from.y, by, step, least), larger(from.z, by, step, least))
-        if axis == 1u32 { e.doc.things[s.i].size = games.v3(x, from.y, from.z) }
-        else if axis == 2u32 { e.doc.things[s.i].size = games.v3(from.x, y, from.z) }
-        else if axis == 3u32 { e.doc.things[s.i].size = games.v3(from.x, from.y, z) }
+        // Both sides go out, so it grows by twice the way. A map grows from its corner, by all its tiles.
+        let more = pulled * 2.0f32 / std.f32.max(if e.flat { s.stood.spot.size } else { s.stood.zoom }, 0.001)
+        if kind == .Tiles { more = more / 2.0f32 / if axis == 1u32 { e.doc.things[s.i].cols.to_f32() } else { e.doc.things[s.i].rows.to_f32() }; step = std.f32.min(step, 1.0) }
+        if axis == 1u32 { e.doc.things[s.i].size = games.v3(wider(from.x, more, step, least), from.y, from.z) }
+        else if axis == 2u32 { e.doc.things[s.i].size = games.v3(from.x, wider(from.y, more, step, least), from.z) }
+        else if axis == 3u32 { e.doc.things[s.i].size = games.v3(from.x, from.y, wider(from.z, more, step, least)) }
         // From the middle: a lamp reaches farther, a shape grows in all ways, and what others hang on grows with them.
         else if kind == .Lamp { e.doc.things[s.i].reach = larger(s.reach, by, step, 0.1) }
         else if e.doc.end_of(s.i) > s.i + 1 || !(has_size(kind) || kind == .Circle || kind == .Words) { e.doc.things[s.i].zoom = tidy_one(std.f32.max(if step > 0.0f32 { to_step(s.zoom * by, 0.05) } else { s.zoom * by }, 0.01)) }
@@ -310,6 +321,7 @@ priv fn size_all(mut e: Edit, g: games.Game, by: f32, axis: u32) {
     e.drag.told = words
     touch(mut e, "Resize")
 }
+priv fn wider(v: f32, more: f32, step: f32, least: f32) -> f32 { tidy_one(std.f32.max(if step > 0.0f32 { std.f32.max(to_step(v + more, step), std.f32.min(step, v)) } else { v + more }, least)) }
 priv fn larger(v: f32, by: f32, step: f32, least: f32) -> f32 { tidy_one(std.f32.max(if step > 0.0f32 { std.f32.max(to_step(v * by, step), std.f32.min(step, v)) } else { v * by }, least)) }
 
 /// Numbers as they stand in the file, so that nothing changes by saving and opening.

@@ -188,14 +188,14 @@ pub fn Ui.reaches(u: Ui, a: Area) -> bool {
 }
 /// Whether the mouse belongs to what lies behind the panels.
 pub fn Ui.free(u: Ui) -> bool {
-    if u.held != 0 || u.pop.id != 0 || u.question { return false }
+    if u.held != 0 || u.busy() { return false }
     for p in u.panels { if p.holds(u.x, u.y) { return false } }
     true
 }
 /// Whether the keys write into a field now.
 pub fn Ui.writing(u: Ui) -> bool { u.focus != 0 }
 /// Whether a menu, a choice or a question is open.
-pub fn Ui.busy(u: Ui) -> bool { u.pop.id != 0 || u.question }
+pub fn Ui.busy(u: Ui) -> bool { u.pop.id != 0 || u.pop.shut || u.question }
 
 /// What is drawn from here to `above_end` can be reached while there is a `question`.
 pub fn Ui.above(mut u: Ui) { u.above = true }

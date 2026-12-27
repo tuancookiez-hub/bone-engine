@@ -11,13 +11,15 @@ const LOW: f32 = 176.0
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let (g, act) = games.Game.start_act("Bone Engine", 1600, 940)
+        // As large as Windows is set to, unless somebody wants it otherwise.
         let scale: f32 = if act.on || g.posing() { 1.0 } else { games.ui_scale() }
+        if std.sys.Env.var_non_empty("BONE_SCALE") is .Some(want) { scale = std.f32.clamp(std.num.parse_f32(want) ?? scale, 0.5, 4.0) }
         let e = Edit { ui: games.Ui.new(mut g, scale), tiles: new_brush(), tried: act.on || g.posing() }
         let floor = g.model(games.Mesh.box(1.0, 1.0, 1.0))
         begin(mut e)
         while !e.quit {
             // The window wants to close: first the question about unsaved work.
-            if !g.next() { if act.on || g.posing() || (e.ask == .Leave && e.then == .Close) { break }; e.playing = false; wish(mut e, .Close, ""); continue }
+            if !g.next() { if g.act_over() { break }; e.playing = false; wish(mut e, .Close, ""); continue }
             g.fill_window(scale)
             act.play(mut g, mut e.ui)
             picture(mut e, mut g, floor)

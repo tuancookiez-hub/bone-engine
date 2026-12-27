@@ -160,8 +160,8 @@ pub fn Ui.number(mut u: Ui, mut g: Game, name: str, a: Area, mut v: f32, how: Ui
     let active = u.focus == id
     scene_ui_box(u, mut g, a, active)
     let before = v
-    let lead: f32 = if how.lead == "" { 8.0 } else { 20.0 }
-    if how.lead != "" { u.say(mut g, how.lead, area(a.x + 7.0f32, a.y, 12.0, a.h), tint: if how.lead_tint == 0u32 { u.tone.quiet } else { how.lead_tint }) }
+    let lead: f32 = if how.lead == "" { 8.0 } else { std.f32.max(u.wide(mut g, how.lead) + 13.0f32, 20.0) }
+    if how.lead != "" { u.say(mut g, how.lead, area(a.x + 7.0f32, a.y, 0.0, a.h), tint: if how.lead_tint == 0u32 { u.tone.quiet } else { how.lead_tint }) }
     let inside = area(a.x + lead, a.y, a.w - lead - 6.0f32, a.h)
     let shown: str = ""
     shown.push_f64_trimmed(v.to_f64(), std.num.min(how.digits, 6).to_u8())
@@ -218,17 +218,18 @@ priv fn scene_ui_sum(text: str) -> Option<f32> {
 
 /// A number between two ends, on a line, and written out behind it. True when it changed.
 pub fn Ui.slider(mut u: Ui, mut g: Game, name: str, a: Area, mut v: f32, least: f32, most: f32, mixed: bool = false) -> bool {
+    let fine: f32 = if most - least < 0.5f32 { 1000.0 } else { 100.0 }
     let before = v
     let line = area(a.x + 6.0f32, a.y, a.w - 70.0f32, a.h)
     let _ = u.click("$name line", line)
-    if u.sunk("$name line") && u.down { v = std.f32.clamp(least + (u.x - line.x) / line.w * (most - least), least, most); v = std.f32.round(v * 100.0f32) / 100.0f32 }
+    if u.sunk("$name line") && u.down { v = std.f32.clamp(least + (u.x - line.x) / line.w * (most - least), least, most); v = std.f32.round(v * fine) / fine }
     let part = std.f32.clamp((v - least) / (most - least), 0.0, 1.0)
     let y = a.y + a.h / 2.0f32
     u.fill(mut g, area(line.x, y - 1.5f32, line.w, 3.0), u.tone.over, 1.5)
     u.fill(mut g, area(line.x, y - 1.5f32, line.w * part, 3.0), u.tone.quiet, 1.5)
     g.circle(line.x + line.w * part, y, if u.reaches(line) || u.sunk("$name line") { 6.0f32 } else { 5.0f32 }, u.tone.text)
     let changed = v != before
-    if u.number(mut g, name, area(a.x + a.w - 52.0f32, a.y, 52.0, a.h), mut v, step: (most - least) / 200.0f32, least: least, most: most, digits: 2, mixed: mixed) { changed = true }
+    if u.number(mut g, name, area(a.x + a.w - 52.0f32, a.y, 52.0, a.h), mut v, step: (most - least) / 200.0f32, least: least, most: most, digits: if fine > 100.0f32 { 3 } else { 2 }, mixed: mixed) { changed = true }
     changed
 }
 

@@ -83,6 +83,9 @@ pub fn Act.play(mut a: Act, mut g: Game, mut u: Ui) needs { std.sys.Stdio } {
     g.touch.y = a.y
 }
 
+/// Whether the window ends because its script or its picture is done, and not because somebody closed it.
+pub fn Game.act_over(g: Game) -> bool { g.kit.done }
+
 pub fn Game.show_act(mut g: Game, mut a: Act) needs { Machine } {
     if a.shot == "" { g.show(); return }
     start_before_show(mut g)
@@ -137,8 +140,8 @@ priv fn act_step(mut a: Act, mut g: Game, mut u: Ui, w: [SceneWord]) -> bool nee
     if what == "move" { if act_place(a, u, w, mut i) is .Some(p) { a.x = p.0; a.y = p.1 }; return true }
     if what == "click" {
         if k == 0 { let .Some(p) = act_place(a, u, w, mut i) else { return true }; a.x = p.0; a.y = p.1; if key != 0u32 { g.keys.turn(key, true) }; return false }
-        if k == 1 || (k == 3 && twice) { act_button(mut a, mut g, true) } else { act_button(mut a, mut g, false) }
-        if k < 2 || (twice && k < 4) { return false }
+        if k == 1 || (k == 3 && twice) { act_button(mut a, mut g, true) } else if k == 2 || (k == 4 && twice) { act_button(mut a, mut g, false) }
+        if k < 3 || (twice && k < 5) { return false }
         if key != 0u32 { g.keys.turn(key, false) }
         return true
     }

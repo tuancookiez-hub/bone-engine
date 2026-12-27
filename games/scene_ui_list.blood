@@ -23,6 +23,8 @@ struct UiPop {
     answer: u64 = 0
     picked: u64 = 0
     drawing: bool = false
+    /// It was closed in this picture: the key or click that did it is used up.
+    shut: bool = false
     /// Opened in this picture: the click that did it does not close it.
     fresh: bool = false
     colour: UiColour = UiColour {}
@@ -43,9 +45,10 @@ pub fn Ui.picked(mut u: Ui, name: str) -> Option<u64> {
 }
 
 priv fn scene_ui_pop_begin(mut u: Ui, g: Game) {
+    u.pop.shut = false
     if u.pop.id == 0 { return }
     let away = g.pressed(KEY_ESCAPE) || ((u.began || g.pressed(MOUSE_RIGHT)) && !u.pop.at.holds(u.x, u.y))
-    if away && !u.pop.fresh { u.pop.id = 0; u.began = false; u.held = 0; if u.focus != 0 { u.edit.leave = true } }
+    if away && !u.pop.fresh { u.pop.id = 0; u.pop.shut = true; u.began = false; u.held = 0; if u.focus != 0 { u.edit.leave = true } }
 }
 
 priv fn scene_ui_line_high(l: str) -> f32 { if l == "-" { 9.0 } else { 26.0 } }
