@@ -1,0 +1,155 @@
+/// Sheets: images on the card that pictures are cut from. A game may have several. Each picture belongs to the one named last with `Game.on`.
+///
+///     let gems = g.painter.add_sheet(dots, 512, 512)
+///     let font = g.painter.add_sheet(letters, 1024, 1024)
+///     while g.next() {
+///         g.on(gems)
+///         g.pictures.push(...)
+///         g.on(font)
+///         g.pictures.push(...)
+///         g.show()
+///     }
+///
+/// Pictures are drawn in the order given. The card is told to draw once for each change of sheet, so what often takes turns belongs on one sheet.
+namespace games
+
+/// Dots are red in the lowest byte, then green, blue and how solid, colours multiplied by how solid they are.
+@derive(Copy, Eq, Show)
+pub struct Sheet { pub n: u32, pub w: u32, pub h: u32 }
+
+/// A sheet as the card has it. `set` is what a drawing order names it by.
+@derive(Copy)
+struct OnCard { image: u64 = 0, memory: u64 = 0, view: u64 = 0, pool: u64 = 0, set: u64 = 0, w: u32 = 0, h: u32 = 0, fresh: bool = true }
+
+/// New dots for a part of a sheet, on their way to the card with the next picture of the window. They begin at `at` in `Painter.staged`.
+@derive(Copy)
+struct Change { sheet: u32, x: u32, y: u32, w: u32, h: u32, at: u64 }
+
+/// The first sheet, for games with only one: every picture belongs to it as long as no other is named. Giving it again replaces it.
+pub fn Painter.sheet(mut p: Painter, dots: [u32], w: u32, h: u32) needs { Card, std.Unsafe } {
+    if p.sheets.len() == 0 { p.sheets.push(OnCard {}) } else { p.drop_sheet(Sheet { n: 0u32, w, h }) }
+    sheet_put(mut p, 0u32, dots, w, h, true)
+}
+
+/// One more sheet, also while the game runs. Without `soft`, dots keep their hard edges when they are shown larger, for pixel art.
+pub fn Painter.add_sheet(mut p: Painter, dots: [u32], w: u32, h: u32, soft: bool = true) -> Sheet needs { Card, std.Unsafe } {
+    // The first place is that of `Painter.sheet`, which may still come.
+    if p.sheets.len() == 0 { p.sheets.push(OnCard {}) }
+    let n: u64 = 1
+    while n < p.sheets.len() && p.sheets[n].image != 0 { n += 1 }
+    if n == p.sheets.len() { p.sheets.push(OnCard {}) }
+    sheet_put(mut p, n.to_u32(), dots, w, h, soft)
+    Sheet { n: n.to_u32(), w, h }
+}
+
+/// New dots for a part of a sheet: `w` by `h` of them, their left upper corner at `x`, `y`. Pictures shown from the next `Game.show` on have them.
+pub fn Painter.change_sheet(mut p: Painter, sheet: Sheet, x: u32, y: u32, w: u32, h: u32, dots: [u32]) {
+    let s = p.sheets[sheet.n.to_u64()]
+    assert s.image != 0 && x + w <= s.w && y + h <= s.h && dots.len() == w.to_u64() * h.to_u64()
+    if dots.len() == 0 { return }
+    p.changes.push(Change { sheet: sheet.n, x, y, w, h, at: p.staged.len() })
+    p.staged.reserve(dots.len())
+    for d in dots { p.staged.push(d) }
+}
+
+/// Gives the memory of a sheet back. Pictures that still name it are left out. Waits for the card, so better between two levels than in a fight.
+pub fn Painter.drop_sheet(mut p: Painter, sheet: Sheet) needs { Card } {
+    let s = p.sheets[sheet.n.to_u64()]
+    if s.image == 0 { return }
+    let v = p.v
+    let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
+    let _ = Card.c3(vk(v, c"vkDestroyDescriptorPool"), v.device, s.pool, 0)
+    let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, s.view, 0)
+    let _ = Card.c3(vk(v, c"vkDestroyImage"), v.device, s.image, 0)
+    let _ = Card.c3(vk(v, c"vkFreeMemory"), v.device, s.memory, 0)
+    p.sheets[sheet.n.to_u64()] = OnCard {}
+    let kept: Vec<Change> = []
+    for c in p.changes { if c.sheet != sheet.n { kept.push(c) } }
+    p.changes = kept
+}
+
+/// Makes the image and the names the card needs for it. The dots follow as a change.
+priv fn sheet_put(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, soft: bool) needs { Card, std.Unsafe } {
+    assert w > 0u32 && h > 0u32 && w <= p.most && h <= p.most && dots.len() == w.to_u64() * h.to_u64()
+    let v = p.v
+    p.desk.used = 0
+    let out = p.desk.block(8, 0u32)
+    let order = p.desk.block(88, 14u32)
+    put(order + 20, 1u32)
+    put(order + 24, 37u32)
+    put(order + 28, w)
+    put(order + 32, h)
+    put(order + 36, 1u32)
+    put(order + 40, 1u32)
+    put(order + 44, 1u32)
+    put(order + 48, 1u32)
+    put(order + 56, 6u32)
+    good(Card.c4(vk(v, c"vkCreateImage"), v.device, order, 0, out))
+    let image = get_long(out)
+    let wants = p.desk.block(24, 0u32)
+    let _ = Card.c3(vk(v, c"vkGetImageMemoryRequirements"), v.device, image, wants)
+    let ask = p.desk.block(32, 5u32)
+    put_long(ask + 16, get_long(wants))
+    put(ask + 24, card_kind(p, get(wants + 16), 1u32))
+    good(Card.c4(vk(v, c"vkAllocateMemory"), v.device, ask, 0, out))
+    let memory = get_long(out)
+    good(Card.c4(vk(v, c"vkBindImageMemory"), v.device, image, memory, 0))
+    let view = card_image_view(mut p, image, 37u32)
+
+    let size = p.desk.numbers([1u32, 1u32])
+    let pool_order = p.desk.block(40, 33u32)
+    put(pool_order + 20, 1u32)
+    put(pool_order + 24, 1u32)
+    put_long(pool_order + 32, size)
+    good(Card.c4(vk(v, c"vkCreateDescriptorPool"), v.device, pool_order, 0, out))
+    let pool = get_long(out)
+    let layouts = p.desk.long(p.set_layout)
+    let set_order = p.desk.block(40, 34u32)
+    put_long(set_order + 16, pool)
+    put(set_order + 24, 1u32)
+    put_long(set_order + 32, layouts)
+    good(Card.c3(vk(v, c"vkAllocateDescriptorSets"), v.device, set_order, out))
+    let set = get_long(out)
+    let what = p.desk.block(24, 0u32)
+    put_long(what, if soft { p.smooth } else { p.crisp })
+    put_long(what + 8, view)
+    put(what + 16, 5u32)
+    let write = p.desk.block(64, 35u32)
+    put_long(write + 16, set)
+    put(write + 32, 1u32)
+    put(write + 36, 1u32)
+    put_long(write + 40, what)
+    let _ = Card.c5(vk(v, c"vkUpdateDescriptorSets"), v.device, 1, write, 0, 0)
+    p.sheets[n.to_u64()] = OnCard { image, memory, view, pool, set, w, h, fresh: true }
+    p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots)
+}
+
+/// Writes the waiting changes into the orders of this turn, before anything is drawn.
+priv fn sheet_orders(mut p: Painter, orders: u64, room: Room) needs { Card, std.Unsafe } {
+    if p.changes.len() == 0 { return }
+    let _ = Card.copy_dots(room.at, p.staged.view_of(), p.staged.len() * 4)
+    // The card reads an order's block when it is given, so one place on the desk serves them all.
+    let used = p.desk.used
+    for i in 0..p.changes.len() {
+        p.desk.used = used
+        let c = p.changes[i]
+        let s = p.sheets[c.sheet.to_u64()]
+        card_turn_image(mut p, orders, s.image, if s.fresh { (0u32, 0u32, 1u32) } else { (5u32, 0x20u32, 0x80u32) }, (7u32, 0x1000u32, 0x1000u32))
+        let part = p.desk.block(56, 0u32)
+        put_long(part, c.at * 4)
+        put(part + 16, 1u32)
+        put(part + 28, 1u32)
+        put(part + 32, c.x)
+        put(part + 36, c.y)
+        put(part + 44, c.w)
+        put(part + 48, c.h)
+        put(part + 52, 1u32)
+        let _ = Card.c6(p.v.to_image, orders, room.buffer, s.image, 7, 1, part)
+        card_turn_image(mut p, orders, s.image, (7u32, 0x1000u32, 0x1000u32), (5u32, 0x20u32, 0x80u32))
+        s.fresh = false
+        p.sheets[c.sheet.to_u64()] = s
+    }
+    p.desk.used = used
+    p.changes.clear()
+    p.staged.clear()
+}

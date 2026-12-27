@@ -1,0 +1,62 @@
+/// Which sheet the next pictures belong to, and how they are seen.
+namespace games
+
+/// Pictures from number `first` on belong to this sheet and are seen this way, until the next of these.
+@derive(Copy)
+struct Run { first: u64, sheet: u32, view: u32 }
+
+/// Everything pushed into `pictures` from now on belongs to this sheet, until another is named or the next picture of the window begins.
+/// Costs nothing when it is the same one.
+pub fn Game.on(mut g: Game, sheet: Sheet) { run_change(mut g.runs, g.pictures.len(), sheet.n, run_view(g)) }
+
+/// Back to the sheet given with `Painter.sheet`.
+pub fn Game.on_first(mut g: Game) { run_change(mut g.runs, g.pictures.len(), 0u32, run_view(g)) }
+
+/// From now on places are places in the world, seen through this camera. Later changes of the camera need another `look`.
+pub fn Game.look(mut g: Game, c: Camera) {
+    let view = c.view()
+    g.views.push(view)
+    g.seen = view.seen(run_page(g))
+    run_change(mut g.runs, g.pictures.len(), run_sheet(g), (g.views.len() - 1).to_u32())
+}
+
+/// From now on places are places on the page again.
+pub fn Game.look_page(mut g: Game) {
+    g.seen = run_page(g)
+    run_change(mut g.runs, g.pictures.len(), run_sheet(g), 0u32)
+}
+
+/// Nothing drawn yet, the first sheet, and the page itself. `Game.next` does this.
+pub fn Game.clear(mut g: Game) {
+    g.pictures.clear()
+    g.runs.clear()
+    g.runs.push(Run { first: 0, sheet: 0u32, view: 0u32 })
+    g.views.clear()
+    g.views.push(View {})
+    g.seen = run_page(g)
+}
+
+priv fn run_view(g: Game) -> u32 { g.runs[g.runs.len() - 1].view }
+priv fn run_sheet(g: Game) -> u32 { g.runs[g.runs.len() - 1].sheet }
+
+/// The page, and what a window of another shape shows beside it.
+priv fn run_page(g: Game) -> Seen {
+    let (w, h) = (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32())
+    if w == 0.0f32 || h == 0.0f32 { return Seen { right: g.wide, bottom: g.high } }
+    let k = fit(w, h, g.wide, g.high) * 2.0f32
+    let (x, y) = (g.wide / 2.0f32, g.high / 2.0f32)
+    Seen { left: x - w / k, top: y - h / k, right: x + w / k, bottom: y + h / k }
+}
+
+/// `first`: how many pictures there are already. `runs` has at least one.
+priv fn run_change(mut runs: Vec<Run>, first: u64, sheet: u32, view: u32) {
+    let last = runs.len() - 1
+    if runs[last].sheet == sheet && runs[last].view == view { return }
+    // Nothing was drawn since the last change: it was for nothing, and what came before may go on.
+    if runs[last].first == first {
+        if last > 0 && runs[last - 1].sheet == sheet && runs[last - 1].view == view { runs.truncate(last); return }
+        runs[last] = Run { first, sheet, view }
+        return
+    }
+    runs.push(Run { first, sheet, view })
+}

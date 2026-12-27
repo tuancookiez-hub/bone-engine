@@ -1,0 +1,103 @@
+/// What is seen of the world: a camera with a place, zoom and turn, that follows softly and can shake.
+///
+///     let cam = games.Camera.new(1280.0, 720.0)
+///     while g.next() {
+///         cam.follow(hero.x, hero.y, g.step)
+///         g.look(cam)
+///         ...                   // places in the world
+///         g.look_page()
+///         ...                   // places on the page again: points, buttons
+///         g.show()
+///     }
+///
+/// The card does the reckoning, so a camera costs nothing for each picture.
+namespace games
+
+/// From left to right and top to bottom. A turned view has the one that goes around it.
+@derive(Copy)
+pub struct Seen { pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0 }
+
+/// Whether anything within `reach` of a place can be seen.
+pub fn Seen.near(s: Seen, x: f32, y: f32, reach: f32) -> bool { x + reach > s.left && x - reach < s.right && y + reach > s.top && y - reach < s.bottom }
+
+/// From places in the world to places on the page: x goes `ax` to the right and `ay` down, y goes `bx` and `by`, and all of it moves by `x`, `y`.
+@derive(Copy)
+pub struct View { pub ax: f32 = 1.0, pub ay: f32 = 0.0, pub bx: f32 = 0.0, pub by: f32 = 1.0, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+pub fn View.place(v: View, x: f32, y: f32) -> (f32, f32) { (v.ax * x + v.bx * y + v.x, v.ay * x + v.by * y + v.y) }
+/// The other way round.
+pub fn View.back(v: View, x: f32, y: f32) -> (f32, f32) {
+    let all = v.ax * v.by - v.bx * v.ay
+    let (px, py) = (x - v.x, y - v.y)
+    ((px * v.by - py * v.bx) / all, (py * v.ax - px * v.ay) / all)
+}
+
+/// What a view shows of the world when `s` is seen of the page.
+pub fn View.seen(v: View, s: Seen) -> Seen {
+    let (ax, ay) = v.back(s.left, s.top)
+    let (bx, by) = v.back(s.right, s.top)
+    let (cx, cy) = v.back(s.left, s.bottom)
+    let (dx, dy) = v.back(s.right, s.bottom)
+    Seen {
+        left: std.num.min(std.num.min(ax, bx), std.num.min(cx, dx)), top: std.num.min(std.num.min(ay, by), std.num.min(cy, dy))
+        right: std.num.max(std.num.max(ax, bx), std.num.max(cx, dx)), bottom: std.num.max(std.num.max(ay, by), std.num.max(cy, dy))
+    }
+}
+
+@derive(Copy)
+pub struct Camera {
+    /// What of the world is in the middle.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// 2 shows everything twice as large. More than 0.
+    pub zoom: f32 = 1.0
+    /// The camera turned to the right, in radians: the world turns to the left.
+    pub turn: f32 = 0.0
+    /// The page, as given to `Game.open`.
+    pub wide: f32
+    pub high: f32
+    priv shaken: f32 = 0.0
+    priv clock: f32 = 0.0
+}
+
+pub fn Camera.new(wide: f32, high: f32) -> Camera { Camera { wide, high } }
+
+/// Goes towards a place, equally quickly at any number of pictures a second. `quick`: 6 is calm, 20 is close behind.
+pub fn Camera.follow(mut c: Camera, x: f32, y: f32, step: f32, quick: f32 = 6.0) {
+    let k = 1.0f32 - std.f32.exp(-quick * step)
+    c.x += (x - c.x) * k
+    c.y += (y - c.y) * k
+}
+
+/// Stays inside a part of the world. When that is smaller than the view, its middle is shown. Does not regard a turned view.
+pub fn Camera.keep_inside(mut c: Camera, left: f32, top: f32, right: f32, bottom: f32) {
+    c.x = camera_between(c.x, left, right, c.wide / 2.0f32 / c.zoom)
+    c.y = camera_between(c.y, top, bottom, c.high / 2.0f32 / c.zoom)
+}
+priv fn camera_between(v: f32, from: f32, to: f32, around: f32) -> f32 {
+    if to - from <= around * 2.0f32 { return (from + to) / 2.0f32 }
+    std.num.clamp(v, from + around, to - around)
+}
+
+/// Shakes by up to that many units of the page, less and less. A weaker shake does not end a stronger one. Needs `live`.
+pub fn Camera.shake(mut c: Camera, strength: f32) { c.shaken = std.num.max(c.shaken, strength) }
+
+/// Lets a shake fade, once for each picture.
+pub fn Camera.live(mut c: Camera, step: f32) {
+    c.clock += step
+    c.shaken = if c.shaken < 0.2f32 { 0.0f32 } else { c.shaken * std.f32.exp(-6.0f32 * step) }
+    // Kept small, so that it stays exact.
+    if c.shaken == 0.0f32 { c.clock = 0.0 }
+}
+
+/// How the world lies on the page.
+pub fn Camera.view(c: Camera) -> View {
+    let (s, k) = std.f32.sin_cos(-c.turn)
+    let (ax, ay) = (k * c.zoom, s * c.zoom)
+    let (px, py) = (std.f32.sin(c.clock * 71.0f32) * c.shaken, std.f32.sin(c.clock * 97.0f32 + 1.3f32) * c.shaken)
+    View { ax, ay, bx: -ay, by: ax, x: c.wide / 2.0f32 + px - ax * c.x + ay * c.y, y: c.high / 2.0f32 + py - ay * c.x - ax * c.y }
+}
+
+pub fn Camera.to_page(c: Camera, x: f32, y: f32) -> (f32, f32) { c.view().place(x, y) }
+/// Where in the world a place on the page is, such as `g.touch`.
+pub fn Camera.to_world(c: Camera, x: f32, y: f32) -> (f32, f32) { c.view().back(x, y) }

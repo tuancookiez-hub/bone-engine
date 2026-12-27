@@ -1,0 +1,54 @@
+/// Lines, circles and rectangles, with round corners, rims and soft edges. Worked out on the card, so their edges are sharp at any size and zoom.
+///
+///     g.box(200.0, 100.0, 300.0, 120.0, games.tint(0.2, 0.3, 0.5), round: 16.0)
+///     g.box(200.0, 100.0, 300.0, 120.0, games.WHITE, round: 16.0, rim: 3.0)
+///     g.circle(400.0, 300.0, 50.0, games.tint(1.0, 0.8, 0.2))
+///     g.line(0.0, 0.0, 400.0, 300.0, 4.0, games.WHITE)
+///
+/// Shapes in a row are drawn in one go. For very many, name them once with `g.on(games.SHAPES)` and push what `games.shape` gives.
+namespace games
+
+/// The number that stands for shapes in place of a sheet.
+const SHAPE_SHEET: u32 = 0xffffffff
+pub const SHAPES: Sheet = Sheet { n: 0xffffffff, w: 1, h: 1 }
+
+/// All in the units of the page or the world. `rim` 0 is filled, otherwise only an edge of that width is drawn, inside of the shape. `soft` is how wide
+/// the edge fades, for shadows and light. `turn` as in `Picture`.
+@derive(Copy)
+pub struct Look { pub round: f32 = 0.0, pub rim: f32 = 0.0, pub soft: f32 = 0.0, pub turn: f32 = 0.0 }
+
+/// A rectangle around a middle, as a picture that belongs to `SHAPES`.
+pub fn shape(x: f32, y: f32, w: f32, h: f32, tint: u32, look: Look) -> Picture {
+    // The card gets shares of half the shorter side.
+    let small = std.num.max(std.num.min(w, h) / 2.0f32, 0.000001f32)
+    let rim = if look.rim > 0.0f32 { std.num.max(shape_share(look.rim / small), 1u32) } else { 0u32 }
+    Picture { x, y, w, h, turn: look.turn, tint, from: shape_share(look.round / small) | (rim << 16u32), to: shape_share(look.soft / small / 2.0f32) }
+}
+priv fn shape_share(v: f32) -> u32 { (std.num.clamp(v, 0.0f32, 1.0f32) * 65535.0f32 + 0.5f32).to_u32() }
+
+/// A line with round ends, `thick` wide.
+pub fn shape_line(x: f32, y: f32, to_x: f32, to_y: f32, thick: f32, tint: u32) -> Picture {
+    let (dx, dy) = (to_x - x, to_y - y)
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    shape((x + to_x) / 2.0f32, (y + to_y) / 2.0f32, long + thick, thick, tint, Look { round: thick / 2.0f32, turn: if long > 0.0f32 { std.f32.atan2(dy, dx) } else { 0.0f32 } })
+}
+
+/// Draws one shape, and leaves the sheet as it was.
+priv fn shape_draw(mut g: Game, p: Picture) {
+    let reach = if p.turn == 0.0f32 { std.num.max(p.w, p.h) / 2.0f32 } else { (p.w + p.h) / 2.0f32 }
+    // A soft edge reaches out by half its width.
+    if !g.seen.near(p.x, p.y, reach * 2.0f32 + 2.0f32) { return }
+    let (sheet, view) = (run_sheet(g), run_view(g))
+    run_change(mut g.runs, g.pictures.len(), SHAPE_SHEET, view)
+    g.pictures.push(p)
+    run_change(mut g.runs, g.pictures.len(), sheet, view)
+}
+
+/// A rectangle around a middle.
+pub fn Game.box(mut g: Game, x: f32, y: f32, w: f32, h: f32, tint: u32, look: Look = Look {}) { shape_draw(mut g, shape(x, y, w, h, tint, look)) }
+pub fn Game.circle(mut g: Game, x: f32, y: f32, r: f32, tint: u32, look: Look = Look {}) {
+    let l = look
+    l.round = r
+    shape_draw(mut g, shape(x, y, r * 2.0f32, r * 2.0f32, tint, l))
+}
+pub fn Game.line(mut g: Game, x: f32, y: f32, to_x: f32, to_y: f32, thick: f32, tint: u32) { shape_draw(mut g, shape_line(x, y, to_x, to_y, thick, tint)) }

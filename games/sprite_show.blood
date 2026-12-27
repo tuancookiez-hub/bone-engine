@@ -1,0 +1,141 @@
+/// One picture of the window, from everything that is to be drawn to the screen.
+namespace games
+
+/// Draws all pictures, one go for each run, and shows them. They are placed on a page of `wide` by `high`, fitted into the window. With `keep` the
+/// finished image also comes back as dots, for checking. None when there was nothing to draw on.
+pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe } {
+    if p.pages.chain == 0 && !card_make_pages(mut p) { return .None }
+    let v = p.v
+    let t = p.turns[p.turn]
+    p.desk.used = 0
+    let fence = p.desk.long(t.fence)
+    good(Card.c5(v.wait, v.device, 1, fence, 1, 0xffffffffffffffffu64))
+
+    // What a large sheet needed on its way does not stay.
+    if t.changes.bytes > 8000000 { card_free(p, t.changes); t.changes = Room {} }
+    let bytes = pictures.len() * 32
+    t.pictures = card_room(mut p, t.pictures, bytes, 0x80u32)
+    t.changes = card_room(mut p, t.changes, p.staged.len() * 4, 1u32)
+    p.turns[p.turn] = t
+    if bytes > 0 { let _ = Card.copy_pictures(t.pictures.at, pictures, bytes) }
+
+    p.desk.used = 0
+    fence = p.desk.long(t.fence)
+    let number = p.desk.block(8, 0u32)
+    let got = Card.c6(v.acquire, v.device, p.pages.chain, 0xffffffffffffffffu64, t.free, 0, number)
+    // The window has another size now.
+    if got == -1000001004i32 { let _ = card_make_pages(mut p); return .None }
+    good(Card.c3(v.reset, v.device, 1, fence))
+    let page = get(number).to_u64()
+    let (w, h) = (p.pages.w, p.pages.h)
+
+    let start = p.desk.block(32, 42u32)
+    put(start + 16, 1u32)
+    good(Card.c2(v.begin, t.orders, start))
+    sheet_orders(mut p, t.orders, t.changes)
+    let clear = p.desk.block(16, 0u32)
+    put_float(clear, back.0)
+    put_float(clear + 4, back.1)
+    put_float(clear + 8, back.2)
+    put_float(clear + 12, 1.0)
+    let pass = p.desk.block(64, 43u32)
+    put_long(pass + 16, p.pass)
+    put_long(pass + 24, p.pages.frames[page])
+    put(pass + 40, w)
+    put(pass + 44, h)
+    put(pass + 48, 1u32)
+    put_long(pass + 56, clear)
+    let _ = Card.c3(v.pass_begin, t.orders, pass, 0)
+    let view = p.desk.block(24, 0u32)
+    put_float(view + 8, w.to_f32())
+    put_float(view + 12, h.to_f32())
+    put_float(view + 20, 1.0)
+    let _ = Card.c4(v.view, t.orders, 0, 1, view)
+    let cut = p.desk.numbers([0u32, 0u32, w, h])
+    let _ = Card.c4(v.cut, t.orders, 0, 1, cut)
+    if pictures.len() > 0 { show_runs(mut p, t, pictures.len(), runs, views, wide, high) }
+    let _ = Card.c1(v.pass_end, t.orders)
+
+    let kept = Room {}
+    if keep {
+        // Making a buffer uses the desk from the front, and nothing on it is needed any more.
+        let (buffer, memory, at) = card_buffer(mut p, w.to_u64() * h.to_u64() * 4, 2u32, 6u32)
+        kept = Room { buffer, memory, at }
+        card_turn_image(mut p, t.orders, p.pages.images[page], (1000001002u32, 0x100u32, 0x400u32), (6u32, 0x800u32, 0x1000u32))
+        let part = p.desk.block(56, 0u32)
+        put(part + 16, 1u32)
+        put(part + 28, 1u32)
+        put(part + 44, w)
+        put(part + 48, h)
+        put(part + 52, 1u32)
+        let _ = Card.c6(v.to_memory, t.orders, p.pages.images[page], 6, buffer, 1, part)
+        card_turn_image(mut p, t.orders, p.pages.images[page], (6u32, 0x800u32, 0x1000u32), (1000001002u32, 0u32, 0x2000u32))
+    }
+    good(Card.c1(v.end, t.orders))
+    card_send(mut p, t.orders, t.free, p.pages.done[page], t.fence)
+    let dots: Vec<u32> = []
+    if keep {
+        let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
+        for i in 0u64..w.to_u64() * h.to_u64() { dots.push(get(kept.at + i * 4)) }
+        card_free(p, kept)
+    }
+
+    let after = p.desk.long(p.pages.done[page])
+    let chain = p.desk.long(p.pages.chain)
+    let shown = p.desk.numbers([page.to_u32()])
+    let present = p.desk.block(64, 1000001001u32)
+    put(present + 16, 1u32)
+    put_long(present + 24, after)
+    put(present + 32, 1u32)
+    put_long(present + 40, chain)
+    put_long(present + 48, shown)
+    let told = Card.c2(v.present, p.queue, present)
+    if told != 0i32 { let _ = card_make_pages(mut p) }
+    p.turn = (p.turn + 1) % 2
+    .Some(Shot { w, h, dots })
+}
+
+/// The drawing itself: for each run its program, view and sheet, each only when it differs from the one before.
+priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View], wide: f32, high: f32) needs { Card, std.Unsafe } {
+    let v = p.v
+    let (w, h) = (p.pages.w.to_f32(), p.pages.h.to_f32())
+    let k = fit(w, h, wide, high)
+    let (sx, sy) = (2.0f32 * k / w, 2.0f32 * k / h)
+    let buffer = p.desk.long(t.pictures.buffer)
+    let from = p.desk.long(0)
+    let _ = Card.c5(v.bind_corners, t.orders, 0, 1, buffer, from)
+    // The card reads these when an order is given, so one place serves all runs.
+    let place = p.desk.block(32, 0u32)
+    let set = p.desk.block(8, 0u32)
+    let (pipeline, sheet, view): (u64, u32, u32) = (0, SHAPE_SHEET, 0xffffffffu32)
+    p.draws = 0
+    for i in 0..runs.len() {
+        let run = runs[i]
+        let end = std.num.min(if i + 1 < runs.len() { runs[i + 1].first } else { count }, count)
+        if run.first >= end { continue }
+        let shapes = run.sheet == SHAPE_SHEET
+        if !shapes && (run.sheet.to_u64() >= p.sheets.len() || p.sheets[run.sheet.to_u64()].image == 0) { continue }
+        let wanted = if shapes { p.shape_pipeline } else { p.pipeline }
+        if wanted != pipeline { let _ = Card.c3(v.bind, t.orders, 0, wanted); pipeline = wanted }
+        if run.view != view {
+            let e = views[run.view.to_u64()]
+            put_float(place, e.ax * sx)
+            put_float(place + 4, e.ay * sy)
+            put_float(place + 8, e.bx * sx)
+            put_float(place + 12, e.by * sy)
+            put_float(place + 16, (e.x - wide / 2.0f32) * sx)
+            put_float(place + 20, (e.y - high / 2.0f32) * sy)
+            // How large a dot of the screen is in this view, for the edges of shapes.
+            put_float(place + 24, 1.0f32 / std.num.max(k * std.f32.sqrt(e.ax * e.ax + e.ay * e.ay), 0.000001f32))
+            let _ = Card.c6(v.constants, t.orders, p.layout, 1, 0, 28, place)
+            view = run.view
+        }
+        if !shapes && run.sheet != sheet {
+            put_long(set, p.sheets[run.sheet.to_u64()].set)
+            let _ = Card.c8(v.bind_set, t.orders, 0, p.layout, 0, 1, set, 0, 0)
+            sheet = run.sheet
+        }
+        let _ = Card.c5(v.draw, t.orders, 4, end - run.first, 0, run.first)
+        p.draws += 1
+    }
+}

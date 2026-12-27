@@ -30,7 +30,7 @@ priv fn get_long(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64
 struct Desk { at: u64, used: u64 }
 
 /// `size` bytes of zeros. The first number says what kind of order it is.
-priv fn Desk.block(mut d: Desk, size: u64, kind: u32) -> u64 needs { std.Unsafe } {
+fn Desk.block(mut d: Desk, size: u64, kind: u32) -> u64 needs { std.Unsafe } {
     let at = d.at + d.used
     let i: u64 = 0
     while i < size { put_long(at + i, 0); i += 8 }
@@ -38,12 +38,12 @@ priv fn Desk.block(mut d: Desk, size: u64, kind: u32) -> u64 needs { std.Unsafe 
     put(at, kind)
     at
 }
-priv fn Desk.numbers(mut d: Desk, all: [u32]) -> u64 needs { std.Unsafe } {
+fn Desk.numbers(mut d: Desk, all: [u32]) -> u64 needs { std.Unsafe } {
     let at = d.block(all.len() * 4 + 8, 0u32)
     for i in 0..all.len() { put(at + i * 4, all[i]) }
     at
 }
-priv fn Desk.long(mut d: Desk, n: u64) -> u64 needs { std.Unsafe } {
+fn Desk.long(mut d: Desk, n: u64) -> u64 needs { std.Unsafe } {
     let at = d.block(8, 0u32)
     put_long(at, n)
     at
@@ -58,7 +58,7 @@ struct Vk {
     bind: u64 = 0, bind_set: u64 = 0, bind_corners: u64 = 0, constants: u64 = 0, view: u64 = 0, cut: u64 = 0, draw: u64 = 0
     barrier: u64 = 0, to_image: u64 = 0, to_memory: u64 = 0
 }
-priv fn Vk.of(v: Vk, name: std.ffi.CStr) -> u64 needs { Card } {
+priv fn vk(v: Vk, name: std.ffi.CStr) -> u64 needs { Card } {
     let f = Card.find(v.get, v.instance, name)
     assert f != 0
     f
@@ -66,7 +66,11 @@ priv fn Vk.of(v: Vk, name: std.ffi.CStr) -> u64 needs { Card } {
 
 /// One picture that is being made while another one is shown.
 @derive(Copy)
-struct Turn { orders: u64, fence: u64, free: u64, pictures: u64, memory: u64, bytes: u64 }
+struct Turn { orders: u64, fence: u64, free: u64, pictures: Room = Room {}, changes: Room = Room {} }
+
+/// Memory that the program writes and the card reads. `at` is where the program finds it.
+@derive(Copy)
+struct Room { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, bytes: u64 = 0 }
 
 /// The images of the window, made anew when its size changes.
 struct Pages { chain: u64 = 0, images: Vec<u64> = [], views: Vec<u64> = [], frames: Vec<u64> = [], done: Vec<u64> = [], w: u32 = 0, h: u32 = 0 }
@@ -85,20 +89,32 @@ pub struct Painter {
     priv pass: u64
     priv layout: u64
     priv pipeline: u64
+    /// The other one, for shapes that are worked out on the card.
+    priv shape_pipeline: u64
     priv set_layout: u64
-    priv set: u64
+    /// How dots are read: with soft steps between them, or as they are.
+    priv smooth: u64
+    priv crisp: u64
+    priv sheets: Vec<OnCard> = []
+    priv changes: Vec<Change> = []
+    /// The dots of all `changes` one after the other.
+    priv staged: Vec<u32> = []
     priv pool: u64
     priv turns: Vec<Turn>
     priv turn: u64 = 0
     priv pages: Pages
     priv waits: bool
     pub name: str
+    /// The widest and highest a sheet can be.
+    pub most: u32
+    /// How many times the card was told to draw for the last picture of the window.
+    pub draws: u64 = 0
 }
 
 priv fn good(what: i32) { assert what == 0i32 }
 
 /// The first kind of memory that is allowed and can do all of `wants`: 1 the card's own, 2 seen by the program, 4 without flushing.
-priv fn Painter.kind(p: Painter, allowed: u32, wants: u32) -> u32 needs { std.Unsafe } {
+priv fn card_kind(p: Painter, allowed: u32, wants: u32) -> u32 needs { std.Unsafe } {
     for i in 0u32..get(p.kinds) {
         if (allowed >> i) & 1u32 == 1u32 && get(p.kinds + 4 + i.to_u64() * 8) & wants == wants { return i }
     }
@@ -107,25 +123,39 @@ priv fn Painter.kind(p: Painter, allowed: u32, wants: u32) -> u32 needs { std.Un
     0u32
 }
 
+/// At least `bytes` of room, half as much again so that it does not grow with each new picture. The card has to be done with the one before.
+priv fn card_room(mut p: Painter, before: Room, bytes: u64, use_: u32) -> Room needs { Card, std.Unsafe } {
+    if bytes <= before.bytes { return before }
+    card_free(p, before)
+    let size = std.num.max(bytes + bytes / 2, 65536u64)
+    let (buffer, memory, at) = card_buffer(mut p, size, use_, 6u32)
+    Room { buffer, memory, at, bytes: size }
+}
+priv fn card_free(p: Painter, room: Room) needs { Card } {
+    if room.buffer == 0 { return }
+    let _ = Card.c3(vk(p.v, c"vkDestroyBuffer"), p.v.device, room.buffer, 0)
+    let _ = Card.c3(vk(p.v, c"vkFreeMemory"), p.v.device, room.memory, 0)
+}
+
 /// A buffer the program can write into: its handle, its memory and where it is.
-priv fn Painter.buffer(mut p: Painter, bytes: u64, use_: u32, wants: u32) -> (u64, u64, u64) needs { Card, std.Unsafe } {
+priv fn card_buffer(mut p: Painter, bytes: u64, use_: u32, wants: u32) -> (u64, u64, u64) needs { Card, std.Unsafe } {
     let v = p.v
     p.desk.used = 0
     let made = p.desk.block(56, 12u32)
     put_long(made + 24, bytes)
     put(made + 32, use_)
     let out = p.desk.block(8, 0u32)
-    good(Card.c4(v.of(c"vkCreateBuffer"), v.device, made, 0, out))
+    good(Card.c4(vk(v, c"vkCreateBuffer"), v.device, made, 0, out))
     let buffer = get_long(out)
     let needs_ = p.desk.block(24, 0u32)
-    let _ = Card.c3(v.of(c"vkGetBufferMemoryRequirements"), v.device, buffer, needs_)
+    let _ = Card.c3(vk(v, c"vkGetBufferMemoryRequirements"), v.device, buffer, needs_)
     let order = p.desk.block(32, 5u32)
     put_long(order + 16, get_long(needs_))
-    put(order + 24, p.kind(get(needs_ + 16), wants))
-    good(Card.c4(v.of(c"vkAllocateMemory"), v.device, order, 0, out))
+    put(order + 24, card_kind(p, get(needs_ + 16), wants))
+    good(Card.c4(vk(v, c"vkAllocateMemory"), v.device, order, 0, out))
     let memory = get_long(out)
-    good(Card.c4(v.of(c"vkBindBufferMemory"), v.device, buffer, memory, 0))
-    good(Card.c6(v.of(c"vkMapMemory"), v.device, memory, 0, bytes, 0, out))
+    good(Card.c4(vk(v, c"vkBindBufferMemory"), v.device, buffer, memory, 0))
+    good(Card.c6(vk(v, c"vkMapMemory"), v.device, memory, 0, bytes, 0, out))
     (buffer, memory, get_long(out))
 }
 
@@ -146,27 +176,28 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     put_long(parts + 8, c"VK_KHR_win32_surface".as_ptr())
     put(make + 48, 2u32)
     put_long(make + 56, parts)
-    good(Card.c3(v.of(c"vkCreateInstance"), make, 0, out))
+    good(Card.c3(vk(v, c"vkCreateInstance"), make, 0, out))
     v.instance = get_long(out)
 
     let look = d.block(40, 1000009000u32)
     put_long(look + 24, module)
     put_long(look + 32, window)
-    good(Card.c4(v.of(c"vkCreateWin32SurfaceKHR"), v.instance, look, 0, out))
+    good(Card.c4(vk(v, c"vkCreateWin32SurfaceKHR"), v.instance, look, 0, out))
     let surface = get_long(out)
 
     // The card: one of its own before one inside the processor.
     let count = d.block(8, 0u32)
     put(count, 8u32)
     let cards = d.block(64, 0u32)
-    let _ = Card.c3(v.of(c"vkEnumeratePhysicalDevices"), v.instance, count, cards)
+    let _ = Card.c3(vk(v, c"vkEnumeratePhysicalDevices"), v.instance, count, cards)
     let facts = d.block(1024, 0u32)
     let physical = get_long(cards)
     for i in 0u64..get(count).to_u64() {
-        let _ = Card.c2(v.of(c"vkGetPhysicalDeviceProperties"), get_long(cards + i * 8), facts)
+        let _ = Card.c2(vk(v, c"vkGetPhysicalDeviceProperties"), get_long(cards + i * 8), facts)
         if get(facts + 16) == 2u32 { physical = get_long(cards + i * 8); break }
     }
-    let _ = Card.c2(v.of(c"vkGetPhysicalDeviceProperties"), physical, facts)
+    let _ = Card.c2(vk(v, c"vkGetPhysicalDeviceProperties"), physical, facts)
+    let most = get(facts + 300)
     let letters = std.bytes.Bytes.new()
     for i in 0u64..255 {
         let b = std.ffi.Ptr.from_raw<u8>(facts + 20 + i).read()
@@ -178,11 +209,11 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     // The queue that draws and can show.
     put(count, 16u32)
     let families = d.block(16 * 24, 0u32)
-    let _ = Card.c3(v.of(c"vkGetPhysicalDeviceQueueFamilyProperties"), physical, count, families)
+    let _ = Card.c3(vk(v, c"vkGetPhysicalDeviceQueueFamilyProperties"), physical, count, families)
     let family: u32 = 0
     let shows = d.block(8, 0u32)
     for i in 0u32..get(count) {
-        let _ = Card.c4(v.of(c"vkGetPhysicalDeviceSurfaceSupportKHR"), physical, i.to_u64(), surface, shows)
+        let _ = Card.c4(vk(v, c"vkGetPhysicalDeviceSurfaceSupportKHR"), physical, i.to_u64(), surface, shows)
         if get(families + i.to_u64() * 24) & 1u32 == 1u32 && get(shows) == 1u32 { family = i; break }
     }
     let queue_order = d.block(40, 2u32)
@@ -197,50 +228,54 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     let chain = d.long(c"VK_KHR_swapchain".as_ptr())
     put(device + 48, 1u32)
     put_long(device + 56, chain)
-    good(Card.c4(v.of(c"vkCreateDevice"), physical, device, 0, out))
+    good(Card.c4(vk(v, c"vkCreateDevice"), physical, device, 0, out))
     v.device = get_long(out)
-    let _ = Card.c4(v.of(c"vkGetDeviceQueue"), v.device, family.to_u64(), 0, out)
+    let _ = Card.c4(vk(v, c"vkGetDeviceQueue"), v.device, family.to_u64(), 0, out)
     let queue = get_long(out)
 
     let kinds = Card.room(1, 520)
-    let _ = Card.c2(v.of(c"vkGetPhysicalDeviceMemoryProperties"), physical, kinds)
+    let _ = Card.c2(vk(v, c"vkGetPhysicalDeviceMemoryProperties"), physical, kinds)
 
     // Colours as they are written, without the card changing their brightness.
     put(count, 64u32)
     let formats = d.block(64 * 8, 0u32)
-    let _ = Card.c4(v.of(c"vkGetPhysicalDeviceSurfaceFormatsKHR"), physical, surface, count, formats)
+    let _ = Card.c4(vk(v, c"vkGetPhysicalDeviceSurfaceFormatsKHR"), physical, surface, count, formats)
     let (format, space) = (get(formats), get(formats + 4))
     for i in 0u64..get(count).to_u64() {
         if get(formats + i * 8) == 44u32 { format = 44u32; space = get(formats + i * 8 + 4); break }
     }
 
-    v.wait = v.of(c"vkWaitForFences")
-    v.reset = v.of(c"vkResetFences")
-    v.acquire = v.of(c"vkAcquireNextImageKHR")
-    v.submit = v.of(c"vkQueueSubmit")
-    v.present = v.of(c"vkQueuePresentKHR")
-    v.begin = v.of(c"vkBeginCommandBuffer")
-    v.end = v.of(c"vkEndCommandBuffer")
-    v.pass_begin = v.of(c"vkCmdBeginRenderPass")
-    v.pass_end = v.of(c"vkCmdEndRenderPass")
-    v.bind = v.of(c"vkCmdBindPipeline")
-    v.bind_set = v.of(c"vkCmdBindDescriptorSets")
-    v.bind_corners = v.of(c"vkCmdBindVertexBuffers")
-    v.constants = v.of(c"vkCmdPushConstants")
-    v.view = v.of(c"vkCmdSetViewport")
-    v.cut = v.of(c"vkCmdSetScissor")
-    v.draw = v.of(c"vkCmdDraw")
-    v.barrier = v.of(c"vkCmdPipelineBarrier")
-    v.to_image = v.of(c"vkCmdCopyBufferToImage")
-    v.to_memory = v.of(c"vkCmdCopyImageToBuffer")
+    v.wait = vk(v, c"vkWaitForFences")
+    v.reset = vk(v, c"vkResetFences")
+    v.acquire = vk(v, c"vkAcquireNextImageKHR")
+    v.submit = vk(v, c"vkQueueSubmit")
+    v.present = vk(v, c"vkQueuePresentKHR")
+    v.begin = vk(v, c"vkBeginCommandBuffer")
+    v.end = vk(v, c"vkEndCommandBuffer")
+    v.pass_begin = vk(v, c"vkCmdBeginRenderPass")
+    v.pass_end = vk(v, c"vkCmdEndRenderPass")
+    v.bind = vk(v, c"vkCmdBindPipeline")
+    v.bind_set = vk(v, c"vkCmdBindDescriptorSets")
+    v.bind_corners = vk(v, c"vkCmdBindVertexBuffers")
+    v.constants = vk(v, c"vkCmdPushConstants")
+    v.view = vk(v, c"vkCmdSetViewport")
+    v.cut = vk(v, c"vkCmdSetScissor")
+    v.draw = vk(v, c"vkCmdDraw")
+    v.barrier = vk(v, c"vkCmdPipelineBarrier")
+    v.to_image = vk(v, c"vkCmdCopyBufferToImage")
+    v.to_memory = vk(v, c"vkCmdCopyImageToBuffer")
 
     d.used = 0
     let p = Painter {
-        v, desk: d, physical, queue, family, surface, kinds, format, space, pass: 0, layout: 0, pipeline: 0, set_layout: 0, set: 0, pool: 0
-        turns: [], pages: Pages {}, waits, name
+        v, desk: d, physical, queue, family, surface, kinds, format, space, pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 0, smooth: 0, crisp: 0, pool: 0
+        turns: [], pages: Pages {}, waits, name, most
     }
     p.make_pass()
-    p.make_pipeline()
+    p.make_layout()
+    p.pipeline = p.make_pipeline(PICTURE_CORNERS, PICTURE_DOTS)
+    p.shape_pipeline = p.make_pipeline(SHAPE_CORNERS, SHAPE_DOTS)
+    p.smooth = p.make_sampler(1u32)
+    p.crisp = p.make_sampler(0u32)
     p.make_turns()
     p
 }
@@ -262,7 +297,7 @@ priv fn Painter.make_pass(mut p: Painter) needs { Card, std.Unsafe } {
     put(order + 48, 1u32)
     put_long(order + 56, after)
     let out = p.desk.block(8, 0u32)
-    good(Card.c4(p.v.of(c"vkCreateRenderPass"), p.v.device, order, 0, out))
+    good(Card.c4(vk(p.v, c"vkCreateRenderPass"), p.v.device, order, 0, out))
     p.pass = get_long(out)
 }
 
@@ -272,11 +307,12 @@ priv fn Painter.shader(mut p: Painter, code: [u32]) -> u64 needs { Card, std.Uns
     put_long(order + 24, code.len() * 4)
     put_long(order + 32, words)
     let out = p.desk.block(8, 0u32)
-    good(Card.c4(p.v.of(c"vkCreateShaderModule"), p.v.device, order, 0, out))
+    good(Card.c4(vk(p.v, c"vkCreateShaderModule"), p.v.device, order, 0, out))
     get_long(out)
 }
 
-priv fn Painter.make_pipeline(mut p: Painter) needs { Card, std.Unsafe } {
+/// What the programs on the card are given besides the pictures: a sheet, and 28 bytes about the view.
+priv fn Painter.make_layout(mut p: Painter) needs { Card, std.Unsafe } {
     let v = p.v
     p.desk.used = 0
     let out = p.desk.block(8, 0u32)
@@ -285,20 +321,40 @@ priv fn Painter.make_pipeline(mut p: Painter) needs { Card, std.Unsafe } {
     let sets = p.desk.block(32, 32u32)
     put(sets + 20, 1u32)
     put_long(sets + 24, sheet)
-    good(Card.c4(v.of(c"vkCreateDescriptorSetLayout"), v.device, sets, 0, out))
+    good(Card.c4(vk(v, c"vkCreateDescriptorSetLayout"), v.device, sets, 0, out))
     p.set_layout = get_long(out)
-    let range = p.desk.numbers([1u32, 0u32, 16u32])
+    let range = p.desk.numbers([1u32, 0u32, 28u32])
     let set_at = p.desk.long(p.set_layout)
     let layout = p.desk.block(48, 30u32)
     put(layout + 20, 1u32)
     put_long(layout + 24, set_at)
     put(layout + 32, 1u32)
     put_long(layout + 40, range)
-    good(Card.c4(v.of(c"vkCreatePipelineLayout"), v.device, layout, 0, out))
+    good(Card.c4(vk(v, c"vkCreatePipelineLayout"), v.device, layout, 0, out))
     p.layout = get_long(out)
+}
 
-    let corners = p.shader(PICTURE_CORNERS)
-    let dots = p.shader(PICTURE_DOTS)
+/// How dots of a sheet are read: 1 with soft steps between them, 0 as they are.
+priv fn Painter.make_sampler(mut p: Painter, soft: u32) -> u64 needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    let sampler = p.desk.block(80, 31u32)
+    put(sampler + 20, soft)
+    put(sampler + 24, soft)
+    put(sampler + 32, 2u32)
+    put(sampler + 36, 2u32)
+    put(sampler + 40, 2u32)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateSampler"), p.v.device, sampler, 0, out))
+    get_long(out)
+}
+
+/// Two programs for the card: where the corners go, and what colour each dot has.
+priv fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32]) -> u64 needs { Card, std.Unsafe } {
+    let v = p.v
+    p.desk.used = 0
+    let out = p.desk.block(8, 0u32)
+    let corners = p.shader(corners_code)
+    let dots = p.shader(dots_code)
     let stages = p.desk.block(96, 18u32)
     put(stages + 20, 1u32)
     put_long(stages + 24, corners)
@@ -346,14 +402,14 @@ priv fn Painter.make_pipeline(mut p: Painter) needs { Card, std.Unsafe } {
     put_long(order + 96, dynamic)
     put_long(order + 104, p.layout)
     put_long(order + 112, p.pass)
-    good(Card.c6(v.of(c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
-    p.pipeline = get_long(out)
+    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
+    get_long(out)
 }
 
 priv fn Painter.semaphore(mut p: Painter) -> u64 needs { Card, std.Unsafe } {
     let order = p.desk.block(24, 9u32)
     let out = p.desk.block(8, 0u32)
-    good(Card.c4(p.v.of(c"vkCreateSemaphore"), p.v.device, order, 0, out))
+    good(Card.c4(vk(p.v, c"vkCreateSemaphore"), p.v.device, order, 0, out))
     get_long(out)
 }
 
@@ -364,7 +420,7 @@ priv fn Painter.make_turns(mut p: Painter) needs { Card, std.Unsafe } {
     let pool = p.desk.block(24, 39u32)
     put(pool + 16, 2u32)
     put(pool + 20, p.family)
-    good(Card.c4(v.of(c"vkCreateCommandPool"), v.device, pool, 0, out))
+    good(Card.c4(vk(v, c"vkCreateCommandPool"), v.device, pool, 0, out))
     p.pool = get_long(out)
     for _ in 0..2 {
         p.desk.used = 0
@@ -372,30 +428,30 @@ priv fn Painter.make_turns(mut p: Painter) needs { Card, std.Unsafe } {
         put_long(ask + 16, p.pool)
         put(ask + 28, 1u32)
         let got = p.desk.block(8, 0u32)
-        good(Card.c3(v.of(c"vkAllocateCommandBuffers"), v.device, ask, got))
+        good(Card.c3(vk(v, c"vkAllocateCommandBuffers"), v.device, ask, got))
         let orders = get_long(got)
         let fence = p.desk.block(24, 8u32)
         put(fence + 16, 1u32)
-        good(Card.c4(v.of(c"vkCreateFence"), v.device, fence, 0, got))
+        good(Card.c4(vk(v, c"vkCreateFence"), v.device, fence, 0, got))
         let fence_at = get_long(got)
         let free = p.semaphore()
-        p.turns.push(Turn { orders, fence: fence_at, free, pictures: 0, memory: 0, bytes: 0 })
+        p.turns.push(Turn { orders, fence: fence_at, free })
     }
 }
 
 /// The images of the window at its present size. False while it has none, such as when it is minimised.
-priv fn Painter.make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
+priv fn card_make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
     let v = p.v
-    let _ = Card.c1(v.of(c"vkDeviceWaitIdle"), v.device)
+    let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
     p.desk.used = 0
     let facts = p.desk.block(56, 0u32)
-    good(Card.c3(v.of(c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"), p.physical, p.surface, facts))
+    good(Card.c3(vk(v, c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"), p.physical, p.surface, facts))
     let (w, h) = (get(facts + 8), get(facts + 12))
     if w == 0u32 || h == 0u32 { return false }
     let count = p.desk.block(8, 0u32)
     put(count, 16u32)
     let ways = p.desk.block(64, 0u32)
-    let _ = Card.c4(v.of(c"vkGetPhysicalDeviceSurfacePresentModesKHR"), p.physical, p.surface, count, ways)
+    let _ = Card.c4(vk(v, c"vkGetPhysicalDeviceSurfacePresentModesKHR"), p.physical, p.surface, count, ways)
     // 2 waits for the screen, and every card has it. 0 never waits.
     let way = 2u32
     if !p.waits { for i in 0u64..get(count).to_u64() { if get(ways + i * 4) == 0u32 { way = 0u32 } } }
@@ -417,16 +473,16 @@ priv fn Painter.make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
     put(order + 92, 1u32)
     put_long(order + 96, old)
     let out = p.desk.block(8, 0u32)
-    good(Card.c4(v.of(c"vkCreateSwapchainKHR"), v.device, order, 0, out))
+    good(Card.c4(vk(v, c"vkCreateSwapchainKHR"), v.device, order, 0, out))
     let chain = get_long(out)
     p.forget_pages()
     put(count, 16u32)
     let all = p.desk.block(128, 0u32)
-    good(Card.c4(v.of(c"vkGetSwapchainImagesKHR"), v.device, chain, count, all))
+    good(Card.c4(vk(v, c"vkGetSwapchainImagesKHR"), v.device, chain, count, all))
     let pages = Pages { chain, w, h }
     for i in 0u64..get(count).to_u64() {
         let image = get_long(all + i * 8)
-        let view = p.image_view(image, p.format)
+        let view = card_image_view(mut p, image, p.format)
         let view_at = p.desk.long(view)
         let frame = p.desk.block(64, 37u32)
         put_long(frame + 24, p.pass)
@@ -435,7 +491,7 @@ priv fn Painter.make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
         put(frame + 48, w)
         put(frame + 52, h)
         put(frame + 56, 1u32)
-        good(Card.c4(v.of(c"vkCreateFramebuffer"), v.device, frame, 0, out))
+        good(Card.c4(vk(v, c"vkCreateFramebuffer"), v.device, frame, 0, out))
         pages.images.push(image)
         pages.views.push(view)
         pages.frames.push(get_long(out))
@@ -447,14 +503,14 @@ priv fn Painter.make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
 
 priv fn Painter.forget_pages(mut p: Painter) needs { Card } {
     let v = p.v
-    for f in p.pages.frames { let _ = Card.c3(v.of(c"vkDestroyFramebuffer"), v.device, f, 0) }
-    for i in p.pages.views { let _ = Card.c3(v.of(c"vkDestroyImageView"), v.device, i, 0) }
-    for s in p.pages.done { let _ = Card.c3(v.of(c"vkDestroySemaphore"), v.device, s, 0) }
-    if p.pages.chain != 0 { let _ = Card.c3(v.of(c"vkDestroySwapchainKHR"), v.device, p.pages.chain, 0) }
+    for f in p.pages.frames { let _ = Card.c3(vk(v, c"vkDestroyFramebuffer"), v.device, f, 0) }
+    for i in p.pages.views { let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, i, 0) }
+    for s in p.pages.done { let _ = Card.c3(vk(v, c"vkDestroySemaphore"), v.device, s, 0) }
+    if p.pages.chain != 0 { let _ = Card.c3(vk(v, c"vkDestroySwapchainKHR"), v.device, p.pages.chain, 0) }
     p.pages = Pages {}
 }
 
-priv fn Painter.image_view(mut p: Painter, image: u64, format: u32) -> u64 needs { Card, std.Unsafe } {
+priv fn card_image_view(mut p: Painter, image: u64, format: u32) -> u64 needs { Card, std.Unsafe } {
     let order = p.desk.block(80, 15u32)
     put_long(order + 24, image)
     put(order + 32, 1u32)
@@ -463,12 +519,12 @@ priv fn Painter.image_view(mut p: Painter, image: u64, format: u32) -> u64 needs
     put(order + 64, 1u32)
     put(order + 72, 1u32)
     let out = p.desk.block(8, 0u32)
-    good(Card.c4(p.v.of(c"vkCreateImageView"), p.v.device, order, 0, out))
+    good(Card.c4(vk(p.v, c"vkCreateImageView"), p.v.device, order, 0, out))
     get_long(out)
 }
 
 /// An image goes over from one use to another.
-priv fn Painter.turn_image(mut p: Painter, orders: u64, image: u64, from: (u32, u32, u32), to: (u32, u32, u32)) needs { Card, std.Unsafe } {
+priv fn card_turn_image(mut p: Painter, orders: u64, image: u64, from: (u32, u32, u32), to: (u32, u32, u32)) needs { Card, std.Unsafe } {
     let b = p.desk.block(72, 45u32)
     put(b + 16, from.1)
     put(b + 20, to.1)
@@ -483,86 +539,8 @@ priv fn Painter.turn_image(mut p: Painter, orders: u64, image: u64, from: (u32, 
     let _ = Card.c10(p.v.barrier, orders, from.2.to_u64(), to.2.to_u64(), 0, 0, 0, 0, 0, 1, b)
 }
 
-/// Gives the card the sheet that all pictures are cut from: `w` by `h` dots, red in the lowest byte, colours multiplied by how solid they are.
-pub fn Painter.sheet(mut p: Painter, dots: [u32], w: u32, h: u32) needs { Card, std.Unsafe } {
-    let v = p.v
-    let bytes = dots.len() * 4
-    let (from, _, at) = p.buffer(bytes, 1u32, 6u32)
-    let _ = Card.copy_dots(at, dots, bytes)
-    p.desk.used = 0
-    let out = p.desk.block(8, 0u32)
-    let order = p.desk.block(88, 14u32)
-    put(order + 20, 1u32)
-    put(order + 24, 37u32)
-    put(order + 28, w)
-    put(order + 32, h)
-    put(order + 36, 1u32)
-    put(order + 40, 1u32)
-    put(order + 44, 1u32)
-    put(order + 48, 1u32)
-    put(order + 56, 6u32)
-    good(Card.c4(v.of(c"vkCreateImage"), v.device, order, 0, out))
-    let image = get_long(out)
-    let wants = p.desk.block(24, 0u32)
-    let _ = Card.c3(v.of(c"vkGetImageMemoryRequirements"), v.device, image, wants)
-    let ask = p.desk.block(32, 5u32)
-    put_long(ask + 16, get_long(wants))
-    put(ask + 24, p.kind(get(wants + 16), 1u32))
-    good(Card.c4(v.of(c"vkAllocateMemory"), v.device, ask, 0, out))
-    good(Card.c4(v.of(c"vkBindImageMemory"), v.device, image, get_long(out), 0))
-
-    let orders = p.turns[0].orders
-    let _ = Card.c1(v.of(c"vkDeviceWaitIdle"), v.device)
-    good(Card.c2(v.begin, orders, p.desk.block(32, 42u32)))
-    p.turn_image(orders, image, (0u32, 0u32, 1u32), (7u32, 0x1000u32, 0x1000u32))
-    let part = p.desk.block(56, 0u32)
-    put(part + 16, 1u32)
-    put(part + 28, 1u32)
-    put(part + 44, w)
-    put(part + 48, h)
-    put(part + 52, 1u32)
-    let _ = Card.c6(v.to_image, orders, from, image, 7, 1, part)
-    p.turn_image(orders, image, (7u32, 0x1000u32, 0x1000u32), (5u32, 0x20u32, 0x80u32))
-    good(Card.c1(v.end, orders))
-    p.send(orders, 0, 0, 0)
-    let _ = Card.c1(v.of(c"vkDeviceWaitIdle"), v.device)
-
-    let view = p.image_view(image, 37u32)
-    let sampler = p.desk.block(80, 31u32)
-    put(sampler + 20, 1u32)
-    put(sampler + 24, 1u32)
-    put(sampler + 32, 2u32)
-    put(sampler + 36, 2u32)
-    put(sampler + 40, 2u32)
-    good(Card.c4(v.of(c"vkCreateSampler"), v.device, sampler, 0, out))
-    let sampler_at = get_long(out)
-    let size = p.desk.numbers([1u32, 1u32])
-    let pool = p.desk.block(40, 33u32)
-    put(pool + 20, 1u32)
-    put(pool + 24, 1u32)
-    put_long(pool + 32, size)
-    good(Card.c4(v.of(c"vkCreateDescriptorPool"), v.device, pool, 0, out))
-    let layouts = p.desk.long(p.set_layout)
-    let set = p.desk.block(40, 34u32)
-    put_long(set + 16, get_long(out))
-    put(set + 24, 1u32)
-    put_long(set + 32, layouts)
-    good(Card.c3(v.of(c"vkAllocateDescriptorSets"), v.device, set, out))
-    p.set = get_long(out)
-    let what = p.desk.block(24, 0u32)
-    put_long(what, sampler_at)
-    put_long(what + 8, view)
-    put(what + 16, 5u32)
-    let write = p.desk.block(64, 35u32)
-    put_long(write + 16, p.set)
-    put(write + 32, 1u32)
-    put(write + 36, 1u32)
-    put_long(write + 40, what)
-    let _ = Card.c5(v.of(c"vkUpdateDescriptorSets"), v.device, 1, write, 0, 0)
-}
-
 /// Hands the orders to the card: it waits for `after`, then tells `done` and `fence`. Each may be 0.
-priv fn Painter.send(mut p: Painter, orders: u64, after: u64, done: u64, fence: u64) needs { Card, std.Unsafe } {
+priv fn card_send(mut p: Painter, orders: u64, after: u64, done: u64, fence: u64) needs { Card, std.Unsafe } {
     let order = p.desk.block(72, 4u32)
     let list = p.desk.long(orders)
     put(order + 40, 1u32)
@@ -582,124 +560,5 @@ priv fn Painter.send(mut p: Painter, orders: u64, after: u64, done: u64, fence: 
     good(Card.c4(p.v.submit, p.queue, 1, order, fence))
 }
 
-/// Draws all pictures in one go and shows them. They are placed on a page of `wide` by `high`, fitted into the window. With `keep` the finished
-/// image also comes back as dots, for checking. False when there was nothing to draw on.
-pub fn Painter.show(mut p: Painter, pictures: [Picture], wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe } {
-    if p.pages.chain == 0 && !p.make_pages() { return .None }
-    let v = p.v
-    let t = p.turns[p.turn]
-    p.desk.used = 0
-    let fence = p.desk.long(t.fence)
-    good(Card.c5(v.wait, v.device, 1, fence, 1, 0xffffffffffffffffu64))
-
-    // Room for them, half as much again so that it does not grow with each new one.
-    let bytes = pictures.len() * 32
-    if bytes > t.bytes {
-        if t.pictures != 0 {
-            let _ = Card.c3(v.of(c"vkDestroyBuffer"), v.device, t.pictures, 0)
-            let _ = Card.c3(v.of(c"vkFreeMemory"), v.device, get_long(t.memory), 0)
-        }
-        let size = std.num.max(bytes + bytes / 2, 65536u64)
-        let (buffer, memory, at) = p.buffer(size, 0x80u32, 6u32)
-        let note = Card.room(2, 8)
-        put_long(note, memory)
-        put_long(note + 8, at)
-        t.pictures = buffer
-        t.memory = note
-        t.bytes = size
-        p.turns[p.turn] = t
-        p.desk.used = 0
-        let _ = p.desk.long(t.fence)
-    }
-    if bytes > 0 { let _ = Card.copy_pictures(get_long(t.memory + 8), pictures, bytes) }
-
-    let number = p.desk.block(8, 0u32)
-    let got = Card.c6(v.acquire, v.device, p.pages.chain, 0xffffffffffffffffu64, t.free, 0, number)
-    // The window has another size now.
-    if got == -1000001004i32 { let _ = p.make_pages(); return .None }
-    good(Card.c3(v.reset, v.device, 1, fence))
-    let page = get(number).to_u64()
-    let (w, h) = (p.pages.w, p.pages.h)
-
-    let start = p.desk.block(32, 42u32)
-    put(start + 16, 1u32)
-    good(Card.c2(v.begin, t.orders, start))
-    let clear = p.desk.block(16, 0u32)
-    put_float(clear, back.0)
-    put_float(clear + 4, back.1)
-    put_float(clear + 8, back.2)
-    put_float(clear + 12, 1.0)
-    let pass = p.desk.block(64, 43u32)
-    put_long(pass + 16, p.pass)
-    put_long(pass + 24, p.pages.frames[page])
-    put(pass + 40, w)
-    put(pass + 44, h)
-    put(pass + 48, 1u32)
-    put_long(pass + 56, clear)
-    let _ = Card.c3(v.pass_begin, t.orders, pass, 0)
-    let _ = Card.c3(v.bind, t.orders, 0, p.pipeline)
-    let view = p.desk.block(24, 0u32)
-    put_float(view + 8, w.to_f32())
-    put_float(view + 12, h.to_f32())
-    put_float(view + 20, 1.0)
-    let _ = Card.c4(v.view, t.orders, 0, 1, view)
-    let cut = p.desk.numbers([0u32, 0u32, w, h])
-    let _ = Card.c4(v.cut, t.orders, 0, 1, cut)
-    if pictures.len() > 0 && p.set != 0 {
-        let k = fit(w.to_f32(), h.to_f32(), wide, high)
-        let place = p.desk.block(16, 0u32)
-        put_float(place, 2.0f32 * k / w.to_f32())
-        put_float(place + 4, 2.0f32 * k / h.to_f32())
-        put_float(place + 8, -(wide * k / w.to_f32()))
-        put_float(place + 12, -(high * k / h.to_f32()))
-        let _ = Card.c6(v.constants, t.orders, p.layout, 1, 0, 16, place)
-        let set = p.desk.long(p.set)
-        let _ = Card.c8(v.bind_set, t.orders, 0, p.layout, 0, 1, set, 0, 0)
-        let buffer = p.desk.long(t.pictures)
-        let from = p.desk.long(0)
-        let _ = Card.c5(v.bind_corners, t.orders, 0, 1, buffer, from)
-        let _ = Card.c5(v.draw, t.orders, 4, pictures.len(), 0, 0)
-    }
-    let _ = Card.c1(v.pass_end, t.orders)
-
-    let kept: u64 = 0
-    if keep {
-        let used = p.desk.used
-        let (buffer, _, at) = p.buffer(w.to_u64() * h.to_u64() * 4, 2u32, 6u32)
-        p.desk.used = used + 1024
-        kept = at
-        p.turn_image(t.orders, p.pages.images[page], (1000001002u32, 0x100u32, 0x400u32), (6u32, 0x800u32, 0x1000u32))
-        let part = p.desk.block(56, 0u32)
-        put(part + 16, 1u32)
-        put(part + 28, 1u32)
-        put(part + 44, w)
-        put(part + 48, h)
-        put(part + 52, 1u32)
-        let _ = Card.c6(v.to_memory, t.orders, p.pages.images[page], 6, buffer, 1, part)
-        p.turn_image(t.orders, p.pages.images[page], (6u32, 0x800u32, 0x1000u32), (1000001002u32, 0u32, 0x2000u32))
-    }
-    good(Card.c1(v.end, t.orders))
-    p.send(t.orders, t.free, p.pages.done[page], t.fence)
-    let shot = if keep {
-        let _ = Card.c1(v.of(c"vkDeviceWaitIdle"), v.device)
-        let dots: Vec<u32> = []
-        for i in 0u64..w.to_u64() * h.to_u64() { dots.push(get(kept + i * 4)) }
-        Shot { w, h, dots }
-    } else { Shot { w, h, dots: [] } }
-
-    let after = p.desk.long(p.pages.done[page])
-    let chain = p.desk.long(p.pages.chain)
-    let present = p.desk.block(64, 1000001001u32)
-    put(present + 16, 1u32)
-    put_long(present + 24, after)
-    put(present + 32, 1u32)
-    put_long(present + 40, chain)
-    put_long(present + 48, number)
-    let told = Card.c2(v.present, p.queue, present)
-    if told != 0i32 { let _ = p.make_pages() }
-    p.turn = (p.turn + 1) % 2
-    .Some(shot)
-}
-
 /// Waits until the card has nothing left to do.
-pub fn Painter.rest(p: Painter) needs { Card } { let _ = Card.c1(p.v.of(c"vkDeviceWaitIdle"), p.v.device) }
+pub fn Painter.rest(p: Painter) needs { Card } { let _ = Card.c1(vk(p.v, c"vkDeviceWaitIdle"), p.v.device) }
