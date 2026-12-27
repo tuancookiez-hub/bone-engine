@@ -126,3 +126,35 @@ test "lined up kinds have the same entity at the same index, through many random
         for i in 0..a.len() { let e = a.owners[i]; assert all.alive(e) && a.items[i].kg == e.n.to_u64() * 1000 + e.life.to_u64(); if a.find(e) is .Some(k) { assert k == i } else { assert false } }
     }
 }
+
+// The sample of the README, so that it stays true.
+@derive(Copy)
+priv struct Speed { x: f32, y: f32 }
+priv struct Sky { all: Entities, places: Parts<Place>, speeds: Parts<Speed> }
+
+priv fn add_bird(mut w: Sky, x: f32) {
+    let bird = w.all.spawn()
+    w.places.put(bird, Place { x, y: 100.0 })
+    w.speeds.put(bird, Speed { x: 60.0, y: 0.0 })
+}
+
+priv fn fly(mut w: Sky, step: f32) {
+    let n = line_up(mut w.places, mut w.speeds)
+    for i in 0..n { w.places.items[i].x += w.speeds.items[i].x * step }
+}
+
+priv fn tidy(mut w: Sky) {
+    w.places.sweep(w.all)
+    w.speeds.sweep(w.all)
+}
+
+test "the sample of the readme" {
+    let w = Sky { all: Entities.new(), places: Parts.new(), speeds: Parts.new() }
+    add_bird(mut w, 10.0)
+    add_bird(mut w, 20.0)
+    fly(mut w, 0.5)
+    assert w.places.items[0].x == 40.0f32 && w.places.items[1].x == 50.0f32
+    let _ = w.all.remove(w.places.owners[0])
+    tidy(mut w)
+    assert w.places.len() == 1 && w.speeds.len() == 1 && w.places.items[0].x == 50.0f32
+}

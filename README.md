@@ -1,0 +1,123 @@
+# Bone Native Games
+
+**A 2D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to Windows and to the graphics
+card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
+
+Early work. It runs on Windows with a Vulkan graphics card. Phones, inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) screen, are the plan and not there yet.
+
+## A whole game
+
+Catch the coins, from [`examples/hello`](examples/hello/main.blood). The finished program is 0.5 MB.
+
+```blood
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let g = games.Game.start("Hello")
+        let hero = g.image("hero.png", false)
+        let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
+        let (x, y): (f32, f32) = (640.0, 400.0)
+        let (coin_x, coin_y): (f32, f32) = (900.0, 300.0)
+        let score: u64 = 0
+        while g.next() {
+            let (dx, dy) = g.steer()
+            x += dx * 320.0f32 * g.step
+            y += dy * 320.0f32 * g.step
+            if (x - coin_x).abs() < 50.0f32 && (y - coin_y).abs() < 60.0f32 {
+                score += 1
+                let _ = g.play(ding)
+                coin_x = 100.0f32 + (score * 367 % 1080).to_f32()
+                coin_y = 160.0f32 + (score * 211 % 480).to_f32()
+            }
+            g.circle(coin_x, coin_y, 18.0, games.tint(1.0, 0.78, 0.25))
+            g.draw(games.Sprite { cut: hero, x, y, w: 80.0, h: 100.0 })
+            g.write("Coins: $score", 40.0, 30.0)
+            g.show()
+        }
+    } }
+    0u8
+}
+```
+
+- The two `provide` lines hand the game its window, card, sound and cores. They are the same in every game.
+- `g.steer()` is the arrows, WASD or the stick of a game pad. `g.step` is the time since the last picture.
+- Files are looked for in `assets`. A missing picture is shown in pink, a missing sound is silence, and the reason is written out.
+- `mygame shot FILE.bmp 2` lets any game take a picture of itself after two seconds, the same one every time. Good for tests.
+
+## Many things: entities
+
+An entity is only a number. What it has lies in lists, one for each kind, and a system is an ordinary function.
+
+```blood
+@derive(Copy) struct Speed { x: f32, y: f32 }
+
+struct World { all: games.Entities, places: games.Parts<games.Place>, speeds: games.Parts<Speed> }
+
+fn add_bird(mut w: World, x: f32) {
+    let bird = w.all.spawn()
+    w.places.put(bird, games.Place { x, y: 100.0 })
+    w.speeds.put(bird, Speed { x: 60.0, y: 0.0 })
+}
+
+fn fly(mut w: World, step: f32) {
+    let n = games.line_up(mut w.places, mut w.speeds)      // from here on the same index is the same entity
+    for i in 0..n { w.places.items[i].x += w.speeds.items[i].x * step }
+}
+
+fn tidy(mut w: World) {                                    // once for each picture, after `w.all.remove(...)`
+    w.places.sweep(w.all)
+    w.speeds.sweep(w.all)
+}
+```
+
+Every kind is known when the game is built, so a wrong one is a mistake at your desk and not in the player's hands. The price: you call your systems yourself, in the order you
+want, where Bevy works that out while the game runs.
+
+## What there is
+
+Each file has a sample on top.
+
+| For | Look at |
+|---|---|
+| Entities, and who is near whom among thousands | `entities`, `grid` |
+| Pictures, sheets, layers, stretched panels, frames | `sprite`, `sprite_sheet`, `sprite_film`, `image` |
+| Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
+| Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
+| Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
+| Keys, mouse, wheel, game pads | `keys`, `pads` |
+| Equal steps, timers, curves, tweens | `clock`, `clock_ease` |
+| Menu, play and pause; news between systems | `state`, `messages` |
+| Things that hang on other things | `family` |
+| Physics, rays, touches | `body`, `body_ask` |
+| Sparks, smoke and rain, fewer when the PC is too slow | `particles` |
+| Buttons, saved progress | `button`, `save` |
+
+## Speed
+
+A horde that chases the player, pushes itself apart, is shot at and leaves sparks, with the same rules in both engines. Pictures a second on one PC (RTX 3070, 12 threads),
+28 December 2026, median of 3 rounds in turns, while other programs also used the PC.
+
+| Enemies | Ours, with entities | Bevy 0.20.1 |
+|---|---|---|
+| 10,000 | **922** | 94 |
+| 50,000 | **217** | 23 |
+
+- Bevy draws its normal sprites here. An expert's own drawing code for Bevy could come closer.
+- Hand-made lists instead of entities reach 271 with 50,000 enemies.
+- Run it yourself: `python bench/horde.py`. The rules are in `survivors/` and `rival-bevy/src/bin/horde.rs`.
+
+## Not yet
+
+- Phones, Mac and Linux. Other graphics cards than the one above were not tried.
+- 3D and a visual editor. Neither is planned for now.
+- Music from Ogg or MP3. Sound stops while the window is dragged.
+- Physics: things do not tip over or roll, and there are no joints.
+- Text: writing from right to left, letters that join, fonts in `.otf`.
+
+## Build
+
+Blood 0.0.24, with a Vulkan driver:
+
+    blood build example_hello.main --release -o hello.exe
+    blood test
+
+On the PC this is made on, `b.ps1` sets the compiler's paths first: `powershell -File b.ps1 test`.

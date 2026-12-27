@@ -35,7 +35,8 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Entities and components (`games/entities.blood`): 100,000 walked in 0.20 ms, plain arrays 0.03
 - [~] Systems and their order: plain functions called in order, fixed steps (`clock.blood`). Missing: help for going through parts on all cores
 - [x] Resources (fields of the world), messages between systems (`messages.blood`)
-- [~] App and plugins: every part is a file of its own that can be left out. Missing: one short way to start a game with text, sound and camera together
+- [x] A short start: `Game.start`, `image`, `sound`, `font`, `write`, `play` on one object (`games/start.blood`), a whole game in 31 lines (`examples/hello`). Every part is still a file that can be left out.
+  Seen: the pictures it takes of itself. Not tried: walking and the coin's sound by hand, `sound` and `font` with files of one's own
 - [x] Parents and children, transforms (`family.blood`)
 - [x] Sprites: PNG files, sheets, flipping, order in depth, several sheets at once
 - [x] Camera: follow, zoom, turn, shake
@@ -48,10 +49,11 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] Collisions, simple physics. Missing: things that tip and roll, joints, more than one core
 - [x] Particles with a limit that protects the speed
 - [~] Buttons and panels in the game; saved progress. Not clicked by hand yet
-- [~] The horde written with the engine's own entities (`survivors/parts.blood`), 28 December, whole engine joined, PC 71 % busy, three rounds, median pictures a second:
-  10,000: arrays 966, entities 555. 50,000: 211 and 104. 100,000: 92 and 51. Bevy at 50,000: 15, one run. To do: make entities cheaper, a full race with Bevy on a quiet PC,
-  and the foe count and level that lie behind the foes in this version
-- [~] README and one example for each part: examples for text, sound, sprites, rules (`examples/`). README missing
+- [x] The horde written with the engine's own entities (`survivors/parts.blood`), raced against Bevy (`out/horde-28dec.txt`), 28 December, 3 rounds in turns, median pictures a second:
+  10,000: entities 922, plain lists 1231, Bevy 94. 50,000: 217, 271 and 23. What helped: `sweep` looks only at who went, `line_up` puts kinds in one order. What is left at 50,000: about 0.4 ms of
+  bookkeeping and 0.35 ms of drawing; moving the foes on all cores is 2.5 ms in both.
+  Still open there: the foe count and level lie behind the foes
+- [x] README and one example for each part (`README.md`, `examples/`). The entity sample is also a test
 
 ## Wave 3
 - [ ] Phones, inside a Bone Native screen
