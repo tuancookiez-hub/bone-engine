@@ -78,6 +78,8 @@ struct SpaceCard {
     seen: SolidSeen = SolidSeen {}
     light_plan: SolidShade = SolidShade {}
     flecks: FleckCard = FleckCard {}
+    /// Figures with bones: `games/skin_card.blood`.
+    skins: SkinCard = SkinCard {}
     bind_order: u64 = 0, draw: u64 = 0
 }
 
@@ -100,7 +102,9 @@ priv fn solid_dress_again(mut p: Painter, before: Dress) -> Dress needs { Card, 
         if view == 0 { view = p.sheets[p.solids.plain.n.to_u64()].view }
         if view == d.views[i] { continue }
         d.views[i] = view
-        solid_name_image(mut p, d.set, i.to_u32(), p.solids.dress_reads, view)
+        // A surface says itself how it is read: whether it repeats, and sharper from the side.
+        let reads = p.sheets[d.sheets[i].to_u64()].reads
+        solid_name_image(mut p, d.set, i.to_u32(), if reads != 0 { reads } else { p.solids.dress_reads }, view)
     }
     d
 }

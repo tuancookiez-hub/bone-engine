@@ -1,0 +1,302 @@
+/// Figures with bones: which animation runs, how one goes over into the next, and where that puts every bone. Only calculates.
+///
+///     let walk = g.motion(fox, "Walk")
+///     let m = games.Mover.new()
+///     while g.next() {
+///         m.play(if g.steer().0 != 0.0f32 { walk } else { stand }, 0.3)     // the same one again changes nothing
+///         m.step(g.step)
+///         g.show_moving(fox, m, place)
+///         g.show()
+///     }
+namespace games
+
+/// Moves, turns and stretches a place: three rows of four numbers. The card reads these 48 bytes as they are.
+@repr(C)
+@derive(Copy)
+pub struct SkinMatrix {
+    pub a: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+    pub b: [f32; 4] = [0.0, 1.0, 0.0, 0.0]
+    pub c: [f32; 4] = [0.0, 0.0, 1.0, 0.0]
+}
+
+/// Stretched first, then turned, then moved.
+pub fn SkinMatrix.of(place: V3, q: Spin, s: V3) -> SkinMatrix {
+    let (x, y, z, w) = (q.x, q.y, q.z, q.w)
+    SkinMatrix {
+        a: [(1.0f32 - 2.0f32 * (y * y + z * z)) * s.x, 2.0f32 * (x * y - w * z) * s.y, 2.0f32 * (x * z + w * y) * s.z, place.x]
+        b: [2.0f32 * (x * y + w * z) * s.x, (1.0f32 - 2.0f32 * (x * x + z * z)) * s.y, 2.0f32 * (y * z - w * x) * s.z, place.y]
+        c: [2.0f32 * (x * z - w * y) * s.x, 2.0f32 * (y * z + w * x) * s.y, (1.0f32 - 2.0f32 * (x * x + y * y)) * s.z, place.z]
+    }
+}
+
+priv fn skin_row(p: [f32; 4], q: SkinMatrix) -> [f32; 4] {
+    [
+        p[0] * q.a[0] + p[1] * q.b[0] + p[2] * q.c[0], p[0] * q.a[1] + p[1] * q.b[1] + p[2] * q.c[1],
+        p[0] * q.a[2] + p[1] * q.b[2] + p[2] * q.c[2], p[0] * q.a[3] + p[1] * q.b[3] + p[2] * q.c[3] + p[3],
+    ]
+}
+
+/// First `q`, then `p`.
+pub fn SkinMatrix.after(p: SkinMatrix, q: SkinMatrix) -> SkinMatrix { SkinMatrix { a: skin_row(p.a, q), b: skin_row(p.b, q), c: skin_row(p.c, q) } }
+
+pub fn SkinMatrix.put(m: SkinMatrix, p: V3) -> V3 {
+    V3 { x: m.a[0] * p.x + m.a[1] * p.y + m.a[2] * p.z + m.a[3], y: m.b[0] * p.x + m.b[1] * p.y + m.b[2] * p.z + m.b[3], z: m.c[0] * p.x + m.c[1] * p.y + m.c[2] * p.z + m.c[3] }
+}
+pub fn SkinMatrix.place(m: SkinMatrix) -> V3 { V3 { x: m.a[3], y: m.b[3], z: m.c[3] } }
+
+/// Where x, y and z go. What stands upright on a surface stays so through these, also when it is stretched unevenly.
+priv fn skin_ways(m: SkinMatrix) -> (V3, V3, V3) { (v3(m.a[0], m.b[0], m.c[0]), v3(m.a[1], m.b[1], m.c[1]), v3(m.a[2], m.b[2], m.c[2])) }
+
+/// Less than 0 when it turns things inside out, as a mirror does.
+pub fn SkinMatrix.volume(m: SkinMatrix) -> f32 { let (x, y, z) = skin_ways(m); x.cross(y).dot(z) }
+
+/// The way back. One that presses everything flat has none, and stays as it is.
+pub fn SkinMatrix.back(m: SkinMatrix) -> SkinMatrix {
+    let (x, y, z) = skin_ways(m)
+    let all = m.volume()
+    if all.abs() < 1.0e-20f32 { return m }
+    let (a, b, c) = (y.cross(z).times(1.0f32 / all), z.cross(x).times(1.0f32 / all), x.cross(y).times(1.0f32 / all))
+    let p = m.place()
+    SkinMatrix { a: [a.x, a.y, a.z, -a.dot(p)], b: [b.x, b.y, b.z, -b.dot(p)], c: [c.x, c.y, c.z, -c.dot(p)] }
+}
+
+/// Only how it turns.
+pub fn SkinMatrix.spin(m: SkinMatrix) -> Spin {
+    let (x, y, z) = skin_ways(m)
+    x = x.unit()
+    y = y.minus(x.times(x.dot(y))).unit()
+    if x.cross(y).dot(z) < 0.0f32 { x = x.times(-1.0) }
+    z = x.cross(y)
+    let all = x.x + y.y + z.z
+    if all > 0.0f32 {
+        let s = std.f32.sqrt(all + 1.0f32) * 2.0f32
+        return Spin { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s / 4.0f32 }
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = std.f32.sqrt(1.0f32 + x.x - y.y - z.z) * 2.0f32
+        return Spin { x: s / 4.0f32, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }
+    }
+    if y.y > z.z {
+        let s = std.f32.sqrt(1.0f32 + y.y - x.x - z.z) * 2.0f32
+        return Spin { x: (y.x + x.y) / s, y: s / 4.0f32, z: (z.y + y.z) / s, w: (z.x - x.z) / s }
+    }
+    let s = std.f32.sqrt(1.0f32 + z.z - x.x - y.y) * 2.0f32
+    Spin { x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: s / 4.0f32, w: (x.y - y.x) / s }
+}
+
+/// A knot in the tree of a model. Its parent stands before it in the list.
+@derive(Copy)
+pub struct BoneKnot {
+    pub parent: u32 = NO_BONE
+    /// How it stands at rest in its parent.
+    pub place: V3 = V3 {}
+    pub spin: Spin = Spin {}
+    pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// The same as a matrix, for those that no animation touches.
+    pub rest: SkinMatrix = SkinMatrix {}
+    pub moves: bool = false
+}
+pub const NO_BONE: u32 = 0xffffffff
+
+/// What pulls corners along: a knot, and the way from the corners at rest to it.
+@derive(Copy)
+pub struct BonePull { pub knot: u32, pub back: SkinMatrix = SkinMatrix {} }
+
+/// One row of an animation: what it changes on a knot (0 place, 1 turn, 2 size), how it gets from one time to the next (0 straight, 1 at once, 2 in a curve).
+@derive(Copy)
+struct BoneTrack { knot: u32, what: u32, how: u32, times: u64, count: u64, values: u64 }
+
+/// An animation, `from` the time of its first number on.
+struct BoneMotion { name: str, first: u64, count: u64, from: f32, long: f32 }
+
+/// Everything about how a model moves.
+pub struct Bones {
+    pub names: Vec<str> = []
+    pub knots: Vec<BoneKnot> = []
+    pub pulls: Vec<BonePull> = []
+    priv motions: Vec<BoneMotion> = []
+    priv tracks: Vec<BoneTrack> = []
+    priv times: Vec<f32> = []
+    priv values: Vec<f32> = []
+}
+
+/// One animation of a model: `g.motion(fox, "Walk")`.
+@derive(Copy, Eq, Show)
+pub struct Motion { pub n: u32, pub long: f32 }
+/// Stands as the file has it at rest.
+pub const AT_REST: Motion = Motion { n: 0xffffffff, long: 0.0 }
+
+/// How to play one.
+@derive(Copy)
+pub struct Moving {
+    /// Begins again at the end. Otherwise it stops in its last pose.
+    pub again: bool = true
+    pub speed: f32 = 1.0
+    /// Where to begin, in seconds.
+    pub at: f32 = 0.0
+    /// Begins where the one before is, as a share of its length: from walk to run without stumbling.
+    pub in_step: bool = false
+}
+
+@derive(Copy)
+struct MoverRow { motion: Motion = AT_REST, at: f32 = 0.0, speed: f32 = 1.0, again: bool = true, share: f32 = 1.0, grow: f32 = 0.0 }
+
+/// Which animations one figure plays, and how far they are. Every figure has its own.
+@derive(Copy)
+pub struct Mover { priv rows: [MoverRow; 4], priv count: u64, pub pace: f32 }
+
+pub fn Mover.new() -> Mover { Mover { rows: [MoverRow {}, MoverRow {}, MoverRow {}, MoverRow {}], count: 0, pace: 1.0 } }
+
+/// Goes over to an animation within `fade` seconds. The one that plays already goes on, with the new speed. One that plays only once begins anew when it is over.
+/// `m.play(walk, 0.3)`, `m.play(run, 0.3, in_step: true)`, `m.play(jump, 0.1, again: false)`.
+pub fn Mover.play(mut m: Mover, motion: Motion, fade: f32 = 0.2, how: Moving = Moving {}) {
+    let at = how.at
+    if m.count > 0 {
+        let now = m.rows[m.count - 1]
+        if now.motion == motion && !(m.over() && !how.again) {
+            m.rows[m.count - 1].speed = how.speed
+            m.rows[m.count - 1].again = how.again
+            return
+        }
+        if how.in_step && now.motion.long > 0.0f32 { at = now.at / now.motion.long * motion.long }
+    }
+    if fade <= 0.0f32 { m.count = 0 }
+    if m.count == 4 {
+        for i in 0u64..3 { m.rows[i] = m.rows[i + 1] }
+        m.count = 3
+    }
+    let first = m.count == 0
+    m.rows[m.count] = MoverRow { motion, at, speed: how.speed, again: how.again, share: if first { 1.0 } else { 0.0 }, grow: if first { 0.0 } else { 1.0f32 / fade } }
+    m.count += 1
+}
+
+/// Time goes on. Once for each picture.
+pub fn Mover.step(mut m: Mover, seconds: f32) {
+    let below: u64 = 0
+    for i in 0..m.count {
+        let r = m.rows[i]
+        r.at += seconds * r.speed * m.pace
+        let long = r.motion.long
+        if long <= 0.0f32 { r.at = 0.0 }
+        else if r.again { r.at -= (r.at / long).floor() * long }
+        else if r.at > long { r.at = long }
+        else if r.at < 0.0f32 { r.at = 0.0 }
+        r.share += r.grow * seconds
+        if r.share >= 1.0f32 { r.share = 1.0; below = i }
+        m.rows[i] = r
+    }
+    // Nothing is seen any more of what lies under one that has come wholly.
+    if below > 0 {
+        for i in below..m.count { m.rows[i - below] = m.rows[i] }
+        m.count -= below
+    }
+}
+
+/// What it plays, or goes over to.
+pub fn Mover.now(m: Mover) -> Motion { if m.count > 0 { m.rows[m.count - 1].motion } else { AT_REST } }
+/// How far that is, in seconds. For a step that is heard when the foot comes down.
+pub fn Mover.at(m: Mover) -> f32 { if m.count > 0 { m.rows[m.count - 1].at } else { 0.0 } }
+/// Whether one that plays only once has come to its end.
+pub fn Mover.over(m: Mover) -> bool {
+    if m.count == 0 { return true }
+    let r = m.rows[m.count - 1]
+    !r.again && (if r.speed * m.pace < 0.0f32 { r.at <= 0.0f32 } else { r.at >= r.motion.long })
+}
+
+/// How a knot stands, until its matrix is made: `a` its place, `b` its turn, `c` its size.
+priv fn skin_rest(k: BoneKnot) -> SkinMatrix { SkinMatrix { a: [k.place.x, k.place.y, k.place.z, 0.0], b: [k.spin.x, k.spin.y, k.spin.z, k.spin.w], c: [k.size.x, k.size.y, k.size.z, 0.0] } }
+
+priv fn skin_unit(q: [f32; 4]) -> [f32; 4] {
+    let n = std.f32.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if n < 0.000001f32 { return [0.0, 0.0, 0.0, 1.0] }
+    let k = 1.0f32 / n
+    [q[0] * k, q[1] * k, q[2] * k, q[3] * k]
+}
+
+/// Between two turns, the short way round.
+priv fn skin_turn(p: [f32; 4], q: [f32; 4], t: f32) -> [f32; 4] {
+    let same = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3]
+    let k = if same < 0.0f32 { -t } else { t }
+    let s = 1.0f32 - t
+    // When far apart, the angle has to grow evenly.
+    if same.abs() < 0.95f32 {
+        let angle = std.f32.acos(same.abs())
+        let whole = std.f32.sin(angle)
+        s = std.f32.sin(s * angle) / whole
+        k = std.f32.sin(t * angle) / whole * (if same < 0.0f32 { -1.0f32 } else { 1.0f32 })
+    }
+    skin_unit([p[0] * s + q[0] * k, p[1] * s + q[1] * k, p[2] * s + q[2] * k, p[3] * s + q[3] * k])
+}
+priv fn skin_mix(p: [f32; 4], q: [f32; 4], t: f32) -> [f32; 4] {
+    let s = 1.0f32 - t
+    [p[0] * s + q[0] * t, p[1] * s + q[1] * t, p[2] * s + q[2] * t, p[3] * s + q[3] * t]
+}
+
+priv fn skin_value(b: Bones, at: u64, spin: bool) -> [f32; 4] { [b.values[at], b.values[at + 1], b.values[at + 2], if spin { b.values[at + 3] } else { 0.0 }] }
+
+/// What a row says at a time.
+priv fn skin_track(b: Bones, t: BoneTrack, at: f32) -> [f32; 4] {
+    let spin = t.what == 1u32
+    let wide = if spin { 4u64 } else { 3u64 }
+    let curve = t.how == 2u32
+    // A curve has three for each time: how it arrives, where it is, how it leaves.
+    let step = if curve { wide * 3 } else { wide }
+    let first = t.values + (if curve { wide } else { 0 })
+    let last = t.count - 1
+    let (low, high): (u64, u64) = (0, last)
+    if at <= b.times[t.times] { high = 0 } else if at >= b.times[t.times + last] { low = last }
+    if low == last || high == 0 { let v = skin_value(b, first + low * step, spin); return if spin { skin_unit(v) } else { v } }
+    while high - low > 1 { let m = (low + high) / 2; if b.times[t.times + m] <= at { low = m } else { high = m } }
+    let p = skin_value(b, first + low * step, spin)
+    if t.how == 1u32 { return if spin { skin_unit(p) } else { p } }
+    let q = skin_value(b, first + high * step, spin)
+    let long = b.times[t.times + high] - b.times[t.times + low]
+    let k = if long > 0.0f32 { (at - b.times[t.times + low]) / long } else { 1.0f32 }
+    if !curve { return if spin { skin_turn(p, q, k) } else { skin_mix(p, q, k) } }
+    let leave = skin_value(b, first + low * step + wide, spin)
+    let come = skin_value(b, first + high * step - wide, spin)
+    let (k2, k3) = (k * k, k * k * k)
+    let (h0, h1, h2, h3) = (2.0f32 * k3 - 3.0f32 * k2 + 1.0f32, (k3 - 2.0f32 * k2 + k) * long, 3.0f32 * k2 - 2.0f32 * k3, (k3 - k2) * long)
+    let v: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0u64..4 { v[i] = p[i] * h0 + leave[i] * h1 + q[i] * h2 + come[i] * h3 }
+    if spin { skin_unit(v) } else { v }
+}
+
+/// Every knot as one animation has it.
+priv fn skin_sample(b: Bones, r: MoverRow, mut out: [SkinMatrix]) {
+    for i in 0..b.knots.len() { out[i] = skin_rest(b.knots[i]) }
+    if r.motion.n.to_u64() >= b.motions.len() { return }
+    let m = b.motions[r.motion.n.to_u64()]
+    let at = m.from + r.at
+    for i in m.first..m.first + m.count {
+        let t = b.tracks[i]
+        let v = skin_track(b, t, at)
+        match t.what { 0u32 => { out[t.knot.to_u64()].a = v }, 1u32 => { out[t.knot.to_u64()].b = v }, _ => { out[t.knot.to_u64()].c = v } }
+    }
+}
+
+/// How much room `skin_pose` needs for one figure.
+priv fn skin_room(b: Bones) -> u64 { b.knots.len() * 2 + b.pulls.len() }
+
+/// Where every knot stands in the model, in the first part of `work`; what pulls the corners, in the last. In between lies what is only needed on the way.
+priv fn skin_pose(b: Bones, m: Mover, mut work: [SkinMatrix]) {
+    let n = b.knots.len()
+    skin_sample(b, if m.count > 0 { m.rows[0] } else { MoverRow {} }, mut work[0..n])
+    for k in 1u64..4 {
+        if k >= m.count { break }
+        skin_sample(b, m.rows[k], mut work[n..n * 2])
+        let s = m.rows[k].share
+        let share = s * s * (3.0f32 - 2.0f32 * s)
+        for i in 0..n {
+            let (p, q) = (work[i], work[n + i])
+            work[i] = SkinMatrix { a: skin_mix(p.a, q.a, share), b: skin_turn(p.b, q.b, share), c: skin_mix(p.c, q.c, share) }
+        }
+    }
+    for i in 0..n {
+        let k = b.knots[i]
+        let own = k.rest
+        if k.moves { let w = work[i]; own = SkinMatrix.of(v3(w.a[0], w.a[1], w.a[2]), Spin { x: w.b[0], y: w.b[1], z: w.b[2], w: w.b[3] }, v3(w.c[0], w.c[1], w.c[2])) }
+        work[i] = if k.parent == NO_BONE { own } else { work[k.parent.to_u64()].after(own) }
+    }
+    for i in 0..b.pulls.len() { let p = b.pulls[i]; work[n * 2 + i] = work[p.knot.to_u64()].after(p.back) }
+}

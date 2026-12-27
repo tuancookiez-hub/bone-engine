@@ -116,6 +116,7 @@ Each file has a sample on top.
 | Fire, smoke and rain in 3D | `particles3` |
 | From a click to a place in the world and back; lines and boxes to look for faults | `solid_ray`, `solid_line` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
+| Models from glTF files as Blender writes them, animations, pictures that repeat | `gltf_show`, `skin`, `sheet_surface` |
 | Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
 | Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
 | Keys, mouse, wheel, game pads | `keys`, `pads` |

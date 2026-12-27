@@ -161,6 +161,7 @@ priv fn start_before_show(mut g: Game) needs { Machine } {
         g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
         g.kit.texts[0].handed_over()
     }
+    skin_work(mut g.space)
     if g.kit.speakers.len() > 0 { g.kit.speakers[0].feed() }
 }
 

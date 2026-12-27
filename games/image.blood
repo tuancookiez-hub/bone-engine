@@ -59,7 +59,8 @@ priv fn image_channels(kind: u32) -> u64 { match kind { 2u32 => 3, 4u32 => 2, 6u
 const IMAGE_WALKS: [(u32, u32, u32, u32); 8] = [(0, 8, 0, 8), (4, 8, 0, 8), (0, 4, 4, 8), (2, 4, 0, 4), (0, 2, 2, 4), (1, 2, 0, 2), (0, 1, 1, 2), (0, 1, 0, 1)]
 priv fn image_steps(size: u32, first: u32, step: u32) -> u32 { if size <= first { 0u32 } else { (size - first + step - 1u32) / step } }
 
-pub fn Image.png(b: [u8]) -> Image fails { ImageError } {
+/// With `multiplied` false, colours stay as they are in the file, for things where how solid they are means nothing.
+pub fn Image.png(b: [u8], multiplied: bool = true) -> Image fails { ImageError } {
     let mark: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
     if b.len() < 8 { fail .NotPng }
     for i in 0u64..8 { if b[i] != mark[i] { fail .NotPng } }
@@ -116,7 +117,7 @@ pub fn Image.png(b: [u8]) -> Image fails { ImageError } {
         if w == 0u32 || h == 0u32 { continue }
         let line = (w.to_u64() * bits + 7) / 8
         if !image_unfilter(mut raw, start, line, h.to_u64(), std.num.max(bits / 8, 1u64)) { fail .Broken }
-        if !image_fill(mut out, head, raw.view_of(), start, line, w, h, walk) { fail .Broken }
+        if !image_fill(mut out, head, raw.view_of(), start, line, w, h, walk, multiplied) { fail .Broken }
         start += h.to_u64() * (line + 1)
     }
     out
@@ -188,7 +189,7 @@ pub fn solid_dot(r: u32, g: u32, b: u32, a: u32) -> u32 { image_times(r, a) | (i
 priv fn image_times(v: u32, a: u32) -> u32 { (v * a + 127u32) / 255u32 }
 
 /// Dots of one walk into their places. False when a dot names a colour the palette does not have.
-priv fn image_fill(mut out: Image, head: ImageHead, raw: [u8], start: u64, line: u64, w: u32, h: u32, walk: (u32, u32, u32, u32)) -> bool {
+priv fn image_fill(mut out: Image, head: ImageHead, raw: [u8], start: u64, line: u64, w: u32, h: u32, walk: (u32, u32, u32, u32), multiplied: bool) -> bool {
     let (channels, deep) = (image_channels(head.kind), head.depth == 16u32)
     let bytes = if deep { channels * 2 } else { channels }
     let most = if head.depth < 8u32 { (1u32 << head.depth) - 1u32 } else { 255u32 }
@@ -204,7 +205,7 @@ priv fn image_fill(mut out: Image, head: ImageHead, raw: [u8], start: u64, line:
                 if head.kind == 3u32 {
                     if v.to_u64() >= head.colours.len() { return false }
                     let c = head.colours[v.to_u64()]
-                    solid_dot(c & 255u32, (c >> 8u32) & 255u32, (c >> 16u32) & 255u32, c >> 24u32)
+                    if multiplied { solid_dot(c & 255u32, (c >> 8u32) & 255u32, (c >> 16u32) & 255u32, c >> 24u32) } else { c }
                 } else if head.clear.len() > 0 && head.clear[0] == v { 0u32 } else { v * 255u32 / most * 0x10101u32 | 0xff000000u32 }
             } else {
                 let at = from + col.to_u64() * bytes
@@ -213,7 +214,7 @@ priv fn image_fill(mut out: Image, head: ImageHead, raw: [u8], start: u64, line:
                 let coloured = channels > 2
                 let (g, b) = if coloured { (raw[at + step].to_u32(), raw[at + step * 2].to_u32()) } else { (r, r) }
                 let a = if channels == 2 || channels == 4 { raw[at + step * (channels - 1)].to_u32() } else if image_is_clear(head, raw, at, deep) { 0u32 } else { 255u32 }
-                solid_dot(r, g, b, a)
+                if multiplied { solid_dot(r, g, b, a) } else { r | (g << 8u32) | (b << 16u32) | (a << 24u32) }
             }
             out.dots[to + (col * walk.1).to_u64()] = dot
         }

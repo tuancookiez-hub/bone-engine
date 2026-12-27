@@ -1,0 +1,109 @@
+namespace games
+
+// A bar of two triangles that hangs on two bones. The second bone turns by a quarter within a second, and one corner is changed afterwards (sparse).
+priv fn gltf_test_file(extra: str = "") -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for x in [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32] { b.push_u32_le(x.to_bits()) }          // 0: places
+    for k in [0u8, 1u8, 2u8, 0u8, 2u8, 3u8, 0u8, 0u8] { b.push_byte(k) }                                                                                // 48: order
+    for i in 0u64..4 { for k in [0u8, if i == 1 || i == 2 { 1u8 } else { 0u8 }, 0u8, 0u8] { b.push_byte(k) } }                                            // 56: bones
+    for i in 0u64..4 { for k in if i == 1 || i == 2 { [0u8, 255u8, 0u8, 0u8] } else { [255u8, 0u8, 0u8, 0u8] } { b.push_byte(k) } }                         // 72: strengths, as shares
+    for x in [0.5f32, 1.5f32] { b.push_u32_le(x.to_bits()) }                                                                                             // 88: times
+    for x in [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.70710677f32, 0.70710677f32] { b.push_u32_le(x.to_bits()) }                               // 96: turns
+    for k in [2u8, 0u8, 0u8, 0u8] { b.push_byte(k) }                                                                                                     // 128: which one changes
+    for x in [1.0f32, 2.0f32, 0.0f32] { b.push_u32_le(x.to_bits()) }                                                                                     // 132: to what
+    let bytes = std.enc.base64_str(b.view_of(), .Standard)
+    let views = ""
+    for (from, size) in [(0u64, 48u64), (48, 6), (56, 16), (72, 16), (88, 8), (96, 32), (128, 1), (132, 12)] {
+        if views != "" { views.push(",") }
+        views.push("{\"buffer\":0,\"byteOffset\":$from,\"byteLength\":$size}")
+    }
+    let text = "{\"asset\":{\"version\":\"2.0\"},$extra\"buffers\":[{\"byteLength\":144,\"uri\":\"data:application/octet-stream;base64,$bytes\"}],\"bufferViews\":[$views],"
+    text.push("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":6,\"componentType\":5121},\"values\":{\"bufferView\":7}}},")
+    text.push("{\"bufferView\":1,\"componentType\":5121,\"count\":6,\"type\":\"SCALAR\"},{\"bufferView\":2,\"componentType\":5121,\"count\":4,\"type\":\"VEC4\"},")
+    text.push("{\"bufferView\":3,\"componentType\":5121,\"normalized\":true,\"count\":4,\"type\":\"VEC4\"},{\"bufferView\":4,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},{\"bufferView\":5,\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"}],")
+    text.push("\"nodes\":[{\"mesh\":0,\"skin\":0},{\"name\":\"tip\"},{\"name\":\"foot\",\"children\":[1],\"translation\":[0,3,0]}],\"scenes\":[{\"nodes\":[0,2]}],\"skins\":[{\"joints\":[2,1]}],")
+    text.push("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":2,\"WEIGHTS_0\":3},\"indices\":1}]}],")
+    text.push("\"animations\":[{\"name\":\"bend\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":4,\"output\":5}]}]}")
+    let out: Vec<u8> = []
+    out.push_str(text)
+    out
+}
+
+priv fn gltf_test_near(a: V3, b: V3) -> bool { a.minus(b).long() < 0.001f32 }
+
+test "a glTF file gives corners, bones and an animation that puts them in the right place" {
+    let m = ModelFile.read(gltf_test_file().view_of())?
+    assert m.moving && m.parts.len() == 1 && m.parts[0].mesh.order.len() == 6
+    // Parents stand before their children, whatever the file does.
+    assert m.bones.names[2] == "tip" && m.bones.knots[2].parent == 1u32
+    assert gltf_test_near(m.high, v3(1.0, 5.0, 0.0)) && gltf_test_near(m.low, v3(0.0, 3.0, 0.0))
+    let bend = Motion { n: 0u32, long: m.bones.motions[0].long }
+    assert bend.long == 1.0f32
+    let move_ = Mover.new()
+    move_.play(bend, 0.0, again: false)
+    let work: Vec<SkinMatrix> = Vec.filled(skin_room(m.bones), SkinMatrix {})
+    move_.step(0.5)
+    skin_pose(m.bones, move_, mut work[0..work.len()])
+    let half = 0.70710677f32
+    assert gltf_test_near(work[7].put(v3(1.0, 0.0, 0.0)), v3(half, 3.0f32 + half, 0.0))
+    move_.step(5.0)
+    assert move_.over()
+    skin_pose(m.bones, move_, mut work[0..work.len()])
+    assert gltf_test_near(work[7].put(v3(1.0, 0.0, 0.0)), v3(0.0, 4.0, 0.0))
+    // Half way back to rest.
+    move_.play(AT_REST, 1.0)
+    move_.step(0.5)
+    skin_pose(m.bones, move_, mut work[0..work.len()])
+    assert gltf_test_near(work[7].put(v3(1.0, 0.0, 0.0)), v3(half, 3.0f32 + half, 0.0))
+}
+
+test "a turn taken out of a matrix is the turn that was put in" {
+    for k in 0u32..40u32 {
+        let a = k.to_f32()
+        let q = Spin.around(v3(std.f32.sin(a), std.f32.cos(a * 1.7f32), std.f32.sin(a * 0.6f32) + 0.1f32), a * 0.31f32)
+        let r = SkinMatrix.of(v3(1.0, 2.0, 3.0), q, v3(0.5, 2.0, 3.0)).spin()
+        for p in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.3, 0.2, 1.0)] { assert gltf_test_near(q.turn(p), r.turn(p)) }
+    }
+}
+
+test "damaged glTF files are refused or read, but never end the program" {
+    let file = gltf_test_file()
+    let fine = ModelFile {}
+    let refused: u64 = 0
+    for at in 0..file.len() {
+        let was = file[at]
+        // A digit becomes another, everything else a digit: most of these are still a description, with wrong numbers in it.
+        for new in [57u8, 48u8, was ^ 3u8] {
+            file[at] = new
+            let m = ModelFile.read(file.view_of()) catch { _ => ModelFile {} }
+            if m.parts.len() == 0 { refused += 1 } else {
+                let work: Vec<SkinMatrix> = Vec.filled(skin_room(m.bones), SkinMatrix {})
+                skin_pose(m.bones, Mover.new(), mut work[0..work.len()])
+            }
+        }
+        file[at] = was
+        if at % 7 == 0 { fine = ModelFile.read(file.view_of()[0..at]) catch { _ => ModelFile {} }; assert fine.parts.len() == 0 }
+    }
+    assert refused > file.len()
+}
+
+test "a tree that goes in a circle is refused with the reason" {
+    let why = ""
+    let text = "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}"
+    let _ = ModelFile.read(std.bytes.of_str(text)) catch { BadFile { why: w } => { why = w; ModelFile {} } }
+    assert why == "its tree goes round in a circle"
+}
+
+test "round shapes hold what they should, so none has a hole or is inside out" {
+    let pi = 3.1415927f32
+    for (m, want) in [
+        (Mesh.cylinder(0.5, 2.0, 64u32), pi * 0.5f32), (Mesh.cone(0.5, 3.0, 64u32), pi * 0.25f32),
+        (Mesh.capsule(0.5, 3.0, 16u32), pi * (0.5f32 + 0.125f32 * 4.0f32 / 3.0f32)), (Mesh.torus(1.0, 0.25, 64u32, 32u32), 2.0f32 * pi * pi * 0.0625f32),
+    ] {
+        let have = m.volume()
+        assert have > want * 0.98f32 && have < want
+        assert gltf_closed(m)
+    }
+    let ground = Mesh.heights(2.0, 2.0, 3u32, [0.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32])
+    assert ground.corners[4].y == 1.0f32 && ground.corners[4].ny == 1.0f32 && ground.order.len() == 24
+}
