@@ -59,8 +59,8 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Camera, turns, shapes (box, ball, floor), many things for each model, depth, 4 samples for each dot, sun with soft shadows, 16 lamps, metal and paint, haze, 2D over it
   (`space`, `mesh`, `solid`, `solid_card`, `examples/solid`)
 - [ ] Race: Bevy's `many_cubes` against the same scene here
-- [x] Models from glTF files, with their pictures; pictures that repeat and get smaller far away
-- [x] Figures with bones that move
+- [ ] Models from glTF files, with their pictures; pictures that repeat and get smaller far away
+- [ ] Figures with bones that move
 - [ ] Leaving out what the camera does not see
 - [ ] Physics, rays and a character that walks, in 3D
 - [ ] Sky pictures, glow around bright things, see-through things, particles in 3D, shadows far away
