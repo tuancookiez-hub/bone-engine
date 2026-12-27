@@ -24,6 +24,97 @@ pub shareable extern service Card {
     @indirect priv fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32;
     @indirect priv fn c8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> i32;
     @indirect priv fn c10(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64, k: u64) -> i32;
+
+    // Metal, for `metal.blood`. Objective-C underneath: `metal_pool` collects what nobody owns, `metal_release` gives back what the painter made.
+    priv fn metal_device() -> u64 = "MTLCreateSystemDefaultDevice";
+    priv fn metal_class(name: std.ffi.CStr) -> Apple = "objc_getClass";
+    priv fn metal_pool() -> u64 = "objc_autoreleasePoolPush";
+    priv fn metal_pool_end(pool: u64) = "objc_autoreleasePoolPop";
+    priv fn metal_keep(o: u64) -> u64 = "objc_retain";
+    priv fn metal_release(o: u64) = "objc_release";
+    priv fn metal_print(letters: u64) -> i32 = "puts";
+    @objc("new") priv fn metal_new(class: Apple) -> Apple;
+    @objc("stringWithUTF8String:") priv fn metal_string(class: Apple, @ptr s: [u8]) -> u64;
+    @objc("localizedDescription") priv fn metal_why(error: Apple) -> Apple;
+    @objc("UTF8String") priv fn metal_letters(o: Apple) -> u64;
+    // What the device makes.
+    @objc("newCommandQueue") priv fn metal_queue(o: Apple) -> u64;
+    @objc("newBufferWithLength:options:") priv fn metal_buffer(o: Apple, bytes: u64, how: u64) -> u64;
+    @objc("contents") priv fn metal_inside(o: Apple) -> u64;
+    @objc("newLibraryWithSource:options:error:") priv fn metal_library(o: Apple, code: Apple, how: u64, mut error: u64) -> u64;
+    @objc("newFunctionWithName:") priv fn metal_function(o: Apple, name: Apple) -> u64;
+    @objc("newRenderPipelineStateWithDescriptor:error:") priv fn metal_pipeline(o: Apple, d: Apple, mut error: u64) -> u64;
+    @objc("newDepthStencilStateWithDescriptor:") priv fn metal_far_state(o: Apple, d: Apple) -> u64;
+    @objc("newSamplerStateWithDescriptor:") priv fn metal_sampler(o: Apple, d: Apple) -> u64;
+    @objc("newTextureWithDescriptor:") priv fn metal_texture(o: Apple, d: Apple) -> u64;
+    // How it should be.
+    @objc("objectAtIndexedSubscript:") priv fn metal_at(list: Apple, i: u64) -> Apple;
+    @objc("attributes") priv fn metal_attributes(o: Apple) -> Apple;
+    @objc("layouts") priv fn metal_layouts(o: Apple) -> Apple;
+    @objc("setFormat:") priv fn metal_set_format(o: Apple, n: u64);
+    @objc("setOffset:") priv fn metal_set_offset(o: Apple, n: u64);
+    @objc("setBufferIndex:") priv fn metal_set_row(o: Apple, n: u64);
+    @objc("setStride:") priv fn metal_set_stride(o: Apple, n: u64);
+    @objc("setStepFunction:") priv fn metal_set_step(o: Apple, n: u64);
+    @objc("setVertexFunction:") priv fn metal_set_corners(o: Apple, f: Apple);
+    @objc("setFragmentFunction:") priv fn metal_set_dots(o: Apple, f: Apple);
+    @objc("setVertexDescriptor:") priv fn metal_set_fields(o: Apple, d: Apple);
+    @objc("colorAttachments") priv fn metal_colours(o: Apple) -> Apple;
+    @objc("setPixelFormat:") priv fn metal_set_pixels(o: Apple, n: u64);
+    @objc("setBlendingEnabled:") priv fn metal_set_mixing(o: Apple, on: bool);
+    @objc("setSourceRGBBlendFactor:") priv fn metal_set_from(o: Apple, n: u64);
+    @objc("setDestinationRGBBlendFactor:") priv fn metal_set_onto(o: Apple, n: u64);
+    @objc("setSourceAlphaBlendFactor:") priv fn metal_set_from_solid(o: Apple, n: u64);
+    @objc("setDestinationAlphaBlendFactor:") priv fn metal_set_onto_solid(o: Apple, n: u64);
+    @objc("setDepthAttachmentPixelFormat:") priv fn metal_set_far_pixels(o: Apple, n: u64);
+    @objc("setRasterSampleCount:") priv fn metal_set_samples(o: Apple, n: u64);
+    @objc("setMinFilter:") priv fn metal_set_small(o: Apple, n: u64);
+    @objc("setMagFilter:") priv fn metal_set_large(o: Apple, n: u64);
+    @objc("setCompareFunction:") priv fn metal_set_compare(o: Apple, n: u64);
+    @objc("setDepthCompareFunction:") priv fn metal_set_nearer(o: Apple, n: u64);
+    @objc("setDepthWriteEnabled:") priv fn metal_set_far_write(o: Apple, on: bool);
+    @objc("setTextureType:") priv fn metal_set_type(o: Apple, n: u64);
+    @objc("setWidth:") priv fn metal_set_width(o: Apple, n: u64);
+    @objc("setHeight:") priv fn metal_set_height(o: Apple, n: u64);
+    @objc("setSampleCount:") priv fn metal_set_image_samples(o: Apple, n: u64);
+    @objc("setUsage:") priv fn metal_set_use(o: Apple, n: u64);
+    @objc("setStorageMode:") priv fn metal_set_place(o: Apple, n: u64);
+    // The layer that is on the screen.
+    @objc("setDevice:") priv fn metal_set_device(layer: Apple, device: Apple);
+    @objc("setDrawableSize:") priv fn metal_set_size(layer: Apple, move size: AppleTwo);
+    @objc("nextDrawable") priv fn metal_drawable(layer: Apple) -> u64;
+    @objc("texture") priv fn metal_page(drawable: Apple) -> Apple;
+    // The orders of one picture.
+    @objc("commandBuffer") priv fn metal_orders(queue: Apple) -> u64;
+    @objc("presentDrawable:") priv fn metal_show(orders: Apple, drawable: Apple);
+    @objc("commit") priv fn metal_send(orders: Apple);
+    @objc("waitUntilCompleted") priv fn metal_wait(orders: Apple);
+    @objc("endEncoding") priv fn metal_end_part(o: Apple);
+    @objc("blitCommandEncoder") priv fn metal_copying(orders: Apple) -> Apple;
+    @objc("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
+    priv fn metal_copy(o: Apple, from: Apple, at: u64, row: u64, all: u64, move size: MetalThree, to: Apple, slice: u64, level: u64, move place: MetalThree);
+    @objc("renderPassDescriptor") priv fn metal_pass(class: Apple) -> Apple;
+    @objc("depthAttachment") priv fn metal_fars(pass: Apple) -> Apple;
+    @objc("setTexture:") priv fn metal_set_image(o: Apple, image: Apple);
+    @objc("setResolveTexture:") priv fn metal_set_whole(o: Apple, image: Apple);
+    @objc("setLoadAction:") priv fn metal_set_begin(o: Apple, n: u64);
+    @objc("setStoreAction:") priv fn metal_set_keep(o: Apple, n: u64);
+    @objc("setClearColor:") priv fn metal_set_clear(o: Apple, move c: MetalFour);
+    @objc("setClearDepth:") priv fn metal_set_clear_far(o: Apple, far: f64);
+    @objc("renderCommandEncoderWithDescriptor:") priv fn metal_drawing(orders: Apple, pass: Apple) -> Apple;
+    @objc("setRenderPipelineState:") priv fn metal_use(o: Apple, state: Apple);
+    @objc("setDepthStencilState:") priv fn metal_use_nearer(o: Apple, state: Apple);
+    @objc("setFrontFacingWinding:") priv fn metal_front(o: Apple, n: u64);
+    @objc("setCullMode:") priv fn metal_leave_out(o: Apple, n: u64);
+    @objc("setDepthBias:slopeScale:clamp:") priv fn metal_farther(o: Apple, by: f32, slope: f32, most: f32);
+    @objc("setVertexBuffer:offset:atIndex:") priv fn metal_vertices(o: Apple, buffer: Apple, at: u64, i: u64);
+    @objc("setVertexBytes:length:atIndex:") priv fn metal_numbers(o: Apple, at: u64, bytes: u64, i: u64);
+    @objc("setFragmentBuffer:offset:atIndex:") priv fn metal_for_dots(o: Apple, buffer: Apple, at: u64, i: u64);
+    @objc("setFragmentTexture:atIndex:") priv fn metal_sheet(o: Apple, image: Apple, i: u64);
+    @objc("setFragmentSamplerState:atIndex:") priv fn metal_reads(o: Apple, sampler: Apple, i: u64);
+    @objc("drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:") priv fn metal_draw(o: Apple, kind: u64, from: u64, corners: u64, things: u64, first: u64);
+    @objc("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:")
+    priv fn metal_draw_order(o: Apple, kind: u64, corners: u64, number: u64, order: Apple, at: u64, things: u64, base: i64, first: u64);
 }
 
 priv fn put(at: u64, n: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(n) }
@@ -119,6 +210,8 @@ pub struct Painter {
     fit: PageFit = .Whole
     /// Android: what `surface` was made of.
     window: u64 = 0
+    /// The iPhone: everything of `metal.blood`.
+    metal: MetalCard = MetalCard {}
     /// The widest and highest a sheet can be.
     pub most: u32
     /// How many times the card was told to draw for the last picture of the window.
@@ -175,6 +268,9 @@ priv fn card_buffer(mut p: Painter, bytes: u64, use_: u32, wants: u32) -> (u64, 
 
 /// Opens the card for a window. `waits`: whether a picture waits for the screen, as games do. Without, it goes as fast as it can, for measuring.
 pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Card, std.Unsafe } {
+    match std.os.target() { .MacOs => metal_open(window), _ => card_open(window, module, waits) }
+}
+priv fn card_open(window: u64, module: u64, waits: bool) -> Painter needs { Card, std.Unsafe } {
     let find = card_door()
     assert find != 0
     let v = Vk { get: find, instance: 0, device: 0 }
@@ -419,7 +515,7 @@ priv fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u
     get_long(out)
 }
 
-priv fn Painter.semaphore(mut p: Painter) -> u64 needs { Card, std.Unsafe } {
+priv fn card_semaphore(mut p: Painter) -> u64 needs { Card, std.Unsafe } {
     let order = p.desk.block(24, 9u32)
     let out = p.desk.block(8, 0u32)
     good(Card.c4(vk(p.v, c"vkCreateSemaphore"), p.v.device, order, 0, out))
@@ -447,113 +543,9 @@ priv fn Painter.make_turns(mut p: Painter) needs { Card, std.Unsafe } {
         put(fence + 16, 1u32)
         good(Card.c4(vk(v, c"vkCreateFence"), v.device, fence, 0, got))
         let fence_at = get_long(got)
-        let free = p.semaphore()
+        let free = card_semaphore(mut p)
         p.turns.push(Turn { orders, fence: fence_at, free })
     }
-}
-
-/// The images of the window at its present size. False while it has none, such as when it is minimised.
-priv fn card_make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
-    let v = p.v
-    let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
-    p.desk.used = 0
-    let facts = p.desk.block(56, 0u32)
-    good(Card.c3(vk(v, c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"), p.physical, p.surface, facts))
-    let (w, h) = (get(facts + 8), get(facts + 12))
-    if w == 0u32 || h == 0u32 { return false }
-    let count = p.desk.block(8, 0u32)
-    put(count, 16u32)
-    let ways = p.desk.block(64, 0u32)
-    let _ = Card.c4(vk(v, c"vkGetPhysicalDeviceSurfacePresentModesKHR"), p.physical, p.surface, count, ways)
-    // 2 waits for the screen, and every card has it. 0 never waits.
-    let way = 2u32
-    if !p.waits { for i in 0u64..get(count).to_u64() { if get(ways + i * 4) == 0u32 { way = 0u32 } } }
-    let old = p.pages.chain
-    let order = p.desk.block(104, 1000001000u32)
-    put_long(order + 24, p.surface)
-    let images = get(facts) + 1u32
-    let most = get(facts + 4)
-    put(order + 32, if most > 0u32 && images > most { most } else { images })
-    put(order + 36, p.format)
-    put(order + 40, p.space)
-    put(order + 44, w)
-    put(order + 48, h)
-    put(order + 52, 1u32)
-    put(order + 56, 0x11u32)
-    // Android turns the picture with the phone when it is told that it comes upright.
-    put(order + 80, if get(facts + 36) & 1u32 == 1u32 { 1u32 } else { get(facts + 40) })
-    // Not see-through, or whatever the window wants.
-    let covers = get(facts + 44)
-    put(order + 84, if covers & 1u32 == 1u32 { 1u32 } else if covers & 8u32 == 8u32 { 8u32 } else { covers & (~covers + 1u32) })
-    put(order + 88, way)
-    put(order + 92, 1u32)
-    put_long(order + 96, old)
-    let out = p.desk.block(8, 0u32)
-    good(Card.c4(vk(v, c"vkCreateSwapchainKHR"), v.device, order, 0, out))
-    let chain = get_long(out)
-    card_forget_pages(mut p)
-    put(count, 16u32)
-    let all = p.desk.block(128, 0u32)
-    good(Card.c4(vk(v, c"vkGetSwapchainImagesKHR"), v.device, chain, count, all))
-    let pages = Pages { chain, w, h }
-    for i in 0u64..get(count).to_u64() {
-        let image = get_long(all + i * 8)
-        let view = card_image_view(mut p, image, p.format)
-        let view_at = p.desk.long(view)
-        let frame = p.desk.block(64, 37u32)
-        put_long(frame + 24, p.pass)
-        put(frame + 32, 1u32)
-        put_long(frame + 40, view_at)
-        put(frame + 48, w)
-        put(frame + 52, h)
-        put(frame + 56, 1u32)
-        good(Card.c4(vk(v, c"vkCreateFramebuffer"), v.device, frame, 0, out))
-        pages.images.push(image)
-        pages.views.push(view)
-        pages.frames.push(get_long(out))
-        pages.done.push(p.semaphore())
-    }
-    p.pages = pages
-    true
-}
-
-priv fn card_forget_pages(mut p: Painter) needs { Card } {
-    let v = p.v
-    solid_forget(mut p)
-    for f in p.pages.frames { let _ = Card.c3(vk(v, c"vkDestroyFramebuffer"), v.device, f, 0) }
-    for i in p.pages.views { let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, i, 0) }
-    for s in p.pages.done { let _ = Card.c3(vk(v, c"vkDestroySemaphore"), v.device, s, 0) }
-    if p.pages.chain != 0 { let _ = Card.c3(vk(v, c"vkDestroySwapchainKHR"), v.device, p.pages.chain, 0) }
-    p.pages = Pages {}
-}
-
-priv fn card_image_view(mut p: Painter, image: u64, format: u32) -> u64 needs { Card, std.Unsafe } {
-    let order = p.desk.block(80, 15u32)
-    put_long(order + 24, image)
-    put(order + 32, 1u32)
-    put(order + 36, format)
-    put(order + 56, 1u32)
-    put(order + 64, 1u32)
-    put(order + 72, 1u32)
-    let out = p.desk.block(8, 0u32)
-    good(Card.c4(vk(p.v, c"vkCreateImageView"), p.v.device, order, 0, out))
-    get_long(out)
-}
-
-/// An image goes over from one use to another.
-priv fn card_turn_image(mut p: Painter, orders: u64, image: u64, from: (u32, u32, u32), to: (u32, u32, u32)) needs { Card, std.Unsafe } {
-    let b = p.desk.block(72, 45u32)
-    put(b + 16, from.1)
-    put(b + 20, to.1)
-    put(b + 24, from.0)
-    put(b + 28, to.0)
-    put(b + 32, 0xffffffffu32)
-    put(b + 36, 0xffffffffu32)
-    put_long(b + 40, image)
-    put(b + 48, 1u32)
-    put(b + 56, 1u32)
-    put(b + 64, 1u32)
-    let _ = Card.c10(p.v.barrier, orders, from.2.to_u64(), to.2.to_u64(), 0, 0, 0, 0, 0, 1, b)
 }
 
 /// Hands the orders to the card: it waits for `after`, then tells `done` and `fence`. Each may be 0.
@@ -578,4 +570,7 @@ priv fn card_send(mut p: Painter, orders: u64, after: u64, done: u64, fence: u64
 }
 
 /// Waits until the card has nothing left to do.
-pub fn Painter.rest(p: Painter) needs { Card } { let _ = Card.c1(vk(p.v, c"vkDeviceWaitIdle"), p.v.device) }
+pub fn Painter.rest(p: Painter) needs { Card } {
+    match std.os.target() { .MacOs => metal_rest(p), _ => card_rest(p) }
+}
+priv fn card_rest(p: Painter) needs { Card } { let _ = Card.c1(vk(p.v, c"vkDeviceWaitIdle"), p.v.device) }

@@ -1,0 +1,310 @@
+/// The graphics card of the iPhone, spoken to through Metal: the same pictures, shapes and words as `vulkan.blood` and `sprite_show.blood` make. Solid things
+/// are in `metal_solid.blood`. Everything here is reached from the functions of `Painter`, which look at the system first, so a game does not notice.
+///
+/// Metal has no memory with fixed places: every order is a message to an object. What a method with `new` in its name gives belongs to the painter and is
+/// given back with `metal_free`; everything else belongs to the pool of the present picture.
+namespace games
+
+/// Where the shaders find what is not from a sheet: `Picture` or `Corner`, `Solid`, and the few numbers about the view (see shaders/build_metal.py).
+const METAL_FIRST: u64 = 28
+const METAL_SECOND: u64 = 29
+const METAL_PAGE: u64 = 30
+/// Blue in the lowest byte, red in the lowest byte, and distances.
+const METAL_SCREEN: u64 = 80
+const METAL_SHEET: u64 = 70
+const METAL_FAR: u64 = 252
+
+/// How many bytes, colours or places: the structures that Metal takes by value.
+@repr(C) @derive(Copy)
+struct MetalThree { a: u64, b: u64, c: u64 }
+@repr(C) @derive(Copy)
+struct MetalFour { a: f64, b: f64, c: f64, d: f64 }
+
+/// Memory that the program writes and the card reads.
+@derive(Copy)
+struct MetalRoom { buffer: u64 = 0, at: u64 = 0, bytes: u64 = 0 }
+
+/// One picture that is being made while others are shown. `sent` is its list of orders, to wait for.
+@derive(Copy)
+struct MetalTurn { sent: u64 = 0, pictures: MetalRoom = MetalRoom {}, changes: MetalRoom = MetalRoom {}, things: MetalRoom = MetalRoom {}, scene: MetalRoom = MetalRoom {} }
+
+struct MetalCard {
+    device: u64 = 0
+    queue: u64 = 0
+    layer: u64 = 0
+    pictures: u64 = 0
+    shapes: u64 = 0
+    smooth: u64 = 0
+    crisp: u64 = 0
+    turns: [MetalTurn; 3] = [MetalTurn {}, MetalTurn {}, MetalTurn {}]
+    turn: u64 = 0
+    solid: MetalSolid = MetalSolid {}
+}
+
+priv fn metal_text(s: str) -> Apple needs { Card } { Apple { raw: Card.metal_string(Card.metal_class(c"NSString"), phone_text(s).view_of()) } }
+priv fn metal_free(o: u64) needs { Card } { if o != 0 { Card.metal_release(o) } }
+
+/// At least `bytes` of room, half as much again so that it does not grow with each new picture. The card has to be done with the one before.
+priv fn metal_room(device: u64, before: MetalRoom, bytes: u64) -> MetalRoom needs { Card } {
+    if bytes <= before.bytes { return before }
+    metal_free(before.buffer)
+    let size = std.num.max(bytes + bytes / 2, 4096u64)
+    let buffer = Card.metal_buffer(Apple { raw: device }, size, 0)
+    assert buffer != 0
+    MetalRoom { buffer, at: Card.metal_inside(Apple { raw: buffer }), bytes: size }
+}
+
+/// One of the shaders, from its text.
+priv fn metal_shader(device: u64, code: str) -> Apple needs { Card, std.Unsafe } {
+    let error: u64 = 0
+    let library = Card.metal_library(Apple { raw: device }, metal_text(code), 0, mut error)
+    if library == 0 && error != 0 {
+        // Into the log of the phone, or nobody would know which line it was.
+        let _ = Card.metal_print(Card.metal_letters(Card.metal_why(Apple { raw: error })))
+    }
+    assert library != 0
+    let f = Card.metal_function(Apple { raw: library }, metal_text("shader"))
+    metal_free(library)
+    Apple { raw: f }
+}
+
+/// What a vertex is made of: for each field its kind, where it begins, and which row of memory it is in; then for each row its size, and whether it is for
+/// each corner (1) or for each thing (2).
+priv fn metal_fields(fields: [(u64, u64, u64)], rows: [(u64, u64, u64)]) -> Apple needs { Card } {
+    let d = Card.metal_new(Card.metal_class(c"MTLVertexDescriptor"))
+    let list = Card.metal_attributes(d)
+    for i in 0..fields.len() {
+        let one = Card.metal_at(list, i)
+        Card.metal_set_format(one, fields[i].0)
+        Card.metal_set_offset(one, fields[i].1)
+        Card.metal_set_row(one, fields[i].2)
+    }
+    let layouts = Card.metal_layouts(d)
+    for r in rows {
+        let one = Card.metal_at(layouts, r.0)
+        Card.metal_set_stride(one, r.1)
+        Card.metal_set_step(one, r.2)
+    }
+    d
+}
+
+/// Two programs for the card. `samples` 4 is for the camera of solid things, with distances. Without `dots` only distances are kept. `mixes`: see-through.
+priv fn metal_pipeline(device: u64, corners: str, dots: Option<str>, fields: Apple, samples: u64, far: bool, mixes: bool) -> u64 needs { Card, std.Unsafe } {
+    let d = Card.metal_new(Card.metal_class(c"MTLRenderPipelineDescriptor"))
+    let v = metal_shader(device, corners)
+    Card.metal_set_corners(d, v)
+    metal_free(v.raw)
+    Card.metal_set_fields(d, fields)
+    if dots is .Some(code) {
+        let f = metal_shader(device, code)
+        Card.metal_set_dots(d, f)
+        metal_free(f.raw)
+        let colour = Card.metal_at(Card.metal_colours(d), 0)
+        Card.metal_set_pixels(colour, METAL_SCREEN)
+        if mixes {
+            // Colours are multiplied by how solid they are already.
+            Card.metal_set_mixing(colour, true)
+            Card.metal_set_from(colour, 1)
+            Card.metal_set_onto(colour, 5)
+            Card.metal_set_from_solid(colour, 1)
+            Card.metal_set_onto_solid(colour, 5)
+        }
+    }
+    if far { Card.metal_set_far_pixels(d, METAL_FAR) }
+    Card.metal_set_samples(d, samples)
+    let error: u64 = 0
+    let state = Card.metal_pipeline(Apple { raw: device }, d, mut error)
+    if state == 0 && error != 0 { let _ = Card.metal_print(Card.metal_letters(Card.metal_why(Apple { raw: error }))) }
+    assert state != 0
+    metal_free(d.raw)
+    state
+}
+
+/// How dots are read: with soft steps between them or as they are, and for shadows compared with a distance.
+priv fn metal_sampler(device: u64, soft: bool, compares: bool) -> u64 needs { Card } {
+    let d = Card.metal_new(Card.metal_class(c"MTLSamplerDescriptor"))
+    let how: u64 = if soft { 1 } else { 0 }
+    Card.metal_set_small(d, how)
+    Card.metal_set_large(d, how)
+    if compares { Card.metal_set_compare(d, 3) }
+    let s = Card.metal_sampler(Apple { raw: device }, d)
+    metal_free(d.raw)
+    s
+}
+
+/// An image on the card. `use_`: 1 is read by shaders, 4 is drawn on.
+priv fn metal_image(device: u64, pixels: u64, w: u32, h: u32, samples: u64, use_: u64) -> u64 needs { Card } {
+    let d = Card.metal_new(Card.metal_class(c"MTLTextureDescriptor"))
+    Card.metal_set_type(d, if samples > 1 { 4 } else { 2 })
+    Card.metal_set_pixels(d, pixels)
+    Card.metal_set_width(d, w.to_u64())
+    Card.metal_set_height(d, h.to_u64())
+    Card.metal_set_image_samples(d, samples)
+    Card.metal_set_use(d, use_)
+    // Only the card sees it.
+    Card.metal_set_place(d, 2)
+    let t = Card.metal_texture(Apple { raw: device }, d)
+    metal_free(d.raw)
+    assert t != 0
+    t
+}
+
+/// Opens the card for a layer of the screen.
+priv fn metal_open(layer: u64) -> Painter needs { Card, std.Unsafe } {
+    let pool = Card.metal_pool()
+    let device = Card.metal_device()
+    assert device != 0
+    let m = MetalCard { device, queue: Card.metal_queue(Apple { raw: device }) }
+    // `Picture`, 32 bytes: box as 4 floats, turn as 1, tint as 4 bytes, part as 4 shorts.
+    let fields = metal_fields([(31, 0, METAL_FIRST), (28, 16, METAL_FIRST), (9, 20, METAL_FIRST), (21, 24, METAL_FIRST)], [(METAL_FIRST, 32, 2)])
+    m.pictures = metal_pipeline(device, PICTURE_CORNERS_METAL, .Some(PICTURE_DOTS_METAL), fields, 1, false, true)
+    m.shapes = metal_pipeline(device, SHAPE_CORNERS_METAL, .Some(SHAPE_DOTS_METAL), fields, 1, false, true)
+    metal_free(fields.raw)
+    m.smooth = metal_sampler(device, true, false)
+    m.crisp = metal_sampler(device, false, false)
+    let p = Painter {
+        v: Vk { get: 0, instance: 0, device: 0 }, desk: Desk { at: Card.room(1, 65536), used: 0 }, physical: 0, queue: 0, family: 0u32, surface: 0, kinds: 0, format: 0u32, space: 0u32
+        pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 0, smooth: 0, crisp: 0, pool: 0, turns: [], pages: Pages {}, waits: true, name: "Metal", most: 8192, metal: move m
+    }
+    metal_take_window(mut p, layer)
+    Card.metal_pool_end(pool)
+    p
+}
+
+priv fn metal_take_window(mut p: Painter, layer: u64) needs { Card } {
+    p.metal.layer = layer
+    p.surface = layer
+    let l = Apple { raw: layer }
+    Card.metal_set_device(l, Apple { raw: p.metal.device })
+    Card.metal_set_pixels(l, METAL_SCREEN)
+}
+
+priv fn metal_leave_window(mut p: Painter) needs { Card } {
+    metal_rest(p)
+    p.metal.layer = 0
+    p.surface = 0
+    p.pages.w = 0u32
+    p.pages.h = 0u32
+}
+
+/// Waits until the card has nothing left to do.
+priv fn metal_rest(p: Painter) needs { Card } { for t in p.metal.turns { if t.sent != 0 { Card.metal_wait(Apple { raw: t.sent }) } } }
+
+priv fn metal_end(mut p: Painter) needs { Card } {
+    metal_leave_window(mut p)
+    for n in 0..p.sheets.len() { metal_free(p.sheets[n].image) }
+    p.sheets.clear()
+    for t in p.metal.turns { for o in [t.sent, t.pictures.buffer, t.changes.buffer, t.things.buffer, t.scene.buffer] { metal_free(o) } }
+    metal_solid_end(mut p)
+    for o in [p.metal.pictures, p.metal.shapes, p.metal.smooth, p.metal.crisp, p.metal.queue, p.metal.device] { metal_free(o) }
+    p.metal = MetalCard {}
+}
+
+/// A sheet on the card. Its sampler stands where Vulkan has the set. The dots follow as a change, with the next picture.
+priv fn metal_sheet(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, soft: bool) needs { Card } {
+    let image = metal_image(p.metal.device, METAL_SHEET, w, h, 1, 1)
+    p.sheets[n.to_u64()] = OnCard { image, set: if soft { p.metal.smooth } else { p.metal.crisp }, w, h }
+    p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots)
+}
+
+/// Copies new dots of the sheets, before anything is drawn.
+priv fn metal_changes(mut p: Painter, orders: Apple, room: MetalRoom) needs { Card } {
+    if p.changes.len() == 0 { return }
+    let _ = Card.copy_dots(room.at, p.staged.view_of(), p.staged.len() * 4)
+    let copy = Card.metal_copying(orders)
+    for i in 0..p.changes.len() {
+        let c = p.changes[i]
+        let image = p.sheets[c.sheet.to_u64()].image
+        if image == 0 { continue }
+        let row = c.w.to_u64() * 4
+        Card.metal_copy(copy, Apple { raw: room.buffer }, c.at * 4, row, row * c.h.to_u64(), MetalThree { a: c.w.to_u64(), b: c.h.to_u64(), c: 1 }, Apple { raw: image }, 0, 0,
+            MetalThree { a: c.x.to_u64(), b: c.y.to_u64(), c: 0 })
+    }
+    Card.metal_end_part(copy)
+    p.changes.clear()
+    p.staged.clear()
+}
+
+/// The size of the layer follows the view, in whole dots.
+priv fn metal_size(mut p: Painter, w: u32, h: u32) needs { Card } {
+    if p.metal.layer == 0 || w == 0u32 || h == 0u32 || (p.pages.w == w && p.pages.h == h) { return }
+    p.pages.w = w
+    p.pages.h = h
+    Card.metal_set_size(Apple { raw: p.metal.layer }, AppleTwo { x: w.to_f64(), y: h.to_f64() })
+}
+
+/// The same as `Painter.show`, but never gives the dots back.
+priv fn metal_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32)) -> Option<Shot> needs { Card, std.Unsafe } {
+    if p.metal.layer == 0 || p.pages.w == 0u32 { return .None }
+    let pool = Card.metal_pool()
+    let n = p.metal.turn
+    let t = p.metal.turns[n]
+    if t.sent != 0 { Card.metal_wait(Apple { raw: t.sent }); metal_free(t.sent); t.sent = 0 }
+    // What a large sheet needed on its way does not stay.
+    if t.changes.bytes > 8000000 { metal_free(t.changes.buffer); t.changes = MetalRoom {} }
+    let bytes = pictures.len() * 32
+    t.pictures = metal_room(p.metal.device, t.pictures, bytes)
+    t.changes = metal_room(p.metal.device, t.changes, p.staged.len() * 4)
+    if bytes > 0 { let _ = Card.copy_pictures(t.pictures.at, pictures, bytes) }
+    let solid = p.metal.solid.models.len() > 0
+    if solid { metal_solid_ready(mut p, mut t, space, back) }
+    p.metal.turns[n] = t
+
+    // Waits for the screen when the game is too quick. Nothing comes back while the app is hidden.
+    let page = Card.metal_drawable(Apple { raw: p.metal.layer })
+    let orders = Apple { raw: Card.metal_orders(Apple { raw: p.metal.queue }) }
+    if page == 0 || orders.raw == 0 { Card.metal_pool_end(pool); return .None }
+    let screen = Card.metal_page(Apple { raw: page })
+    metal_changes(mut p, orders, t.changes)
+    if solid { metal_solid_orders(mut p, t, space, orders, screen, back) }
+    let pass = Card.metal_pass(Card.metal_class(c"MTLRenderPassDescriptor"))
+    let colour = Card.metal_at(Card.metal_colours(pass), 0)
+    Card.metal_set_image(colour, screen)
+    // Over what 3D has drawn already, or on the plain background.
+    Card.metal_set_begin(colour, if solid { 1 } else { 2 })
+    Card.metal_set_keep(colour, 1)
+    Card.metal_set_clear(colour, MetalFour { a: back.0.to_f64(), b: back.1.to_f64(), c: back.2.to_f64(), d: 1.0 })
+    let draw = Card.metal_drawing(orders, pass)
+    if pictures.len() > 0 { metal_runs(mut p, t, draw, pictures.len(), runs, views, wide, high) }
+    Card.metal_end_part(draw)
+    Card.metal_show(orders, Apple { raw: page })
+    Card.metal_send(orders)
+    p.metal.turns[n].sent = Card.metal_keep(orders.raw)
+    p.metal.turn = (n + 1) % 3
+    Card.metal_pool_end(pool)
+    .Some(Shot { w: p.pages.w, h: p.pages.h, dots: [] })
+}
+
+/// The drawing itself: for each run its program, view and sheet, each only when it differs from the one before.
+priv fn metal_runs(mut p: Painter, t: MetalTurn, draw: Apple, count: u64, runs: [Run], views: [View], wide: f32, high: f32) needs { Card, std.Unsafe } {
+    let (w, h) = (p.pages.w.to_f32(), p.pages.h.to_f32())
+    let k = page_zoom(p.fit, w, h, wide, high)
+    p.desk.used = 0
+    let place = p.desk.block(32, 0u32)
+    Card.metal_vertices(draw, Apple { raw: t.pictures.buffer }, 0, METAL_FIRST)
+    let (pipeline, sheet, view): (u64, u32, u32) = (0, SHAPE_SHEET, 0xffffffffu32)
+    p.draws = 0
+    for i in 0..runs.len() {
+        let run = runs[i]
+        let end = std.num.min(if i + 1 < runs.len() { runs[i + 1].first } else { count }, count)
+        if run.first >= end { continue }
+        let shapes = run.sheet == SHAPE_SHEET
+        if !shapes && (run.sheet.to_u64() >= p.sheets.len() || p.sheets[run.sheet.to_u64()].image == 0) { continue }
+        let wanted = if shapes { p.metal.shapes } else { p.metal.pictures }
+        if wanted != pipeline { Card.metal_use(draw, Apple { raw: wanted }); pipeline = wanted }
+        if run.view != view {
+            show_view(place, views[run.view.to_u64()], k, w, h, wide, high)
+            Card.metal_numbers(draw, place, 32, METAL_PAGE)
+            view = run.view
+        }
+        if !shapes && run.sheet != sheet {
+            let s = p.sheets[run.sheet.to_u64()]
+            Card.metal_sheet(draw, Apple { raw: s.image }, 0)
+            Card.metal_reads(draw, Apple { raw: s.set }, 0)
+            sheet = run.sheet
+        }
+        // 4: every corner makes a triangle with the two before.
+        Card.metal_draw(draw, 4, 0, 4, end - run.first, run.first)
+        p.draws += 1
+    }
+}

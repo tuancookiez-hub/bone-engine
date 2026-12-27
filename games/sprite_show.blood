@@ -4,6 +4,9 @@ namespace games
 /// Draws all pictures, one go for each run, and shows them. They are placed on a page of `wide` by `high`, fitted into the window. With `keep` the
 /// finished image also comes back as dots, for checking. None when there was nothing to draw on.
 pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe } {
+    match std.os.target() { .MacOs => metal_show(mut p, pictures, runs, views, space, wide, high, back), _ => card_show(mut p, pictures, runs, views, space, wide, high, back, keep) }
+}
+priv fn card_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe } {
     // A phone took the window away.
     if p.surface == 0 { return .None }
     if card_other_size(p) { let _ = card_make_pages(mut p) }
@@ -82,7 +85,7 @@ pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [Vi
     let dots: Vec<u32> = []
     if keep {
         let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
-        for i in 0u64..w.to_u64() * h.to_u64() { dots.push(get(kept.at + i * 4)) }
+        for i in 0u64..w.to_u64() * h.to_u64() { dots.push(show_dot(get(kept.at + i * 4), p.format)) }
         card_free(p, kept)
     }
 
@@ -107,7 +110,6 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
     let v = p.v
     let (w, h) = (p.pages.w.to_f32(), p.pages.h.to_f32())
     let k = page_zoom(p.fit, w, h, wide, high)
-    let (sx, sy) = (2.0f32 * k / w, 2.0f32 * k / h)
     let buffer = p.desk.long(t.pictures.buffer)
     let from = p.desk.long(0)
     let _ = Card.c5(v.bind_corners, t.orders, 0, 1, buffer, from)
@@ -125,15 +127,7 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
         let wanted = if shapes { p.shape_pipeline } else { p.pipeline }
         if wanted != pipeline { let _ = Card.c3(v.bind, t.orders, 0, wanted); pipeline = wanted }
         if run.view != view {
-            let e = views[run.view.to_u64()]
-            put_float(place, e.ax * sx)
-            put_float(place + 4, e.ay * sy)
-            put_float(place + 8, e.bx * sx)
-            put_float(place + 12, e.by * sy)
-            put_float(place + 16, (e.x - wide / 2.0f32) * sx)
-            put_float(place + 20, (e.y - high / 2.0f32) * sy)
-            // How large a dot of the screen is in this view, for the edges of shapes.
-            put_float(place + 24, 1.0f32 / std.num.max(k * std.f32.sqrt(e.ax * e.ax + e.ay * e.ay), 0.000001f32))
+            show_view(place, views[run.view.to_u64()], k, w, h, wide, high)
             let _ = Card.c6(v.constants, t.orders, p.layout, 1, 0, 28, place)
             view = run.view
         }
@@ -146,3 +140,19 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
         p.draws += 1
     }
 }
+
+/// The numbers that tell the card where a view is on a screen of `w` by `h` dots, for a page that is `k` times as large there.
+priv fn show_view(at: u64, e: View, k: f32, w: f32, h: f32, wide: f32, high: f32) needs { std.Unsafe } {
+    let (sx, sy) = (2.0f32 * k / w, 2.0f32 * k / h)
+    put_float(at, e.ax * sx)
+    put_float(at + 4, e.ay * sy)
+    put_float(at + 8, e.bx * sx)
+    put_float(at + 12, e.by * sy)
+    put_float(at + 16, (e.x - wide / 2.0f32) * sx)
+    put_float(at + 20, (e.y - high / 2.0f32) * sy)
+    // How large a dot of the screen is in this view, for the edges of shapes.
+    put_float(at + 24, 1.0f32 / std.num.max(k * std.f32.sqrt(e.ax * e.ax + e.ay * e.ay), 0.000001f32))
+}
+
+/// Blue in the lowest byte, whatever the card has there.
+priv fn show_dot(d: u32, format: u32) -> u32 { if format == 37u32 { (d & 0xff00ff00u32) | ((d & 0xffu32) << 16u32) | ((d >> 16u32) & 0xffu32) } else { d } }

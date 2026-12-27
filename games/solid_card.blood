@@ -39,6 +39,7 @@ struct SpaceCard {
 }
 
 priv fn solid_model(mut p: Painter, mesh: Mesh, sheet: u32) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { metal_model(mut p, mesh, sheet); return }
     if !p.solids.ready { solid_begin(mut p) }
     assert mesh.corners.len() > 0 && mesh.order.len() > 0
     let corners = card_room(mut p, Room {}, mesh.corners.len() * 32, 0x80u32)

@@ -1,0 +1,187 @@
+/// Solid things on the iPhone: the same two passes as `solid_card.blood`, first as the sun sees them and then as the camera does, spoken to Metal. It is
+/// the plain way of drawing them, with programs of its own (`shaders/phone_solid.*`).
+namespace games
+
+/// A shape on the card.
+@derive(Copy)
+struct MetalModel { corners: MetalRoom, order: MetalRoom, count: u32, sheet: u32 }
+
+/// The image that the sun sees is that wide and high, and the scene takes so many bytes.
+const METAL_SHADE: u32 = 2048
+const METAL_SCENE: u64 = 736
+
+struct MetalSolid {
+    ready: bool = false
+    pipeline: u64 = 0
+    shade_pipeline: u64 = 0
+    /// How distances are compared: by the camera, for which more is nearer, and by the sun.
+    nearer: u64 = 0
+    shade_nearer: u64 = 0
+    reads: u64 = 0
+    shade: u64 = 0
+    /// In the size of the screen, four samples for each dot.
+    colours: u64 = 0
+    fars: u64 = 0
+    w: u32 = 0
+    h: u32 = 0
+    models: Vec<MetalModel> = []
+}
+
+priv fn metal_model(mut p: Painter, mesh: Mesh, sheet: u32) needs { Card, std.Unsafe } {
+    let pool = Card.metal_pool()
+    if !p.metal.solid.ready { metal_solid_begin(mut p) }
+    assert mesh.corners.len() > 0 && mesh.order.len() > 0
+    let corners = metal_room(p.metal.device, MetalRoom {}, mesh.corners.len() * 32)
+    let order = metal_room(p.metal.device, MetalRoom {}, mesh.order.len() * 4)
+    let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * 32)
+    let _ = Card.copy_dots(order.at, mesh.order.view_of(), mesh.order.len() * 4)
+    p.metal.solid.models.push(MetalModel { corners, order, count: mesh.order.len().to_u32(), sheet })
+    Card.metal_pool_end(pool)
+}
+
+priv fn metal_nearer(device: u64, how: u64) -> u64 needs { Card } {
+    let d = Card.metal_new(Card.metal_class(c"MTLDepthStencilDescriptor"))
+    Card.metal_set_nearer(d, how)
+    Card.metal_set_far_write(d, true)
+    let s = Card.metal_far_state(Apple { raw: device }, d)
+    metal_free(d.raw)
+    s
+}
+
+priv fn metal_solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
+    let device = p.metal.device
+    // `Corner`, 32 bytes, for each corner, and `Solid`, 48 bytes, for each thing.
+    let fields = metal_fields([
+        (30, 0, METAL_FIRST), (30, 12, METAL_FIRST), (29, 24, METAL_FIRST), (30, 0, METAL_SECOND),
+        (9, 12, METAL_SECOND), (31, 16, METAL_SECOND), (30, 32, METAL_SECOND), (9, 44, METAL_SECOND),
+    ], [(METAL_FIRST, 32, 1), (METAL_SECOND, 48, 2)])
+    p.metal.solid.pipeline = metal_pipeline(device, SOLID_CORNERS_METAL, .Some(SOLID_DOTS_METAL), fields, 4, true, false)
+    p.metal.solid.shade_pipeline = metal_pipeline(device, SHADE_CORNERS_METAL, .None, fields, 1, true, false)
+    metal_free(fields.raw)
+    // 4: more, 3: less or the same.
+    p.metal.solid.nearer = metal_nearer(device, 4)
+    p.metal.solid.shade_nearer = metal_nearer(device, 3)
+    p.metal.solid.reads = metal_sampler(device, true, true)
+    p.metal.solid.shade = metal_image(device, METAL_FAR, METAL_SHADE, METAL_SHADE, 1, 5)
+    p.metal.solid.ready = true
+}
+
+priv fn metal_solid_end(mut p: Painter) needs { Card } {
+    let s = p.metal.solid
+    for o in [s.pipeline, s.shade_pipeline, s.nearer, s.shade_nearer, s.reads, s.shade, s.colours, s.fars] { metal_free(o) }
+    for m in s.models { metal_free(m.corners.buffer); metal_free(m.order.buffer) }
+}
+
+/// Brings the scene and all things to the card.
+priv fn metal_solid_ready(mut p: Painter, mut t: MetalTurn, s: Space, back: (f32, f32, f32)) needs { Card, std.Unsafe } {
+    let (w, h, device) = (p.pages.w, p.pages.h, p.metal.device)
+    if p.metal.solid.w != w || p.metal.solid.h != h {
+        // The turns before may still draw on them.
+        metal_rest(p)
+        metal_free(p.metal.solid.colours)
+        metal_free(p.metal.solid.fars)
+        p.metal.solid.colours = metal_image(device, METAL_SCREEN, w, h, 4, 4)
+        p.metal.solid.fars = metal_image(device, METAL_FAR, w, h, 4, 4)
+        p.metal.solid.w = w
+        p.metal.solid.h = h
+    }
+    let count: u64 = 0
+    for list in s.things { count += list.len() }
+    t.things = metal_room(device, t.things, count * 48)
+    t.scene = metal_room(device, t.scene, METAL_SCENE)
+    let at = t.things.at
+    for i in 0..s.things.len() {
+        let bytes = s.things[i].len() * 48
+        if bytes > 0 { let _ = Card.copy_solids(at, s.things[i].view_of(), bytes) }
+        at += bytes
+    }
+    metal_scene(t.scene.at, s, back, w, h)
+}
+
+/// Writes the orders of both passes. `screen` is the image that is shown.
+priv fn metal_solid_orders(mut p: Painter, t: MetalTurn, s: Space, orders: Apple, screen: Apple, back: (f32, f32, f32)) needs { Card } {
+    for shade in [true, false] {
+        let pass = Card.metal_pass(Card.metal_class(c"MTLRenderPassDescriptor"))
+        let far = Card.metal_fars(pass)
+        Card.metal_set_image(far, Apple { raw: if shade { p.metal.solid.shade } else { p.metal.solid.fars } })
+        Card.metal_set_begin(far, 2)
+        Card.metal_set_keep(far, if shade { 1 } else { 0 })
+        Card.metal_set_clear_far(far, if shade { 1.0 } else { 0.0 })
+        if !shade {
+            let colour = Card.metal_at(Card.metal_colours(pass), 0)
+            Card.metal_set_image(colour, Apple { raw: p.metal.solid.colours })
+            // Four samples for each dot, put together into the screen's image.
+            Card.metal_set_whole(colour, screen)
+            Card.metal_set_begin(colour, 2)
+            Card.metal_set_keep(colour, 2)
+            Card.metal_set_clear(colour, MetalFour { a: back.0.to_f64(), b: back.1.to_f64(), c: back.2.to_f64(), d: 1.0 })
+        }
+        let draw = Card.metal_drawing(orders, pass)
+        if !shade || s.shadows { metal_solid_draw(p, t, s, draw, shade) }
+        Card.metal_end_part(draw)
+    }
+}
+
+priv fn metal_solid_draw(p: Painter, t: MetalTurn, s: Space, draw: Apple, shade: bool) needs { Card } {
+    let c = p.metal.solid
+    Card.metal_use(draw, Apple { raw: if shade { c.shade_pipeline } else { c.pipeline } })
+    Card.metal_use_nearer(draw, Apple { raw: if shade { c.shade_nearer } else { c.nearer } })
+    // The camera leaves out what looks away. The sun sees both sides, a little farther off, so that nothing shades itself.
+    Card.metal_front(draw, 1)
+    Card.metal_leave_out(draw, if shade { 0 } else { 2 })
+    if shade { Card.metal_farther(draw, 1.0, 1.5, 0.0) }
+    Card.metal_vertices(draw, Apple { raw: t.scene.buffer }, 0, 0)
+    Card.metal_vertices(draw, Apple { raw: t.things.buffer }, 0, METAL_SECOND)
+    if !shade {
+        Card.metal_for_dots(draw, Apple { raw: t.scene.buffer }, 0, 0)
+        Card.metal_sheet(draw, Apple { raw: c.shade }, 1)
+        Card.metal_reads(draw, Apple { raw: c.reads }, 1)
+    }
+    let first: u64 = 0
+    for i in 0..s.things.len() {
+        let count = s.things[i].len()
+        if count == 0 { continue }
+        let m = c.models[i]
+        if !shade {
+            let sheet = p.sheets[m.sheet.to_u64()]
+            Card.metal_sheet(draw, Apple { raw: sheet.image }, 0)
+            Card.metal_reads(draw, Apple { raw: sheet.set }, 0)
+        }
+        Card.metal_vertices(draw, Apple { raw: m.corners.buffer }, 0, METAL_FIRST)
+        // 3: triangles; 1: numbers of 32 bits.
+        Card.metal_draw_order(draw, 3, m.count.to_u64(), 1, Apple { raw: m.order.buffer }, 0, count, 0i64, first)
+        first += count
+    }
+}
+
+priv fn metal_put(at: u64, a: V3, k: f32, last: f32) needs { std.Unsafe } {
+    put_float(at, a.x * k)
+    put_float(at + 4, a.y * k)
+    put_float(at + 8, a.z * k)
+    put_float(at + 12, last)
+}
+
+/// The numbers of the scene, as `phone_solid.glsl` has them.
+priv fn metal_scene(to: u64, s: Space, back: (f32, f32, f32), w: u32, h: u32) needs { std.Unsafe } {
+    // One image for all shadows: farther than this they would be too coarse.
+    let reach = if s.shadow_reach < 30.0f32 { s.shadow_reach } else { 30.0f32 }
+    let see = s.eye.matrix(w.to_f32() / h.to_f32())
+    let (_, _, behind) = s.eye.ways()
+    let far = s.eye.place.minus(s.eye.to).long()
+    let middle = s.eye.place.minus(behind.times(if far < reach { far } else { reach }))
+    let sun = s.sun.unit()
+    let sun_see = sun_matrix(sun, middle, reach, METAL_SHADE.to_f32())
+    for i in 0u64..16 { put_float(to + i * 4, see[i]); put_float(to + 64 + i * 4, sun_see[i]) }
+    let lamps = std.num.min(s.lamps.len(), 16)
+    metal_put(to + 128, s.eye.place, 1.0, lamps.to_f32())
+    metal_put(to + 144, sun, 1.0, 2.0f32 * reach / METAL_SHADE.to_f32())
+    metal_put(to + 160, s.sun_colour, s.sun_power, if s.shadows { 1.0 } else { 0.0 })
+    metal_put(to + 176, s.sky, 1.0, 0.0)
+    metal_put(to + 192, s.ground, 1.0, 0.0)
+    metal_put(to + 208, v3(std.f32.pow(back.0, 2.2), std.f32.pow(back.1, 2.2), std.f32.pow(back.2, 2.2)), 1.0, s.fog)
+    for i in 0..lamps {
+        let l = s.lamps[i]
+        metal_put(to + 224 + i * 32, l.place, 1.0, l.reach)
+        metal_put(to + 240 + i * 32, l.colour, l.power, 0.0)
+    }
+}

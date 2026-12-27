@@ -222,6 +222,8 @@ priv fn phone_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
         g.began += gone
         g.last += gone
     }
+    // What the card draws on has the size of the screen; Android says so by itself.
+    if std.os.target() is .MacOs { metal_size(mut g.painter, g.os.w.to_u32(), g.os.h.to_u32()) }
     pad_next(mut g.pads[0])
     for i in 0..g.os.news.len() { phone_one(mut g, g.os.news[i]) }
     g.os.news.clear()

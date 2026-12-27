@@ -56,12 +56,7 @@ pub fn Painter.change_sheet(mut p: Painter, sheet: Sheet, x: u32, y: u32, w: u32
 pub fn Painter.drop_sheet(mut p: Painter, sheet: Sheet) needs { Card } {
     let s = p.sheets[sheet.n.to_u64()]
     if s.image == 0 { return }
-    let v = p.v
-    let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
-    let _ = Card.c3(vk(v, c"vkDestroyDescriptorPool"), v.device, s.pool, 0)
-    let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, s.view, 0)
-    let _ = Card.c3(vk(v, c"vkDestroyImage"), v.device, s.image, 0)
-    let _ = Card.c3(vk(v, c"vkFreeMemory"), v.device, s.memory, 0)
+    match std.os.target() { .MacOs => { metal_rest(p); metal_free(s.image) }, _ => card_free_sheet(p, s) }
     p.sheets[sheet.n.to_u64()] = OnCard {}
     let kept: Vec<Change> = []
     for c in p.changes { if c.sheet != sheet.n { kept.push(c) } }
@@ -69,9 +64,19 @@ pub fn Painter.drop_sheet(mut p: Painter, sheet: Sheet) needs { Card } {
     p.changes = kept
 }
 
+priv fn card_free_sheet(p: Painter, s: OnCard) needs { Card } {
+    let v = p.v
+    let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
+    let _ = Card.c3(vk(v, c"vkDestroyDescriptorPool"), v.device, s.pool, 0)
+    let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, s.view, 0)
+    let _ = Card.c3(vk(v, c"vkDestroyImage"), v.device, s.image, 0)
+    let _ = Card.c3(vk(v, c"vkFreeMemory"), v.device, s.memory, 0)
+}
+
 /// Makes the image and the names the card needs for it. The dots follow as a change.
 priv fn sheet_put(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, soft: bool) needs { Card, std.Unsafe } {
     assert w > 0u32 && h > 0u32 && w <= p.most && h <= p.most && dots.len() == w.to_u64() * h.to_u64()
+    if std.os.target() is .MacOs { metal_sheet(mut p, n, dots, w, h, soft); return }
     let v = p.v
     p.desk.used = 0
     let out = p.desk.block(8, 0u32)
