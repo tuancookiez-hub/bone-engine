@@ -7,7 +7,7 @@ Early work. It runs on Windows with a Vulkan graphics card. Phones, inside a [Bo
 
 ## A whole game
 
-Catch the coins, from [`examples/hello`](examples/hello/main.blood). The finished program is 0.5 MB.
+Catch the coins, from [`examples/hello`](examples/hello/main.blood). The finished program is 1.3 MB.
 
 ```blood
 pub fn main() -> u8 {
@@ -117,9 +117,9 @@ Each file has a sample on top.
 | From a click to a place in the world and back; lines and boxes to look for faults | `solid_ray`, `solid_line` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
 | Models from glTF files as Blender writes them, animations, pictures that repeat | `gltf_show`, `skin`, `sheet_surface` |
-| Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
-| Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
-| Keys, mouse, wheel, game pads | `keys`, `pads` |
+| Text from font files, with wrapping, borders and shadows, from left and right, emoji; fields to type into | `text_game`, `text_write`, `text_field` |
+| Effects and music from WAV, Ogg and MP3 or worked out in code, at places in the world, with echo and rooms | `sound_game`, `sound_space`, `sound_make` |
+| Keys, mouse, wheel, game pads, fingers, a stick and buttons on the screen | `keys`, `pads`, `fingers`, `thumbs` |
 | Equal steps, timers, curves, tweens | `clock`, `clock_ease` |
 | Menu, play and pause; news between systems | `state`, `messages` |
 | Things that hang on other things | `family` |
@@ -147,16 +147,18 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 
 ## Not yet
 
-- Phones, Mac and Linux. Other graphics cards than the one above were not tried.
-- 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, see-through things,
-  and leaving out what the camera does not see. It has not been raced against Bevy.
-- Music from Ogg or MP3. Sound stops while the window is dragged.
+- Phones compile, for Android and the iPhone, and nobody has seen a game run on one. The iPhone draws 3D the plain way so far: no sky, glow, bones or see-through things.
+- Mac and Linux. Other graphics cards than the one above were not tried.
+- In the editor and its scenes: the sky and its settings, 3D particles, sounds, and animations of models. Code has all of them.
+- 3D: things mirrored in each other, light that bounces, decals, faces that change their shape (morph targets), one animation for the legs and another for the arms.
 - Physics runs on one core, and a body is one shape, not several.
-- Text: writing from right to left, letters that join, fonts in `.otf`.
+- Finding ways around walls, and playing over a network.
+- Sound: Opus. Text: a dictionary for Thai, the spelling rules of Khmer, Burmese and Tibetan.
+- Most of it was tried by tests, made-up clicks and pictures that programs take of themselves. Few hands have played with it, and few ears have heard it.
 
 ## Build
 
-Blood 0.0.24, with a Vulkan driver:
+Blood 0.0.25, with a Vulkan driver:
 
     blood build example_hello.main --release -o hello.exe
     blood test
