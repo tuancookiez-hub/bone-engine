@@ -1,0 +1,89 @@
+namespace games
+
+/// Size 10: every letter is 6 wide, A before B 1 closer, a line is 10 high and its letters stand 8 below its top.
+priv fn text_ready(w: u32, h: u32) -> (Text, TextStyle) fails { FontError } {
+    let t = Text.new(w, h)
+    let font = t.add(Font.read(font_made(true))?)
+    let style = t.style(font, 10.0)
+    (t, style)
+}
+
+test "text is as wide as its letters, with pairs that stand closer" {
+    let (t, style) = text_ready(128u32, 128u32)?
+    let one = t.measure(style, "AB", TextLook {})
+    assert (one.w - 11.0f32).abs() < 0.01f32 && one.h == 10.0f32 && one.lines == 1u32
+    let two = t.measure(style, "A\nEEE", TextLook { size: 20.0, lines: 1.5 })
+    assert (two.w - 36.0f32).abs() < 0.01f32 && (two.h - 50.0f32).abs() < 0.01f32 && two.lines == 2u32
+}
+
+test "lines break between words, and within a word that is too wide" {
+    let (t, style) = text_ready(128u32, 128u32)?
+    // Room for three letters. A space at a break belongs to no line.
+    for (s, lines, wide) in [("EE EE", 2u32, 12.0f32), ("EEEEEEE", 3u32, 18.0f32), ("E E E E", 2u32, 18.0f32), ("E   EE", 2u32, 12.0f32), ("", 1u32, 0.0f32), ("E\n", 2u32, 6.0f32), ("EEE", 1u32, 18.0f32)] {
+        let room = t.measure(style, s, TextLook { wrap: 18.0 })
+        assert room.lines == lines
+        assert (room.w - wide).abs() < 0.01f32
+    }
+    // Narrower than one letter still comes to an end.
+    assert t.measure(style, "EEE", TextLook { wrap: 1.0 }).lines == 3u32
+}
+
+test "left, middle and right, top and bottom" {
+    let (t, style) = text_ready(128u32, 128u32)?
+    // A is 5 dots large and stands at the left of its 6: its middle is 2.5 to the right and 2.5 above the foot.
+    for (side, x) in [(TextSide.Left, 102.5f32), (TextSide.Middle, 99.5f32), (TextSide.Right, 96.5f32)] {
+        let out: Vec<Picture> = []
+        t.write(mut out, style, "A", 100.0, 50.0, TextLook { side })
+        assert out.len() == 1 && (out[0].x - x).abs() < 0.01f32 && (out[0].y - 55.5f32).abs() < 0.01f32
+    }
+    for (stand, y) in [(TextStand.Foot, 47.5f32), (TextStand.Middle, 45.5f32), (TextStand.Bottom, 35.5f32)] {
+        let out: Vec<Picture> = []
+        t.write(mut out, style, "A\nA", 100.0, 50.0, TextLook { stand })
+        assert out.len() == 2 && (out[0].y - y).abs() < 0.01f32 && (out[1].y - y - 10.0f32).abs() < 0.01f32
+    }
+}
+
+test "a number looks like the same digits written, and takes no new letters" {
+    let t = Text.new(128u32, 128u32)
+    let font = t.add(Font.read(font_made(true))?)
+    let style = t.style(font, 30.0, 2.0)
+    t.prepare(style, "0123456789")?
+    let letters = t.letters.len()
+    for n in [0u64, 7, 1234567890, 18446744073709551615] {
+        let (a, b): (Vec<Picture>, Vec<Picture>) = ([], [])
+        let look = TextLook { side: .Middle, stand: .Middle, still: false, shadow: 2.0 }
+        t.number(mut a, style, n, 50.0, 50.0, look)
+        t.write(mut b, style, "$n", 50.0, 50.0, look)
+        assert a.len() == b.len()
+        for i in 0..a.len() { assert (a[i].x - b[i].x).abs() < 0.01f32 && a[i].y == b[i].y && a[i].tint == b[i].tint }
+    }
+    assert t.letters.len() == letters
+}
+
+test "a full sheet says so, leaves a gap, and never writes outside" {
+    let t = Text.new(20u32, 20u32)
+    let font = t.add(Font.read(font_made(true))?)
+    let (first, second) = (t.style(font, 26.0), t.style(font, 26.0, 1.0))
+    t.prepare(first, "A")?
+    assert t.changed && t.fresh_from == 0u32 && t.fresh_to == 15u32
+    t.handed_over()
+    assert (try t.prepare(second, "B")) is .Err(.Full)
+    assert t.failed == 1 && !t.changed
+    let out: Vec<Picture> = []
+    t.write(mut out, second, "BB", 0.0, 0.0, TextLook {})
+    assert out.len() == 0
+}
+
+test "letters can lie on a part of a larger sheet" {
+    let t = Text.new(20u32, 20u32)
+    t.part_of(44u32, 10u32, 64u32, 32u32)
+    let font = t.add(Font.read(font_made(true))?)
+    let style = t.style(font, 26.0)
+    let out: Vec<Picture> = []
+    t.write(mut out, style, "A", 0.0, 0.0, TextLook {})
+    let (from, to) = part(44u32, 10u32, 15u32, 15u32, 64u32, 32u32)
+    assert out[0].from == from && out[0].to == to
+    let sheet = Vec.filled(64 * 32, 5u32)
+    t.copy_into(mut sheet)
+    assert sheet[10 * 64 + 43] == 5u32 && sheet[10 * 64 + 44] == 0u32 && sheet[17 * 64 + 51] == WHITE
+}

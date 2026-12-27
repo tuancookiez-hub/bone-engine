@@ -1,0 +1,160 @@
+namespace games
+
+/// A small font made here, 1000 units, so that no font file has to lie beside the tests:
+/// 0 nothing, 1 (A) a square of 500, 2 (B) a square with a hole of 250, 3 (C) A moved by 250, 4 (D) made of itself, 5 (E) a round shape of points beside
+/// the line only, 6 (ä, 😀) half an A. Every shape is 600 wide, A before B stands 100 closer.
+priv fn font_made(long_codes: bool) -> Vec<u8> {
+    let shapes: Vec<Vec<u8>> = [[], font_rings_made([500, 0, 0, 0, 0, 500, 500, 500], true), font_holed(), font_link(1u32, 2u32, 250u32), font_link(4u32, 2u32, 0u32), font_rings_made([0, 0, 0, 400, 400, 400, 400, 0], false), font_link(1u32, 0xau32, 0u32)]
+    let (glyf, loca) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    for s in shapes { loca.push_u16_be((glyf.len() / 2).to_u16()); glyf.push_bytes(s.view_of()); if glyf.len() % 2 == 1 { glyf.push_byte(0u8) } }
+    loca.push_u16_be((glyf.len() / 2).to_u16())
+    let head = std.bytes.Bytes.zeroed(54)
+    head.put_u16_be(18, 1000u16)
+    let maxp = std.bytes.Bytes.zeroed(6)
+    maxp.put_u16_be(4, 7u16)
+    let hhea = std.bytes.Bytes.zeroed(36)
+    hhea.put_u16_be(4, 800u16)
+    hhea.put_u16_be(6, 65336u16)
+    hhea.put_u16_be(34, 1u16)
+    let hmtx = std.bytes.Bytes.zeroed(16)
+    hmtx.put_u16_be(0, 600u16)
+    let kern = std.bytes.Bytes.new()
+    for n in [0u16, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2, 65436] { kern.push_u16_be(n) }
+    let cmap = std.bytes.Bytes.new()
+    if long_codes {
+        for n in [0u16, 1, 3, 10, 0, 12, 12, 0] { cmap.push_u16_be(n) }
+        for n in [52u32, 0, 3, 65, 69, 1, 0xe4, 0xe4, 6, 0x1f600, 0x1f600, 6] { cmap.push_u32_be(n) }
+    } else {
+        // Three pieces: A to E by adding, ä through the list, and the one that every such table ends with.
+        for n in [0u16, 1, 3, 1, 0, 12, 4, 42, 0, 6, 0, 0, 0, 69, 0xe4, 0xffff, 0, 65, 0xe4, 0xffff, 65472, 0, 1, 0, 4, 0, 6] { cmap.push_u16_be(n) }
+    }
+    let tables: Vec<(u32, Vec<u8>)> = [(0x68656164u32, head.into_vec()), (0x6D617870u32, maxp.into_vec()), (0x68686561u32, hhea.into_vec()), (0x686D7478u32, hmtx.into_vec()), (0x6B65726Eu32, kern.into_vec()), (0x636D6170u32, cmap.into_vec()), (0x6C6F6361u32, loca.into_vec()), (0x676C7966u32, glyf.into_vec())]
+    let (out, body) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    for n in [1u16, 0, 8, 0, 0, 0] { out.push_u16_be(n) }
+    for t in tables {
+        for n in [t.0, 0u32, (12 + 8 * 16 + body.len()).to_u32(), t.1.len().to_u32()] { out.push_u32_be(n) }
+        body.push_bytes(t.1.view_of())
+    }
+    out.push_bytes(body.view_of())
+    out.into_vec()
+}
+
+/// Rings of four points each.
+priv fn font_rings_made(places: Vec<i32>, on: bool) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let count = places.len() / 2
+    b.push_u16_be((count / 4).to_u16())
+    for _ in 0..4 { b.push_u16_be(0u16) }
+    for r in 0..count / 4 { b.push_u16_be((r * 4 + 3).to_u16()) }
+    b.push_u16_be(0u16)
+    // One kind for all of them, said once.
+    b.push_byte(if on { 9u8 } else { 8u8 })
+    b.push_byte((count - 1).to_u8())
+    for side in 0u64..2 {
+        let before = 0i32
+        for i in 0..count {
+            let n = places[i * 2 + side]
+            b.push_u16_be(((n - before + 65536i32) % 65536i32).to_u16())
+            before = n
+        }
+    }
+    b.into_vec()
+}
+priv fn font_holed() -> Vec<u8> { font_rings_made([0, 0, 0, 500, 500, 500, 500, 0, 125, 125, 375, 125, 375, 375, 125, 375], true) }
+
+/// Made of another shape: `kind` 2 is moved by `right`, with 8 more it is half as large.
+priv fn font_link(shape: u32, kind: u32, right: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for n in [0xffffu32, 0, 0, 0, 0, kind | 1u32, shape, right, 0] { b.push_u16_be(n.to_u16()) }
+    if kind & 8u32 != 0u32 { b.push_u16_be(0x2000u16) }
+    b.into_vec()
+}
+
+priv fn font_sum(d: FontDrawing) -> f32 { let sum: f32 = 0.0; for c in d.cover { sum += c }; sum }
+
+test "both kinds of character tables lead to the same shapes" {
+    for long in [false, true] {
+        let f = Font.read(font_made(long))?
+        assert f.count == 7u32
+        for (code, shape) in [(65u32, 1u32), (69u32, 5u32), (0xe4u32, 6u32), (70u32, 0u32), (64u32, 0u32), (0x10ffffu32, 0u32)] { assert f.shape(code) == shape }
+        assert f.shape(0x1f600u32) == if long { 6u32 } else { 0u32 }
+        assert f.wide(5u32) == 600.0f32
+        assert f.up == 800.0f32 && f.down == 200.0f32
+        assert f.pair(1u32, 2u32) == -100.0f32 && f.pair(2u32, 1u32) == 0.0f32
+    }
+}
+
+test "a square covers its dots, half a dot half, and a hole stays empty" {
+    let f = Font.read(font_made(false))?
+    let d = FontDrawing {}
+    // 500 units are 5 dots, moved by half a dot.
+    font_draw(f, 1u32, 0.01, 0.5, 0.0, 64u32, mut d)?
+    assert d.w == 8u32 && d.h == 7u32 && d.left == -1.0f32 && d.top == -6.0f32
+    let row = 3 * 8u64
+    for (x, much) in [(0u64, 0.0f32), (1u64, 0.5f32), (2u64, 1.0f32), (5u64, 1.0f32), (6u64, 0.5f32), (7u64, 0.0f32)] { assert (d.cover[row + x] - much).abs() < 0.001f32 }
+    font_draw(f, 2u32, 0.016, 0.0, 0.0, 64u32, mut d)?
+    assert d.w == 10u32
+    assert (font_sum(d) - 48.0f32).abs() < 0.01f32
+    assert d.cover[5 * 10 + 5] < 0.001f32
+}
+
+test "a round shape and joined shapes cover what they should" {
+    let f = Font.read(font_made(false))?
+    let d = FontDrawing {}
+    // Four bows between the middles of a square's sides cover five sixths of it, less a little because each is drawn as nine straight pieces.
+    font_draw(f, 5u32, 0.1, 0.0, 0.0, 64u32, mut d)?
+    assert (font_sum(d) - 1600.0f32 * 5.0f32 / 6.0f32).abs() < 7.0f32
+    font_draw(f, 3u32, 0.02, 0.0, 0.0, 64u32, mut d)?
+    assert d.left == 4.0f32 && (font_sum(d) - 100.0f32).abs() < 0.01f32
+    font_draw(f, 6u32, 0.02, 0.0, 0.0, 64u32, mut d)?
+    assert (font_sum(d) - 25.0f32).abs() < 0.01f32
+}
+
+test "a rim goes all around and not further" {
+    let f = Font.read(font_made(false))?
+    let d = FontDrawing {}
+    font_draw(f, 1u32, 0.02, 0.0, 2.0, 64u32, mut d)?
+    assert d.w == 16u32 && d.left == -3.0f32
+    let row = 8 * 16u64
+    assert d.rim[row] == 0.0f32 && d.rim[row + 1] == 1.0f32 && d.rim[row + 8] == 1.0f32 && d.rim[row + 14] == 1.0f32 && d.rim[row + 15] == 0.0f32
+    assert d.cover[row + 2] == 0.0f32
+}
+
+test "a shape made of itself, a file of another kind and one without letters are refused" {
+    let f = Font.read(font_made(false))?
+    let d = FontDrawing {}
+    let why = try font_draw(f, 4u32, 0.02, 0.0, 0.0, 64u32, mut d)
+    assert why is .Err(.Broken)
+    assert (try font_draw(f, 1u32, 1.0, 0.0, 0.0, 64u32, mut d)) is .Err(.TooLarge)
+    let words = try Font.read(std.bytes.of_str("this is a text and no font"))
+    assert words is .Err(.NotAFont)
+    let other = font_made(false)
+    other[12] = 0u8
+    assert (try Font.read(move other)) is .Err(.Missing)
+}
+
+/// Reads a file that may be broken and draws all it has. Only that this ends matters.
+priv fn font_try(move file: Vec<u8>, mut d: FontDrawing) -> bool {
+    let read = try Font.read(move file)
+    let .Ok(f) = read else { return false }
+    for code in [0u32, 65, 66, 69, 0xe4, 0xffff, 0x1f600] { let _ = f.shape(code); let _ = f.pair(code, 2u32) }
+    for shape in 0u32..std.num.min(f.count, 12u32) { let _ = f.wide(shape); font_draw(f, shape, 0.02, 0.25, 1.5, 256u32, mut d) catch { _ => {} } }
+    true
+}
+
+test "no broken file ends the program" {
+    let d = FontDrawing {}
+    for long in [false, true] {
+        let whole = font_made(long)
+        assert font_try(whole.clone(), mut d)
+        // Cut off anywhere, and every byte wrong in four ways.
+        for n in 0..whole.len() {
+            let _ = font_try(whole.slice(0, n), mut d)
+            for wrong in [0u8, 127, 128, 255] {
+                let b = whole.clone()
+                b[n] = wrong
+                let _ = font_try(move b, mut d)
+            }
+        }
+    }
+}
