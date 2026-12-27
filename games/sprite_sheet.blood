@@ -19,7 +19,7 @@ pub struct Sheet { pub n: u32, pub w: u32, pub h: u32 }
 
 /// A sheet as the card has it. `set` is what a drawing order names it by.
 @derive(Copy)
-struct OnCard { image: u64 = 0, memory: u64 = 0, view: u64 = 0, pool: u64 = 0, set: u64 = 0, w: u32 = 0, h: u32 = 0, fresh: bool = true, steps: u32 = 1 }
+struct OnCard { image: u64 = 0, memory: u64 = 0, view: u64 = 0, pool: u64 = 0, set: u64 = 0, w: u32 = 0, h: u32 = 0, fresh: bool = true, steps: u32 = 1, reads: u64 = 0 }
 
 /// New dots for a part of a sheet, on their way to the card with the next picture of the window. They begin at `at` in `Painter.staged`.
 @derive(Copy)

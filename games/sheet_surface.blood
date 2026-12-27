@@ -61,6 +61,8 @@ pub fn Painter.add_surface(mut p: Painter, image: Image, wrap: Wrap = Wrap {}) -
     let reads = surface_reads(mut p, wrap)
     let n = sheet_free(mut p)
     sheet_put(mut p, n, image.dots.view_of(), image.w, image.h, reads, steps)
+    // For those who name its image once more, as the dress of a thing does.
+    p.sheets[n.to_u64()].reads = reads
     Sheet { n, w: image.w, h: image.h }
 }
 
