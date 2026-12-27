@@ -13,6 +13,11 @@
 ///             if places.find(speeds.owners[i]) is .Some(k) { places.items[k].x += speeds.items[i].x * step }
 ///         }
 ///     }
+///
+/// Where thousands have the same kinds, line them up first. Then the same index is the same entity in each, as in plain lists:
+///
+///     let n = games.line_up(mut w.places, mut w.speeds)
+///     for i in 0..n { w.places.items[i].x += w.speeds.items[i].x * step }
 namespace games
 
 /// `n` is used again after its owner is gone; `life` tells the old one from the new one.
@@ -23,10 +28,13 @@ pub struct Entities {
     /// How often each number was given out. Even while nobody has it.
     priv lives: Vec<u32>
     priv free: Vec<u32>
+    /// Who went lately, so that `Parts.sweep` need not ask everybody, and how many went before those.
+    priv gone: Vec<Entity>
+    priv gone_before: u64
     pub count: u64
 }
 
-pub fn Entities.new() -> Entities { Entities { lives: [], free: [], count: 0 } }
+pub fn Entities.new() -> Entities { Entities { lives: [], free: [], gone: [], gone_before: 0, count: 0 } }
 
 pub fn Entities.spawn(mut a: Entities) -> Entity {
     a.count += 1
@@ -48,29 +56,47 @@ pub fn Entities.remove(mut a: Entities, e: Entity) -> bool {
     a.lives[e.n.to_u64()] += 1u32
     a.free.push(e.n)
     a.count -= 1
+    // Parts that were not swept for so long look at everything once instead.
+    if a.gone.len() >= 4096 && a.gone.len() > a.lives.len() / 2 { a.gone_before += a.gone.len(); a.gone.clear() }
+    a.gone.push(e)
     true
 }
 
 const NOWHERE: u32 = 0xffffffff
+
+/// Where the part of a number lies, and in which life of that number it was given: one look tells both.
+@derive(Copy)
+priv struct Slot { at: u32, life: u32 }
+
+/// How many of the first `owners` are the same in both.
+priv fn same_start(a: [Entity], b: [Entity]) -> u64 {
+    let most = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0
+    while i < most && a[i].n == b[i].n && a[i].life == b[i].life { i += 1 }
+    i
+}
 
 /// Everything of one kind, without gaps, so that going through all of it is as quick as memory allows. `owners[i]` has `items[i]`.
 pub struct Parts<T: std.Copy> {
     pub items: Vec<T>
     pub owners: Vec<Entity>
     /// For each number of an entity, where its part lies.
-    priv places: Vec<u32>
+    priv places: Vec<Slot>
+    /// Who got a part since the last sweep, and how many entities had gone by then.
+    priv fresh: Vec<Entity>
+    priv swept: u64
 }
 
-pub fn Parts.new<T: std.Copy>() -> Parts<T> { Parts { items: [], owners: [], places: [] } }
+pub fn Parts.new<T: std.Copy>() -> Parts<T> { Parts { items: [], owners: [], places: [], fresh: [], swept: 0 } }
 pub fn Parts.len<T: std.Copy>(p: Parts<T>) -> u64 { p.items.len() }
 
 /// Where in `items` the part of an entity lies.
 pub fn Parts.find<T: std.Copy>(p: Parts<T>, e: Entity) -> Option<u64> {
     let n = e.n.to_u64()
     if n >= p.places.len() { return .None }
-    let at = p.places[n]
-    if at == NOWHERE || p.owners[at.to_u64()].life != e.life { return .None }
-    .Some(at.to_u64())
+    let slot = p.places[n]
+    if slot.at == NOWHERE || slot.life != e.life { return .None }
+    .Some(slot.at.to_u64())
 }
 
 pub fn Parts.has<T: std.Copy>(p: Parts<T>, e: Entity) -> bool { p.find(e) is .Some(_) }
@@ -79,28 +105,32 @@ pub fn Parts.get<T: std.Copy>(p: Parts<T>, e: Entity) -> Option<T> { if p.find(e
 /// Gives an entity a part, or another one in place of the one it has.
 pub fn Parts.put<T: std.Copy>(mut p: Parts<T>, e: Entity, item: T) {
     let n = e.n.to_u64()
-    while p.places.len() <= n { p.places.push(NOWHERE) }
-    let at = p.places[n]
+    while p.places.len() <= n { p.places.push(Slot { at: NOWHERE, life: 0u32 }) }
+    let at = p.places[n].at
     if at != NOWHERE {
-        // Its own, or that of a former owner of the same number.
+        // Its own, or that of a former owner of the same number. One that is gone takes nothing from its successor.
+        if p.owners[at.to_u64()].life > e.life { return }
+        if p.owners[at.to_u64()].life != e.life { p.fresh.push(e) }
         p.items[at.to_u64()] = item
         p.owners[at.to_u64()] = e
+        p.places[n].life = e.life
         return
     }
-    p.places[n] = p.items.len().to_u32()
+    p.places[n] = Slot { at: p.items.len().to_u32(), life: e.life }
     p.items.push(item.clone())
     p.owners.push(e)
+    p.fresh.push(e)
 }
 
 /// The last one moves into the gap.
 priv fn Parts.drop_at<T: std.Copy>(mut p: Parts<T>, at: u64) {
     let last = p.items.len() - 1
-    p.places[p.owners[at].n.to_u64()] = NOWHERE
+    p.places[p.owners[at].n.to_u64()].at = NOWHERE
     if at != last {
         let moved = p.items[last].clone()
         p.items[at] = moved
         p.owners[at] = p.owners[last]
-        p.places[p.owners[at].n.to_u64()] = at.to_u32()
+        p.places[p.owners[at].n.to_u64()].at = at.to_u32()
     }
     p.items.truncate(last)
     p.owners.truncate(last)
@@ -112,11 +142,59 @@ pub fn Parts.take<T: std.Copy>(mut p: Parts<T>, e: Entity) -> bool {
     false
 }
 
-/// Forgets the parts of all entities that are gone. Once for each picture is enough.
+/// Forgets the parts of all entities that are gone. Once for each picture is enough. It costs as much as went, not as much as there is.
 pub fn Parts.sweep<T: std.Copy>(mut p: Parts<T>, all: Entities) {
-    let i = p.items.len()
-    while i > 0 {
-        i -= 1
-        if !all.alive(p.owners[i]) { p.drop_at(i) }
+    let total = all.gone_before + all.gone.len()
+    if p.swept < all.gone_before {
+        let i = p.items.len()
+        while i > 0 {
+            i -= 1
+            if !all.alive(p.owners[i]) { p.drop_at(i) }
+        }
+    } else {
+        for i in p.swept - all.gone_before..all.gone.len() { let _ = p.take(all.gone[i]) }
+        // Somebody may have given a part to one that was gone already.
+        for i in 0..p.fresh.len() { let e = p.fresh[i]; if !all.alive(e) { let _ = p.take(e) } }
     }
+    p.fresh.clear()
+    p.swept = total
+}
+
+priv fn Parts.swap<T: std.Copy>(mut p: Parts<T>, a: u64, b: u64) {
+    if a == b { return }
+    let (item, owner) = (p.items[a].clone(), p.owners[a])
+    p.items[a] = p.items[b].clone()
+    p.owners[a] = p.owners[b]
+    p.items[b] = item
+    p.owners[b] = owner
+    p.places[p.owners[a].n.to_u64()].at = a.to_u32()
+    p.places[p.owners[b].n.to_u64()].at = b.to_u32()
+}
+
+/// Brings two kinds into the same order. In the first N of both, N being what it gives back, the same index is the same entity, and these are all
+/// that have both. It holds until something is swept, taken or lined up with another kind; new ones come behind. Nearly free when little changed.
+pub fn line_up<A: std.Copy, B: std.Copy>(mut a: Parts<A>, mut b: Parts<B>) -> u64 {
+    let n = same_start(a.owners.view_of(), b.owners.view_of())
+    let i = n
+    while i < b.len() {
+        let e = b.owners[i]
+        if a.find(e) is .Some(k) { a.swap(k, n); b.swap(i, n); n += 1 }
+        i += 1
+        // Behind a single change most are in their place again.
+        if n == i { n += same_start(a.owners.view_of()[n..a.len()], b.owners.view_of()[n..b.len()]); i = n }
+    }
+    n
+}
+
+/// The same for three kinds.
+pub fn line_up3<A: std.Copy, B: std.Copy, C: std.Copy>(mut a: Parts<A>, mut b: Parts<B>, mut c: Parts<C>) -> u64 {
+    let n = std.num.min(same_start(a.owners.view_of(), c.owners.view_of()), same_start(b.owners.view_of(), c.owners.view_of()))
+    let i = n
+    while i < c.len() {
+        let e = c.owners[i]
+        if n < a.len() && n < b.len() && n == i && a.owners[n].n == e.n && a.owners[n].life == e.life && b.owners[n].n == e.n && b.owners[n].life == e.life { n += 1; i += 1; continue }
+        if a.find(e) is .Some(k) { if b.find(e) is .Some(l) { a.swap(k, n); b.swap(l, n); c.swap(i, n); n += 1 } }
+        i += 1
+    }
+    n
 }

@@ -28,3 +28,19 @@ pub fn bench_walk_parts(mut b: std.perf.Bencher) -> u64 {
     }
     spots.items[7].x.to_u64()
 }
+
+/// As above, with both kinds lined up in every step, as a game does it.
+pub fn bench_walk_lined(mut b: std.perf.Bencher) -> u64 {
+    let all = games.Entities.new()
+    let (spots, speeds): (games.Parts<Spot>, games.Parts<Spot>) = (games.Parts.new(), games.Parts.new())
+    for i in 0u64..100000 {
+        let e = all.spawn()
+        spots.put(e, Spot { x: i.to_f32(), y: 0.0 })
+        speeds.put(e, Spot { x: 0.5, y: 0.25 })
+    }
+    while b.step() {
+        let n = games.line_up(mut spots, mut speeds)
+        for i in 0..n { spots.items[i].x += speeds.items[i].x * 0.016f32; spots.items[i].y += speeds.items[i].y * 0.016f32 }
+    }
+    spots.items[7].x.to_u64()
+}

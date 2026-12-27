@@ -62,3 +62,67 @@ test "many random changes agree with a plain list" {
     assert weights.len() == plain.len() && all.count == plain.len()
     for p in plain { if weights.get(p.0) is .Some(w) { assert w.kg == p.1 } else { assert false } }
 }
+
+test "a part given to one that is gone does not stay, and takes nothing from its successor" {
+    let all = Entities.new()
+    let weights: Parts<Weight> = Parts.new()
+    let old = all.spawn()
+    assert all.remove(old)
+    weights.sweep(all)
+    weights.put(old, Weight { kg: 1 })
+    weights.sweep(all)
+    assert weights.len() == 0
+    let young = all.spawn()
+    weights.put(young, Weight { kg: 2 })
+    weights.put(old, Weight { kg: 3 })
+    if weights.get(young) is .Some(w) { assert w.kg == 2 } else { assert false }
+}
+
+test "parts that were not swept for long still forget everybody who went" {
+    let all = Entities.new()
+    let weights: Parts<Weight> = Parts.new()
+    let stays = all.spawn()
+    weights.put(stays, Weight { kg: 1 })
+    for _ in 0..9000 { let e = all.spawn(); weights.put(e, Weight { kg: 2 }); let _ = all.remove(e) }
+    weights.sweep(all)
+    assert weights.len() == 1 && weights.has(stays)
+}
+
+test "lined up kinds have the same entity at the same index, through many random changes" {
+    let all = Entities.new()
+    let (a, b, c): (Parts<Weight>, Parts<Weight>, Parts<Weight>) = (Parts.new(), Parts.new(), Parts.new())
+    let there: Vec<Entity> = []
+    let n = 9u32
+    for round in 0u64..400 {
+        for _ in 0..5 {
+            n = entities_roll(n)
+            let what = n >> 20u32
+            let e = all.spawn()
+            let kg = e.n.to_u64() * 1000 + e.life.to_u64()
+            if what % 4u32 != 0u32 { a.put(e, Weight { kg }) }
+            if what % 3u32 != 0u32 { b.put(e, Weight { kg }) }
+            if what % 5u32 != 0u32 { c.put(e, Weight { kg }) }
+            there.push(e)
+        }
+        for _ in 0..3 {
+            n = entities_roll(n)
+            let i = (n >> 12u32).to_u64() % there.len()
+            let _ = all.remove(there[i])
+            there[i] = there[there.len() - 1]
+            there.truncate(there.len() - 1)
+        }
+        a.sweep(all)
+        b.sweep(all)
+        c.sweep(all)
+        let (two, three): (u64, u64) = (0, 0)
+        for e in there { if a.has(e) && b.has(e) { two += 1; if c.has(e) { three += 1 } } }
+        if round % 2 == 0 {
+            assert line_up(mut a, mut b) == two
+            for i in 0..two { assert a.owners[i] == b.owners[i] && a.items[i].kg == b.items[i].kg }
+        } else {
+            assert line_up3(mut a, mut b, mut c) == three
+            for i in 0..three { assert a.owners[i] == b.owners[i] && b.owners[i] == c.owners[i] && a.items[i].kg == c.items[i].kg }
+        }
+        for i in 0..a.len() { let e = a.owners[i]; assert all.alive(e) && a.items[i].kg == e.n.to_u64() * 1000 + e.life.to_u64(); if a.find(e) is .Some(k) { assert k == i } else { assert false } }
+    }
+}
