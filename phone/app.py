@@ -98,7 +98,8 @@ def copy(source, to):
             write(to / inside, file.read_bytes().decode().replace("\r\n", "\n"))
 
 
-def ready(kind, game):
+def called(game):
+    """The game's package, and the namespace that `play` is in."""
     if not (game / "package.blood").is_file():
         sys.exit(f"{game} has no package.blood")
     package = (game / "package.blood").read_text("utf-8")
@@ -108,6 +109,17 @@ def ready(kind, game):
     code = "\n".join(f.read_text("utf-8") for f in game.glob("*.blood"))
     if not re.search(r"^pub fn (?:\w+\.)*play\(\)", code, re.M):
         sys.exit("A game for phones needs `pub fn play() needs { games.Machine }` with its loop in it, which `main` calls too. See phone/README.md.")
+    return name, space
+
+
+def beside(package):
+    """From here the engine is the folder beside."""
+    text = package.read_bytes().decode()
+    write(package, re.sub(r'(name: "games", source: \.Path \{ path: ")[^"]*', r"\1../games", text))
+
+
+def ready(kind, game):
+    name, space = called(game)
     about = {"name": game.name[:1].upper() + game.name[1:], "id": "com.example." + re.sub(r"\W", "", name.replace("_", "")), "version": "1.0", "build": 1, "turn": "landscape"}
     if (game / "app.json").is_file():
         about.update(json.loads((game / "app.json").read_text("utf-8")))
@@ -124,10 +136,7 @@ def ready(kind, game):
         # Android's own library, which Blood does not link by itself.
         engine = (to / "games/package.blood").read_bytes().decode()
         write(to / "games/package.blood", engine.replace("        windows: Link {", '        common: Link { libs: ["android"] }\n        windows: Link {'))
-    # From here the engine is the folder beside.
-    text = (to / "game/package.blood").read_bytes().decode()
-    text = re.sub(r'(name: "games", source: \.Path \{ path: ")[^"]*', r"\1../games", text)
-    write(to / "game/package.blood", text)
+    beside(to / "game/package.blood")
     write(to / "workspace.blood", 'Workspace { members: ["games", "game", "door"] }\n')
     names = '"ANativeActivity_onCreate"' if kind == "android" else '"game_main"'
     write(to / "door/package.blood", 'Package {\n    name: "door"\n    version: "0.1.0"\n    ffi: Ffi { symbols: ["game_play", ' + names + "] }\n    deps: [\n"

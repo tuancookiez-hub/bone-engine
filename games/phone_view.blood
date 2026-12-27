@@ -1,0 +1,99 @@
+/// A game inside a page of an app, with the app's own menus around it. Whoever shows it asks for everything through one function of C with a number for what
+/// it wants. Bone Native's `v.canvas` does so; its file bone/canvas.blood has the list. `phone/view.py` writes the lines that call this.
+///
+/// The app hears what the game says with `g.say`, and the game hears the app with `g.heard`. One game at a time.
+namespace games
+
+pub fn phone_view(what: u32, box: u64, a: u64, b: u64, c: u64, play: u64) -> u64 needs { Os, std.Unsafe } {
+    match what {
+        0u32 => { return phone_view_open(a, b, c, play) }
+        1u32 => { let p = phone_take(box); p.call = a; phone_put(box, move p) }
+        2u32 => { if std.os.target() is .MacOs { return phone_view_iphone(box) } }
+        3u32 => { if std.os.target() is .Linux { android_surface(box, a, b) } }
+        4u32 => { if std.os.target() is .Linux { android_touch(box, a, b) } }
+        5u32 => phone_front(box, a != 0)
+        6u32 => phone_say(box, phone_words(a))
+        7u32 => { return phone_view_hear(box) }
+        8u32 => {
+            let p = phone_take(box)
+            let view = p.view
+            let heard = p.heard
+            p.heard = 0
+            p.call = 0
+            phone_put(box, move p)
+            if std.os.target() is .MacOs { if view != 0 { iphone_view_ends(view) } }
+            if std.os.target() is .Linux { android_window(box, 0) }
+            phone_free(heard)
+            let _ = phone_end(box)
+        }
+        _ => {}
+    }
+    0
+}
+
+priv fn phone_view_open(env: u64, page: u64, with: u64, play: u64) -> u64 needs { Os, std.Unsafe } {
+    let box = phone_box_new(false)
+    let p = phone_take(box)
+    p.call_with = with
+    phone_put(box, move p)
+    let runs = match std.os.target() {
+        .Linux => { android_view_begins(box, env, page); android_run(box, play) }
+        .MacOs => iphone_run(box, play)
+        _ => false
+    }
+    if runs { return box }
+    std.hot.box_drop<PhoneBox>(box)
+    0
+}
+
+priv fn phone_view_iphone(box: u64) -> u64 needs { Os } {
+    let view = iphone_view(box)
+    let p = phone_take(box)
+    p.view = view
+    phone_put(box, move p)
+    view
+}
+
+/// The next words for the app, in memory that stays until this is asked again.
+priv fn phone_view_hear(box: u64) -> u64 needs { Os, std.Unsafe } {
+    let p = phone_take(box)
+    let old = p.heard
+    p.heard = 0
+    let words: Vec<u8> = []
+    if p.to_app.len() > 0 {
+        words = phone_text(p.to_app[0])
+        p.to_app = p.to_app[1..p.to_app.len()].to_vec()
+    }
+    phone_put(box, move p)
+    phone_free(old)
+    if words.len() == 0 { return 0 }
+    let at: u64 = match std.os.target() { .Linux => OsAndroid.room(words.len(), 1), .MacOs => OsIphone.room(words.len(), 1), _ => 0 }
+    let to = std.ffi.MutPtr.from_raw<u8>(at)
+    for i in 0..words.len() { to.write_at(i, words[i]) }
+    let p = phone_take(box)
+    p.heard = at
+    phone_put(box, move p)
+    at
+}
+priv fn phone_free(at: u64) needs { Os } {
+    if at != 0 { match std.os.target() { .Linux => OsAndroid.give_back(at), .MacOs => OsIphone.give_back(at), _ => {} } }
+}
+
+/// Where the files of the app are, and its folder. `page` is the page as Java has it.
+priv fn android_view_begins(box: u64, env: u64, page: u64) needs { Os, std.Unsafe } {
+    let j = AndroidJava { env }
+    j.begin()
+    let files = j.object(page, c"getAssets", c"()Landroid/content/res/AssetManager;")
+    // Kept for good, because the game reads from it as long as it likes. Function 21 of Java's table does that.
+    let p = phone_take(box)
+    p.files = if files == 0 { 0 } else { OsAndroid.files_of(env, OsAndroid.java1(j.f(21), env, files)) }
+    phone_put(box, move p)
+    let folder = j.object(j.object(page, c"getFilesDir", c"()Ljava/io/File;"), c"getAbsolutePath", c"()Ljava/lang/String;")
+    if folder != 0 {
+        // 169 gives the letters of a text, 170 takes them back.
+        let letters = OsAndroid.java_letters(j.f(169), env, folder, 0)
+        let _ = OsAndroid.set_setting(PHONE_HOME_NAME, phone_text(phone_words(letters)).view_of(), 1i32)
+        let _ = OsAndroid.java_letters(j.f(170), env, folder, letters)
+    }
+    j.end()
+}

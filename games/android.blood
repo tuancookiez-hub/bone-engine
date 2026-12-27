@@ -45,6 +45,9 @@ pub shareable extern service OsAndroid {
     priv fn move_y(event: u64, i: u64) -> f32 = "AMotionEvent_getY";
     priv fn move_axis(event: u64, axis: i32, i: u64) -> f32 = "AMotionEvent_getAxisValue";
 
+    @indirect priv fn tell_app(f: u64, with: u64);
+    priv fn files_of(env: u64, files: u64) -> u64 = "AAssetManager_fromJava";
+
     /// AAudio, at addresses from its library.
     @indirect priv fn sound_builder(f: u64, mut out: u64) -> i32;
     @indirect priv fn sound_set(f: u64, builder: u64, v: i32);
@@ -55,7 +58,7 @@ pub shareable extern service OsAndroid {
 
     /// Java, through the table of functions that it gives to every thread it knows.
     @indirect priv fn java1(f: u64, env: u64, a: u64) -> u64;
-    @indirect priv fn java_name(f: u64, env: u64, name: std.ffi.CStr) -> u64;
+    @indirect priv fn java_letters(f: u64, env: u64, text: u64, more: u64) -> u64;
     @indirect priv fn java_find(f: u64, env: u64, class: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64;
     @indirect priv fn java_call(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> u64;
     @indirect priv fn java_float(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> f32;

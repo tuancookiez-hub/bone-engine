@@ -11,16 +11,21 @@ pub fn main() -> u8 {
 pub fn play() needs { games.Machine } {
     let g = games.Game.start("Hello")
     let hero = g.image("hero.png", false)
+    // On a phone a stick appears under the thumb.
+    g.thumbs = games.Thumbs {}
     let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
     let (x, y): (f32, f32) = (640.0, 400.0)
     let (coin_x, coin_y): (f32, f32) = (900.0, 300.0)
     let score: u64 = 0
     while g.next() {
+        // Only when it is a page in an app, see phone/in_app.
+        for word in g.heard() { if word == "again" { score = 0; x = 640.0; y = 400.0; g.say("coins 0") } }
         let (dx, dy) = g.steer()
         x += dx * 320.0f32 * g.step
         y += dy * 320.0f32 * g.step
         if (x - coin_x).abs() < 50.0f32 && (y - coin_y).abs() < 60.0f32 {
             score += 1
+            g.say("coins $score")
             let _ = g.play(ding)
             coin_x = 100.0f32 + (score * 367 % 1080).to_f32()
             coin_y = 160.0f32 + (score * 211 % 480).to_f32()

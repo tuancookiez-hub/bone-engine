@@ -111,41 +111,41 @@ priv fn android_free_edges(activity: u64) needs { Os, std.Unsafe } {
 
 /// A few questions to Java. A method that does not exist, or that is asked of nothing, answers 0.
 @derive(Copy)
-struct AndroidJava { env: u64 }
-priv fn AndroidJava.f(j: AndroidJava, n: u64) -> u64 needs { std.Unsafe } { get_long(get_long(j.env) + n * 8) }
-priv fn AndroidJava.begin(j: AndroidJava) needs { OsAndroid, std.Unsafe } { let _ = OsAndroid.java1(j.f(19), j.env, 32) }
-priv fn AndroidJava.end(j: AndroidJava) needs { OsAndroid, std.Unsafe } { let _ = OsAndroid.java1(j.f(20), j.env, 0) }
+pub struct AndroidJava { env: u64 }
+pub fn AndroidJava.f(j: AndroidJava, n: u64) -> u64 needs { std.Unsafe } { get_long(get_long(j.env) + n * 8) }
+pub fn AndroidJava.begin(j: AndroidJava) needs { OsAndroid, std.Unsafe } { let _ = OsAndroid.java1(j.f(19), j.env, 32) }
+pub fn AndroidJava.end(j: AndroidJava) needs { OsAndroid, std.Unsafe } { let _ = OsAndroid.java1(j.f(20), j.env, 0) }
 /// After a call that failed, Java refuses all others until this is asked.
-priv fn AndroidJava.calm(j: AndroidJava) -> bool needs { OsAndroid, std.Unsafe } {
+pub fn AndroidJava.calm(j: AndroidJava) -> bool needs { OsAndroid, std.Unsafe } {
     if OsAndroid.java1(j.f(228), j.env, 0) & 255 == 0 { return true }
     let _ = OsAndroid.java1(j.f(17), j.env, 0)
     false
 }
-priv fn AndroidJava.method(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { OsAndroid, std.Unsafe } {
+pub fn AndroidJava.method(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { OsAndroid, std.Unsafe } {
     if o == 0 { return 0 }
     let m = OsAndroid.java_find(j.f(33), j.env, OsAndroid.java1(j.f(31), j.env, o), name, types)
     if j.calm() { m } else { 0 }
 }
-priv fn AndroidJava.object(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { OsAndroid, std.Unsafe } {
+pub fn AndroidJava.object(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { OsAndroid, std.Unsafe } {
     let m = j.method(o, name, types)
     if m == 0 { return 0 }
     let r = OsAndroid.java_call(j.f(36), j.env, o, m, [0])
     if j.calm() { r } else { 0 }
 }
-priv fn AndroidJava.int(j: AndroidJava, o: u64, name: std.ffi.CStr) -> f32 needs { OsAndroid, std.Unsafe } {
+pub fn AndroidJava.int(j: AndroidJava, o: u64, name: std.ffi.CStr) -> f32 needs { OsAndroid, std.Unsafe } {
     let m = j.method(o, name, c"()I")
     if m == 0 { return 0.0 }
     let r = OsAndroid.java_call(j.f(51), j.env, o, m, [0])
     if j.calm() { (r & 0xffffffff).to_f32() } else { 0.0 }
 }
-priv fn AndroidJava.none(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) needs { OsAndroid, std.Unsafe } {
+pub fn AndroidJava.none(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) needs { OsAndroid, std.Unsafe } {
     let m = j.method(o, name, types)
     if m == 0 { return }
     let _ = OsAndroid.java_call(j.f(63), j.env, o, m, with)
     let _ = j.calm()
 }
 /// The view that holds the whole page.
-priv fn AndroidJava.decor(j: AndroidJava, activity: u64) -> u64 needs { OsAndroid, std.Unsafe } {
+pub fn AndroidJava.decor(j: AndroidJava, activity: u64) -> u64 needs { OsAndroid, std.Unsafe } {
     j.object(j.object(get_long(activity + 24), c"getWindow", c"()Landroid/view/Window;"), c"getDecorView", c"()Landroid/view/View;")
 }
 

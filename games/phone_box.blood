@@ -46,6 +46,12 @@ pub struct PhoneBox {
     pub page: u64 = 0
     /// The function of C that runs the game.
     pub play: u64 = 0
+    /// A game in a view of an app: whom to call when there are words for the app, and what with. `heard` is the memory of the last words given out.
+    pub call: u64 = 0
+    pub call_with: u64 = 0
+    pub heard: u64 = 0
+    /// The view of the iPhone.
+    pub view: u64 = 0
 }
 
 pub fn phone_box_new(alone: bool) -> u64 { std.hot.box_new_shared<PhoneBox>(PhoneBox { alone }) }
@@ -116,9 +122,13 @@ pub fn phone_ended(box: u64) needs { Os } {
     let page = if b.quit { 0 } else { b.page }
     // Before the box is given back, because it may be gone right after that.
     if page != 0 { if std.os.target() is .Linux { android_page_end(page) } }
+    // In an app: the sign 1 says that it is over. Not when the app ended it.
+    let (call, with) = if b.quit { (0u64, 0u64) } else { (b.call, b.call_with) }
+    if call != 0 { b.to_app.push("\u{1}") }
     b.ended = true
     b.holds = 0
     phone_put(box, move b)
+    phone_calls(call, with)
 }
 
 /// A text as C wants it, with a zero at its end, and one from C.
@@ -235,14 +245,16 @@ priv fn phone_one(mut g: Game, n: PhoneNews) {
         let (x, y) = page_place(g, n.x, n.y, g.os.w, g.os.h)
         finger_news(mut g, n.id, n.what, x, y)
         // The first finger is the left mouse button too.
-        if n.id == g.touch_id && n.what != PHONE_MOVE { g.keys.turn(MOUSE_LEFT, n.what == PHONE_DOWN) }
+        if n.id == g.touch_id && n.what != PHONE_MOVE && !finger_taken(g, n.id) { g.keys.turn(MOUSE_LEFT, n.what == PHONE_DOWN) }
     } else if n.what == PHONE_KEY {
         g.keys.turn(n.id, n.x > 0.0f32)
         if n.x > 0.0f32 { g.key = n.id }
     } else if n.what == PHONE_PAD {
+        g.pad_in_hand = true
         pad_turn(mut g.pads[0], n.id, n.x > 0.0f32)
     } else {
         g.pads[0].there = true
+        g.pad_in_hand = true
         if n.id == 0u32 { g.pads[0].x = n.x; g.pads[0].y = n.y }
         if n.id == 1u32 { g.pads[0].look_x = n.x; g.pads[0].look_y = n.y }
         if n.id == 2u32 { g.pads[0].trigger_left = n.x; g.pads[0].trigger_right = n.y }
@@ -257,7 +269,15 @@ pub fn Game.say(g: Game, words: str) needs { Os } {
     if g.os.box == 0 { return }
     let b = phone_take(g.os.box)
     if !b.alone { b.to_app.push(words.clone()) }
+    let (call, with) = (b.call, b.call_with)
     phone_put(g.os.box, move b)
+    phone_calls(call, with)
+}
+
+/// Tells the app that there is something to hear.
+priv fn phone_calls(call: u64, with: u64) needs { Os } {
+    if call == 0 { return }
+    match std.os.target() { .Linux => OsAndroid.tell_app(call, with), .MacOs => OsIphone.tell_app(call, with), _ => {} }
 }
 
 /// The line to a phone's loudspeaker. `ask`: when to try again after it broke.

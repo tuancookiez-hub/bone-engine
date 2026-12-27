@@ -63,6 +63,7 @@ pub fn iphone_view(box: u64) -> u64 needs { OsIphone } {
         // Its layer is one that Metal draws into.
         iphone_method(OsIphone.class_of(view), c"layerClass", OsIphone.on_layer().raw(), c"#@:")
         iphone_method(view, c"layoutSubviews", OsIphone.on_layout().raw(), c"v@:")
+        iphone_method(view, c"didMoveToWindow", OsIphone.on_layout().raw(), c"v@:")
         iphone_method(view, c"safeAreaInsetsDidChange", OsIphone.on_layout().raw(), c"v@:")
         iphone_method(view, c"touchesBegan:withEvent:", OsIphone.on_down().raw(), c"v@:@@")
         iphone_method(view, c"touchesMoved:withEvent:", OsIphone.on_move().raw(), c"v@:@@")
@@ -119,6 +120,8 @@ pub fn iphone_on_layout(this: u64, word: u64) {
         let view = Apple { raw: this }
         let box = OsIphone.note(view).to_u64()
         if box == 0 { return }
+        // Another page of the app lies over it: the game rests, because it has nothing to draw into.
+        if OsIphone.window_of(view) == 0 { phone_window(box, 0); return }
         let k = OsIphone.sharp(OsIphone.traits(view))
         if k < 1.0 { k = 1.0 }
         OsIphone.set_sharp(view, k)

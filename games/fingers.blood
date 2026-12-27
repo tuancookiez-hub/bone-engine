@@ -21,9 +21,13 @@ pub struct Finger {
     /// Went down, or was lifted, since the last picture. A quick tap is both at once.
     pub began: bool = true
     pub ended: bool = false
+    /// It plays the stick or a button of `g.thumbs`.
+    pub taken: bool = false
 }
 
 pub fn Game.finger(g: Game, id: u32) -> Option<Finger> {
+    // A number may come again right after its finger was lifted: the one that is down counts.
+    for f in g.fingers { if f.id == id && f.down { return .Some(f) } }
     for f in g.fingers { if f.id == id { return .Some(f) } }
     .None
 }
@@ -56,16 +60,19 @@ priv fn fingers_next(mut g: Game) {
     g.fingers.truncate(kept)
 }
 
+priv fn finger_taken(g: Game, id: u32) -> bool { match g.finger(id) { .Some(f) => f.taken, .None => false } }
+
 priv fn finger_news(mut g: Game, id: u32, what: u32, x: f32, y: f32) {
     let (px, py) = if what == FINGER_LOST { (FINGER_FAR, FINGER_FAR) } else { (x, y) }
-    if what == FINGER_DOWN && !g.touch.down { g.touch_id = id }
-    if id == g.touch_id {
+    let taken = if what == FINGER_DOWN { thumbs_takes(mut g, id, x, y) } else { finger_taken(g, id) }
+    if what == FINGER_DOWN && !g.touch.down && !taken { g.touch_id = id }
+    if id == g.touch_id && !taken {
         g.touch.x = px
         g.touch.y = py
         if what == FINGER_DOWN { g.touch.down = true; g.touch.began = true }
         if what >= FINGER_UP && g.touch.down { g.touch.down = false; g.touch.ended = true }
     }
-    if what == FINGER_DOWN { g.fingers.push(Finger { id, x: px, y: py, from_x: px, from_y: py }); return }
+    if what == FINGER_DOWN { g.fingers.push(Finger { id, x: px, y: py, from_x: px, from_y: py, taken }); return }
     for i in 0..g.fingers.len() {
         if g.fingers[i].id != id || !g.fingers[i].down { continue }
         g.fingers[i].x = px

@@ -79,6 +79,11 @@ pub struct Game {
     /// Everything that touches the screen, and on the PC the pressed mouse: `games/fingers.blood`.
     pub fingers: Vec<Finger> = []
     priv touch_id: u32 = 0
+    /// The stick and buttons on the screen, for phones: `games/thumbs.blood`. None at first.
+    pub thumbs: Thumbs = Thumbs { stick: false }
+    priv thumbs_play: ThumbsPlay = ThumbsPlay {}
+    /// Phones: a real game pad was used, so nobody needs those on the screen.
+    priv pad_in_hand: bool = false
     /// The key that was pressed since the last picture, as Windows counts them, or 0.
     pub key: u32 = 0
     /// Every key and mouse button: `g.pressed`, `g.held`, `g.released` in `games/keys.blood`.
@@ -140,12 +145,14 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
     if g.posing() { g.step = 1.0f32 / 60.0f32; g.kit.posed += 1; g.time = g.kit.posed.to_f64() / 60.0 }
     os_pads(mut g)
     g.clear()
+    thumbs_next(mut g)
     space_clear(mut g.space)
     true
 }
 
 /// Shows everything that was drawn since `next`.
 pub fn Game.show(mut g: Game) needs { Machine } {
+    thumbs_draw(mut g)
     start_before_show(mut g)
     if start_pose(mut g) { return }
     g.painter.fit = g.fit

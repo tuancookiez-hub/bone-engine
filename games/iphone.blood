@@ -65,7 +65,9 @@ pub shareable extern service OsIphone {
     @objc("setCategory:error:") priv fn session_kind(o: Apple, name: Apple, error: u64) -> bool;
     @objc("setActive:error:") priv fn session_on(o: Apple, on: bool, error: u64) -> bool;
 
+    @indirect priv fn tell_app(f: u64, with: u64);
     // The page.
+    @objc("window") priv fn window_of(o: Apple) -> u64;
     priv fn run(argc: i32, argv: u64, principal: u64, delegate: Apple) -> i32 = "UIApplicationMain";
     @objc("setWindowScene:") priv fn set_scene(o: Apple, scene: Apple);
     @objc("setRootViewController:") priv fn set_root(o: Apple, page: Apple);
