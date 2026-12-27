@@ -1,0 +1,108 @@
+/// Bodies in 2D that came to rest and sleep until something comes to them, which costs nearly nothing. Only those with `sleeps`, as `Body.loose` gives them.
+namespace games
+
+/// Wakes a sleeping body and everything it fell asleep with. Needed only after moving it, or what it leans on, by hand.
+pub fn Bodies.wake(mut w: Bodies, e: Entity) {
+    let .Some(i) = w.list.find(e) else { return }
+    w.list.items[i].calm = 0.0
+    if w.list.items[i].asleep { body_wake_pile(mut w, w.list.items[i].pile) }
+}
+
+priv fn body_wake_pile(mut w: Bodies, pile: u32) {
+    for i in 0..w.list.items.len() { if w.list.items[i].asleep && w.list.items[i].pile == pile { w.list.items[i].asleep = false; w.list.items[i].calm = 0.2 } }
+}
+
+/// A sudden push, in weight times dots a second, at a place on the page. Beside its middle it also turns the body, when that `tips`.
+pub fn Bodies.push(mut w: Bodies, e: Entity, px: f32, py: f32, x: f32, y: f32) {
+    let .Some(i) = w.list.find(e) else { return }
+    w.wake(e)
+    let b = w.list.items[i]
+    if b.weight <= 0.0f32 { return }
+    b.dx += px / b.weight
+    b.dy += py / b.weight
+    b.spin += ((x - b.x) * py - (y - b.y) * px) * body_light(b)
+    w.list.items[i] = b
+}
+
+/// Sleeping ones that were given a speed, lost what they lay on, or are driven by a joint. False when nobody sleeps.
+priv fn body_do_wake_who_must(mut w: Bodies) -> bool {
+    let any = false
+    for i in 0..w.list.items.len() {
+        let b = w.list.items[i]
+        if !b.asleep { continue }
+        any = true
+        if b.dx != 0.0f32 || b.dy != 0.0f32 || b.spin != 0.0f32 { body_wake_pile(mut w, b.pile) }
+    }
+    if !any { return false }
+    for k in 0..w.old.len() {
+        let o = w.old[k]
+        for (gone, left) in [(o.low, o.high), (o.high, o.low)] { if !w.list.has(gone) { if w.list.find(left) is .Some(i) { if w.list.items[i].asleep { body_wake_pile(mut w, w.list.items[i].pile) } } } }
+    }
+    for k in 0..w.joints.len() { let j = w.joints.items[k]; if j.force > 0.0f32 && j.drive != 0.0f32 { if w.list.find(j.who) is .Some(i) { if w.list.items[i].asleep { body_wake_pile(mut w, w.list.items[i].pile) } } } }
+    true
+}
+
+/// Wakes those that something moves up to. True when there were any.
+priv fn body_do_wake_near(mut w: Bodies) -> bool {
+    let any = false
+    for k in 0..w.near.pairs.len() {
+        let p = w.near.pairs[k]
+        let (a, b) = (w.list.items[p.a.to_u64()], w.list.items[p.b.to_u64()])
+        if a.asleep == b.asleep || a.hollow || b.hollow { continue }
+        let (up, down) = if a.asleep { (b, a) } else { (a, b) }
+        // One without `sleeps` has no calm of its own: it counts by its speed.
+        if up.weight > 0.0f32 && (if up.sleeps { up.calm > 0.1f32 } else { up.dx.abs() + up.dy.abs() < w.slack * 20.0f32 }) { continue }
+        body_wake_pile(mut w, down.pile)
+        any = true
+    }
+    any
+}
+
+/// Those that touch or hang together fall asleep together, once all of them have been calm for half a second.
+priv fn body_do_rest(mut w: Bodies, step: f32) {
+    let n = w.list.items.len()
+    if !(w.list.items.any { b => b.sleeps }) { return }
+    w.roots.clear()
+    let quick = w.slack * 5.0f32
+    for i in 0..n {
+        w.roots.push(i.to_u32())
+        let b = w.list.items[i]
+        if b.weight <= 0.0f32 || b.asleep { continue }
+        let slow = b.sleeps && b.dx.abs() + b.dy.abs() < quick && b.spin.abs() < 0.03f32
+        w.list.items[i].calm = if slow { b.calm + step } else { 0.0f32 }
+    }
+    for j in w.joins {
+        if j.hollow || j.most <= 0.0f32 { continue }
+        let (ia, ib) = (j.a.to_u64(), j.b.to_u64())
+        let (a, b) = (w.list.items[ia], w.list.items[ib])
+        if a.weight <= 0.0f32 && !w.near.all[ia].still { w.list.items[ib].calm = 0.0 }
+        if b.weight <= 0.0f32 && !w.near.all[ib].still { w.list.items[ia].calm = 0.0 }
+        body_tie_roots(mut w.roots, w.list.items.view_of(), j.a, j.b)
+    }
+    for l in w.tips.links { if l.a.to_u64() < n { body_tie_roots(mut w.roots, w.list.items.view_of(), l.a, l.b) } }
+    for i in 0..n {
+        let r = hull_root(mut w.roots, i.to_u32()).to_u64()
+        if w.list.items[i].weight > 0.0f32 && w.list.items[i].calm < w.list.items[r].calm { w.list.items[r].calm = w.list.items[i].calm }
+    }
+    let base = w.piles
+    for i in 0..n {
+        let b = w.list.items[i]
+        if b.weight <= 0.0f32 || b.asleep || !b.sleeps { continue }
+        let r = hull_root(mut w.roots, i.to_u32())
+        if w.list.items[r.to_u64()].calm < 0.5f32 { continue }
+        b.pile = base + r + 1u32
+        b.asleep = true
+        b.dx = 0.0
+        b.dy = 0.0
+        b.spin = 0.0
+        w.list.items[i] = b
+        w.piles = base + n.to_u32()
+    }
+}
+
+priv fn body_tie_roots(mut roots: Vec<u32>, all: [Body], a: u32, b: u32) {
+    let (x, y) = (all[a.to_u64()], all[b.to_u64()])
+    if x.weight <= 0.0f32 || y.weight <= 0.0f32 || x.asleep || y.asleep { return }
+    let (r, s) = (hull_root(mut roots, a), hull_root(mut roots, b))
+    if r != s { roots[s.to_u64()] = r }
+}

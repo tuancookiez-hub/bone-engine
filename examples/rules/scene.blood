@@ -14,6 +14,8 @@ struct World {
     colours: games.Parts<u32> = games.Parts.new()
     /// Where the bodies were before the last step, for smooth pictures.
     was: Vec<games.Place> = []
+    was_turned: Vec<f32> = []
+    springs: Vec<games.Entity> = []
     family: games.Family = games.Family.new()
     crane: Vec<games.Entity> = []
     thuds: games.Messages<Thud> = games.Messages.new()
@@ -52,8 +54,27 @@ fn World.start() -> World {
     let _ = w.add(games.Body.box(820.0, 610.0, 34.0, 34.0), colour(3))
     // A pyramid.
     for row in 0u64..7 { for col in 0u64..(7 - row) {
-        let _ = w.add(games.Body.box(520.0f32 + (col.to_f32() + row.to_f32() / 2.0f32) * 31.0f32, 659.0f32 - row.to_f32() * 30.0f32, 30.0, 30.0), colour(row))
+        let _ = w.add(games.Body.box(520.0f32 + (col.to_f32() + row.to_f32() / 2.0f32) * 31.0f32, 659.0f32 - row.to_f32() * 30.0f32, 30.0, 30.0).loose(), colour(row))
     } }
+    // A ball on a chain, held aside at first, that swings into it.
+    let last = games.NOBODY
+    for i in 0u64..8 {
+        let (x, y) = (700.0f32 + i.to_f32() * 22.0f32, 360.0f32 - i.to_f32() * 6.0f32)
+        let e = w.add(if i < 7 { games.Body.box(x + 11.0f32, y - 3.0f32, 22.0, 6.0, 0.4).loose() } else { games.Body.ball(x + 22.0f32, y - 6.0f32, 24.0, 6.0).loose() }, if i < 7 { games.tint(0.6, 0.62, 0.68) } else { games.tint(0.42, 0.44, 0.5) })
+        // Links lie in each other's way otherwise.
+        if w.bodies.list.find(e) is .Some(k) { w.bodies.list.items[k].layer = if i < 7 { 2u32 } else { 1u32 }; w.bodies.list.items[k].meets = if i < 7 { 0u32 } else { 1u32 } }
+        w.bodies.join(e, games.BodyJoint.hinge(last, x, y))
+        last = e
+    }
+    // A mill with a motor, and a plank on springs.
+    let mill = w.add(games.Body { weight: 6.0, ..games.Body.box(395.0, 575.0, 130.0, 12.0) }.loose(), games.tint(0.55, 0.57, 0.64))
+    w.bodies.join(mill, games.BodyJoint { drive: 2.2, force: 9000000.0, ..games.BodyJoint.hinge(games.NOBODY, 395.0, 575.0) })
+    let plank = w.add(games.Body { weight: 2.0, ..games.Body.box(1120.0, 330.0, 170.0, 12.0) }.loose(), games.tint(0.55, 0.57, 0.64))
+    w.bodies.join(plank, games.BodyJoint.spring(games.NOBODY, 1045.0, 330.0, 1045.0, 270.0, 1.6, 0.08))
+    let other = w.all.spawn()
+    w.bodies.join_as(other, plank, games.BodyJoint.spring(games.NOBODY, 1195.0, 330.0, 1195.0, 270.0, 1.6, 0.08))
+    w.springs = [plank, other]
+    let _ = w.add(games.Body.box(1150.0, 250.0, 34.0, 26.0).loose(), colour(1))
     // Three arms, each on the end of the one before, and a lamp on the last one.
     for i in 0u64..4 {
         let e = w.all.spawn()
@@ -82,7 +103,7 @@ fn World.live(mut w: World, step: f32) {
         let n = w.dropped.to_u64()
         let x = 80.0f32 + (n * 37 % 60).to_f32()
         let size = 11.0f32 + (n * 13 % 9).to_f32()
-        let _ = w.add(if n % 3 == 0 { games.Body { turn: 0.45, ..games.Body.box(x, -30.0, size * 2.0f32, size * 1.6f32) } } else { games.Body { bounce: 0.55, rough: 0.2, ..games.Body.ball(x, -30.0, size) } }, colour(n))
+        let _ = w.add(if n % 3 == 0 { games.Body { turn: 0.45, ..games.Body.box(x, -30.0, size * 2.0f32, size * 1.6f32) }.loose() } else { games.Body { bounce: 0.55, rough: 0.2, ..games.Body.ball(x, -30.0, size) }.loose() }, colour(n))
     }
     // The lift goes up and down by its speed, so that it carries what stands on it.
     if w.lift is .Some(e) { if w.bodies.list.find(e) is .Some(i) { w.bodies.list.items[i].dy = -std.f32.sin(w.time * 1.3f32) * 110.0f32 } }
@@ -90,7 +111,8 @@ fn World.live(mut w: World, step: f32) {
     w.bodies.list.sweep(w.all)
     w.colours.sweep(w.all)
     w.was.clear()
-    for b in w.bodies.list.items { w.was.push(games.Place { x: b.x, y: b.y }) }
+    w.was_turned.clear()
+    for b in w.bodies.list.items { w.was.push(games.Place { x: b.x, y: b.y }); w.was_turned.push(b.turn) }
     w.bodies.step(step)
     for t in w.bodies.touches { if t.fresh && t.hard > 260.0f32 { w.thuds.send(Thud { x: t.x, y: t.y, hard: t.hard }) } }
     for i in 0..w.crane.len() {
@@ -120,9 +142,17 @@ fn World.draw(w: World, mut out: Vec<games.Picture>, rest: f32) {
         let b = list.items[i]
         // Between the last step and this one.
         let (x, y) = if i < w.was.len() { (std.f32.lerp(w.was[i].x, b.x, rest), std.f32.lerp(w.was[i].y, b.y, rest)) } else { (b.x, b.y) }
+        let turn = if i < w.was.len() { std.f32.lerp(w.was_turned[i], b.turn, rest) } else { b.turn }
         let tint = w.colours.get(list.owners[i]) ?? games.WHITE
-        out.push(piece(if b.round { BALL } else { FULL }, x, y, b.w, b.h, b.turn, tint))
+        out.push(piece(if b.round { BALL } else { FULL }, x, y, b.w, b.h, turn, tint))
+        // A spoke, or nobody sees a ball roll.
+        if b.round && b.tips { out.push(piece(FULL, x, y, b.w * 0.7f32, 3.0, turn, games.tint(0.1, 0.1, 0.12, 0.5))) }
     }
+    for e in w.springs { if w.bodies.ends(e) is .Some((ax, ay, bx, by)) {
+        let (dx, dy) = (bx - ax, by - ay)
+        let (long, turn) = (std.f32.sqrt(dx * dx + dy * dy), std.f32.atan2(dy, dx))
+        for i in 0..9 { let k = (i.to_f32() + 0.5f32) / 9.0f32; out.push(piece(FULL, ax + dx * k, ay + dy * k, long / 5.0f32, 2.0, turn + if i % 2 == 0 { 0.9f32 } else { -0.9f32 }, games.tint(0.7, 0.72, 0.78))) }
+    } }
     for i in 0..w.crane.len() {
         let .Some(s) = w.family.seen(w.crane[i]) else { continue }
         let last = i + 1 == w.crane.len()

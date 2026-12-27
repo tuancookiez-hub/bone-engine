@@ -1,0 +1,255 @@
+/// Joints in 2D: a pendulum, a drawbridge, a wheel with a motor, a rope, a spring.
+///
+///     bodies.join(plank, games.BodyJoint.hinge(last_plank, x, y))                    // hangs `plank` on `last_plank` at this place on the page
+///     bodies.join(lamp, games.BodyJoint.hinge(games.NOBODY, x, y, -0.8, 0.8))        // on the page itself, turning that far to each side
+///     bodies.join(ball, games.BodyJoint.rope(hook, ball_x, ball_y, hook_x, hook_y))  // also `rod`, and `spring`
+///
+/// The joint belongs to the entity that is named first; put both bodies in their places before. For a second joint on the same body spawn an entity for it and use `join_as`.
+/// Two that are joined do not touch each other, unless `meets` is set. Only bodies with `tips` turn around a hinge.
+///
+/// A motor: `if bodies.joints.find(wheel) is .Some(i) { bodies.joints.items[i].drive = 12.0; bodies.joints.items[i].force = 4000000.0 }`
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum BodyJointKind { Hinge, Spring }
+
+@derive(Copy)
+pub struct BodyJoint {
+    pub kind: BodyJointKind
+    /// The other body, or `NOBODY` for the page.
+    pub to: Entity = NOBODY
+    /// The body that hangs on it. `join` fills it in.
+    pub who: Entity = NOBODY
+    /// Where it is tied to `who`, and to the other: on the page, at the moment of joining. A hinge has only the first.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub other_x: f32 = 0.0
+    pub other_y: f32 = 0.0
+    /// How far a hinge may turn, in radians to the right.
+    pub low: f32 = -1000000.0
+    pub high: f32 = 1000000.0
+    /// The motor of a hinge: radians a second, and how strong it is (kilos times dots times dots a second for each second: weight, times gravity, times the arm). With `drive` 0 it is a brake.
+    pub drive: f32 = 0.0
+    pub force: f32 = 0.0
+    /// How often it swings in a second, and how quickly it calms down: 0 never, 1 at once. A hinge with it springs back to where it was joined; a spring with 0 is a rod.
+    pub stiff: f32 = 0.0
+    pub damp: f32 = 0.5
+    pub long: f32 = 0.0
+    /// It only pulls.
+    pub rope: bool = false
+    /// It breaks when it is pulled harder than this: weight times gravity. 0: never.
+    pub snap: f32 = 0.0
+    pub meets: bool = false
+    /// What the engine keeps.
+    pub ax: f32 = 0.0
+    pub ay: f32 = 0.0
+    pub bx: f32 = 0.0
+    pub by: f32 = 0.0
+    pub base: f32 = 0.0
+    pub kept: BodyKept = BodyKept {}
+}
+
+@derive(Copy)
+pub struct BodyKept { pub x: f32 = 0.0, pub y: f32 = 0.0, pub low: f32 = 0.0, pub high: f32 = 0.0, pub drive: f32 = 0.0, pub spring: f32 = 0.0 }
+
+pub fn BodyJoint.hinge(to: Entity, x: f32, y: f32, low: f32 = -1000000.0, high: f32 = 1000000.0) -> BodyJoint { BodyJoint { kind: .Hinge, to, x, y, low, high } }
+/// Holds the two as they are now.
+pub fn BodyJoint.fixed(to: Entity, x: f32, y: f32) -> BodyJoint { BodyJoint.hinge(to, x, y, 0.0, 0.0) }
+/// From a place on the body to one on the other. As long as it is now.
+pub fn BodyJoint.spring(to: Entity, x: f32, y: f32, other_x: f32, other_y: f32, stiff: f32 = 2.0, damp: f32 = 0.3) -> BodyJoint { BodyJoint { kind: .Spring, to, x, y, other_x, other_y, stiff, damp, long: std.f32.sqrt((x - other_x) * (x - other_x) + (y - other_y) * (y - other_y)) } }
+pub fn BodyJoint.rod(to: Entity, x: f32, y: f32, other_x: f32, other_y: f32) -> BodyJoint { BodyJoint.spring(to, x, y, other_x, other_y, 0.0, 0.0) }
+pub fn BodyJoint.rope(to: Entity, x: f32, y: f32, other_x: f32, other_y: f32) -> BodyJoint { BodyJoint { rope: true, ..BodyJoint.rod(to, x, y, other_x, other_y) } }
+
+/// Hangs a body on another one, or on the page. One that had a joint gets this one instead.
+pub fn Bodies.join(mut w: Bodies, who: Entity, joint: BodyJoint) { w.join_as(who, who, joint) }
+
+/// The same, with the joint in the hands of an entity of its own.
+pub fn Bodies.join_as(mut w: Bodies, owner: Entity, who: Entity, joint: BodyJoint) {
+    let .Some(b) = w.list.get(who) else { return }
+    let a = w.list.get(joint.to) ?? Body.wall(0.0, 0.0, 0.0, 0.0)
+    let j = joint
+    j.who = who
+    let (ox, oy) = if j.kind == .Hinge { (j.x, j.y) } else { (j.other_x, j.other_y) }
+    let ((ax, ay), (bx, by)) = (body_turned(ox - a.x, oy - a.y, -a.turn), body_turned(j.x - b.x, j.y - b.y, -b.turn))
+    j.ax = ax
+    j.ay = ay
+    j.bx = bx
+    j.by = by
+    j.base = b.turn - a.turn
+    j.kept = BodyKept {}
+    w.joints.put(owner, j)
+    w.wake(who)
+    w.wake(j.to)
+}
+
+pub fn Bodies.unjoin(mut w: Bodies, owner: Entity) {
+    let .Some(j) = w.joints.get(owner) else { return }
+    let _ = w.joints.take(owner)
+    w.wake(j.who)
+    w.wake(j.to)
+}
+
+/// How far a hinge has turned since it was joined.
+pub fn Bodies.turned(w: Bodies, owner: Entity) -> f32 {
+    let .Some(j) = w.joints.get(owner) else { return 0.0 }
+    let .Some(b) = w.list.get(j.who) else { return 0.0 }
+    b.turn - (w.list.get(j.to) ?? Body.wall(0.0, 0.0, 0.0, 0.0)).turn - j.base
+}
+
+/// Both ends of a joint on the page, for drawing a rope or a spring: on the other body, and on its own.
+pub fn Bodies.ends(w: Bodies, owner: Entity) -> Option<(f32, f32, f32, f32)> {
+    let .Some(j) = w.joints.get(owner) else { return .None }
+    let .Some(b) = w.list.get(j.who) else { return .None }
+    let a = w.list.get(j.to) ?? Body.wall(0.0, 0.0, 0.0, 0.0)
+    let ((ax, ay), (bx, by)) = (body_turned(j.ax, j.ay, a.turn), body_turned(j.bx, j.by, b.turn))
+    .Some((a.x + ax, a.y + ay, b.x + bx, b.y + by))
+}
+
+priv fn body_turned(x: f32, y: f32, turn: f32) -> (f32, f32) {
+    if turn == 0.0f32 { return (x, y) }
+    let (s, c) = std.f32.sin_cos(turn)
+    (x * c - y * s, x * s + y * c)
+}
+
+/// `dx`, `dy`: from the middle of the one to that of the other at the start of the step; `ta`, `tb`: how both were turned then.
+@derive(Copy)
+priv struct BodyLink { a: u32, b: u32, n: u32, next: u32, dx: f32, dy: f32, ta: f32, tb: f32 }
+
+/// Finds the bodies of all joints for this step.
+priv fn body_do_link(mut w: Bodies) {
+    w.tips.links.clear()
+    w.snapped.clear()
+    if w.joints.len() == 0 { return }
+    let n = w.list.items.len()
+    w.tied.clear()
+    for _ in 0..n { w.tied.push(BODY_NONE) }
+    let i: u64 = 0
+    while i < w.joints.len() {
+        let j = w.joints.items[i]
+        let (ib, ia) = (w.list.find(j.who), w.list.find(j.to))
+        if ib is .None || (ia is .None && j.to != NOBODY) {
+            w.wake(j.who)
+            w.wake(j.to)
+            let _ = w.joints.take(w.joints.owners[i])
+            continue
+        }
+        i += 1
+        let (b, a) = (ib ?? 0, ia ?? n)
+        let own = w.list.items[b]
+        let other = if a < n { w.list.items[a] } else { Body.wall(0.0, 0.0, 0.0, 0.0) }
+        w.tips.links.push(BodyLink { a: a.to_u32(), b: b.to_u32(), n: (i - 1).to_u32(), next: w.tied[b], dx: own.x - other.x, dy: own.y - other.y, ta: other.turn, tb: own.turn })
+        w.tied[b] = (w.tips.links.len() - 1).to_u32()
+    }
+}
+
+/// Whether a joint holds these two that does not want them to touch.
+priv fn body_do_tied(w: Bodies, a: u64, b: u64) -> bool {
+    if w.tips.links.len() == 0 { return false }
+    for (x, y) in [(a, b), (b, a)] {
+        let at = w.tied[x]
+        while at != BODY_NONE {
+            let l = w.tips.links[at.to_u64()]
+            if l.a.to_u64() == y && !w.joints.items[l.n.to_u64()].meets { return true }
+            at = l.next
+        }
+    }
+    false
+}
+
+/// The two bodies of a joint while it works on them.
+@derive(Copy)
+priv struct BodyPull { a: BodyMove, b: BodyMove, ta: BodyTurn, tb: BodyTurn, h: f32, turn: HullTurn, soft: BodySoft }
+
+/// That a speed along `x`, `y`, or a turning by `a` and `b`, becomes `-bias`. As `HullWish`.
+@derive(Copy)
+priv struct BodyWish { x: f32 = 0.0, y: f32 = 0.0, a: f32 = 1.0, b: f32 = 1.0, bias: f32 = 0.0, mass: f32 = 1.0, give: f32 = 0.0, low: f32 = -1000000000000000000.0, high: f32 = 1000000000000000000.0 }
+
+priv fn body_wish(mut p: BodyPull, r: BodyWish, before: f32) -> f32 {
+    let (push, now) = (before, before)
+    if p.turn != .Again {
+        let k = (r.x * r.x + r.y * r.y) * (p.a.inverse + p.b.inverse) + r.a * r.a * p.ta.inverse + r.b * r.b * p.tb.inverse
+        if k <= 0.0f32 { return 0.0 }
+        let speed = r.x * (p.b.dx - p.a.dx) + r.y * (p.b.dy - p.a.dy) + r.b * p.tb.spin - r.a * p.ta.spin
+        now = hull_limit(before - (speed + r.bias) * r.mass / k - r.give * before, r.low, r.high)
+        push = now - before
+    }
+    p.a.dx -= r.x * push * p.a.inverse
+    p.a.dy -= r.y * push * p.a.inverse
+    p.ta.spin -= r.a * push * p.ta.inverse
+    p.b.dx += r.x * push * p.b.inverse
+    p.b.dy += r.y * push * p.b.inverse
+    p.tb.spin += r.b * push * p.tb.inverse
+    now
+}
+
+priv fn body_even(p: BodyPull, r: BodyWish, off: f32) -> BodyWish { if p.turn == .Back { BodyWish { bias: off * p.soft.bias, mass: p.soft.mass, give: p.soft.give, ..r } } else { r } }
+priv fn body_at_least(p: BodyPull, r: BodyWish, room: f32) -> BodyWish {
+    if room > 0.0f32 { return BodyWish { bias: room / p.h, low: 0.0, ..r } }
+    BodyWish { low: 0.0, ..body_even(p, r, room) }
+}
+
+priv fn body_pull_links(mut moves: [BodyMove], mut t: BodyTips, mut joints: [BodyJoint], h: f32, turn: HullTurn) {
+    for l in t.links {
+        let (ia, ib) = (l.a.to_u64(), l.b.to_u64())
+        let p = BodyPull { a: moves[ia], b: moves[ib], ta: t.turns[ia], tb: t.turns[ib], h, turn, soft: hull_soft(std.num.min(0.25f32 / h, 60.0f32), 2.0, h) }
+        if p.a.inverse + p.b.inverse == 0.0f32 { continue }
+        body_link(mut p, mut joints[l.n.to_u64()], l)
+        moves[ia] = p.a
+        moves[ib] = p.b
+        t.turns[ia] = p.ta
+        t.turns[ib] = p.tb
+    }
+}
+
+priv fn body_link(mut p: BodyPull, mut j: BodyJoint, l: BodyLink) {
+    let k = j.kept
+    let ((ax, ay), (bx, by)) = (body_turned(j.ax, j.ay, l.ta + p.ta.gone), body_turned(j.bx, j.by, l.tb + p.tb.gone))
+    // From the joint's place on `a` to that on `b`.
+    let (x, y) = (l.dx + p.b.ox - p.a.ox + bx - ax, l.dy + p.b.oy - p.a.oy + by - ay)
+    if j.kind == .Spring {
+        let far = std.f32.sqrt(x * x + y * y)
+        let (nx, ny) = if far > 0.0001f32 { (x / far, y / far) } else { (0.0f32, 1.0f32) }
+        let r = BodyWish { x: nx, y: ny, a: ax * ny - ay * nx, b: bx * ny - by * nx }
+        if j.stiff > 0.0f32 {
+            let f = hull_soft(j.stiff, j.damp, p.h)
+            k.spring = if j.rope && far < j.long { 0.0f32 } else { body_wish(mut p, BodyWish { bias: (far - j.long) * f.bias, mass: f.mass, give: f.give, high: if j.rope { 0.0f32 } else { r.high }, ..r }, k.spring) }
+        } else if j.rope { k.spring = body_wish(mut p, body_at_least(p, BodyWish { x: -r.x, y: -r.y, a: -r.a, b: -r.b }, j.long - far), k.spring) } else { k.spring = body_wish(mut p, body_even(p, r, far - j.long), k.spring) }
+        j.kept = k
+        return
+    }
+    let angle = l.tb + p.tb.gone - l.ta - p.ta.gone - j.base
+    if j.force > 0.0f32 { k.drive = body_wish(mut p, BodyWish { bias: -j.drive, low: -j.force * p.h, high: j.force * p.h }, k.drive) }
+    if j.stiff > 0.0f32 { let f = hull_soft(j.stiff, j.damp, p.h); k.spring = body_wish(mut p, BodyWish { bias: angle * f.bias, mass: f.mass, give: f.give }, k.spring) }
+    if j.low > -999999.0f32 { k.low = body_wish(mut p, body_at_least(p, BodyWish {}, angle - j.low), k.low) }
+    if j.high < 999999.0f32 { k.high = body_wish(mut p, body_at_least(p, BodyWish { a: -1.0, b: -1.0 }, j.high - angle), k.high) }
+    // Both places in one: two equations at once.
+    let (px, py) = (k.x, k.y)
+    if p.turn != .Again {
+        let (i, ta, tb) = (p.a.inverse + p.b.inverse, p.ta.inverse, p.tb.inverse)
+        let (kxx, kyy, kxy) = (i + ay * ay * ta + by * by * tb, i + ax * ax * ta + bx * bx * tb, -ax * ay * ta - bx * by * tb)
+        let (bias, mass, give) = if p.turn == .Back { (p.soft.bias, p.soft.mass, p.soft.give) } else { (0.0f32, 1.0f32, 0.0f32) }
+        let (vx, vy) = (p.b.dx - by * p.tb.spin - p.a.dx + ay * p.ta.spin + x * bias, p.b.dy + bx * p.tb.spin - p.a.dy - ax * p.ta.spin + y * bias)
+        let whole = kxx * kyy - kxy * kxy
+        let d = if whole > 0.0f32 { 1.0f32 / whole } else { 0.0f32 }
+        px = -(kyy * vx - kxy * vy) * d * mass - k.x * give
+        py = -(kxx * vy - kxy * vx) * d * mass - k.y * give
+        k.x += px
+        k.y += py
+    }
+    p.a.dx -= px * p.a.inverse
+    p.a.dy -= py * p.a.inverse
+    p.ta.spin -= (ax * py - ay * px) * p.ta.inverse
+    p.b.dx += px * p.b.inverse
+    p.b.dy += py * p.b.inverse
+    p.tb.spin += (bx * py - by * px) * p.tb.inverse
+    j.kept = k
+}
+
+priv fn body_do_snap(mut w: Bodies, h: f32) {
+    for l in w.tips.links {
+        let j = w.joints.items[l.n.to_u64()]
+        let pull = std.f32.sqrt(j.kept.x * j.kept.x + j.kept.y * j.kept.y) + if j.kind == .Spring { j.kept.spring.abs() } else { 0.0f32 }
+        if j.snap > 0.0f32 && pull > j.snap * h { w.snapped.push(w.joints.owners[l.n.to_u64()]) }
+    }
+    for i in 0..w.snapped.len() { let _ = w.joints.take(w.snapped[i]) }
+}

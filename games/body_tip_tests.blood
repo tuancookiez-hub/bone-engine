@@ -1,0 +1,73 @@
+namespace games
+
+test "a crate over an edge tips and falls, one that stands well stays, and a ball rolls" {
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
+    w.list.put(all.spawn(), Body.wall(0.0, 20.0, 400.0, 40.0))
+    w.list.put(all.spawn(), Body.wall(0.0, 420.0, 4000.0, 40.0))
+    let (falls, stays, ball) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(falls, Body.box(208.0, -20.0, 40.0, 40.0).loose())
+    w.list.put(stays, Body.box(190.0, -120.0, 40.0, 40.0).loose())
+    w.list.put(stays, Body.box(100.0, -21.0, 40.0, 40.0).loose())
+    w.list.put(ball, Body { dx: -90.0, ..Body.ball(0.0, -20.0, 20.0).loose() })
+    body_go(mut w, 40)
+    let b = body_of(w, ball)
+    // Friction has made it roll: it turns as fast as it goes.
+    assert (b.spin * 20.0f32 - b.dx).abs() < 3.0f32 && b.dx < -50.0f32
+    body_go(mut w, 360)
+    let (f, s) = (body_of(w, falls), body_of(w, stays))
+    assert f.y > 370.0f32 && f.asleep && (f.y - 380.0f32).abs() < 1.5f32
+    assert s.asleep && (s.turn).abs() < 0.01f32 && (s.x - 100.0f32).abs() < 1.0f32
+}
+
+test "a tower of loose crates stands and sleeps, until something hits it" {
+    let (all, w, _) = body_room()
+    let tower: Vec<Entity> = []
+    for i in 0u64..10 { let e = all.spawn(); tower.push(e); w.list.put(e, Body.box((i % 2).to_f32() * 3.0f32, -20.0f32 - i.to_f32() * 40.0f32, 40.0, 40.0).loose()) }
+    body_go(mut w, 300)
+    let top = body_of(w, tower[9])
+    assert top.asleep && top.stands && (top.y + 380.0f32).abs() < 13.0f32 && top.turn.abs() < 0.02f32
+    w.list.put(all.spawn(), Body { dx: 900.0, ..Body.ball(-400.0, -200.0, 20.0, 5.0).loose() })
+    body_go(mut w, 200)
+    top = body_of(w, tower[9])
+    assert top.y > -300.0f32
+    // What it lay on is taken away.
+    let (table, cup) = (all.spawn(), all.spawn())
+    w.list.put(table, Body.wall(-1500.0, -300.0, 100.0, 20.0))
+    w.list.put(cup, Body.box(-1500.0, -320.0, 20.0, 20.0).loose())
+    body_go(mut w, 80)
+    assert body_of(w, cup).asleep
+    let _ = all.remove(table)
+    w.list.sweep(all)
+    body_go(mut w, 80)
+    assert body_of(w, cup).y > -20.0f32
+}
+
+test "loose things run over a floor of tiles without a bump" {
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
+    for i in 0u64..80 { w.list.put(all.spawn(), Body.wall(i.to_f32() * 32.0f32, 16.0, 32.0, 32.0)) }
+    let (box, ball) = (all.spawn(), all.spawn())
+    w.list.put(box, Body { dx: 400.0, rough: 0.0, layer: 2u32, meets: 1u32, ..Body.box(40.0, -10.0, 30.0, 20.0).loose() })
+    w.list.put(ball, Body { dx: 400.0, rough: 0.0, layer: 2u32, meets: 1u32, ..Body.ball(40.0, -10.0, 10.0).loose() })
+    body_go(mut w, 240)
+    for e in [box, ball] { let b = body_of(w, e); assert (b.dx - 400.0f32).abs() < 2.0f32 && b.dy.abs() < 5.0f32 && b.y > -11.0f32 }
+}
+
+test "a hinge holds and stops, a rope and a rod keep their length, a motor turns" {
+    let (all, w, _) = body_room()
+    let (arm, bob, mill) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(arm, Body.box(50.0, -500.0, 100.0, 10.0).loose())
+    w.join(arm, BodyJoint.hinge(NOBODY, 0.0, -500.0, -0.5, 0.7))
+    w.list.put(bob, Body.ball(600.0, -500.0, 10.0).loose())
+    w.join(bob, BodyJoint.rope(arm, 600.0, -500.0, 100.0, -500.0))
+    w.list.put(mill, Body.box(-800.0, -500.0, 200.0, 10.0).loose())
+    w.join(mill, BodyJoint { drive: 3.0, force: 10000000.0, ..BodyJoint.hinge(NOBODY, -800.0, -500.0) })
+    for _ in 0..300 {
+        w.step(1.0f32 / 60.0f32)
+        let a = body_of(w, arm)
+        let far = std.f32.sqrt((a.x * a.x) + (a.y + 500.0f32) * (a.y + 500.0f32))
+        assert (far - 50.0f32).abs() < 1.5f32 && w.turned(arm) < 0.78f32
+    }
+    let .Some((ax, ay, bx, by)) = w.ends(bob) else { assert false; return }
+    let long = std.f32.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by))
+    assert long < 503.0f32 && (body_of(w, mill).spin - 3.0f32).abs() < 0.1f32 && (w.turned(mill) - 15.0f32).abs() < 0.8f32
+}

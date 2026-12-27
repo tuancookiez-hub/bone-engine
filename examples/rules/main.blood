@@ -1,4 +1,4 @@
-/// The example for the rules: a heap of things that fall, a crane whose arms hang on each other, curves, fire and dust, and a pause with buttons.
+/// The example for the rules: a heap of things that fall, tip over and roll, a ball on a chain, a mill, a plank on springs, a crane whose arms hang on each other, curves, fire and dust, and a pause with buttons.
 /// The button at the top or the space bar opens the pause. How many things ever fell is kept from one evening to the next.
 ///
 /// example_rules shot FILE.bmp [SECONDS] [pause] plays alone, writes the last picture and ends; example_rules bench tells how long much of everything takes.

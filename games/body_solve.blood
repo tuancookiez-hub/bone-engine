@@ -1,7 +1,7 @@
 /// How bodies that touch push each other. Not for use in games: `games.Bodies.step` calls it.
 ///
 /// Each step is cut into small ones. In each of them gravity comes in, every join pushes its two bodies apart like a stiff spring that does not swing, all move a little, and
-/// every join looks once more so that the push itself leaves no speed behind. The method is the one Erin Catto describes as "soft step" for Box2D 3, here without turning.
+/// every join looks once more so that the push itself leaves no speed behind. The method is the one Erin Catto describes as "soft step" for Box2D 3, here without turning. What turns goes through `games/body_tip.blood` in the same rounds.
 namespace games
 
 const BODY_NONE: u32 = 0xffffffff
@@ -29,6 +29,8 @@ priv struct BodyJoin {
     fixed: bool = false
     hollow: bool = false
     touched: bool = false
+    /// Its number among those that turn.
+    lean: u32 = 0xffffffff
 }
 
 /// Only what is needed again and again while solving, so that many of them fit into the processor's own memory.
@@ -36,7 +38,7 @@ priv struct BodyJoin {
 priv struct BodyHot { a: u32, b: u32, dx: f32, dy: f32, far: f32, mass: f32, rough: f32, press: f32, rub: f32, most: f32, fixed: bool }
 
 @derive(Copy)
-priv struct BodyOld { low: Entity, high: Entity, next: u32, press: f32, rub: f32, dx: f32, dy: f32, touched: bool }
+priv struct BodyOld { low: Entity, high: Entity, next: u32, press: f32, rub: f32, dx: f32, dy: f32, touched: bool, from: u32, count: u32, seen: bool }
 
 /// Which side of two bodies counts. None when they do not come together in this step.
 priv fn body_choose(a: Shape, b: Shape, g: Gap, dx: f32, dy: f32, step: f32, slack: f32) -> Option<Gap> {
@@ -82,13 +84,13 @@ priv fn body_soft(each_second: f32, h: f32) -> BodySoft {
     BodySoft { bias: speed / a, mass: b * c, give: c }
 }
 
-priv fn body_solve(mut moves: [BodyMove], mut joins: [BodyJoin], mut hot: Vec<BodyHot>, bodies: [Body], gx: f32, gy: f32, step: f32, parts: u32, slack: f32) {
+priv fn body_solve(mut moves: [BodyMove], mut joins: [BodyJoin], mut hot: Vec<BodyHot>, mut tips: BodyTips, mut links: [BodyJoint], bodies: [Body], gx: f32, gy: f32, step: f32, parts: u32, slack: f32, rest: f32) {
     let parts = std.num.max(parts, 1u32)
     let h = step / parts.to_f32()
     let each = 0.25f32 / h
     let (loose, stiff) = (body_soft(std.num.min(each, 0.5f32 / step), h), body_soft(std.num.min(each * 2.0f32, 1.0f32 / step), h))
     hot.clear()
-    for j in joins { if !j.hollow { hot.push(BodyHot { a: j.a, b: j.b, dx: j.dx, dy: j.dy, far: j.far, mass: 1.0f32 / j.inverse, rough: j.rough, press: j.press, rub: j.rub, most: 0.0, fixed: j.fixed }) } }
+    for j in joins { if !j.hollow && j.lean == BODY_NONE { hot.push(BodyHot { a: j.a, b: j.b, dx: j.dx, dy: j.dy, far: j.far, mass: 1.0f32 / j.inverse, rough: j.rough, press: j.press, rub: j.rub, most: 0.0, fixed: j.fixed }) } }
     for _ in 0u32..parts {
         for i in 0..moves.len() {
             if moves[i].inverse == 0.0f32 { continue }
@@ -96,15 +98,30 @@ priv fn body_solve(mut moves: [BodyMove], mut joins: [BodyJoin], mut hot: Vec<Bo
             let keep = 1.0f32 / (1.0f32 + h * b.drag)
             moves[i].dx = (moves[i].dx + gx * b.pull * h) * keep
             moves[i].dy = (moves[i].dy + gy * b.pull * h) * keep
+            if b.spin_drag != 0.0f32 { tips.turns[i].spin *= 1.0f32 / (1.0f32 + h * b.spin_drag) }
         }
         for j in hot { body_push(mut moves, j, j.dx * j.press - j.dy * j.rub, j.dy * j.press + j.dx * j.rub) }
+        body_warm_tips(mut moves, mut tips)
+        body_pull_links(mut moves, mut tips, mut links, h, .Again)
+        body_pull_links(mut moves, mut tips, mut links, h, .Back)
+        body_round_tips(mut moves, mut tips, h, stiff, stiff, slack, true)
         body_round(mut moves, mut hot.view_of_mut(), h, loose, stiff, slack, true)
         for i in 0..moves.len() { moves[i].ox += moves[i].dx * h; moves[i].oy += moves[i].dy * h }
+        for i in 0..tips.turns.len() { tips.turns[i].gone += tips.turns[i].spin * h }
+        body_pull_links(mut moves, mut tips, mut links, h, .Calm)
+        body_round_tips(mut moves, mut tips, h, stiff, stiff, slack, false)
         body_round(mut moves, mut hot.view_of_mut(), h, loose, stiff, slack, false)
+    }
+    body_bounce_tips(mut moves, mut tips, rest)
+    for l in tips.leans {
+        let (press, most): (f32, f32) = (0.0, 0.0)
+        for k in l.from..l.from + l.count { press += tips.tips[k.to_u64()].press; most += tips.tips[k.to_u64()].most }
+        joins[l.join.to_u64()].press = press
+        joins[l.join.to_u64()].most = most
     }
     let n: u64 = 0
     for k in 0..joins.len() {
-        if joins[k].hollow { continue }
+        if joins[k].hollow || joins[k].lean != BODY_NONE { continue }
         let (j, bounce, before) = (hot[n], joins[k].bounce, joins[k].speed)
         n += 1
         let press = j.press

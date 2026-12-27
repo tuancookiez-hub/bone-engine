@@ -242,7 +242,7 @@ priv fn hull_do_tell(mut w: Hulls, step: f32) {
         } }
         if !o.touched { continue }
         let last = w.partings.len()
-        if last == 0 || w.partings[last - 1].a != o.a || w.partings[last - 1].b != o.b { w.partings.push(HullParting { a: o.a, b: o.b }) }
+        if last == 0 || w.partings[last - 1].a != o.a || w.partings[last - 1].b != o.b { w.partings.push(Parting { a: o.a, b: o.b }) }
     }
     std.mem.swap(mut w.old, mut w.new_old)
     std.mem.swap(mut w.old_points, mut w.new_points)

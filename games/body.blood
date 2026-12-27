@@ -12,7 +12,13 @@
 /// Read and change a body in `bodies.list.items`, for example its speed `dx`, `dy`. What has weight 0 is not pushed by anything; with a speed it is a lift or a
 /// moving platform and carries what stands on it.
 ///
-/// Bodies do not begin to turn when they are pushed: a crate on an edge stays upright, and a ball slides with friction instead of rolling (give it `rough: 0.0`).
+/// Bodies do not begin to turn when they are pushed: a crate on an edge stays upright, and a ball slides with friction instead of rolling (give it `rough: 0.0`). That is what
+/// heroes and platforms want. For things that tip over, roll and sleep when they have come to rest, say so:
+///
+///     bodies.list.put(crate, games.Body.box(600.0, 100.0, 40.0, 40.0).loose())
+///
+/// Joints between bodies are in `games/body_joint.blood`.
+///
 /// Lengths are dots on the page. In a game that counts in metres, make `slack` and `pull_y` smaller too.
 namespace games
 
@@ -44,10 +50,24 @@ pub struct Body {
     pub hollow: bool = false
     /// Whether it stood on something after the last step.
     pub stands: bool = false
+    /// Turns when it is pushed beside its middle, so it tips over and rolls.
+    pub tips: bool = false
+    /// How quickly it turns to the right, in radians a second. Also turns what has weight 0: a mill, a turntable.
+    pub spin: f32 = 0.0
+    /// How much of its turning the air takes in a second, about.
+    pub spin_drag: f32 = 0.3
+    /// Sleeps once it has come to rest, until something comes to it.
+    pub sleeps: bool = false
+    pub asleep: bool = false
+    /// For how long it has hardly moved, and with whom it fell asleep. The engine looks after these.
+    pub calm: f32 = 0.0
+    pub pile: u32 = 0
 }
 
 pub fn Body.ball(x: f32, y: f32, r: f32, weight: f32 = 1.0) -> Body { Body { x, y, w: r * 2.0f32, h: r * 2.0f32, round: true, weight } }
 pub fn Body.box(x: f32, y: f32, w: f32, h: f32, weight: f32 = 1.0) -> Body { Body { x, y, w, h, weight } }
+/// The same body, but it tips over, rolls, and sleeps when it has come to rest.
+pub fn Body.loose(b: Body) -> Body { Body { tips: true, sleeps: true, ..b } }
 /// A box that nothing moves.
 pub fn Body.wall(x: f32, y: f32, w: f32, h: f32, turn: f32 = 0.0) -> Body { Body { x, y, w, h, turn, weight: 0.0 } }
 pub fn Body.shape(b: Body) -> Shape { if b.round { Shape.circle(b.x, b.y, b.w / 2.0f32) } else { Shape.box(b.x, b.y, b.w, b.h, b.turn) } }
@@ -65,7 +85,13 @@ pub struct Touching {
     pub hard: f32
     /// Not in the step before.
     pub fresh: bool
+    /// How hard they pressed on each other at the end of the step: weight times gravity for one that lies on something.
+    pub force: f32
 }
+
+/// Two that touched in the step before and no longer do.
+@derive(Copy)
+pub struct Parting { pub a: Entity, pub b: Entity }
 
 pub struct Bodies {
     pub list: Parts<Body> = Parts.new()
@@ -77,6 +103,10 @@ pub struct Bodies {
     /// One step is done in so many smaller ones. More of them make high stacks stiffer, and cost time.
     pub parts: u32 = 4
     pub touches: Vec<Touching> = []
+    pub partings: Vec<Parting> = []
+    pub joints: Parts<BodyJoint> = Parts.new()
+    /// Joints that broke in the last step, see `BodyJoint.snap`.
+    pub snapped: Vec<Entity> = []
     priv near: Near = Near {}
     priv shapes: Vec<Shape> = []
     priv moves: Vec<BodyMove> = []
@@ -85,6 +115,11 @@ pub struct Bodies {
     /// The joins of the last step, and for each number of an entity the first of them.
     priv old: Vec<BodyOld> = []
     priv first: Vec<u32> = []
+    priv new: Vec<BodyOld> = []
+    priv tips: BodyTips = BodyTips {}
+    priv tied: Vec<u32> = []
+    priv roots: Vec<u32> = []
+    priv piles: u32 = 0
 }
 
 /// With this gravity: about 1200 for a game seen from the side, 0 for one seen from above.
@@ -94,6 +129,44 @@ pub fn Bodies.new(pull_y: f32) -> Bodies { Bodies { pull_y } }
 pub fn Bodies.step(mut w: Bodies, step: f32) {
     if step <= 0.0f32 { return }
     let count = w.list.items.len()
+    let sleepers = body_do_wake_who_must(mut w)
+    body_do_sort(mut w, step)
+    if sleepers && body_do_wake_near(mut w) { body_do_sort(mut w, step) }
+    body_do_link(mut w)
+    w.touches.clear()
+    w.joins.clear()
+    w.tips.leans.clear()
+    w.tips.tips.clear()
+    let (gx, gy) = (w.pull_x * step, w.pull_y * step)
+    let rest = std.f32.sqrt(gx * gx + gy * gy) * 2.0f32 + w.slack
+    for k in 0..w.near.pairs.len() { w.join_two(w.near.pairs[k], step, rest) }
+    // From here on speeds change bit by bit; gravity comes in with each small step.
+    let i: u64 = 0
+    for b in w.list.items {
+        if w.moves[i].inverse > 0.0f32 { w.moves[i].dx = b.dx; w.moves[i].dy = b.dy }
+        i += 1
+    }
+    body_solve(mut w.moves.view_of_mut(), mut w.joins.view_of_mut(), mut w.hot, mut w.tips, mut w.joints.items.view_of_mut(), w.list.items.view_of(), w.pull_x, w.pull_y, step, w.parts, w.slack, rest)
+    for i in 0..count {
+        let m = w.moves[i]
+        let t = w.tips.turns[i]
+        let b = w.list.items[i]
+        b.stands = false
+        b.x += m.ox
+        b.y += m.oy
+        b.turn += t.gone
+        if b.weight > 0.0f32 && !b.asleep { b.dx = m.dx; b.dy = m.dy; b.spin = t.spin }
+        w.list.items[i] = b
+    }
+    let small = step / std.num.max(w.parts, 1u32).to_f32()
+    body_do_snap(mut w, small)
+    w.tell(small)
+    body_do_rest(mut w, step)
+}
+
+/// Finds everybody's surroundings for this step.
+priv fn body_do_sort(mut w: Bodies, step: f32) {
+    w.tips.turns.clear()
     w.near.clear()
     w.shapes.clear()
     w.moves.clear()
@@ -101,58 +174,47 @@ pub fn Bodies.step(mut w: Bodies, step: f32) {
     for b in w.list.items {
         let s = b.shape()
         let (rx, ry) = s.around()
-        let heavy = b.weight > 0.0f32
+        let heavy = b.weight > 0.0f32 && !b.asleep
         let (dx, dy) = if heavy { (b.dx + gx * b.pull, b.dy + gy * b.pull) } else { (b.dx, b.dy) }
         // One that has gone out of all bounds takes no part, or its numbers would spoil those of others.
         let sane = (b.x.abs() + b.y.abs() + (dx.abs() + dy.abs()) * step + rx + ry) < 1000000000.0f32
         w.shapes.push(s)
+        w.tips.turns.push(BodyTurn { spin: b.spin, inverse: if sane { body_light(b) } else { 0.0f32 } })
         w.moves.push(BodyMove { dx, dy, inverse: if heavy && sane { 1.0f32 / b.weight } else { 0.0f32 } })
         // The way of this step is part of the reach, so that nothing quick jumps through a wall.
-        let more = w.slack + w.slack
+        let more = w.slack + w.slack + if b.spin != 0.0f32 { std.num.min(b.spin.abs() * step, 1.0f32) * (s.hw + s.hh) * 0.5f32 } else { 0.0f32 }
         w.near.all.push(if sane {
-            Reach { x: b.x, y: b.y, rx: rx + dx.abs() * step + more, ry: ry + dy.abs() * step + more, layer: b.layer, meets: b.meets, still: !heavy && dx == 0.0f32 && dy == 0.0f32 }
+            Reach { x: b.x, y: b.y, rx: rx + dx.abs() * step + more, ry: ry + dy.abs() * step + more, layer: b.layer, meets: b.meets, still: !heavy && dx == 0.0f32 && dy == 0.0f32 && b.spin == 0.0f32 }
         } else { Reach { x: 0.0, y: 0.0, rx: 0.0, ry: 0.0, layer: 0u32, meets: 0u32, still: true } })
     }
+    // The page itself, for joints that hang on it.
+    w.moves.push(BodyMove { dx: 0.0, dy: 0.0, inverse: 0.0 })
+    w.tips.turns.push(BodyTurn { spin: 0.0, inverse: 0.0 })
     w.near.build()
-    w.touches.clear()
-    w.joins.clear()
-    let rest = std.f32.sqrt(gx * gx + gy * gy) * 2.0f32 + w.slack
-    for k in 0..w.near.pairs.len() { w.join(w.near.pairs[k], step, rest) }
-    // From here on speeds change bit by bit; gravity comes in with each small step.
-    let i: u64 = 0
-    for b in w.list.items {
-        if w.moves[i].inverse > 0.0f32 { w.moves[i].dx = b.dx; w.moves[i].dy = b.dy }
-        i += 1
-    }
-    body_solve(mut w.moves.view_of_mut(), mut w.joins.view_of_mut(), mut w.hot, w.list.items.view_of(), w.pull_x, w.pull_y, step, w.parts, w.slack)
-    for i in 0..count {
-        let m = w.moves[i]
-        let b = w.list.items[i]
-        b.stands = false
-        b.x += m.ox
-        b.y += m.oy
-        if b.weight > 0.0f32 { b.dx = m.dx; b.dy = m.dy }
-        w.list.items[i] = b
-    }
-    w.tell()
 }
 
 /// Looks closely at a pair, and notes what is to be solved.
-priv fn Bodies.join(mut w: Bodies, p: Pair, step: f32, rest: f32) {
+priv fn Bodies.join_two(mut w: Bodies, pair: Pair, step: f32, rest: f32) {
+    let p = pair
+    let (one, two) = (w.list.items[p.a.to_u64()], w.list.items[p.b.to_u64()])
+    let hollow = one.hollow || two.hollow
+    let leans = !hollow && (one.tips || two.tips || one.spin != 0.0f32 || two.spin != 0.0f32)
+    // Those that turn are remembered by their corners, so the same one always comes first.
+    if leans && w.list.owners[p.b.to_u64()].n < w.list.owners[p.a.to_u64()].n { p = Pair { a: p.b, b: p.a } }
     let (ia, ib) = (p.a.to_u64(), p.b.to_u64())
     let (a, b) = (w.shapes[ia], w.shapes[ib])
     let (ma, mb) = (w.moves[ia], w.moves[ib])
     let (dx, dy) = (mb.dx - ma.dx, mb.dy - ma.dy)
-    let hollow = w.list.items[ia].hollow || w.list.items[ib].hollow
-    if !hollow && ma.inverse + mb.inverse == 0.0f32 { return }
+    if !hollow && (ma.inverse + mb.inverse == 0.0f32 || body_do_tied(w, ia, ib)) { return }
     let g = gap(a, b)
     if hollow { if g.far >= 0.0f32 { return } } else {
-        let .Some(better) = body_choose(a, b, g, dx, dy, step, w.slack) else { return }
+        let .Some(better) = (if leans { body_choose_tip(a, b, g, dx, dy, step, w.slack) } else { body_choose(a, b, g, dx, dy, step, w.slack) }) else { return }
         g = better
     }
     let (na, nb) = (w.list.owners[ia], w.list.owners[ib])
     let j = BodyJoin { a: p.a, b: p.b, dx: g.dx, dy: g.dy, far: g.far, hollow }
     // How hard they pressed on each other in the last step is the best guess for this one.
+    let known: Option<BodyOld> = .None
     let (low, high) = if na.n < nb.n { (na, nb) } else { (nb, na) }
     if low.n.to_u64() < w.first.len() {
         let at = w.first[low.n.to_u64()]
@@ -160,10 +222,11 @@ priv fn Bodies.join(mut w: Bodies, p: Pair, step: f32, rest: f32) {
             let o = w.old[at.to_u64()]
             if o.low == low && o.high == high {
                 j.touched = o.touched
+                w.old[at.to_u64()].seen = true
                 // A direction that has turned makes the old guess worthless.
                 let same = o.dx * g.dx + o.dy * g.dy
                 if low.n != na.n { same = -same }
-                if same > 0.9f32 { j.press = o.press; j.rub = o.rub }
+                if same > 0.9f32 { j.press = o.press; j.rub = o.rub; known = .Some(o) }
                 break
             }
             at = o.next
@@ -177,15 +240,23 @@ priv fn Bodies.join(mut w: Bodies, p: Pair, step: f32, rest: f32) {
         // From here `dx`, `dy` without the gravity of this step.
         j.speed = (bb.dx - ba.dx) * g.dx + (bb.dy - ba.dy) * g.dy
         // Slow ones do not bounce, or nothing would ever come to rest.
-        j.bounce = if j.speed < -rest { std.num.max(ba.bounce, bb.bounce) } else { 0.0f32 }
+        let bounce = std.num.max(ba.bounce, bb.bounce)
+        j.bounce = if j.speed < -rest { bounce } else { 0.0f32 }
+        if leans {
+            let plain = BodyLean { a: p.a, b: p.b, dx: g.dx, dy: g.dy, rough: j.rough, bounce, fixed: j.fixed, from: 0u32, count: 0u32, join: w.joins.len().to_u32() }
+            let l = body_do_lean(mut w.tips, a, b, ba, bb, ma, mb, g, step, w.slack, plain, known)
+            j.lean = w.tips.leans.len().to_u32()
+            w.tips.leans.push(l)
+        }
     }
     w.joins.push(j)
 }
 
 /// Fills `touches`, and keeps the joins for the next step.
-priv fn Bodies.tell(mut w: Bodies) {
-    for i in 0..w.first.len() { w.first[i] = BODY_NONE }
-    w.old.clear()
+priv fn Bodies.tell(mut w: Bodies, small: f32) {
+    w.new.clear()
+    w.tips.new.clear()
+    w.partings.clear()
     let pull = std.f32.sqrt(w.pull_x * w.pull_x + w.pull_y * w.pull_y) * 0.5f32
     for j in w.joins {
         let (ia, ib) = (j.a.to_u64(), j.b.to_u64())
@@ -193,15 +264,55 @@ priv fn Bodies.tell(mut w: Bodies) {
         let touched = j.hollow || j.most > 0.0f32
         let (low, high) = if na.n < nb.n { (na, nb) } else { (nb, na) }
         let side = if low.n == na.n { 1.0f32 } else { -1.0f32 }
-        while w.first.len() <= low.n.to_u64() { w.first.push(BODY_NONE) }
-        w.old.push(BodyOld { low, high, next: w.first[low.n.to_u64()], press: j.press, rub: j.rub, dx: j.dx * side, dy: j.dy * side, touched })
-        w.first[low.n.to_u64()] = (w.old.len() - 1).to_u32()
-        if !touched { continue }
-        let (x, y) = body_middle(w.shapes[ia], w.shapes[ib])
-        w.touches.push(Touching { a: na, b: nb, x, y, dx: j.dx, dy: j.dy, hard: std.num.max(-j.speed, 0.0f32), fresh: !j.touched })
+        let old = BodyOld { low, high, next: BODY_NONE, press: j.press, rub: j.rub, dx: j.dx * side, dy: j.dy * side, touched, from: w.tips.new.len().to_u32(), count: 0u32, seen: false }
+        let (x, y, hard) = (0.0f32, 0.0f32, -j.speed)
+        if j.lean != BODY_NONE {
+            let l = w.tips.leans[j.lean.to_u64()]
+            old.count = l.count
+            let sum: f32 = 0.0
+            for k in l.from..l.from + l.count {
+                let t = w.tips.tips[k.to_u64()]
+                w.tips.new.push(BodyOldTip { id: t.id, press: t.press, rub: t.rub })
+                sum += t.most
+                x += (w.shapes[ia].x + t.ax) * t.most
+                y += (w.shapes[ia].y + t.ay) * t.most
+                if t.most > 0.0f32 && -t.speed > hard { hard = -t.speed }
+            }
+            if sum > 0.0f32 { x /= sum; y /= sum }
+        }
+        w.new.push(old)
+        if !touched { if j.touched { w.partings.push(Parting { a: na, b: nb }) }; continue }
+        if j.lean == BODY_NONE { let (mx, my) = body_middle(w.shapes[ia], w.shapes[ib]); x = mx; y = my }
+        w.touches.push(Touching { a: na, b: nb, x, y, dx: j.dx, dy: j.dy, hard: std.num.max(hard, 0.0f32), fresh: !j.touched, force: j.press / small })
         if j.hollow { continue }
         let down = j.dx * w.pull_x + j.dy * w.pull_y
         if down > pull { w.list.items[ia].stands = true }
         if down < -pull { w.list.items[ib].stands = true }
+    }
+    // Those that sleep were not looked at. What is known of them stays.
+    for o in w.old {
+        if o.seen { continue }
+        let (a, b) = (w.list.find(o.low), w.list.find(o.high))
+        if a is .Some(x) { if b is .Some(y) {
+            if w.near.all[x].still && w.near.all[y].still && (w.list.items[x].asleep || w.list.items[y].asleep) {
+                let from = w.tips.new.len().to_u32()
+                for k in o.from..o.from + o.count { w.tips.new.push(w.tips.old[k.to_u64()]) }
+                w.new.push(BodyOld { from, ..o })
+                if o.touched {
+                    if o.dx * w.pull_x + o.dy * w.pull_y > pull { w.list.items[x].stands = true } else if o.dx * w.pull_x + o.dy * w.pull_y < -pull { w.list.items[y].stands = true }
+                }
+                continue
+            }
+        } }
+        if o.touched { w.partings.push(Parting { a: o.low, b: o.high }) }
+    }
+    std.mem.swap(mut w.old, mut w.new)
+    std.mem.swap(mut w.tips.old, mut w.tips.new)
+    for i in 0..w.first.len() { w.first[i] = BODY_NONE }
+    for i in 0..w.old.len() {
+        let n = w.old[i].low.n.to_u64()
+        while w.first.len() <= n { w.first.push(BODY_NONE) }
+        w.old[i].next = w.first[n]
+        w.first[n] = i.to_u32()
     }
 }

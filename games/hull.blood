@@ -86,9 +86,6 @@ pub struct HullTouching {
     pub fresh: bool
 }
 
-@derive(Copy)
-pub struct HullParting { pub a: Entity, pub b: Entity }
-
 /// What is known of a touch from one step to the next.
 @derive(Copy)
 priv struct HullOld { a: Entity, b: Entity, next: u32, from: u32, count: u32, way: V3, touched: bool, seen: bool }
@@ -108,7 +105,7 @@ pub struct Hulls {
     pub slack: f32 = 0.004
     pub touches: Vec<HullTouching> = []
     /// Those that touched in the step before and no longer do.
-    pub partings: Vec<HullParting> = []
+    pub partings: Vec<Parting> = []
     pub joints: Parts<HullJoint> = Parts.new()
     /// Joints that broke in the last step, see `HullJoint.snap`.
     pub snapped: Vec<Entity> = []
@@ -214,8 +211,8 @@ pub fn Hulls.step(mut w: Hulls, step: f32) {
     hull_do_solve(mut w, step)
     for i in 0..w.list.items.len() {
         let (h, m) = (w.list.items[i], w.moves[i])
+        if h.asleep || h.form == .Ground { continue }
         h.stands = false
-        if h.asleep || h.form == .Ground { w.list.items[i] = h; continue }
         if h.form == .Points {
             let s = w.shapes[h.shape.to_u64()].middle
             h.place = w.cores[i].at.plus(m.gone).minus(m.spin.turn(s))

@@ -1,0 +1,208 @@
+/// Bodies in 2D that tip over and roll. Not for use in games: `games.Bodies.step` calls it for every pair of which one `tips` or turns.
+///
+/// Between two boxes there are two places that press, one at each end of the edge they share. That is what lets a crate stand still on another, and fall when it stands out too far.
+namespace games
+
+/// How each body turns while solving: its speed, how far it went, and how easily it turns.
+@derive(Copy)
+priv struct BodyTurn { spin: f32, gone: f32 = 0.0, inverse: f32 }
+
+/// One place, from the middle of each body. `id` says which corner it is, to find it again in the next step.
+@derive(Copy)
+priv struct BodyTip { ax: f32, ay: f32, bx: f32, by: f32, far: f32, id: u32, mass: f32 = 0.0, mass_rub: f32 = 0.0, press: f32 = 0.0, rub: f32 = 0.0, most: f32 = 0.0, speed: f32 = 0.0 }
+
+/// Two bodies and their places, which are `tips[from]` and those behind it.
+@derive(Copy)
+priv struct BodyLean { a: u32, b: u32, dx: f32, dy: f32, rough: f32, bounce: f32, fixed: bool, from: u32, count: u32, join: u32 }
+
+@derive(Copy)
+priv struct BodyOldTip { id: u32, press: f32, rub: f32 }
+
+priv struct BodyTips {
+    turns: Vec<BodyTurn> = []
+    leans: Vec<BodyLean> = []
+    tips: Vec<BodyTip> = []
+    links: Vec<BodyLink> = []
+    /// What is known from the last step, and room for the next.
+    old: Vec<BodyOldTip> = []
+    new: Vec<BodyOldTip> = []
+}
+
+/// How easily it turns.
+priv fn body_light(b: Body) -> f32 {
+    if !b.tips || b.weight <= 0.0f32 || b.asleep { return 0.0 }
+    let k = if b.round { b.w * b.w / 8.0f32 } else { (b.w * b.w + b.h * b.h) / 12.0f32 }
+    if k > 0.0f32 { 1.0f32 / (k * b.weight) } else { 0.0f32 }
+}
+
+/// Which side of two bodies counts, when they may be turned.
+priv fn body_choose_tip(a: Shape, b: Shape, g: Gap, dx: f32, dy: f32, step: f32, slack: f32) -> Option<Gap> {
+    if a.sin == 0.0f32 && b.sin == 0.0f32 { return body_choose(a, b, g, dx, dy, step, slack) }
+    if !a.round && !b.round && (a.sin == 0.0f32 || b.sin == 0.0f32) {
+        // A floor of tiles, as in `body_choose`: what only skims an edge does not bump against the side of the tile.
+        let ((aw, ah), (bw, bh), skim) = (a.around(), b.around(), slack * 3.0f32)
+        let (fx, fy) = ((b.x - a.x).abs() - aw - bw, (b.y - a.y).abs() - ah - bh)
+        let (thin_x, thin_y) = (fx <= 0.0f32 && fx >= -skim, fy <= 0.0f32 && fy >= -skim)
+        if g.far > 0.0f32 && (thin_x || thin_y) { return .None }
+        if thin_x && thin_y {
+            if dx.abs() < dy.abs() { return .Some(Gap { dx: if b.x < a.x { -1.0f32 } else { 1.0f32 }, dy: 0.0, far: fx }) }
+            return .Some(Gap { dx: 0.0, dy: if b.y < a.y { -1.0f32 } else { 1.0f32 }, far: fy })
+        }
+    }
+    if g.far <= slack { return .Some(g) }
+    let .Some(s) = sweep(a, b, dx * step, dy * step) else { return .None }
+    .Some(Gap { dx: s.dx, dy: s.dy, far: std.num.max(-(dx * s.dx + dy * s.dy) * step * s.far, 0.0f32) })
+}
+
+/// The edge of a box that looks most in a direction: its two ends, where it looks, and its number.
+priv fn body_edge(s: Shape, dx: f32, dy: f32) -> (f32, f32, f32, f32, f32, f32, u32) {
+    let (x, y) = (dx * s.cos + dy * s.sin, dy * s.cos - dx * s.sin)
+    let (nx, ny, tx, ty, half, n): (f32, f32, f32, f32, f32, u32) = if x.abs() * 1.0001f32 > y.abs() { (if x < 0.0f32 { -s.hw } else { s.hw }, 0.0f32, 0.0f32, 1.0f32, s.hh, if x < 0.0f32 { 0u32 } else { 1u32 }) }
+        else { (0.0f32, if y < 0.0f32 { -s.hh } else { s.hh }, 1.0f32, 0.0f32, s.hw, if y < 0.0f32 { 2u32 } else { 3u32 }) }
+    let (mx, my) = (s.x + nx * s.cos - ny * s.sin, s.y + nx * s.sin + ny * s.cos)
+    let (ex, ey) = ((tx * s.cos - ty * s.sin) * half, (tx * s.sin + ty * s.cos) * half)
+    let (ux, uy) = (if nx > 0.0f32 { 1.0f32 } else if nx < 0.0f32 { -1.0f32 } else { 0.0f32 }, if ny > 0.0f32 { 1.0f32 } else if ny < 0.0f32 { -1.0f32 } else { 0.0f32 })
+    (mx - ex, my - ey, mx + ex, my + ey, ux * s.cos - uy * s.sin, ux * s.sin + uy * s.cos, n)
+}
+
+/// Adds the places where two shapes touch. `far` is how far apart they are along `g`; when they only get there within the step, the places are those of now.
+priv fn body_lean_on(a: Shape, b: Shape, g: Gap, slack: f32, mut out: Vec<BodyTip>) {
+    if a.round || b.round {
+        let (x, y) = if a.round { (a.x + g.dx * (a.hw + g.far * 0.5f32), a.y + g.dy * (a.hw + g.far * 0.5f32)) } else { (b.x - g.dx * (b.hw + g.far * 0.5f32), b.y - g.dy * (b.hw + g.far * 0.5f32)) }
+        out.push(BodyTip { ax: x - a.x, ay: y - a.y, bx: x - b.x, by: y - b.y, far: g.far, id: 0u32 })
+        return
+    }
+    let (px, py, qx, qy, anx, any, an) = body_edge(a, g.dx, g.dy)
+    let (rx, ry, sx, sy, bnx, bny, bn) = body_edge(b, -g.dx, -g.dy)
+    let (ka, kb) = (anx * g.dx + any * g.dy, -(bnx * g.dx + bny * g.dy))
+    // The edge that looks more squarely at the other is the ground, and the other is cut to its width.
+    let ground_a = ka >= kb - 0.001f32
+    let (gx, gy, hx, hy, nx, ny, k) = if ground_a { (px, py, qx, qy, anx, any, ka) } else { (rx, ry, sx, sy, bnx, bny, kb) }
+    let (ux, uy, vx, vy) = if ground_a { (rx, ry, sx, sy) } else { (px, py, qx, qy) }
+    let id = if ground_a { bn * 8u32 + an * 64u32 } else { an * 8u32 + bn * 64u32 + 4u32 }
+    let (tx, ty) = (-g.dy, g.dx)
+    let (from, to) = (gx * tx + gy * ty, hx * tx + hy * ty)
+    if from > to { let t = from; from = to; to = t }
+    let (u, v) = (ux * tx + uy * ty, vx * tx + vy * ty)
+    let (first, most) = (out.len(), std.num.max(g.far, 0.0f32) + slack * 4.0f32)
+    if (u - v).abs() > 0.000001f32 && k > 0.05f32 {
+        // How much of the way from u to v lies above the ground.
+        let (s, t) = ((from - u) / (v - u), (to - u) / (v - u))
+        if s > t { let x = s; s = t; t = x }
+        if s <= 1.0f32 && t >= 0.0f32 {
+            for (part, n) in [(std.num.max(s, 0.0f32), 0u32), (std.num.min(t, 1.0f32), 1u32)] {
+                let (x, y) = (ux + (vx - ux) * part, uy + (vy - uy) * part)
+                // Along `g` from the first to the second, whichever is the ground.
+                let far = ((x - gx) * nx + (y - gy) * ny) / k
+                if far > most { continue }
+                let half = if ground_a { -far * 0.5f32 } else { far * 0.5f32 }
+                let (mx, my) = (x + g.dx * half, y + g.dy * half)
+                out.push(BodyTip { ax: mx - a.x, ay: my - a.y, bx: mx - b.x, by: my - b.y, far, id: id + n })
+            }
+        }
+    }
+    if out.len() == first {
+        // Only a corner: the one of `b` that lies nearest to `a`.
+        let (x, y) = if rx * g.dx + ry * g.dy < sx * g.dx + sy * g.dy { (rx, ry) } else { (sx, sy) }
+        out.push(BodyTip { ax: x - a.x, ay: y - a.y, bx: x - b.x, by: y - b.y, far: g.far, id: 1000u32 })
+    }
+}
+
+/// Notes the places of a pair, with what is known of them.
+priv fn body_do_lean(mut t: BodyTips, a: Shape, b: Shape, ba: Body, bb: Body, ma: BodyMove, mb: BodyMove, g: Gap, step: f32, slack: f32, plain: BodyLean, known: Option<BodyOld>) -> BodyLean {
+    let l = plain
+    let first = t.tips.len()
+    let (dx, dy) = (mb.dx - ma.dx, mb.dy - ma.dy)
+    // One that is still on its way is looked at where it gets to.
+    if g.far > slack && dx * g.dx + dy * g.dy < 0.0f32 {
+        let part = g.far / -(dx * g.dx + dy * g.dy)
+        body_lean_on(a, Shape { x: b.x + dx * part, y: b.y + dy * part, ..b }, Gap { far: 0.0, ..g }, slack, mut t.tips)
+        for i in first..t.tips.len() { t.tips[i].far += g.far }
+    } else { body_lean_on(a, b, g, slack, mut t.tips) }
+    l.dx = g.dx
+    l.dy = g.dy
+    l.from = first.to_u32()
+    l.count = (t.tips.len() - first).to_u32()
+    let (ta, tb) = (t.turns[l.a.to_u64()], t.turns[l.b.to_u64()])
+    for i in first..t.tips.len() {
+        let p = t.tips[i]
+        let (na, nb) = (p.ax * g.dy - p.ay * g.dx, p.bx * g.dy - p.by * g.dx)
+        let (ra, rb) = (p.ax * g.dx + p.ay * g.dy, p.bx * g.dx + p.by * g.dy)
+        let weight = ma.inverse + mb.inverse
+        p.mass = 1.0f32 / (weight + na * na * ta.inverse + nb * nb * tb.inverse)
+        p.mass_rub = 1.0f32 / (weight + ra * ra * ta.inverse + rb * rb * tb.inverse)
+        p.speed = (bb.dx - p.by * bb.spin - ba.dx + p.ay * ba.spin) * g.dx + (bb.dy + p.bx * bb.spin - ba.dy - p.ax * ba.spin) * g.dy
+        if known is .Some(o) { for k in o.from..o.from + o.count { let q = t.old[k.to_u64()]; if q.id == p.id { p.press = q.press; p.rub = q.rub } } }
+        t.tips[i] = p
+    }
+    l
+}
+
+@inline
+priv fn body_push_tip(mut moves: [BodyMove], mut turns: [BodyTurn], a: u64, b: u64, p: BodyTip, x: f32, y: f32) {
+    let (ia, ib) = (moves[a].inverse, moves[b].inverse)
+    moves[a].dx -= x * ia
+    moves[a].dy -= y * ia
+    turns[a].spin -= (p.ax * y - p.ay * x) * turns[a].inverse
+    moves[b].dx += x * ib
+    moves[b].dy += y * ib
+    turns[b].spin += (p.bx * y - p.by * x) * turns[b].inverse
+}
+
+priv fn body_warm_tips(mut moves: [BodyMove], mut t: BodyTips) {
+    for l in t.leans { for k in l.from..l.from + l.count {
+        let p = t.tips[k.to_u64()]
+        body_push_tip(mut moves, mut t.turns.view_of_mut(), l.a.to_u64(), l.b.to_u64(), p, l.dx * p.press - l.dy * p.rub, l.dy * p.press + l.dx * p.rub)
+    } }
+}
+
+/// The same as `body_round`, for places beside the middle.
+priv fn body_round_tips(mut moves: [BodyMove], mut t: BodyTips, h: f32, loose: BodySoft, stiff: BodySoft, slack: f32, back: bool) {
+    for n in 0..t.leans.len() {
+        let l = t.leans[n]
+        let (ia, ib) = (l.a.to_u64(), l.b.to_u64())
+        let soft = if l.fixed { stiff } else { loose }
+        for k in l.from.to_u64()..(l.from + l.count).to_u64() {
+            let p = t.tips[k]
+            let (a, b, ta, tb) = (moves[ia], moves[ib], t.turns[ia], t.turns[ib])
+            let far = p.far + (b.ox - p.by * tb.gone - a.ox + p.ay * ta.gone) * l.dx + (b.oy + p.bx * tb.gone - a.oy - p.ax * ta.gone) * l.dy
+            let (dx, dy) = (b.dx - p.by * tb.spin - a.dx + p.ay * ta.spin, b.dy + p.bx * tb.spin - a.dy - p.ax * ta.spin)
+            let (bias, mass, give): (f32, f32, f32) = (0.0, 1.0, 0.0)
+            if far > 0.0f32 { bias = far / h } else if back {
+                bias = hull_limit((far + slack) * soft.bias, -slack * 400.0f32, 0.0)
+                mass = soft.mass
+                give = soft.give
+            }
+            let press = p.press - (dx * l.dx + dy * l.dy + bias) * mass * p.mass - give * p.press
+            if press < 0.0f32 { press = 0.0 }
+            let more = press - p.press
+            let most = l.rough * press
+            let rub = hull_limit(p.rub - (dy * l.dx - dx * l.dy) * p.mass_rub, -most, most)
+            let side = rub - p.rub
+            p.press = press
+            p.rub = rub
+            if press > p.most { p.most = press }
+            t.tips[k] = p
+            body_push_tip(mut moves, mut t.turns.view_of_mut(), ia, ib, p, l.dx * more - l.dy * side, l.dy * more + l.dx * side)
+        }
+    }
+}
+
+priv fn body_bounce_tips(mut moves: [BodyMove], mut t: BodyTips, rest: f32) {
+    for n in 0..t.leans.len() {
+        let l = t.leans[n]
+        if l.bounce == 0.0f32 { continue }
+        let (ia, ib) = (l.a.to_u64(), l.b.to_u64())
+        for k in l.from.to_u64()..(l.from + l.count).to_u64() {
+            let p = t.tips[k]
+            if p.most == 0.0f32 || p.speed > -rest { continue }
+            let (a, b, ta, tb) = (moves[ia], moves[ib], t.turns[ia], t.turns[ib])
+            let speed = (b.dx - p.by * tb.spin - a.dx + p.ay * ta.spin) * l.dx + (b.dy + p.bx * tb.spin - a.dy - p.ax * ta.spin) * l.dy
+            let press = std.num.max(p.press - (speed + l.bounce * p.speed) * p.mass, 0.0f32)
+            let more = press - p.press
+            p.press = press
+            t.tips[k] = p
+            body_push_tip(mut moves, mut t.turns.view_of_mut(), ia, ib, p, l.dx * more, l.dy * more)
+        }
+    }
+}
