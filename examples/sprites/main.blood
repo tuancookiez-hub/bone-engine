@@ -1,41 +1,143 @@
-/// The example for sprites. `example_sprites shot FILE.bmp` draws one second, writes the last picture and ends.
+/// The example for sprites: walk with WASD, the arrows or a game pad, zoom with the wheel, turn with Q and E, shake with the space bar.
+/// `example_sprites shot FILE.bmp [IMAGE.png [SECONDS]]` draws one second or more, writes the last picture and ends. The image is shown in the corner.
+/// `example_sprites trial SPRITES` tells how long sorting and drawing that many sprites of two sheets takes.
 namespace example_sprites
 
-/// Two colours, 2 by 2 dots.
-fn four(a: u32, b: u32) -> Vec<u32> { [a, b, b, a] }
+const SIDE: u64 = 200
+const WALK: games.Film = games.Film { first: 0, count: 4, speed: 9.0 }
+const STAND: games.Film = games.Film { first: 0, count: 1, speed: 1.0 }
+const SPIN: games.Film = games.Film { first: 0, count: 6, speed: 10.0 }
+
+/// A lake around the middle, sand around it, and grass with flowers everywhere else.
+fn land() -> games.Tiles {
+    let map = games.Tiles.new(SIDE, SIDE, 16.0, 16.0)
+    let dice = 5u32
+    for row in 0..SIDE { for col in 0..SIDE {
+        dice = roll(dice)
+        let (dx, dy) = (col.to_f32() - 104.0f32, row.to_f32() - 97.0f32)
+        let far = std.f32.sqrt(dx * dx + dy * dy * 1.7f32)
+        let tile = if far < 5.0f32 { 3u32 } else if far < 7.0f32 { 4u32 } else if (dice >> 24u32) % 9u32 == 0u32 { 2u32 } else { 1u32 }
+        map.set(col, row, tile)
+    } }
+    // One tile with a corner, in all the ways it can lie.
+    let marks: [u32; 8] = [0, games.TILE_FLIP_X, games.TILE_FLIP_Y, 0xC0000000, 0x20000000, 0xA0000000, 0x60000000, 0xE0000000]
+    for i in 0u64..8 { map.set(90 + i * 2, 89, 5u32 | marks[i]) }
+    map
+}
+
+fn show_trial(mut g: games.Game, cuts: [games.Cut], other: games.Sheet, count: u64) needs { games.Os, games.Card, std.Unsafe, std.sys.Stdio } {
+    let layers = games.Layers.new()
+    for both in [false, true] {
+        let (frames, sort, show): (u64, u64, u64) = (0, 0, 0)
+        while frames < 300 && g.next() {
+            let dice = 3u32
+            for i in 0..count {
+                dice = roll(dice)
+                let (x, y) = ((dice >> 20u32).to_f32() * 0.3125f32, ((dice >> 8u32) & 4095u32).to_f32() * 0.17f32)
+                layers.add(games.Sprite { cut: if both && i % 2 == 1 { other.whole() } else { cuts[i % 4] }, x, y, anchor_y: 1.0, depth: y })
+            }
+            let from = std.perf.now_ns()
+            g.draw_layers(mut layers)
+            let to = std.perf.now_ns()
+            g.show()
+            if frames >= 100 { sort += to - from; show += std.perf.now_ns() - to }
+            frames += 1
+        }
+        std.sys.Stdio.eprintln("$count sprites, ${if both { "two sheets by turns" } else { "one sheet" }}: ${sort / 200000} us sorted and written, ${show / 200000} us shown, ${g.painter.draws} goes")
+    }
+}
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
         let shot = a.len() > 1 && a[0] == "shot"
+        let trial = a.len() > 1 && a[0] == "trial"
         provide { std.Unsafe } { provide { games.Os, games.Card } {
-            let g = games.Game.open("Bone Games: sprites", 1280u32, 720u32, !shot)
-            g.painter.sheet([games.WHITE], 1u32, 1u32)
-            let red = g.painter.add_sheet(four(games.tint(1.0, 0.2, 0.2), games.tint(0.4, 0.0, 0.0)).view_of(), 2u32, 2u32)
-            let blue = g.painter.add_sheet(four(games.tint(0.2, 0.4, 1.0), games.tint(0.0, 0.0, 0.4)).view_of(), 2u32, 2u32, false)
+            let g = games.Game.open("Bone Games: sprites", 1280u32, 720u32, !shot && !trial)
+            // All on one sheet with hard edges: 0 to 3 the hero, 4 to 9 the coin, 10 a tree, 11 a panel, then the ground.
+            let images: Vec<games.Image> = []
+            for n in 0u64..4 { images.push(hero(n)) }
+            for wide in [10u32, 8u32, 4u32, 2u32, 4u32, 8u32] { images.push(coin(wide)) }
+            images.push(tree())
+            images.push(panel())
+            for n in 0u32..5u32 { images.push(ground(n)) }
+            let cuts = g.painter.add_images(images.view_of(), false)
+            let tiles: Vec<games.Cut> = []
+            for n in 12u64..17 { tiles.push(cuts[n]) }
+            let until = if a.len() > 3 { (a[3].parse_u64() ?? 1).to_f64() } else { 1.0 }
+            let more: Option<games.Sheet> = .None
+            if a.len() > 2 && shot {
+                let file: Option<Vec<u8>> = try std.sys.Fs.read(a[2])
+                if file is .Some(bytes) {
+                    let image = games.Image.png(bytes.view_of()) catch { e => { std.sys.Stdio.eprintln("${a[2]}: $e"); games.Image.empty(1u32, 1u32) } }
+                    more = .Some(g.painter.add_image(image))
+                }
+            }
+            if trial {
+                let other = g.painter.add_image(coin(10u32))
+                show_trial(mut g, cuts.view_of(), other, a[1].parse_u64() ?? 10000)
+                g.close()
+                return 0u8
+            }
+
+            let map = land()
             let cam = games.Camera.new(1280.0, 720.0)
-            let frames: u64 = 0
+            let (x, y): (f32, f32) = (1560.0, 1465.0)
+            cam.x = x
+            cam.y = y
+            cam.zoom = 4.0
+            let (film, spin, left) = (STAND, SPIN, false)
+            let layers = games.Layers.new()
             while g.next() {
-                frames += 1
-                let whole = games.Picture { x: 200.0, y: 200.0, w: 100.0, h: 100.0, turn: 0.0, tint: games.WHITE, from: 0u32, to: 0xffffffffu32 }
-                g.pictures.push(whole)
-                g.on(red)
-                g.pictures.push(games.Picture { x: 260.0, ..whole })
-                g.on(blue)
-                g.pictures.push(games.Picture { x: 320.0, ..whole })
-                if frames == 5 { g.painter.change_sheet(blue, 1u32, 1u32, 1u32, 1u32, [games.tint(1.0, 1.0, 0.0)]) }
-                g.on_first()
-                cam.zoom = 2.0
-                cam.turn = 0.4
+                let (dx, dy) = g.steer()
+                if shot { dx += 0.3 }
+                x += dx * 70.0f32 * g.step
+                y += dy * 70.0f32 * g.step
+                if dx != 0.0f32 { left = dx < 0.0f32 }
+                film.play(if dx != 0.0f32 || dy != 0.0f32 { WALK } else { STAND })
+                film.live(g.step)
+                spin.live(g.step)
+                cam.zoom = std.num.clamp(cam.zoom * std.f32.exp(g.wheel * 0.15f32), 0.5f32, 12.0f32)
+                if g.held(games.KEY_Q) { cam.turn -= g.step }
+                if g.held(games.KEY_E) { cam.turn += g.step }
+                if g.pressed(games.KEY_SPACE) || g.pads[0].pressed(games.PAD_A) { cam.shake(14.0) }
+                cam.live(g.step)
+                cam.follow(x, y, g.step)
+                cam.keep_inside(0.0, 0.0, 3200.0, 3200.0)
+
                 g.look(cam)
-                g.box(0.0, 0.0, 100.0, 60.0, games.tint(0.2, 0.6, 0.4), round: 12.0)
-                g.box(0.0, 0.0, 100.0, 60.0, games.WHITE, round: 12.0, rim: 2.0)
-                g.circle(120.0, 0.0, 30.0, games.tint(1.0, 0.8, 0.3))
+                g.draw_tiles(map, tiles.view_of())
+                // Shadows lie on the ground, under everything that stands.
+                g.box(x, y, 11.0, 4.0, games.tint(0.0, 0.0, 0.0, 0.35), round: 2.0, soft: 1.5)
+                for i in 0u64..260 {
+                    let (tx, ty) = ((i * 7919 % 199).to_f32() * 16.0f32 + 8.0f32, (i * 104729 % 197).to_f32() * 16.0f32 + 12.0f32)
+                    if i < 14 { tx = 1450.0f32 + (i * 53 % 330).to_f32(); ty = 1380.0f32 + (i * 31 % 60).to_f32() }
+                    layers.add(games.Sprite { cut: cuts[10], x: tx, y: ty, anchor_y: 1.0, depth: ty, flip_x: i % 2 == 1 })
+                }
+                for i in 0u64..6 {
+                    let cx = 1590.0f32 + i.to_f32() * 16.0f32
+                    let cut = cuts[4 + (spin.frame() + i) % 6]
+                    layers.add(games.Sprite { cut, x: cx, y: 1462.0f32, depth: 1470.0 })
+                    g.circle(cx, 1462.0, 8.0, games.glow(games.tint(0.45, 0.3, 0.05)), soft: 8.0)
+                }
+                layers.add(games.Sprite { cut: cuts[film.frame()], x, y, anchor_y: 1.0, depth: y, flip_x: left })
+                g.draw_layers(mut layers)
+                // The place under the mouse, found through the camera.
+                let (mx, my) = cam.to_world(g.touch.x, g.touch.y)
+                if map.at(mx, my) is .Some(at) { g.box(at.0.to_f32() * 16.0f32 + 8.0f32, at.1.to_f32() * 16.0f32 + 8.0f32, 16.0, 16.0, games.WHITE, rim: 0.5) }
+
                 g.look_page()
-                g.box(900.0, 200.0, 200.0, 120.0, games.tint(0.5, 0.1, 0.1, 0.8), round: 30.0, soft: 40.0)
-                g.line(800.0, 500.0, 1200.0, 650.0, 3.0, games.WHITE)
-                g.circle(900.0, 550.0, 50.0, games.tint(0.4, 0.8, 1.0), rim: 6.0)
-                if shot && g.time > 1.0 {
+                let edges = games.Edges { left: 4, top: 4, right: 4, bottom: 4 }
+                g.draw_panel(cuts[11], edges, 200.0, 640.0, 340.0, 110.0, 4.0)
+                g.draw(games.Sprite { cut: cuts[film.frame()], x: 80.0, y: 640.0, w: 48.0, h: 60.0 })
+                g.box(230.0, 625.0, 180.0, 16.0, games.tint(0.1, 0.08, 0.14), round: 8.0)
+                g.box(200.0, 625.0, 116.0, 12.0, games.tint(0.86, 0.3, 0.32), round: 6.0)
+                for i in 0u64..5 { g.circle(150.0f32 + i.to_f32() * 26.0f32, 658.0, 9.0, if i < 3 { games.tint(0.98, 0.8, 0.33) } else { games.tint(0.6, 0.55, 0.7) }, rim: if i < 3 { 0.0f32 } else { 2.0f32 }) }
+                g.line(1090.0, 60.0, 1230.0, 60.0, 4.0, games.WHITE)
+                g.line(1090.0, 60.0, 1160.0, 110.0, 4.0, games.WHITE)
+                g.line(1230.0, 60.0, 1160.0, 110.0, 4.0, games.WHITE)
+                if more is .Some(sheet) { g.draw(games.Sprite { cut: sheet.whole(), x: 20.0, y: 20.0, anchor_x: 0.0, anchor_y: 0.0 }) }
+                if shot && g.time > until {
                     if g.shot() is .Some(s) { std.sys.Fs.write(a[1], s.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
                     std.sys.Stdio.eprintln("${g.painter.draws} goes for ${g.pictures.len()} pictures")
                     break

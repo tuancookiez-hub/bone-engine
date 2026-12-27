@@ -1,0 +1,78 @@
+namespace games
+
+priv fn image_test_part(mut b: std.bytes.Bytes, name: str, body: [u8]) {
+    let part = std.bytes.Bytes.new()
+    part.push_str(name)
+    part.push_bytes(body)
+    b.push_u32_be(body.len().to_u32())
+    b.push_bytes(part.view_of())
+    b.push_u32_be(std.hash.crc32(part.view_of()))
+}
+
+/// A PNG file around rows that already have their first byte.
+priv fn image_test_png(w: u32, h: u32, depth: u8, kind: u8, colours: [u8], clear: [u8], rows: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for v in [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8] { b.push_byte(v) }
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(w)
+    head.push_u32_be(h)
+    for v in [depth, kind, 0u8, 0u8, 0u8] { head.push_byte(v) }
+    image_test_part(mut b, "IHDR", head.view_of())
+    if colours.len() > 0 { image_test_part(mut b, "PLTE", colours) }
+    if clear.len() > 0 { image_test_part(mut b, "tRNS", clear) }
+    image_test_part(mut b, "IDAT", std.compress.deflate.deflate_zlib(rows).view_of())
+    image_test_part(mut b, "IEND", [])
+    b.into_vec()
+}
+
+test "a PNG with colours and see-through dots is read, colours multiplied" {
+    // The second row is stored as the difference to the first.
+    let file = image_test_png(2u32, 2u32, 8u8, 6u8, [], [], [0, 255, 0, 0, 255, 0, 200, 0, 128, 2, 0, 0, 255, 0, 0, 0, 0, 127])
+    let i = Image.png(file.view_of()) catch { _ => Image.empty(1u32, 1u32) }
+    assert i.w == 2u32 && i.h == 2u32
+    assert i.at(0u32, 0u32) == 0xff0000ffu32
+    assert i.at(1u32, 0u32) == 0x80006400u32
+    assert i.at(0u32, 1u32) == 0xffff00ffu32
+    assert i.at(1u32, 1u32) == 0xff00c800u32
+}
+
+test "a PNG with a palette of two bits is read" {
+    let file = image_test_png(3u32, 1u32, 2u8, 3u8, [255, 0, 0, 0, 255, 0, 0, 0, 255], [255, 0], [0, 0x18])
+    let i = Image.png(file.view_of()) catch { _ => Image.empty(1u32, 1u32) }
+    assert i.dots[0] == 0xff0000ffu32 && i.dots[1] == 0u32 && i.dots[2] == 0xffff0000u32
+}
+
+test "a damaged or cut PNG is an error" {
+    let whole = image_test_png(2u32, 1u32, 8u8, 0u8, [], [], [0, 10, 20])
+    let read = Image.png(whole.view_of()) catch { _ => Image.empty(9u32, 9u32) }
+    assert read.w == 2u32
+    for n in 0..whole.len() {
+        let cut = whole.slice(0, n)
+        let refused = false
+        let _ = Image.png(cut.view_of()) catch { _ => { refused = true; Image.empty(1u32, 1u32) } }
+        assert refused
+        // One bit wrong anywhere.
+        let bad = whole.clone()
+        bad[n] = bad[n] ^ 4u8
+        refused = false
+        let _ = Image.png(bad.view_of()) catch { _ => { refused = true; Image.empty(1u32, 1u32) } }
+        assert refused
+    }
+}
+
+test "packed images do not overlap, keep their dots and their edges go around them" {
+    let images: Vec<Image> = []
+    for n in 0u32..40u32 {
+        let i = Image.empty(3u32 + n * 7u32 % 20u32, 2u32 + n * 5u32 % 23u32)
+        for k in 0..i.dots.len() { i.dots[k] = n * 1000u32 + k.to_u32() + 1u32 }
+        images.push(i)
+    }
+    let all = pack(images.view_of(), 64u32)
+    assert all.sheets.len() > 1
+    for n in 0u64..40 {
+        let (s, w, h) = (all.spots[n], images[n].w, images[n].h)
+        for y in 0u32..h { for x in 0u32..w { assert all.sheets[s.sheet].at(s.x + x, s.y + y) == images[n].at(x, y) } }
+        assert all.sheets[s.sheet].at(s.x - 1u32, s.y - 1u32) == images[n].at(0u32, 0u32)
+        assert all.sheets[s.sheet].at(s.x + w, s.y + h) == images[n].at(w - 1u32, h - 1u32)
+    }
+}

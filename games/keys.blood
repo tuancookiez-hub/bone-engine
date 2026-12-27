@@ -1,0 +1,111 @@
+/// Keys, mouse buttons and the wheel. A mouse button is a key like any other.
+///
+///     if g.pressed(games.KEY_SPACE) { hero.jump() }          // only in the picture in which it went down
+///     if g.held(games.MOUSE_RIGHT) { hero.aim(g.touch.x, g.touch.y) }
+///     let (dx, dy) = g.steer()                               // WASD, arrows, or the first game pad
+///     cam.zoom *= 1.0f32 + g.wheel * 0.1f32
+///
+/// Letters and digits are their own sign: `0x45` is E, `0x31` is 1.
+namespace games
+
+pub const MOUSE_LEFT: u32 = 1
+pub const MOUSE_RIGHT: u32 = 2
+pub const MOUSE_MIDDLE: u32 = 4
+pub const MOUSE_BACK: u32 = 5
+pub const MOUSE_FORWARD: u32 = 6
+pub const KEY_BACKSPACE: u32 = 0x08
+pub const KEY_TAB: u32 = 0x09
+pub const KEY_ENTER: u32 = 0x0D
+pub const KEY_SHIFT: u32 = 0x10
+pub const KEY_CONTROL: u32 = 0x11
+pub const KEY_ALT: u32 = 0x12
+pub const KEY_ESCAPE: u32 = 0x1B
+pub const KEY_SPACE: u32 = 0x20
+pub const KEY_LEFT: u32 = 0x25
+pub const KEY_UP: u32 = 0x26
+pub const KEY_RIGHT: u32 = 0x27
+pub const KEY_DOWN: u32 = 0x28
+pub const KEY_DELETE: u32 = 0x2E
+pub const KEY_A: u32 = 0x41
+pub const KEY_D: u32 = 0x44
+pub const KEY_E: u32 = 0x45
+pub const KEY_Q: u32 = 0x51
+pub const KEY_S: u32 = 0x53
+pub const KEY_W: u32 = 0x57
+pub const KEY_F1: u32 = 0x70
+
+const KEY_IS_DOWN: u8 = 1
+const KEY_WENT_DOWN: u8 = 2
+const KEY_WENT_UP: u8 = 4
+
+/// What every key does. A key that goes down and up between two pictures was pressed and released, though never held.
+pub struct Keys {
+    priv marks: Vec<u8> = Vec.filled(256, 0u8)
+    /// The keys that changed since the last picture.
+    priv changed: Vec<u32> = []
+    /// Mouse buttons that are down.
+    priv buttons: u32 = 0
+}
+pub fn Keys.new() -> Keys { Keys {} }
+
+pub fn Keys.held(k: Keys, key: u32) -> bool { key < 256u32 && k.marks[key.to_u64()] & KEY_IS_DOWN != 0u8 }
+pub fn Keys.pressed(k: Keys, key: u32) -> bool { key < 256u32 && k.marks[key.to_u64()] & KEY_WENT_DOWN != 0u8 }
+pub fn Keys.released(k: Keys, key: u32) -> bool { key < 256u32 && k.marks[key.to_u64()] & KEY_WENT_UP != 0u8 }
+
+/// A key goes down or up. A key that is held repeats itself; that is no new press.
+pub fn Keys.turn(mut k: Keys, key: u32, down: bool) {
+    if key >= 256u32 || k.held(key) == down { return }
+    let m = k.marks[key.to_u64()]
+    k.marks[key.to_u64()] = if down { m | KEY_IS_DOWN | KEY_WENT_DOWN } else { (m & 6u8) | KEY_WENT_UP }
+    k.changed.push(key)
+    if key < 7u32 { if down { k.buttons += 1u32 } else { k.buttons -= 1u32 } }
+}
+
+/// A new picture begins: what was pressed and released is over.
+pub fn Keys.next(mut k: Keys) {
+    for key in k.changed { k.marks[key.to_u64()] = k.marks[key.to_u64()] & KEY_IS_DOWN }
+    k.changed.clear()
+}
+
+/// Everything goes up, because another window has the keyboard now and nobody would tell.
+pub fn Keys.let_go(mut k: Keys) { for key in 0u32..256u32 { k.turn(key, false) } }
+
+/// Whether a message of Windows was about a key or a mouse button. `w` is the first number that came with it.
+priv fn keys_message(mut k: Keys, what: u32, w: u64) -> bool {
+    let key = w.to_u32() & 0xffffu32
+    // The two buttons at the side share one message.
+    let side = if (w >> 16u64) & 0xffff == 1 { MOUSE_BACK } else { MOUSE_FORWARD }
+    match what {
+        0x100u32 | 0x104u32 => k.turn(key, true)
+        0x101u32 | 0x105u32 => k.turn(key, false)
+        0x201u32 => k.turn(MOUSE_LEFT, true)
+        0x202u32 => k.turn(MOUSE_LEFT, false)
+        0x204u32 => k.turn(MOUSE_RIGHT, true)
+        0x205u32 => k.turn(MOUSE_RIGHT, false)
+        0x207u32 => k.turn(MOUSE_MIDDLE, true)
+        0x208u32 => k.turn(MOUSE_MIDDLE, false)
+        0x20Bu32 => k.turn(side, true)
+        0x20Cu32 => k.turn(side, false)
+        _ => { return false }
+    }
+    true
+}
+
+/// Whether a key or mouse button is held down now.
+pub fn Game.held(g: Game, key: u32) -> bool { g.keys.held(key) }
+/// Whether it went down since the last picture.
+pub fn Game.pressed(g: Game, key: u32) -> bool { g.keys.pressed(key) }
+/// Whether it went up since the last picture.
+pub fn Game.released(g: Game, key: u32) -> bool { g.keys.released(key) }
+
+/// Where the player wants to go, by WASD, the arrows or the left stick and cross of the first game pad: right and down are more than 0, and together never more than 1 long.
+pub fn Game.steer(g: Game) -> (f32, f32) {
+    let pad = g.pads[0]
+    let (x, y) = (pad.x, pad.y)
+    if g.held(KEY_A) || g.held(KEY_LEFT) || pad.held(PAD_LEFT) { x -= 1.0f32 }
+    if g.held(KEY_D) || g.held(KEY_RIGHT) || pad.held(PAD_RIGHT) { x += 1.0f32 }
+    if g.held(KEY_W) || g.held(KEY_UP) || pad.held(PAD_UP) { y -= 1.0f32 }
+    if g.held(KEY_S) || g.held(KEY_DOWN) || pad.held(PAD_DOWN) { y += 1.0f32 }
+    let far = std.f32.sqrt(x * x + y * y)
+    if far > 1.0f32 { (x / far, y / far) } else { (x, y) }
+}

@@ -1,0 +1,72 @@
+/// Many images onto few sheets, so that they are drawn in one go.
+///
+///     let cuts = g.painter.add_images([hero, foe, tree])
+///     g.draw(cuts[0].at(100.0, 100.0))
+///
+/// Around each image its edge is repeated once, so that nothing of a neighbour shines in when it is drawn larger or turned.
+namespace games
+
+/// Where an image lies: on which sheet, and its left upper corner there.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub sheet: u64, pub x: u32, pub y: u32 }
+
+/// Finished sheets, and for each image its spot on them.
+pub struct Packed { pub sheets: Vec<Image>, pub spots: Vec<Spot> }
+
+/// Packs in shelves, the highest images first. `most`: how wide and high a sheet may be. An image that is larger than that, edge included, is a mistake.
+pub fn pack(images: [Image], most: u32 = 4096) -> Packed {
+    let order: Vec<u64> = []
+    let (area, widest): (u64, u32) = (0, 1)
+    for i in 0..images.len() {
+        let (w, h) = (images[i].w + 2u32, images[i].h + 2u32)
+        assert w <= most && h <= most
+        order.push(i)
+        area += w.to_u64() * h.to_u64()
+        widest = std.num.max(widest, w)
+    }
+    order.sort_by_key { i => (0xffffffffu32 - images[i].h, i) }
+    // About as wide as high.
+    let wide = 64u32
+    while wide < most && (wide < widest || wide.to_u64() * wide.to_u64() < area) { wide = std.num.min(wide * 2u32, most) }
+    let spots: Vec<Spot> = Vec.filled(images.len(), Spot { sheet: 0, x: 0u32, y: 0u32 })
+    let highs: Vec<u32> = []
+    let (x, y, shelf): (u32, u32, u32) = (0, 0, 0)
+    for i in order {
+        let (w, h) = (images[i].w + 2u32, images[i].h + 2u32)
+        if highs.len() == 0 { highs.push(0u32) }
+        if x + w > wide { y += shelf; x = 0u32; shelf = 0u32 }
+        if y + h > most { highs.push(0u32); x = 0u32; y = 0u32; shelf = 0u32 }
+        spots[i] = Spot { sheet: highs.len() - 1, x: x + 1u32, y: y + 1u32 }
+        x += w
+        shelf = std.num.max(shelf, h)
+        let last = highs.len() - 1
+        highs[last] = std.num.max(highs[last], y + h)
+    }
+    let sheets: Vec<Image> = []
+    for h in highs { sheets.push(Image.empty(wide, h)) }
+    for i in 0..images.len() { pack_copy(mut sheets[spots[i].sheet], images[i], spots[i].x, spots[i].y) }
+    Packed { sheets, spots }
+}
+
+/// An image and its edge once more around it.
+priv fn pack_copy(mut to: Image, from: Image, x: u32, y: u32) {
+    if from.w == 0u32 || from.h == 0u32 { return }
+    for row in 0u32..from.h + 2u32 { for col in 0u32..from.w + 2u32 {
+        let sx = std.num.min(std.num.max(col, 1u32) - 1u32, from.w - 1u32)
+        let sy = std.num.min(std.num.max(row, 1u32) - 1u32, from.h - 1u32)
+        to.set(x + col - 1u32, y + row - 1u32, from.at(sx, sy))
+    } }
+}
+
+/// One image as a sheet of its own. `soft` as in `add_sheet`.
+pub fn Painter.add_image(mut p: Painter, image: Image, soft: bool = true) -> Sheet needs { Card, std.Unsafe } { p.add_sheet(image.dots.view_of(), image.w, image.h, soft) }
+
+/// Many images on as few sheets as possible, and where each of them is now, in the same order.
+pub fn Painter.add_images(mut p: Painter, images: [Image], soft: bool = true) -> Vec<Cut> needs { Card, std.Unsafe } {
+    let all = pack(images, std.num.min(p.most, 4096u32))
+    let sheets: Vec<Sheet> = []
+    for s in all.sheets { sheets.push(p.add_image(s, soft)) }
+    let cuts: Vec<Cut> = []
+    for i in 0..images.len() { cuts.push(sheets[all.spots[i].sheet].cut(all.spots[i].x, all.spots[i].y, images[i].w, images[i].h)) }
+    cuts
+}

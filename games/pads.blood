@@ -1,0 +1,88 @@
+/// Game pads, up to four, through XInput. It is looked for when the game starts; without it there are simply no pads.
+///
+///     let pad = g.pads[0]
+///     if pad.there { hero.x += pad.x * 200.0f32 * g.step }
+///     if pad.pressed(games.PAD_A) { hero.jump() }
+namespace games
+
+pub const PAD_UP: u32 = 0x1
+pub const PAD_DOWN: u32 = 0x2
+pub const PAD_LEFT: u32 = 0x4
+pub const PAD_RIGHT: u32 = 0x8
+pub const PAD_START: u32 = 0x10
+pub const PAD_BACK: u32 = 0x20
+/// The sticks pushed in, and the buttons at the shoulders.
+pub const PAD_STICK_LEFT: u32 = 0x40
+pub const PAD_STICK_RIGHT: u32 = 0x80
+pub const PAD_SHOULDER_LEFT: u32 = 0x100
+pub const PAD_SHOULDER_RIGHT: u32 = 0x200
+pub const PAD_A: u32 = 0x1000
+pub const PAD_B: u32 = 0x2000
+pub const PAD_X: u32 = 0x4000
+pub const PAD_Y: u32 = 0x8000
+
+/// Sticks go from -1 to 1, right and down are more than 0; triggers from 0 to 1. A stick at rest gives exactly 0.
+@derive(Copy)
+pub struct Pad {
+    pub there: bool = false
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub look_x: f32 = 0.0
+    pub look_y: f32 = 0.0
+    pub trigger_left: f32 = 0.0
+    pub trigger_right: f32 = 0.0
+    priv now: u32 = 0
+    priv before: u32 = 0
+}
+pub fn Pad.held(p: Pad, button: u32) -> bool { p.now & button != 0u32 }
+pub fn Pad.pressed(p: Pad, button: u32) -> bool { p.now & ~p.before & button != 0u32 }
+pub fn Pad.released(p: Pad, button: u32) -> bool { ~p.now & p.before & button != 0u32 }
+
+/// A stick never rests exactly in the middle: what is within `rest` counts as nothing, and the way grows from 0 there.
+priv fn pad_stick(x: i16, y: i16, rest: f32) -> (f32, f32) {
+    let (fx, fy) = (x.to_f32() / 32767.0f32, -y.to_f32() / 32767.0f32)
+    let far = std.f32.sqrt(fx * fx + fy * fy)
+    if far <= rest { return (0.0, 0.0) }
+    let k = std.num.min((far - rest) / (1.0f32 - rest), 1.0f32) / far
+    (fx * k, fy * k)
+}
+
+/// A pad a moment later. `buttons` with the left trigger above and the right one above that, then both sticks, as XInput gives them.
+priv fn pad_after(before: Pad, buttons: u32, left: u32, right: u32) -> Pad {
+    let (x, y) = pad_stick(left.to_u16().to_i16(), (left >> 16u32).to_u16().to_i16(), 0.24)
+    let (look_x, look_y) = pad_stick(right.to_u16().to_i16(), (right >> 16u32).to_u16().to_i16(), 0.27)
+    Pad {
+        there: true, x, y, look_x, look_y
+        trigger_left: pad_trigger((buttons >> 16u32) & 255u32), trigger_right: pad_trigger(buttons >> 24u32)
+        now: buttons & 0xffffu32, before: before.now
+    }
+}
+priv fn pad_trigger(v: u32) -> f32 { if v <= 30u32 { 0.0f32 } else { (v - 30u32).to_f32() / 225.0f32 } }
+
+/// The same pad with nothing pushed.
+priv fn pad_silent(p: Pad) -> Pad { Pad { there: p.there, before: p.now } }
+
+/// The address of XInput's question, or 0.
+priv fn pad_find() -> u64 needs { Card } {
+    let library = Card.library(c"xinput1_4.dll")
+    if library == 0 { library = Card.library(c"xinput9_1_0.dll") }
+    if library == 0 { return 0 }
+    Card.find_in(library, c"XInputGetState")
+}
+
+/// Asks all pads. Asking for one that is not there takes long, so that happens only once a second, and for one of them.
+priv fn pads_read(mut pads: [Pad; 4], ask: u64, note: u64, time: f64, mut next: f64) needs { Os, std.Unsafe } {
+    if ask == 0 { return }
+    let due = time >= next
+    if due { next = time + 0.25 }
+    let turn = (time * 4.0).to_u64() % 4
+    for n in 0u64..4 {
+        if !pads[n].there && !(due && turn == n) { continue }
+        if Os.pad(ask, n.to_u32(), note) != 0u32 {
+            // Pulled out: everything it held is released.
+            pads[n] = Pad { before: pads[n].now }
+            continue
+        }
+        pads[n] = pad_after(pads[n], get(note + 4), get(note + 8), get(note + 12))
+    }
+}

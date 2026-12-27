@@ -1,0 +1,75 @@
+/// Maps of tiles, of any size: only what is seen is looked at and drawn.
+///
+///     let map = games.Tiles.new(1000, 1000, 32.0, 32.0)
+///     map.set(4, 7, 3u32)                       // the third tile
+///     g.look(cam)
+///     g.draw_tiles(map, cuts.view_of())         // cuts[0] is tile 1
+///
+/// Cut the tiles with `Image.cells` and `Painter.add_images` when the map is drawn smoothly in other sizes: then no neighbour shines in at their edges.
+namespace games
+
+/// Marks added to the number of a tile, the same bits as in files of the Tiled editor: mirrored across, mirrored down, and both sides exchanged.
+pub const TILE_FLIP_X: u32 = 0x80000000
+pub const TILE_FLIP_Y: u32 = 0x40000000
+pub const TILE_FLIP_SIDES: u32 = 0x20000000
+
+pub struct Tiles {
+    pub cols: u64
+    pub rows: u64
+    /// The size of one tile in the world.
+    pub wide: f32
+    pub high: f32
+    /// Where its left upper corner is.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// Row by row. 0 is empty, `n` is number `n - 1` of the cuts, perhaps with marks.
+    pub cells: Vec<u32>
+}
+
+pub fn Tiles.new(cols: u64, rows: u64, wide: f32, high: f32) -> Tiles { Tiles { cols, rows, wide, high, cells: Vec.filled(cols * rows, 0u32) } }
+
+/// The tile there, 0 outside of the map.
+pub fn Tiles.get(t: Tiles, col: u64, row: u64) -> u32 { if col < t.cols && row < t.rows { t.cells[row * t.cols + col] } else { 0u32 } }
+/// Outside of the map nothing happens.
+pub fn Tiles.set(mut t: Tiles, col: u64, row: u64, tile: u32) { if col < t.cols && row < t.rows { t.cells[row * t.cols + col] = tile } }
+
+/// Column and row at a place in the world.
+pub fn Tiles.at(t: Tiles, x: f32, y: f32) -> Option<(u64, u64)> {
+    let (c, r) = ((x - t.x) / t.wide, (y - t.y) / t.high)
+    if c < 0.0f32 || r < 0.0f32 || c >= t.cols.to_f32() || r >= t.rows.to_f32() { return .None }
+    .Some((c.to_u64(), r.to_u64()))
+}
+
+/// The first and last but one of `count` tiles that reach into a stretch.
+priv fn tiles_range(from: f32, to: f32, start: f32, size: f32, count: u64) -> (u64, u64) {
+    let most = count.to_f32()
+    (std.f32.clamp(std.f32.floor((from - start) / size), 0.0, most).to_u64(), std.f32.clamp(std.f32.ceil((to - start) / size), 0.0, most).to_u64())
+}
+
+/// Draws what is seen of the map. Put all tiles of a map on one sheet, or it is drawn in many goes.
+pub fn Game.draw_tiles(mut g: Game, t: Tiles, cuts: [Cut], tint: u32 = 0xffffffff) {
+    let (left, right) = tiles_range(g.seen.left, g.seen.right, t.x, t.wide, t.cols)
+    let (top, bottom) = tiles_range(g.seen.top, g.seen.bottom, t.y, t.high, t.rows)
+    for row in top..bottom {
+        let y = t.y + (row.to_f32() + 0.5f32) * t.high
+        for col in left..right {
+            let cell = t.cells[row * t.cols + col]
+            let n = (cell & 0x1fffffffu32).to_u64()
+            if n == 0 || n > cuts.len() { continue }
+            let c = cuts[n - 1]
+            g.on(c.sheet)
+            let x = t.x + (col.to_f32() + 0.5f32) * t.wide
+            if cell == n.to_u32() { g.pictures.push(Picture { x, y, w: t.wide, h: t.high, turn: 0.0, tint, from: c.from, to: c.to }); continue }
+            g.pictures.push(tiles_marked(c, cell, x, y, t.wide, t.high, tint))
+        }
+    }
+}
+
+/// A tile with marks. The sides are exchanged first, then it is mirrored.
+priv fn tiles_marked(c: Cut, cell: u32, x: f32, y: f32, wide: f32, high: f32, tint: u32) -> Picture {
+    let (across, down) = (cell & TILE_FLIP_X != 0u32, cell & TILE_FLIP_Y != 0u32)
+    // Sides exchanged is a quarter turn of the picture mirrored down; marks then change places too.
+    let s = if cell & TILE_FLIP_SIDES != 0u32 { Sprite { cut: c, x, y, w: high, h: wide, turn: std.f32.HALF_PI, flip_x: down, flip_y: !across, tint } }
+        else { Sprite { cut: c, x, y, w: wide, h: high, flip_x: across, flip_y: down, tint } }
+    s.picture()
+}

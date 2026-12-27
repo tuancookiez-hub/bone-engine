@@ -16,7 +16,8 @@ pub shareable extern service Os {
     priv fn capture(h: u64) -> u64 = "SetCapture";
     priv fn capture_end() -> i32 = "ReleaseCapture";
     priv fn pause(ms: u32) = "Sleep";
-    priv fn key_state(key: i32) -> i16 = "GetKeyState";
+    /// XInputGetState at its address: which pad, and where to write its 16 bytes.
+    @indirect priv fn pad(f: u64, n: u32, out: u64) -> u32;
     priv fn focus() -> u64 = "GetFocus";
     priv fn myself() -> u64 = "GetCurrentProcess";
     priv fn rank(process: u64, how: u32) -> i32 = "SetPriorityClass";

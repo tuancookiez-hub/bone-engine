@@ -61,6 +61,12 @@ pub struct Game {
     pub touch: Touch = Touch {}
     /// The key that was pressed since the last picture, as Windows counts them, or 0.
     pub key: u32 = 0
+    /// Every key and mouse button: `g.pressed`, `g.held`, `g.released` in `games/keys.blood`.
+    pub keys: Keys = Keys.new()
+    /// How many clicks the mouse wheel was turned since the last picture, away from the hand is more than 0. Touch pads give parts of a click.
+    pub wheel: f32 = 0.0
+    /// Four game pads, whether they are there or not.
+    pub pads: [Pad; 4] = [Pad {}, Pad {}, Pad {}, Pad {}]
     /// Draw into this, then `show`.
     pub pictures: Vec<Picture> = []
     priv runs: Vec<Run> = []
@@ -72,6 +78,10 @@ pub struct Game {
     /// Go before other programs also while another window has the keyboard, for measuring.
     pub eager: bool = false
     priv ahead: bool = false
+    /// Whether the window has the keyboard.
+    priv listens: bool = false
+    priv pads_ask: u64
+    priv pads_next: f64 = 0.0
     priv window: u64
     priv note: u64
     priv began: u64
@@ -104,7 +114,7 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
     assert window != 0
     let _ = Os.reveal(window, if waits { 1i32 } else { 4i32 })
     let now = std.perf.now_ns()
-    Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter: Painter.open(window, module, waits), window, note, began: now, last: now }
+    Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter: Painter.open(window, module, waits), pads_ask: pad_find(), window, note, began: now, last: now }
 }
 
 /// Reads what happened, and starts the next picture. False once the window is closed.
@@ -112,10 +122,16 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
     g.touch.began = false
     g.touch.ended = false
     g.key = 0u32
+    g.wheel = 0.0
+    g.keys.next()
     let m = g.note
     while Os.peek(m, 0, 0u32, 0u32, 1u32) != 0i32 {
         let (what, w, l) = (get(m + 8), get_long(m + 16), get(m + 24))
         if what == 0x12u32 { return false }
+        let known = keys_message(mut g.keys, what, w)
+        // While any button is down, the mouse is followed beyond the window.
+        if known && what > 0x200u32 { if g.keys.buttons > 0u32 { let _ = Os.capture(g.window) } else { let _ = Os.capture_end() } }
+        if what == 0x20Au32 { g.wheel += (w >> 16u64).to_u16().to_i16().to_f32() / 120.0f32 }
         if what == 0x200u32 || what == 0x201u32 || what == 0x202u32 {
             let _ = Os.inside(g.window, m + 512)
             let (iw, ih) = (get(m + 520).to_f32(), get(m + 524).to_f32())
@@ -123,26 +139,33 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
             let (x, y) = ((l & 0xffffu32).to_u16().to_i16().to_f32(), (l >> 16u32).to_u16().to_i16().to_f32())
             g.touch.x = (x - (iw - g.wide * k) / 2.0f32) / k
             g.touch.y = (y - (ih - g.high * k) / 2.0f32) / k
-            if what == 0x201u32 { g.touch.down = true; g.touch.began = true; let _ = Os.capture(g.window) }
-            if what == 0x202u32 { g.touch.down = false; g.touch.ended = true; let _ = Os.capture_end() }
+            if what == 0x201u32 { g.touch.down = true; g.touch.began = true }
+            if what == 0x202u32 { g.touch.down = false; g.touch.ended = true }
         }
         if what == 0x100u32 { g.key = w.to_u32() }
+        // Alt alone would open the window's menu, and everything would stand still. With F4 it closes the window.
+        if (what == 0x104u32 || what == 0x105u32) && w != 0x73 { continue }
         let _ = Os.dispatch(m)
     }
+    let listens = Os.focus() == g.window
+    if g.listens && !listens {
+        g.keys.let_go()
+        if g.touch.down { g.touch.down = false; g.touch.ended = true }
+    }
+    g.listens = listens
     // Before other programs while it is played. Otherwise one core that somebody else holds keeps the whole picture waiting: on a PC with 94 % load
     // that was 256 instead of 136 pictures a second, and none too slow (bench/hitches.py).
-    let first = g.eager || Os.focus() == g.window
+    let first = g.eager || listens
     if first != g.ahead { g.ahead = first; let _ = Os.rank(Os.myself(), if first { 0x8000u32 } else { 0x20u32 }) }
     let now = std.perf.now_ns()
     g.step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.time = (now - g.began).to_f64() / 1000000000.0
     g.last = now
+    // Pads speak to every program at once: only the one that is played listens.
+    if listens { pads_read(mut g.pads, g.pads_ask, m + 768, g.time, mut g.pads_next) } else { for n in 0u64..4 { g.pads[n] = pad_silent(g.pads[n]) } }
     g.clear()
     true
 }
-
-/// Whether a key is held down now, as Windows counts them. Never while another window has the keyboard.
-pub fn Game.held(g: Game, key: u32) -> bool needs { Os } { Os.focus() == g.window && Os.key_state(key.to_i32()) < 0i16 }
 
 /// Shows everything that was drawn since `next`.
 pub fn Game.show(mut g: Game) needs { Os, Card, std.Unsafe } {

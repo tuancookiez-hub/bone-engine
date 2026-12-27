@@ -1,0 +1,146 @@
+namespace games
+
+priv fn sprite_near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01f32 }
+
+test "a sprite with its feet on a place turns and mirrors around them" {
+    let sheet = Sheet { n: 1u32, w: 64u32, h: 64u32 }
+    let s = Sprite { cut: sheet.cell(5, 16u32, 16u32), x: 100.0, y: 50.0, anchor_x: 0.0, anchor_y: 1.0 }
+    let p = s.picture()
+    assert sprite_near(p.x, 108.0) && sprite_near(p.y, 42.0) && p.w == 16.0f32
+    s.flip_x = true
+    let m = s.picture()
+    assert sprite_near(m.x, 92.0) && m.from & 0xffffu32 == p.to & 0xffffu32 && m.to & 0xffffu32 == p.from & 0xffffu32 && m.from >> 16u32 == p.from >> 16u32
+    s.flip_x = false
+    s.turn = std.f32.HALF_PI
+    // A quarter to the right: what was right and above is now right and below.
+    let t = s.picture()
+    assert sprite_near(t.x, 108.0) && sprite_near(t.y, 58.0)
+}
+
+test "a part of a cut lies where it was cut" {
+    for size in [100u32, 333u32, 1024u32, 4096u32] {
+        let sheet = Sheet { n: 1u32, w: size, h: size }
+        for x in 0u32..60u32 {
+            let c = sheet.cut(x, x + 3u32, 20u32, 20u32).part(5u32, 6u32, 8u32, 9u32)
+            let d = sheet.cut(x + 5u32, x + 9u32, 8u32, 9u32)
+            assert c.from == d.from && c.to == d.to
+        }
+    }
+}
+
+test "layers sort by depth, below 0 too, and equals keep their order" {
+    let l = Layers.new()
+    let cut = Sheet { n: 1u32, w: 8u32, h: 8u32 }.whole()
+    let depths: [f32; 8] = [3.0, -1.0, 0.0, 700.5, -1.0, -250.0, 3.0, 0.001]
+    for i in 0u64..8 { l.add(Sprite { cut, x: i.to_f32(), y: 0.0, depth: depths[i] }); l.order.push(i.to_u32()) }
+    layers_sort(mut l)
+    let right: [u32; 8] = [5, 1, 4, 2, 7, 0, 6, 3]
+    for i in 0u64..8 { assert l.order[i] == right[i] }
+}
+
+test "runs join when nothing was drawn between two changes" {
+    let runs: Vec<Run> = [Run { first: 0, sheet: 0u32, view: 0u32 }]
+    run_change(mut runs, 4, 7u32, 0u32)
+    run_change(mut runs, 5, 0u32, 0u32)
+    // There and back, and there again: one run of sheet 7.
+    run_change(mut runs, 5, 7u32, 0u32)
+    run_change(mut runs, 6, 0u32, 0u32)
+    assert runs.len() == 3 && runs[1].first == 4 && runs[2].first == 6 && runs[2].sheet == 0u32
+}
+
+test "a film loops or stops at its end" {
+    let f = Film { first: 8u32, count: 4u32, speed: 10.0 }
+    f.live(0.35)
+    assert f.frame() == 11
+    f.live(0.1)
+    assert f.frame() == 8 && !f.over()
+    let once = Film { first: 8u32, count: 4u32, speed: 10.0, loops: false }
+    once.live(0.39)
+    assert !once.over()
+    once.live(5.0)
+    assert once.frame() == 11 && once.over()
+    f.play(once)
+    assert f.time > 5.0f32 && !f.loops
+}
+
+test "a camera finds the place on the page and back, zoomed, turned and moved" {
+    let c = Camera.new(1280.0, 720.0)
+    c.x = 500.0
+    c.y = -300.0
+    c.zoom = 2.5
+    c.turn = 0.7
+    let (mx, my) = c.to_page(500.0, -300.0)
+    assert sprite_near(mx, 640.0) && sprite_near(my, 360.0)
+    let (px, py) = c.to_page(620.0, -250.0)
+    let (x, y) = c.to_world(px, py)
+    assert (x - 620.0f32).abs() < 0.05f32 && (y + 250.0f32).abs() < 0.05f32
+    // The corners of the page are in what is seen.
+    let s = c.view().seen(Seen { right: 1280.0, bottom: 720.0 })
+    let (kx, ky) = c.to_world(1280.0, 0.0)
+    assert s.near(kx, ky, 0.1) && !s.near(500.0, 600.0, 10.0)
+}
+
+test "a camera follows equally quickly at 30 and at 120 pictures a second, and stays inside" {
+    let (a, b) = (Camera.new(100.0, 100.0), Camera.new(100.0, 100.0))
+    for _ in 0..30 { a.follow(1000.0, 0.0, 1.0f32 / 30.0f32) }
+    for _ in 0..120 { b.follow(1000.0, 0.0, 1.0f32 / 120.0f32) }
+    assert (a.x - b.x).abs() < 0.1f32 && a.x > 990.0f32
+    a.keep_inside(0.0, 0.0, 500.0, 80.0)
+    assert sprite_near(a.x, 450.0) && sprite_near(a.y, 40.0)
+}
+
+test "a key is pressed once, held, and released once" {
+    let k = Keys.new()
+    let _ = keys_message(mut k, 0x100u32, 0x41)
+    assert k.pressed(KEY_A) && k.held(KEY_A)
+    k.next()
+    // Windows repeats a key that is held.
+    let _ = keys_message(mut k, 0x100u32, 0x41)
+    assert !k.pressed(KEY_A) && k.held(KEY_A)
+    let _ = keys_message(mut k, 0x204u32, 2)
+    k.let_go()
+    assert k.released(KEY_A) && !k.held(KEY_A) && k.pressed(MOUSE_RIGHT) && k.released(MOUSE_RIGHT) && k.buttons == 0u32
+    k.next()
+    assert !k.released(KEY_A)
+}
+
+test "a pad's stick rests at 0, reaches 1, and down is more than 0" {
+    let p = pad_after(Pad {}, PAD_A | 0xff000000u32, 0x03000300u32, 0x80010000u32)
+    assert p.x == 0.0f32 && p.y == 0.0f32 && sprite_near(p.look_y, 1.0) && p.look_x == 0.0f32
+    assert p.pressed(PAD_A) && p.trigger_right == 1.0f32 && p.trigger_left == 0.0f32
+    let q = pad_after(p, 0u32, 0u32, 0u32)
+    assert q.released(PAD_A) && !q.held(PAD_A)
+}
+
+test "a tile lies the way each of its marks says" {
+    let cut = Sheet { n: 1u32, w: 1u32, h: 1u32 }.whole()
+    for marks in 0u32..8u32 {
+        let (across, down, sides) = (marks & 4u32 != 0u32, marks & 2u32 != 0u32, marks & 1u32 != 0u32)
+        let p = tiles_marked(cut, 1u32 | (marks << 29u32), 0.0, 0.0, 2.0, 2.0, WHITE)
+        let (sin, cos) = std.f32.sin_cos(p.turn)
+        // Each corner of the picture: where it lies, and which corner of the image is shown there.
+        for corner in 0u32..4u32 {
+            let (right, low) = (corner & 1u32 == 1u32, corner >> 1u32 == 1u32)
+            let (dx, dy) = (if right { 1.0f32 } else { -1.0f32 }, if low { 1.0f32 } else { -1.0f32 })
+            let shown_right = (if right { p.to } else { p.from }) & 0xffffu32 > 0u32
+            let shown_low = (if low { p.to } else { p.from }) >> 16u32 > 0u32
+            let (is_right, is_low) = (dx * cos - dy * sin > 0.0f32, dx * sin + dy * cos > 0.0f32)
+            // Back from the place to the image, by the rule itself.
+            let (a, b) = (is_right != across, is_low != down)
+            assert shown_right == (if sides { b } else { a }) && shown_low == (if sides { a } else { b })
+        }
+    }
+}
+
+test "a map finds the tile at a place and the tiles in sight" {
+    let t = Tiles.new(100, 50, 16.0, 16.0)
+    t.x = -32.0
+    t.set(2, 1, 9u32)
+    t.set(200, 1, 9u32)
+    assert t.at(5.0, 20.0) is .Some(at) && at.0 == 2 && at.1 == 1 && t.get(at.0, at.1) == 9u32
+    assert t.at(-33.0, 0.0) is .None
+    let (from, to) = tiles_range(-5.0, 33.0, t.x, t.wide, t.cols)
+    assert from == 1 && to == 5
+    let (none, end) = tiles_range(5000.0, 6000.0, t.x, t.wide, t.cols)
+    assert none == end
+}

@@ -1,0 +1,101 @@
+/// The images of the example, written down as letters, one for each dot. A game would read PNG files instead: `games.Image.png`.
+namespace example_sprites
+
+fn colour(letter: u8) -> u32 {
+    let (r, g, b): (u32, u32, u32) = match letter {
+        0x6Bu8 => (34, 28, 40)      // k: outline
+        0x72u8 => (214, 68, 72)     // r: red
+        0x52u8 => (158, 40, 60)     // R
+        0x73u8 => (246, 202, 160)   // s: skin
+        0x62u8 => (70, 96, 190)     // b: blue
+        0x42u8 => (44, 60, 130)     // B
+        0x67u8 => (92, 170, 78)     // g: leaves
+        0x47u8 => (54, 122, 66)     // G
+        0x77u8 => (240, 236, 224)   // w: white
+        0x79u8 => (252, 206, 84)    // y: gold
+        0x59u8 => (214, 144, 44)    // Y
+        0x6Fu8 => (122, 82, 54)     // o: wood
+        0x4Fu8 => (84, 54, 42)      // O
+        0x70u8 => (58, 52, 78)      // p: panel
+        0x50u8 => (118, 108, 150)   // P
+        _ => { return 0u32 }
+    }
+    games.solid_dot(r, g, b, 255u32)
+}
+
+/// Rows of letters; a dot is see-through.
+fn image(rows: [str]) -> games.Image {
+    let i = games.Image.empty(rows[0].len().to_u32(), rows.len().to_u32())
+    for y in 0..rows.len() {
+        let x = 0u32
+        for c in std.bytes.of_str(rows[y]) { i.set(x, y.to_u32(), colour(c)); x += 1u32 }
+    }
+    i
+}
+
+/// The hero: head and body are the same in all four frames, the legs walk.
+fn hero(frame: u64) -> games.Image {
+    let legs: [[str; 3]; 4] = [
+        ["...kBBkBBk..", "...kBk.kBk..", "...kkk.kkk.."], ["...kBBBBk...", "..kBBkkBBk..", "..kkk..kkk.."],
+        ["...kBBkBBk..", "...kBk.kBk..", "...kkk.kkk.."], ["....kBBBk...", "....kBBkBk..", "....kkkkkk.."],
+    ]
+    let bob = frame % 2 == 1
+    let rows: Vec<str> = []
+    if !bob { rows.push("............") }
+    for r in [
+        "...kkkkkk...", "..krrrrrrk..", ".krrrrrrrrk.", ".kRssssssRk.", ".kssksskssk.", ".kssksskssk.", "..kssssssk..",
+        "..kkbbbbkk..", ".kskbbbbksk.", ".kskbyybksk.", "..kkbbbbkk..",
+    ] { rows.push(r.clone()) }
+    if bob { rows.push("..kkBBBBkk..") }
+    for r in legs[frame] { rows.push(r.clone()) }
+    image(rows.view_of())
+}
+
+/// A coin that turns: `wide` dots of it are seen.
+fn coin(wide: u32) -> games.Image {
+    let i = games.Image.empty(10u32, 10u32)
+    for y in 0u32..10u32 { for x in 0u32..10u32 {
+        let (dx, dy) = ((x.to_f32() - 4.5f32) * 10.0f32 / wide.to_f32(), y.to_f32() - 4.5f32)
+        let far = std.f32.sqrt(dx * dx + dy * dy)
+        if far < 5.0f32 { i.set(x, y, colour(if far > 3.9f32 { 0x6Bu8 } else if dx - dy > 1.0f32 { 0x79u8 } else { 0x59u8 })) }
+    } }
+    i
+}
+
+fn tree() -> games.Image {
+    image([
+        ".....kkkkkk.....", "...kkggggggkk...", "..kgggggggggGk..", ".kgggwggggggGGk.", ".kggggggggggGGk.", "kgggggggGgggGGGk", "kggGgggggggggGGk",
+        "kgggggggggGggGGk", "kGggggGggggggGGk", ".kGggggggggGGGk.", ".kGGgggGgggGGGk.", "..kGGGgggGGGGk..", "...kkGGGGGGkk...", ".....kkooOkk....",
+        "......kooOk.....", "......kooOk.....", ".....kooooOk....", ".....kkkkkkk....",
+    ])
+}
+
+fn panel() -> games.Image {
+    image([
+        "..kkkkkkkk..", ".kPPPPPPPPk.", "kPPppppppPPk", "kPpyppppypPk", "kPppppppppPk", "kPppppppppPk", "kPppppppppPk", "kPppppppppPk", "kPpyppppypPk",
+        "kPPppppppPPk", ".kPPPPPPPPk.", "..kkkkkkkk..",
+    ])
+}
+
+/// Ground of 16 by 16 dots: 0 grass, 1 grass with flowers, 2 water, 3 sand, 4 sand in the corner on the left above, on grass.
+fn ground(what: u32) -> games.Image {
+    let i = games.Image.empty(16u32, 16u32)
+    let dice = 77u32 + what * 13u32
+    for y in 0u32..16u32 { for x in 0u32..16u32 {
+        dice = roll(dice)
+        let more = (dice >> 20u32) % 12u32
+        let grass = games.solid_dot(84u32 + more, 146u32 + more, 80u32 + more / 2u32, 255u32)
+        let sand = games.solid_dot(222u32 + more, 196u32 + more, 140u32 + more, 255u32)
+        let dot = match what {
+            2u32 => if (y + (x / 4u32) % 2u32) % 8u32 == 3u32 && x % 8u32 < 5u32 { games.solid_dot(128u32, 190u32, 226u32, 255u32) } else { games.solid_dot(66u32, 128u32, 190u32, 255u32) }
+            3u32 => sand
+            4u32 => if x + y < 13u32 { sand } else if x + y < 15u32 { games.solid_dot(62u32, 112u32, 64u32, 255u32) } else { grass }
+            _ => if what == 1u32 && (x % 7u32 == 3u32 && y % 6u32 == 2u32) { colour(0x77u8) } else { grass }
+        }
+        i.set(x, y, dot)
+    } }
+    i
+}
+
+@overflow(wrap)
+fn roll(n: u32) -> u32 { n * 1664525u32 + 1013904223u32 }

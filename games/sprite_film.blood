@@ -1,0 +1,41 @@
+/// Moving pictures: which of a row of frames is shown now. Only numbers, so it can be a part of an entity.
+///
+///     const WALK: games.Film = games.Film { first: 8, count: 6, speed: 12.0 }
+///
+///     hero.film.play(if moving { WALK } else { STAND })
+///     hero.film.live(g.step)
+///     g.draw(sheet.cell(hero.film.frame(), 16u32, 16u32).at(hero.x, hero.y))
+namespace games
+
+@derive(Copy)
+pub struct Film {
+    /// The number of the first frame, and how many follow each other.
+    pub first: u32
+    pub count: u32
+    /// Frames a second.
+    pub speed: f32
+    /// Otherwise it stops at the last frame.
+    pub loops: bool = true
+    /// Seconds since it began.
+    pub time: f32 = 0.0
+}
+
+pub fn Film.live(mut f: Film, step: f32) {
+    f.time += step
+    // Begins again before the number gets so large that small steps are lost.
+    let long = f.count.to_f32() / f.speed
+    if f.loops && f.speed > 0.0f32 && f.time >= long { f.time = std.f32.rem_euclid(f.time, long) }
+}
+
+/// The number of the frame to show now.
+pub fn Film.frame(f: Film) -> u64 {
+    let n = (std.num.max(f.time * f.speed, 0.0f32)).to_u64()
+    let count = std.num.max(f.count, 1u32).to_u64()
+    f.first.to_u64() + if f.loops { n % count } else { std.num.min(n, count - 1) }
+}
+
+/// Whether a film that does not loop has shown all its frames.
+pub fn Film.over(f: Film) -> bool { !f.loops && f.time * f.speed >= f.count.to_f32() }
+
+/// Begins another film. When it is this one already, it goes on.
+pub fn Film.play(mut f: Film, other: Film) { if f.first != other.first || f.count != other.count || f.loops != other.loops { f = other } else { f.speed = other.speed } }

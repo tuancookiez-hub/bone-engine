@@ -1,0 +1,188 @@
+/// Sprites: a part of a sheet at a place, with everything that can be said about how it is shown.
+///
+///     let hero = sheet.cell(3, 16u32, 16u32)                          // the fourth picture of a sheet of 16 by 16 dots each
+///     g.draw(hero.at(200.0, 300.0))
+///     g.draw(games.Sprite { cut: hero, x: 260.0, y: 300.0, w: 64.0, h: 64.0, flip_x: true, anchor_y: 1.0 })
+///
+/// What stands in front is drawn last. When that depends on the place, collect sprites in `Layers`:
+///
+///     layers.add(games.Sprite { cut: tree, x, y, anchor_y: 1.0, depth: y })
+///     g.draw_layers(mut layers)
+///
+/// For tens of thousands push into `g.pictures` yourself, after `g.on(sheet)`: that is quicker still.
+namespace games
+
+/// A part of a sheet, `w` by `h` dots.
+@derive(Copy)
+pub struct Cut { pub sheet: Sheet, pub from: u32, pub to: u32, pub w: f32, pub h: f32 }
+
+/// A part of a sheet, in dots from its left upper corner.
+pub fn Sheet.cut(s: Sheet, x: u32, y: u32, w: u32, h: u32) -> Cut {
+    // Never a trace beyond the part, or a neighbour shines in: the start is rounded up, the end down.
+    let from = sprite_up(x, s.w) | (sprite_up(y, s.h) << 16u32)
+    Cut { sheet: s, from, to: short(x + w, s.w) | (short(y + h, s.h) << 16u32), w: w.to_f32(), h: h.to_f32() }
+}
+priv fn sprite_up(n: u32, of: u32) -> u32 { ((n.to_u64() * 65535 + of.to_u64() - 1) / of.to_u64()).to_u32() }
+
+/// All of it.
+pub fn Sheet.whole(s: Sheet) -> Cut { s.cut(0u32, 0u32, s.w, s.h) }
+
+/// Number `n` of a sheet of equal squares, counted row by row from 0. `gap` between them and `margin` around them, in dots.
+pub fn Sheet.cell(s: Sheet, n: u64, w: u32, h: u32, gap: u32 = 0, margin: u32 = 0) -> Cut {
+    let across = std.num.max((s.w - margin * 2u32 + gap) / (w + gap), 1u32)
+    s.cut(margin + n.to_u32() % across * (w + gap), margin + n.to_u32() / across * (h + gap), w, h)
+}
+
+/// A part of a part, in dots from the left upper corner of `c`.
+pub fn Cut.part(c: Cut, x: u32, y: u32, w: u32, h: u32) -> Cut {
+    let (left, top) = ((c.from & 0xffffu32).to_u64() * c.sheet.w.to_u64() / 65535, (c.from >> 16u32).to_u64() * c.sheet.h.to_u64() / 65535)
+    c.sheet.cut(left.to_u32() + x, top.to_u32() + y, w, h)
+}
+
+/// A sprite of it in its own size, with its middle there.
+pub fn Cut.at(c: Cut, x: f32, y: f32, tint: u32 = 0xffffffff) -> Sprite { Sprite { cut: c, x, y, tint } }
+
+@derive(Copy)
+pub struct Sprite {
+    pub cut: Cut
+    pub x: f32
+    pub y: f32
+    /// 0: as many as it has dots.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// To the right, in radians, around the anchor.
+    pub turn: f32 = 0.0
+    pub tint: u32 = 0xffffffff
+    /// Mirrored at the anchor.
+    pub flip_x: bool = false
+    pub flip_y: bool = false
+    /// Which point of it is at `x`, `y`: 0 is left or above, 1 right or below.
+    pub anchor_x: f32 = 0.5
+    pub anchor_y: f32 = 0.5
+    /// For `Layers`: what has more stands in front.
+    pub depth: f32 = 0.0
+}
+
+/// The same tint, but adding light to what is behind it instead of covering it. Costs nothing extra.
+pub fn glow(tint: u32) -> u32 { tint & 0xffffffu32 }
+
+pub fn Sprite.picture(s: Sprite) -> Picture {
+    let (w, h) = (if s.w == 0.0f32 { s.cut.w } else { s.w }, if s.h == 0.0f32 { s.cut.h } else { s.h })
+    let (dx, dy) = ((0.5f32 - s.anchor_x) * w, (0.5f32 - s.anchor_y) * h)
+    let (from, to) = (s.cut.from, s.cut.to)
+    // Mirrored: both places exchange their halves for that direction.
+    if s.flip_x { let both = (from ^ to) & 0xffffu32; dx = -dx; from = from ^ both; to = to ^ both }
+    if s.flip_y { let both = (from ^ to) & 0xffff0000u32; dy = -dy; from = from ^ both; to = to ^ both }
+    if s.turn != 0.0f32 && (dx != 0.0f32 || dy != 0.0f32) {
+        let (sin, cos) = std.f32.sin_cos(s.turn)
+        return Picture { x: s.x + dx * cos - dy * sin, y: s.y + dx * sin + dy * cos, w, h, turn: s.turn, tint: s.tint, from, to }
+    }
+    Picture { x: s.x + dx, y: s.y + dy, w, h, turn: s.turn, tint: s.tint, from, to }
+}
+
+/// Whether anything of a picture can be seen.
+pub fn Seen.shows(s: Seen, p: Picture) -> bool {
+    if p.turn == 0.0f32 { return p.x + p.w / 2.0f32 > s.left && p.x - p.w / 2.0f32 < s.right && p.y + p.h / 2.0f32 > s.top && p.y - p.h / 2.0f32 < s.bottom }
+    s.near(p.x, p.y, (p.w + p.h) / 2.0f32)
+}
+
+/// Draws one sprite, unless it lies outside of what is seen.
+pub fn Game.draw(mut g: Game, s: Sprite) {
+    let p = s.picture()
+    if !g.seen.shows(p) { return }
+    g.on(s.cut.sheet)
+    g.pictures.push(p)
+}
+
+/// How many dots at each side of an image keep their size when the image is stretched.
+@derive(Copy)
+pub struct Edges { pub left: u32, pub top: u32, pub right: u32, pub bottom: u32 }
+
+/// An image stretched to a rectangle around a middle, its corners and edges as they are: for panels, buttons and bubbles. `zoom`: how large a dot of the edges is.
+pub fn Game.draw_panel(mut g: Game, c: Cut, edges: Edges, x: f32, y: f32, w: f32, h: f32, zoom: f32 = 1.0, tint: u32 = 0xffffffff) {
+    if !g.seen.near(x, y, std.num.max(w, h) / 2.0f32) { return }
+    let (cw, ch) = (c.w.to_u32(), c.h.to_u32())
+    assert edges.left + edges.right <= cw && edges.top + edges.bottom <= ch
+    // A panel smaller than its corners gets smaller corners.
+    let k = zoom
+    k = std.num.min(k, w / std.num.max((edges.left + edges.right).to_f32(), 0.001f32))
+    k = std.num.min(k, h / std.num.max((edges.top + edges.bottom).to_f32(), 0.001f32))
+    let across: [(u32, u32, f32); 3] = sprite_thirds(edges.left, edges.right, cw, w, k)
+    let down: [(u32, u32, f32); 3] = sprite_thirds(edges.top, edges.bottom, ch, h, k)
+    g.on(c.sheet)
+    let top = y - h / 2.0f32
+    for (sy, sh, ph) in down {
+        let left = x - w / 2.0f32
+        for (sx, sw, pw) in across {
+            if sw > 0u32 && sh > 0u32 && pw > 0.0f32 && ph > 0.0f32 {
+                let part = c.part(sx, sy, sw, sh)
+                g.pictures.push(Picture { x: left + pw / 2.0f32, y: top + ph / 2.0f32, w: pw, h: ph, turn: 0.0, tint, from: part.from, to: part.to })
+            }
+            left += pw
+        }
+        top += ph
+    }
+}
+/// Start and length in dots, and length on the page, of the first edge, the middle and the last edge.
+priv fn sprite_thirds(a: u32, b: u32, dots: u32, size: f32, k: f32) -> [(u32, u32, f32); 3] {
+    [(0u32, a, a.to_f32() * k), (a, dots - a - b, std.num.max(size - (a + b).to_f32() * k, 0.0f32)), (dots - b, b, b.to_f32() * k)]
+}
+
+/// Sprites on their way to be drawn, sorted by `depth`: less is further back, and equals stay in the order they came. Keep it, so that it takes no new memory.
+pub struct Layers {
+    pictures: Vec<Picture> = []
+    sheets: Vec<Sheet> = []
+    keys: Vec<u32> = []
+    order: Vec<u32> = []
+    spare: Vec<u32> = []
+}
+pub fn Layers.new() -> Layers { Layers {} }
+pub fn Layers.len(l: Layers) -> u64 { l.pictures.len() }
+
+pub fn Layers.add(mut l: Layers, s: Sprite) { l.add_picture(s.cut.sheet, s.picture(), s.depth) }
+/// The same for a picture made otherwise, also a shape: `layers.add_picture(games.SHAPES, games.shape(...), 3.0)`.
+pub fn Layers.add_picture(mut l: Layers, sheet: Sheet, p: Picture, depth: f32) {
+    l.pictures.push(p)
+    l.sheets.push(sheet)
+    // As a whole number that grows with the depth, also below 0.
+    let bits = (depth + 0.0f32).to_bits()
+    l.keys.push(if bits >> 31u32 == 1u32 { ~bits } else { bits | 0x80000000u32 })
+}
+
+/// Draws all that can be seen and empties it.
+pub fn Game.draw_layers(mut g: Game, mut l: Layers) {
+    l.order.clear()
+    for i in 0..l.pictures.len() {
+        // Soft shapes are larger than they say.
+        if l.sheets[i].n == SHAPE_SHEET || g.seen.shows(l.pictures[i]) { l.order.push(i.to_u32()) }
+    }
+    layers_sort(mut l)
+    for i in l.order {
+        g.on(l.sheets[i.to_u64()])
+        g.pictures.push(l.pictures[i.to_u64()])
+    }
+    l.pictures.clear()
+    l.sheets.clear()
+    l.keys.clear()
+}
+
+/// By 11 bits of the key at a time, from the lowest. Takes as many steps for sorted ones as for any others.
+priv fn layers_sort(mut l: Layers) {
+    let n = l.order.len()
+    if l.spare.len() > n { l.spare.truncate(n) }
+    while l.spare.len() < n { l.spare.push(0u32) }
+    for shift in [0u32, 11u32, 22u32] {
+        let counts: [u32; 2048] = [0; 2048]
+        for i in l.order { counts[((l.keys[i.to_u64()] >> shift) & 2047u32).to_u64()] += 1u32 }
+        // All the same here: nothing to do.
+        if n == 0 || counts[((l.keys[l.order[0].to_u64()] >> shift) & 2047u32).to_u64()].to_u64() == n { continue }
+        let sum = 0u32
+        for k in 0u64..2048 { let c = counts[k]; counts[k] = sum; sum += c }
+        for i in l.order {
+            let k = ((l.keys[i.to_u64()] >> shift) & 2047u32).to_u64()
+            l.spare[counts[k].to_u64()] = i
+            counts[k] += 1u32
+        }
+        std.mem.swap(mut l.order, mut l.spare)
+    }
+}
