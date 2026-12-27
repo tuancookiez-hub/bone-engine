@@ -6,3 +6,5 @@ target/
 rival-bevy-own/
 .godot/
 __pycache__/
+# Pictures that belong to an example or a game stay.
+!**/assets/**
