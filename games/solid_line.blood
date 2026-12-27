@@ -1,0 +1,45 @@
+/// Lines and boxes in 3D, to see what the rules see: ways, touches, reaches. They have the same width near and far, and no light falls on them.
+///
+///     g.line3(from, to, games.tint(1.0, 0.8, 0.2))
+///     g.box3(crate.place, games.v3(1.0, 1.0, 1.0), crate.spin)
+///     g.ring3(lamp.place, games.v3(0.0, 1.0, 0.0), lamp.reach)
+///
+/// What stands behind other things is still there, but faint.
+namespace games
+
+/// The card reads these 32 bytes as they are.
+@repr(C)
+@derive(Copy)
+struct Line3 { from: V3, tint: u32, to: V3, width: f32 }
+
+const LINE_TINT: u32 = 0xff5ad2ff
+
+/// `width` in dots of the screen.
+pub fn Game.line3(mut g: Game, from: V3, to: V3, tint: u32 = LINE_TINT, width: f32 = 2.0) { g.space.lines.push(Line3 { from, tint, to, width }) }
+
+/// The twelve edges of a box around `middle`.
+pub fn Game.box3(mut g: Game, middle: V3, size: V3, spin: Spin = Spin {}, tint: u32 = LINE_TINT, width: f32 = 2.0) {
+    let (x, y, z) = (spin.turn(v3(size.x / 2.0f32, 0.0, 0.0)), spin.turn(v3(0.0, size.y / 2.0f32, 0.0)), spin.turn(v3(0.0, 0.0, size.z / 2.0f32)))
+    solid_edges(mut g.space, middle, x, y, z, tint, width)
+    solid_edges(mut g.space, middle, y, z, x, tint, width)
+    solid_edges(mut g.space, middle, z, x, y, tint, width)
+}
+/// The four edges along `a`.
+priv fn solid_edges(mut s: Space, middle: V3, a: V3, b: V3, c: V3, tint: u32, width: f32) {
+    for k in [(-1.0f32, -1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32), (-1.0f32, 1.0f32)] {
+        let at = middle.plus(b.times(k.0)).plus(c.times(k.1))
+        s.lines.push(Line3 { from: at.minus(a), tint, to: at.plus(a), width })
+    }
+}
+
+/// A circle that looks along `up`.
+pub fn Game.ring3(mut g: Game, middle: V3, up: V3, radius: f32, tint: u32 = LINE_TINT, width: f32 = 2.0) {
+    let (x, y, _) = space_ways(up.unit())
+    let last = middle.plus(x.times(radius))
+    for i in 1u32..49u32 {
+        let (s, c) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / 48.0f32)
+        let next = middle.plus(x.times(c * radius)).plus(y.times(s * radius))
+        g.space.lines.push(Line3 { from: last, tint, to: next, width })
+        last = next
+    }
+}

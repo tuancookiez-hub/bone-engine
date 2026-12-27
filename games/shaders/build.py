@@ -3,7 +3,8 @@ import pathlib, struct, subprocess
 here = pathlib.Path(__file__).parent
 out = ["// Written by shaders/build.py from shaders/*.vert and *.frag: programs for the graphics card.", "namespace games", ""]
 for name, file in (("PICTURE_CORNERS", "picture.vert"), ("PICTURE_DOTS", "picture.frag"), ("SHAPE_CORNERS", "shape.vert"), ("SHAPE_DOTS", "shape.frag"),
-                   ("SOLID_CORNERS", "solid.vert"), ("SOLID_DOTS", "solid.frag"), ("SHADE_CORNERS", "shade.vert")):
+                   ("SOLID_CORNERS", "solid.vert"), ("SOLID_DOTS", "solid.frag"), ("SHADE_CORNERS", "shade.vert"),
+                   ("LINE_CORNERS", "line.vert"), ("LINE_DOTS", "line.frag")):
     code = subprocess.run(["glslc", "-O", "--target-env=vulkan1.0", str(here / file), "-o", "-"], check=True, stdout=subprocess.PIPE).stdout
     words = struct.unpack(f"<{len(code) // 4}I", code)
     out.append(f"pub const {name}: [u32; {len(words)}] = [")

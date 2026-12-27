@@ -54,7 +54,12 @@ pub struct Space {
     /// For each model, the things that have it. Emptied by `Game.next`.
     priv things: Vec<Vec<Solid>> = []
     priv plain: Option<Sheet> = .None
+    /// From `line3` and its like, for this picture only.
+    priv lines: Vec<Line3> = []
 }
+
+/// Makes 3D ready without a model of its own, for games that only draw lines.
+pub fn Game.solid_open(mut g: Game) needs { Card, std.Unsafe } { if !g.painter.solids.ready { solid_begin(mut g.painter) } }
 
 /// Brings a shape to the card. Without a sheet it is plain, and `Solid.tint` gives its colour.
 pub fn Game.model(mut g: Game, mesh: Mesh, sheet: Option<Sheet> = .None) -> Model needs { Card, std.Unsafe } {
@@ -71,4 +76,4 @@ pub fn Game.model(mut g: Game, mesh: Mesh, sheet: Option<Sheet> = .None) -> Mode
 /// Shows a thing in the picture that is being made.
 pub fn Game.solid(mut g: Game, model: Model, thing: Solid) { g.space.things[model.n.to_u64()].push(thing) }
 
-priv fn space_clear(mut s: Space) { for i in 0..s.things.len() { s.things[i].clear() } }
+priv fn space_clear(mut s: Space) { for i in 0..s.things.len() { s.things[i].clear() }; s.lines.clear() }

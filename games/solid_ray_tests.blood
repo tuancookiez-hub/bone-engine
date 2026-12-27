@@ -1,0 +1,21 @@
+namespace games
+
+test "a place on the screen becomes a ray that leads back to it" {
+    let e = Eye.at(v3(3.0, 4.0, 9.0), v3(0.5, 0.0, -1.0))
+    for at in [(0.0f32, 0.0f32), (0.7f32, -0.4f32), (-0.9f32, 0.8f32)] {
+        let p = e.ray(at.0, at.1, 1.6).at(12.0)
+        let .Some(s) = e.spot(p, 1.6) else { assert false; return }
+        assert (s.x - at.0).abs() < 0.001f32 && (s.y - at.1).abs() < 0.001f32
+    }
+    assert e.spot(e.place.plus(v3(3.0, 4.0, 10.0)), 1.6) is .None
+}
+
+test "rays meet floors, balls and turned boxes" {
+    let r = Ray3 { from: v3(0.0, 5.0, 0.0), way: v3(0.0, -1.0, 0.0) }
+    assert (r.floor(1.0) ?? v3(9.0, 9.0, 9.0)).y == 1.0f32
+    assert ((r.ball(v3(0.0, 0.0, 0.0), 1.0) ?? 9.0) - 4.0f32).abs() < 0.001f32
+    assert r.ball(v3(2.0, 0.0, 0.0), 1.0) is .None
+    let lean = Spin.around(v3(0.0, 0.0, 1.0), 0.7853982)
+    assert ((r.box(v3(0.0, 0.0, 0.0), v3(2.0, 2.0, 2.0), lean) ?? 9.0) - (5.0f32 - 1.4142135f32)).abs() < 0.001f32
+    assert r.box(v3(1.5, 0.0, 0.0), v3(2.0, 2.0, 2.0), Spin {}) is .None
+}

@@ -4,8 +4,16 @@ namespace example_looks
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let g = games.Game.start("Looks")
+        let floor = g.model(games.Mesh.floor(100.0, 100.0))
+        let crate = g.model(games.Mesh.box(1.0, 1.0, 1.0))
         while g.next() {
-            g.write("Looks", 40.0, 30.0)
+            g.space.eye = games.Eye.at(games.v3(4.0, 3.0, 6.0), games.v3(0.0, 0.6, 0.0))
+            g.solid(floor, games.Solid { place: games.v3(0.0, 0.0, 0.0), tint: games.tint(0.45, 0.55, 0.42) })
+            g.solid(crate, games.Solid { place: games.v3(0.0, 0.5, 0.0) })
+            g.box3(games.v3(0.0, 0.5, 0.0), games.v3(1.05, 1.05, 1.05))
+            g.line3(games.v3(-20.0, 0.1, 20.0), games.v3(2.0, 1.0, -9.0), games.tint(1.0, 0.3, 0.3), 3.0)
+            g.ring3(games.v3(0.0, 0.05, 0.0), games.v3(0.0, 1.0, 0.0), 2.0)
+            if g.on_page(games.v3(0.5, 1.0, 0.5)) is .Some(p) { g.write("corner", p.x, p.y); let r = g.ray(p.x, p.y); if r.floor(0.0) is .Some(q) { g.ring3(q, games.v3(0.0, 1.0, 0.0), 0.2, games.tint(0.2, 1.0, 0.3)) } }
             g.show()
         }
     } }

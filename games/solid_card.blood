@@ -15,7 +15,7 @@ struct CardImage { image: u64 = 0, memory: u64 = 0, view: u64 = 0 }
 
 /// What belongs to one of the two pictures that are made in turns.
 @derive(Copy)
-struct SpaceTurn { scene: Room, set: u64, things: Room = Room {} }
+struct SpaceTurn { scene: Room, set: u64, things: Room = Room {}, lines: Room = Room {} }
 
 /// Everything for 3D. Made with the first model, so games without one pay nothing.
 struct SpaceCard {
@@ -26,6 +26,7 @@ struct SpaceCard {
     shade_pass: u64 = 0
     pipeline: u64 = 0
     shade_pipeline: u64 = 0
+    line_pipeline: u64 = 0
     shade: CardImage = CardImage {}
     shade_frame: u64 = 0
     turns: Vec<SpaceTurn> = []
@@ -48,150 +49,6 @@ priv fn solid_model(mut p: Painter, mesh: Mesh, sheet: u32) needs { Card, std.Un
     p.solids.models.push(ModelRoom { corners, order, count: mesh.order.len().to_u32(), sheet })
 }
 
-/// An image that the card draws on. `side`: 1 for colours, 2 for distances.
-priv fn solid_image(mut p: Painter, format: u32, use_: u32, samples: u32, side: u32, w: u32, h: u32) -> CardImage needs { Card, std.Unsafe } {
-    let v = p.v
-    p.desk.used = 0
-    let out = p.desk.block(8, 0u32)
-    let order = p.desk.block(88, 14u32)
-    put(order + 20, 1u32)
-    put(order + 24, format)
-    put(order + 28, w)
-    put(order + 32, h)
-    put(order + 36, 1u32)
-    put(order + 40, 1u32)
-    put(order + 44, 1u32)
-    put(order + 48, samples)
-    put(order + 56, use_)
-    good(Card.c4(vk(v, c"vkCreateImage"), v.device, order, 0, out))
-    let image = get_long(out)
-    let wants = p.desk.block(24, 0u32)
-    let _ = Card.c3(vk(v, c"vkGetImageMemoryRequirements"), v.device, image, wants)
-    let ask = p.desk.block(32, 5u32)
-    put_long(ask + 16, get_long(wants))
-    put(ask + 24, card_kind(p, get(wants + 16), 1u32))
-    good(Card.c4(vk(v, c"vkAllocateMemory"), v.device, ask, 0, out))
-    let memory = get_long(out)
-    good(Card.c4(vk(v, c"vkBindImageMemory"), v.device, image, memory, 0))
-    let look = p.desk.block(80, 15u32)
-    put_long(look + 24, image)
-    put(look + 32, 1u32)
-    put(look + 36, format)
-    put(look + 56, side)
-    put(look + 64, 1u32)
-    put(look + 72, 1u32)
-    good(Card.c4(vk(v, c"vkCreateImageView"), v.device, look, 0, out))
-    CardImage { image, memory, view: get_long(out) }
-}
-
-priv fn solid_image_free(p: Painter, i: CardImage) needs { Card } {
-    if i.image == 0 { return }
-    let _ = Card.c3(vk(p.v, c"vkDestroyImageView"), p.v.device, i.view, 0)
-    let _ = Card.c3(vk(p.v, c"vkDestroyImage"), p.v.device, i.image, 0)
-    let _ = Card.c3(vk(p.v, c"vkFreeMemory"), p.v.device, i.memory, 0)
-}
-
-/// A pass with `images` (nine numbers each), its one part, and what has to be done before and after (seven numbers each).
-priv fn solid_pass(mut p: Painter, images: [u32], part: u64, waits: [u32]) -> u64 needs { Card, std.Unsafe } {
-    let order = p.desk.block(64, 38u32)
-    put(order + 20, (images.len() / 9).to_u32())
-    put_long(order + 24, p.desk.numbers(images))
-    put(order + 32, 1u32)
-    put_long(order + 40, part)
-    put(order + 48, (waits.len() / 7).to_u32())
-    put_long(order + 56, p.desk.numbers(waits))
-    let out = p.desk.block(8, 0u32)
-    good(Card.c4(vk(p.v, c"vkCreateRenderPass"), p.v.device, order, 0, out))
-    get_long(out)
-}
-
-priv fn solid_frame(mut p: Painter, pass: u64, views: [u64], w: u32, h: u32) -> u64 needs { Card, std.Unsafe } {
-    let list = p.desk.block(views.len() * 8, 0u32)
-    for i in 0..views.len() { put_long(list + i * 8, views[i]) }
-    let frame = p.desk.block(64, 37u32)
-    put_long(frame + 24, pass)
-    put(frame + 32, views.len().to_u32())
-    put_long(frame + 40, list)
-    put(frame + 48, w)
-    put(frame + 52, h)
-    put(frame + 56, 1u32)
-    let out = p.desk.block(8, 0u32)
-    good(Card.c4(vk(p.v, c"vkCreateFramebuffer"), p.v.device, frame, 0, out))
-    get_long(out)
-}
-
-/// The program for the camera, or with `shade` the one for the sun.
-priv fn solid_pipeline(mut p: Painter, shade: bool) -> u64 needs { Card, std.Unsafe } {
-    let v = p.v
-    p.desk.used = 0
-    let stages = p.desk.block(96, 18u32)
-    let corners = if shade { p.shader(SHADE_CORNERS) } else { p.shader(SOLID_CORNERS) }
-    put(stages + 20, 1u32)
-    put_long(stages + 24, corners)
-    put_long(stages + 32, c"main".as_ptr())
-    if !shade {
-        let dots = p.shader(SOLID_DOTS)
-        put(stages + 48, 18u32)
-        put(stages + 68, 16u32)
-        put_long(stages + 72, dots)
-        put_long(stages + 80, c"main".as_ptr())
-    }
-    // `Corner`, 32 bytes, for each corner, and `Solid`, 48 bytes, for each thing.
-    let bindings = p.desk.numbers([0u32, 32u32, 0u32, 1u32, 48u32, 1u32])
-    let fields = p.desk.numbers([
-        0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 106u32, 12u32, 2u32, 0u32, 103u32, 24u32, 3u32, 1u32, 106u32, 0u32,
-        4u32, 1u32, 37u32, 12u32, 5u32, 1u32, 109u32, 16u32, 6u32, 1u32, 106u32, 32u32, 7u32, 1u32, 37u32, 44u32,
-    ])
-    let input = p.desk.block(48, 19u32)
-    put(input + 20, 2u32)
-    put_long(input + 24, bindings)
-    put(input + 32, 8u32)
-    put_long(input + 40, fields)
-    let shape = p.desk.block(32, 20u32)
-    put(shape + 20, 3u32)
-    let view = p.desk.block(48, 22u32)
-    put(view + 20, 1u32)
-    put(view + 32, 1u32)
-    let fill = p.desk.block(64, 23u32)
-    // The camera leaves out what looks away. The sun sees both sides, a little farther off, so that nothing shades itself.
-    if shade {
-        put(fill + 40, 1u32)
-        put_float(fill + 44, 1.0)
-        put_float(fill + 52, 1.5)
-    } else { put(fill + 32, 2u32) }
-    put_float(fill + 56, 1.0)
-    let samples = p.desk.block(48, 24u32)
-    put(samples + 20, if shade { 1u32 } else { 4u32 })
-    let fars = p.desk.block(104, 25u32)
-    put(fars + 20, 1u32)
-    put(fars + 24, 1u32)
-    put(fars + 28, if shade { 3u32 } else { 4u32 })
-    let mix = p.desk.numbers([0u32, 1u32, 0u32, 0u32, 1u32, 0u32, 0u32, 15u32])
-    let blend = p.desk.block(56, 26u32)
-    put(blend + 28, if shade { 0u32 } else { 1u32 })
-    put_long(blend + 32, mix)
-    let later = p.desk.numbers([0u32, 1u32])
-    let dynamic = p.desk.block(32, 27u32)
-    put(dynamic + 20, 2u32)
-    put_long(dynamic + 24, later)
-    let order = p.desk.block(144, 28u32)
-    put(order + 20, if shade { 1u32 } else { 2u32 })
-    put_long(order + 24, stages)
-    put_long(order + 32, input)
-    put_long(order + 40, shape)
-    put_long(order + 56, view)
-    put_long(order + 64, fill)
-    put_long(order + 72, samples)
-    put_long(order + 80, fars)
-    put_long(order + 88, blend)
-    put_long(order + 96, dynamic)
-    put_long(order + 104, p.solids.layout)
-    put_long(order + 112, if shade { p.solids.shade_pass } else { p.solids.pass })
-    let out = p.desk.block(8, 0u32)
-    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
-    get_long(out)
-}
-
 priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     let v = p.v
     p.solids.bind_order = vk(v, c"vkCmdBindIndexBuffer")
@@ -212,6 +69,9 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     let layout = p.desk.block(48, 30u32)
     put(layout + 20, 2u32)
     put_long(layout + 24, both)
+    let range = p.desk.numbers([1u32, 0u32, 8u32])
+    put(layout + 32, 1u32)
+    put_long(layout + 40, range)
     good(Card.c4(vk(v, c"vkCreatePipelineLayout"), v.device, layout, 0, out))
     p.solids.layout = get_long(out)
 
@@ -237,8 +97,11 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     put_long(part + 48, far)
     p.solids.shade_pass = solid_pass(mut p, [0u32, FAR_FORMAT, 1u32, 1u32, 0u32, 2u32, 1u32, 0u32, 5u32], part,
         [0xffffffffu32, 0u32, 0x80u32, 0x300u32, 0x20u32, 0x600u32, 0u32, 0u32, 0xffffffffu32, 0x200u32, 0x80u32, 0x400u32, 0x20u32, 0u32])
-    p.solids.pipeline = solid_pipeline(mut p, false)
-    p.solids.shade_pipeline = solid_pipeline(mut p, true)
+    let (layout, pass, shade_pass) = (p.solids.layout, p.solids.pass, p.solids.shade_pass)
+    p.solids.pipeline = solid_program(mut p, SOLID_CORNERS, SOLID_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass, layout, samples: 4, outside: true, far_test: 6, keep_far: true })
+    p.solids.shade_pipeline = solid_program(mut p, SHADE_CORNERS, [], SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade_pass, layout, colours: 0, far_test: 3, keep_far: true, off: true })
+    p.solids.line_pipeline = solid_program(mut p, LINE_CORNERS, LINE_DOTS, [0u32, 32u32, 1u32], [0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 37u32, 12u32, 2u32, 0u32, 106u32, 16u32, 3u32, 0u32, 100u32, 28u32],
+        SolidPlan { pass, layout, samples: 4, strip: true, mix: 1, far_test: 6 })
 
     p.solids.shade = solid_image(mut p, FAR_FORMAT, 0x24u32, 1u32, 2u32, SHADE_DOTS, SHADE_DOTS)
     p.desk.used = 0
@@ -326,7 +189,9 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     for list in s.things { count += list.len() }
     let t = p.solids.turns[p.turn]
     t.things = card_room(mut p, t.things, count * 48, 0x80u32)
+    t.lines = card_room(mut p, t.lines, s.lines.len() * 32, 0x80u32)
     p.solids.turns[p.turn] = t
+    for i in 0..s.lines.len() { std.ffi.MutPtr.from_raw<Line3>(t.lines.at + i * 32).write(s.lines[i]) }
     let at = t.things.at
     for i in 0..s.things.len() {
         let bytes = s.things[i].len() * 48
@@ -407,6 +272,19 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
                 let _ = Card.c6(p.solids.draw, orders, m.count.to_u64(), count, 0, 0, first)
                 first += count
             }
+        }
+        if !shade && s.lines.len() > 0 {
+            let _ = Card.c3(v.bind, orders, 0, p.solids.line_pipeline)
+            let size = p.desk.block(8, 0u32)
+            put_float(size, w.to_f32())
+            put_float(size + 4, h.to_f32())
+            let _ = Card.c6(v.constants, orders, p.solids.layout, 1, 0, 8, size)
+            let set = p.desk.long(t.set)
+            let _ = Card.c8(v.bind_set, orders, 0, p.solids.layout, 1, 1, set, 0, 0)
+            let buffer = p.desk.long(t.lines.buffer)
+            let from = p.desk.long(0)
+            let _ = Card.c5(v.bind_corners, orders, 0, 1, buffer, from)
+            let _ = Card.c5(v.draw, orders, 4, s.lines.len(), 0, 0)
         }
         let _ = Card.c1(v.pass_end, orders)
     }

@@ -1,0 +1,97 @@
+/// From a place on the page to a ray into the world, and back. For clicking on things, and for names over heads.
+///
+///     let ray = g.ray(g.touch.x, g.touch.y)
+///     if ray.floor(0.0) is .Some(p) { walk_to(p) }                    // where it meets the floor
+///     if ray.ball(foe.place, 0.5) is .Some(far) { hit(ray.at(far)) }
+///     if g.on_page(head) is .Some(p) { g.write(name, p.x, p.y) }      // None behind the camera
+///
+/// Without a `Game`: `eye.ray(x, y, shape)` and `eye.spot(place, shape)`, with x and y from -1 to 1 across the window, y down, and `shape` its width by its height.
+namespace games
+
+/// It begins at `from` and goes on along `way`, which is one metre long.
+@derive(Copy)
+pub struct Ray3 { pub from: V3, pub way: V3 }
+
+/// A place on the page. `far` is how many metres it is in front of the camera.
+@derive(Copy)
+pub struct Spot3 { pub x: f32, pub y: f32, pub far: f32 }
+
+pub fn Eye.ray(e: Eye, x: f32, y: f32, shape: f32) -> Ray3 {
+    let (r, u, b) = e.ways()
+    let (s, c) = std.f32.sin_cos(e.wide / 2.0f32)
+    let k = s / c
+    Ray3 { from: e.place, way: r.times(x * k * shape).minus(u.times(y * k)).minus(b).unit() }
+}
+
+/// None when it is behind the camera. What is beside the window comes back with numbers beyond -1 and 1.
+pub fn Eye.spot(e: Eye, place: V3, shape: f32) -> Option<Spot3> {
+    let (x, y, _, w) = through(e.matrix(shape), place)
+    if w < e.near { return .None }
+    .Some(Spot3 { x: x / w, y: y / w, far: w })
+}
+
+/// The inside of the window by its page: the 3D picture fills all of it, also where the page leaves a border.
+priv fn solid_window(g: Game) -> (f32, f32, f32) {
+    let (w, h) = (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32())
+    if w < 1.0f32 || h < 1.0f32 { return (g.wide, g.high, 1.0) }
+    (w, h, fit(w, h, g.wide, g.high))
+}
+
+/// Width by height of the 3D picture, for `Eye.matrix`.
+pub fn Game.shape(g: Game) -> f32 { let (w, h, _) = solid_window(g); w / h }
+
+/// The ray under a place on the page.
+pub fn Game.ray(g: Game, x: f32, y: f32) -> Ray3 {
+    let (w, h, k) = solid_window(g)
+    g.space.eye.ray((x - g.wide / 2.0f32) * k * 2.0f32 / w, (y - g.high / 2.0f32) * k * 2.0f32 / h, w / h)
+}
+
+/// Where on the page a place in the world is seen.
+pub fn Game.on_page(g: Game, place: V3) -> Option<Spot3> {
+    let (w, h, k) = solid_window(g)
+    let .Some(s) = g.space.eye.spot(place, w / h) else { return .None }
+    .Some(Spot3 { x: g.wide / 2.0f32 + s.x * w / 2.0f32 / k, y: g.high / 2.0f32 + s.y * h / 2.0f32 / k, far: s.far })
+}
+
+pub fn Ray3.at(r: Ray3, far: f32) -> V3 { r.from.plus(r.way.times(far)) }
+
+/// Where it meets the flat plane through `on` that looks along `up`.
+pub fn Ray3.plane(r: Ray3, on: V3, up: V3) -> Option<f32> {
+    let along = r.way.dot(up)
+    if along.abs() < 0.000001f32 { return .None }
+    let far = on.minus(r.from).dot(up) / along
+    if far < 0.0f32 { .None } else { .Some(far) }
+}
+/// Where it meets a flat floor at this height.
+pub fn Ray3.floor(r: Ray3, height: f32) -> Option<V3> {
+    let .Some(far) = r.plane(v3(0.0, height, 0.0), v3(0.0, 1.0, 0.0)) else { return .None }
+    .Some(r.at(far))
+}
+
+/// How far it is to a ball. 0 when it begins inside.
+pub fn Ray3.ball(r: Ray3, middle: V3, radius: f32) -> Option<f32> {
+    let to = r.from.minus(middle)
+    let c = to.dot(to) - radius * radius
+    if c <= 0.0f32 { return .Some(0.0) }
+    let b = to.dot(r.way)
+    let d = b * b - c
+    if b > 0.0f32 || d < 0.0f32 { return .None }
+    .Some(-b - std.f32.sqrt(d))
+}
+
+/// How far it is to a box of this size that is turned by `spin`. 0 when it begins inside.
+pub fn Ray3.box(r: Ray3, middle: V3, size: V3, spin: Spin = Spin {}) -> Option<f32> {
+    let back = Spin { x: -spin.x, y: -spin.y, z: -spin.z, w: spin.w }
+    let (o, d) = (back.turn(r.from.minus(middle)), back.turn(r.way))
+    let (from, to): (f32, f32) = (0.0, 1000000000.0)
+    if !solid_slab(o.x, d.x, size.x / 2.0f32, mut from, mut to) || !solid_slab(o.y, d.y, size.y / 2.0f32, mut from, mut to) || !solid_slab(o.z, d.z, size.z / 2.0f32, mut from, mut to) { return .None }
+    .Some(from)
+}
+priv fn solid_slab(o: f32, d: f32, half: f32, mut from: f32, mut to: f32) -> bool {
+    if d.abs() < 0.0000001f32 { return o.abs() <= half }
+    let (a, b) = ((-half - o) / d, (half - o) / d)
+    if a > b { let c = a; a = b; b = c }
+    if a > from { from = a }
+    if b < to { to = b }
+    from <= to
+}

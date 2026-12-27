@@ -17,7 +17,7 @@ pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [Vi
     t.pictures = card_room(mut p, t.pictures, bytes, 0x80u32)
     t.changes = card_room(mut p, t.changes, p.staged.len() * 4, 1u32)
     p.turns[p.turn] = t
-    let solid = p.solids.models.len() > 0
+    let solid = p.solids.ready
     if solid { solid_ready(mut p, space, back) }
     if bytes > 0 { let _ = Card.copy_pictures(t.pictures.at, pictures, bytes) }
 
