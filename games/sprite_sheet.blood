@@ -65,6 +65,7 @@ pub fn Painter.drop_sheet(mut p: Painter, sheet: Sheet) needs { Card } {
     p.sheets[sheet.n.to_u64()] = OnCard {}
     let kept: Vec<Change> = []
     for c in p.changes { if c.sheet != sheet.n { kept.push(c) } }
+    if kept.len() == 0 { p.staged.clear() }
     p.changes = kept
 }
 
