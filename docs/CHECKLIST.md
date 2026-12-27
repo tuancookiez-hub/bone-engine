@@ -21,7 +21,8 @@
 - [~] Work spread over all cores: the foes' walking; bolts, grid and drawing still run on one
 - [~] Sparks and damage numbers with a limit that protects the speed: built, the lowering itself not yet watched
 - [ ] The same horde in Bevy, and the race
-- [ ] Single slow pictures: 7 to 146 ms at worst, while other programs used 60 % of the PC. Look again when it is quiet
+- [~] Single slow pictures: they came from waiting for a core another program held. The game goes before other programs while it is played (`bench/hitches.py`:
+  worst picture 8 instead of 56 ms at 94 % load, none too slow). Not yet felt by a player. In races every rival gets the same priority
 
 First trial, 28 December, three rounds, PC 60 % busy with other programs, pictures a second: 10,000 foes 639 to 835, 50,000 39 to 166 (214 in a run just before),
 100,000 32 to 90, 200,000 14 to 29. The last round was much slower in all sizes, so something else took the processor.

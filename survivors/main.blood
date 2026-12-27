@@ -69,14 +69,22 @@ pub fn main() -> u8 {
         provide { std.Unsafe } { provide { games.Os, games.Card } {
             let g = games.Game.open("Bone Games: survivors", 1280u32, 720u32, !trial)
             g.back = (0.065, 0.08, 0.085)
+            g.eager = trial
             g.painter.sheet(sheet().view_of(), CELL * 16, CELL * 2)
             let w = World { wanted: count, level: if trial { 40 } else { 1 }, dice: if trial { 5u32 } else { (std.perf.now_ns() / 1000 % 4000000000).to_u32() } }
             let (frames, live, paint, warm, worst): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
             let last = std.perf.now_ns()
+            // The slowest picture: rules, pictures, card and window, in ns; and how many took longer than a sixtieth of a second.
+            let (slow, slows): ((u64, u64, u64), u64) = ((0, 0, 0), 0)
+            let (was_live, was_paint): (u64, u64) = (0, 0)
             while g.next() {
                 let now = std.perf.now_ns()
                 if trial && warm == 0 && g.time > 6.0 { warm = now; frames = 0; live = 0; paint = 0; worst = 0 }
-                if warm != 0 { worst = std.num.max(worst, now - last) }
+                if warm != 0 && frames > 0 {
+                    let took = now - last
+                    if took > 16666667 { slows += 1 }
+                    if took > worst { worst = took; slow = (was_live, was_paint, took - was_live - was_paint) }
+                }
                 last = now
                 let (dx, dy): (f32, f32) = (0.0, 0.0)
                 if trial {
@@ -96,12 +104,14 @@ pub fn main() -> u8 {
                 w.live(if trial { 1.0f32 / 60.0f32 } else { g.step }, dx, dy)
                 let done = std.perf.now_ns()
                 draw(w, mut g.pictures)
-                live += done - now
-                paint += std.perf.now_ns() - done
+                was_live = done - now
+                was_paint = std.perf.now_ns() - done
+                live += was_live
+                paint += was_paint
                 if trial && warm != 0 && (now - warm).to_f64() / 1000000000.0 >= seconds {
                     let spent = (now - warm).to_f64() / 1000000.0 / frames.to_f64()
                     let one = 1000000.0 * (frames + 1).to_f64()
-                    std.sys.Stdio.eprintln("survivors|$count|${std.text.fmt_f64_fixed(1000.0 / spent, 1)}|${std.text.fmt_f64_fixed(live.to_f64() / one, 2)} rules|${std.text.fmt_f64_fixed(paint.to_f64() / one, 2)} pictures|${std.text.fmt_f64_fixed(worst.to_f64() / 1000000.0, 1)} worst|${w.bolts.len()} bolts, ${w.sparks.len()} sparks, ${w.kills} kills, ${g.pictures.len()} drawn")
+                    std.sys.Stdio.eprintln("survivors|$count|${std.text.fmt_f64_fixed(1000.0 / spent, 1)}|${std.text.fmt_f64_fixed(live.to_f64() / one, 2)} rules|${std.text.fmt_f64_fixed(paint.to_f64() / one, 2)} pictures|${std.text.fmt_f64_fixed(worst.to_f64() / 1000000.0, 1)} worst (${slow.0 / 1000} rules, ${slow.1 / 1000} pictures, ${slow.2 / 1000} card and window, in us), $slows of $frames too slow|${w.bolts.len()} bolts, ${w.sparks.len()} sparks, ${w.kills} kills, ${g.pictures.len()} drawn")
                     if a.len() > 3 {
                         if g.shot() is .Some(shot) { std.sys.Fs.write(a[3], shot.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
                     }

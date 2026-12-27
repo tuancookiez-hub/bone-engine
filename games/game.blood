@@ -65,13 +65,16 @@ pub struct Game {
     pub pictures: Vec<Picture> = []
     pub back: (f32, f32, f32)
     pub painter: Painter
+    /// Go before other programs also while another window has the keyboard, for measuring.
+    pub eager: bool = false
+    priv ahead: bool = false
     priv window: u64
     priv note: u64
     priv began: u64
     priv last: u64
 }
 
-/// Opens a window whose inside is `w` by `h` dots, on a page of the same size. `waits` as in `Painter.open`. It does not take the keyboard away.
+/// Opens a window whose inside is `w` by `h` dots, on a page of the same size. `waits` as in `Painter.open`. One that does not wait leaves the keyboard where it was.
 pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs { Os, Card, std.Unsafe } {
     let _ = Os.aware(-4i64)
     let note = Card.room(1, 8192)
@@ -95,7 +98,7 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
     let (ww, hh) = (get_int(note + 520) - left, get_int(note + 524) - top)
     let window = Os.window(0u32, note + 1024, note + 2048, 0xCF0000u32, 80i32, 60i32, ww, hh, 0, 0, module, 0)
     assert window != 0
-    let _ = Os.reveal(window, 4i32)
+    let _ = Os.reveal(window, if waits { 1i32 } else { 4i32 })
     let now = std.perf.now_ns()
     Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter: Painter.open(window, module, waits), window, note, began: now, last: now }
 }
@@ -122,6 +125,10 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
         if what == 0x100u32 { g.key = w.to_u32() }
         let _ = Os.dispatch(m)
     }
+    // Before other programs while it is played. Otherwise one core that somebody else holds keeps the whole picture waiting: on a PC with 94 % load
+    // that was 256 instead of 136 pictures a second, and none too slow (bench/hitches.py).
+    let first = g.eager || Os.focus() == g.window
+    if first != g.ahead { g.ahead = first; let _ = Os.rank(Os.myself(), if first { 0x8000u32 } else { 0x20u32 }) }
     let now = std.perf.now_ns()
     g.step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.time = (now - g.began).to_f64() / 1000000000.0

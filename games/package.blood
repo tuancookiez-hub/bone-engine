@@ -5,7 +5,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "@indirect", "games_window", "LoadLibraryA", "GetProcAddress", "calloc", "memcpy", "SetProcessDpiAwarenessContext", "GetModuleHandleW", "RegisterClassExW", "AdjustWindowRectEx",
-            "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetKeyState", "GetFocus",
+            "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetKeyState", "GetCurrentProcess", "SetPriorityClass", "GetFocus",
         ]
         windows: Link { libs: ["user32", "kernel32"] }
     }
