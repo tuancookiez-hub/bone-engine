@@ -1,0 +1,195 @@
+/// The adding up of all voices, in pieces of 256 samples (5 ms). Every volume moves in a straight line from one piece to the next, so nothing clicks.
+namespace games
+
+priv const SOUND_PIECE: u64 = 256
+priv const SOUND_ONE: u64 = 0x100000000
+/// Below this nothing is changed at the top.
+priv const SOUND_TOP: f32 = 0.9
+
+/// Makes the next `count` samples for both sides and leaves them in `out`.
+pub fn Mixer.mix(mut m: Mixer, count: u64) {
+    m.out.clear()
+    let left = count
+    while left > 0 {
+        let n = std.num.min(left, SOUND_PIECE)
+        m.piece(n)
+        left -= n
+    }
+}
+
+priv fn Mixer.piece(mut m: Mixer, count: u64) {
+    for i in 0..count { m.left[i] = 0.0f32; m.right[i] = 0.0f32 }
+    let all = sound_sane(m.volume, 0.0, 8.0, 0.0)
+    for i in 0..m.voices.len() {
+        if !m.voices[i].live { continue }
+        let v = m.voices[i]
+        let g = v.group.to_u64()
+        sound_voice(mut v, m.sounds[v.sound.to_u64()], mut m.left, mut m.right, mut m.line, count, m.groups[g] * all, m.paused[g])
+        m.voices[i] = v
+    }
+    m.clock += count
+    m.held = sound_top(m.left, m.right, mut m.out, count, m.held)
+}
+
+/// Equal loudness while one music goes and the next one comes.
+priv fn sound_faded(fade: f32) -> f32 { if fade >= 1.0f32 { 1.0f32 } else { std.f32.sin(fade * std.f32.HALF_PI) } }
+
+priv fn sound_voice(mut v: SoundVoice, sound: Sound, mut sum_left: Vec<f32>, mut sum_right: Vec<f32>, mut line: Vec<f32>, count: u64, group: f32, paused: bool) {
+    if paused && (v.fresh || (v.left == 0.0f32 && v.right == 0.0f32)) {
+        if v.ending { v.live = false }
+        v.loud = 0.0f32
+        return
+    }
+    let (l, r) = sound_sides(v.side)
+    if v.fresh {
+        // From the first sample on as loud as it should be: a hit has to be a hit.
+        let k = v.volume * group * sound_faded(v.fade)
+        v.left = l * k
+        v.right = r * k
+        v.fresh = false
+    }
+    if !paused { v.fade = std.f32.clamp(v.fade + v.fade_step * count.to_f32(), 0.0f32, 1.0f32) }
+    let to = if paused || v.ending { 0.0f32 } else { v.volume * group * sound_faded(v.fade) }
+    let gone = v.ending || (v.fade <= 0.0f32 && v.fade_step < 0.0f32)
+    if v.fade >= 1.0f32 && v.fade_step > 0.0f32 { v.fade_step = 0.0f32 }
+    let n = count.to_f32()
+    let (left, right) = (v.left, v.right)
+    v.left = l * to
+    v.right = r * to
+    let (dl, dr) = ((v.left - left) / n, (v.right - right) / n)
+    let long = sound.len()
+    // A view: a part of a `Vec` itself would be copied.
+    let dots = sound.dots.view_of()
+    // The second side lies behind the first; a sound with one side gives it to both.
+    let other = if sound.sides == 2 { long } else { 0 }
+    let (done, top) = (0u64, 0i32)
+    let over = false
+    while done < count {
+        let at = v.at >> 32u32
+        if at >= long {
+            if !v.again { over = true; break }
+            v.at = v.at % (long * SOUND_ONE)
+            continue
+        }
+        let i = done.to_f32()
+        let (a, b) = (left + dl * i, right + dr * i)
+        let part = v.at & 0xffffffff
+        if v.step == SOUND_ONE && part == 0 {
+            // As it is: the usual case.
+            let run = std.num.min(count - done, long - at)
+            top = std.num.max(top, sound_plain(dots[at..at + run], mut sum_left.items.slice_mut(done, done + run), a, dl))
+            let more = sound_plain(dots[other + at..other + at + run], mut sum_right.items.slice_mut(done, done + run), b, dr)
+            top = std.num.max(top, more)
+            v.at += run * SOUND_ONE
+            done += run
+            continue
+        }
+        // As many as lie well inside, and near the ends one by one.
+        let run = if at >= 1 && at + 3 < long { std.num.min(count - done, ((long - 3 - at) * SOUND_ONE - part) / v.step + 1) } else { 0 }
+        if run > 0 {
+            top = std.num.max(top, sound_curved(dots[0..long], v.at, v.step, mut line.items.slice_mut(0, run)))
+            sound_lay(line.view_of()[0..run], mut sum_left.items.slice_mut(done, done + run), a, dl)
+            if other > 0 { top = std.num.max(top, sound_curved(dots[other..other + long], v.at, v.step, mut line.items.slice_mut(0, run))) }
+            sound_lay(line.view_of()[0..run], mut sum_right.items.slice_mut(done, done + run), b, dr)
+            v.at += run * v.step
+            done += run
+            continue
+        }
+        let near = sound_edge(dots[0..long], at, part, v.again)
+        sum_left[done] += near * a
+        sum_right[done] += sound_edge(dots[other..other + long], at, part, v.again) * b
+        top = std.num.max(top, near.abs().to_i32())
+        v.at += v.step
+        done += 1
+    }
+    // Sinks slowly, so that a short pause within a sound does not count as quiet.
+    let most = std.f32.max(std.f32.max(left, right), std.f32.max(v.left, v.right))
+    v.loud = std.f32.max(top.to_f32() / 32768.0f32 * most, v.loud * 0.9f32)
+    if over || gone { v.live = false }
+}
+
+/// Adds samples as they are, and gives the loudest of them. Kept so plain that the processor does eight at once.
+@overflow(wrap)
+priv fn sound_plain(dots: [i16], mut sum: [f32], from: f32, by: f32) -> i32 {
+    let n = std.num.min(dots.len(), sum.len())
+    let top = 0i32
+    for k in 0..n {
+        let d = dots[k].to_i32()
+        sum[k] += d.to_f32() * (from + by * k.to_i32().to_f32())
+        let a = if d < 0i32 { 0i32 - d } else { d }
+        if a > top { top = a }
+    }
+    top
+}
+
+/// Works out the values between the samples, for another pitch, and gives the loudest sample.
+@overflow(wrap)
+priv fn sound_curved(dots: [i16], start: u64, step: u64, mut line: [f32]) -> i32 {
+    let top = 0i32
+    let at = start
+    for k in 0..line.len() {
+        let i = at >> 32u32
+        let d = dots[i].to_i32()
+        line[k] = sound_between(dots[i - 1].to_i32().to_f32(), d.to_f32(), dots[i + 1].to_i32().to_f32(), dots[i + 2].to_i32().to_f32(), sound_part(at))
+        let a = if d < 0i32 { 0i32 - d } else { d }
+        if a > top { top = a }
+        at += step
+    }
+    top
+}
+@overflow(wrap)
+priv fn sound_lay(line: [f32], mut sum: [f32], from: f32, by: f32) {
+    let n = std.num.min(line.len(), sum.len())
+    for k in 0..n { sum[k] += line[k] * (from + by * k.to_i32().to_f32()) }
+}
+
+@inline
+priv fn sound_part(at: u64) -> f32 { ((at & 0xffffffff) >> 8u32).to_i32().to_f32() / 16777216.0f32 }
+
+/// The value between `b` and `c`: a curve through all four.
+@inline
+priv fn sound_between(a: f32, b: f32, c: f32, d: f32, part: f32) -> f32 {
+    ((((b - c) * 3.0f32 + d - a) * part + (a * 2.0f32 - b * 5.0f32 + c * 4.0f32 - d)) * part + c - a) * part * 0.5f32 + b
+}
+
+/// Near the ends: nothing lies outside, unless the sound goes round.
+priv fn sound_edge(dots: [i16], at: u64, part: u64, again: bool) -> f32 {
+    let long = dots.len()
+    let four = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    for k in 0u64..4 {
+        // Counted from one length before the start.
+        let i = at + long + k - 1
+        if again || (i >= long && i < long * 2) { four[k] = dots[i % long].to_f32() }
+    }
+    sound_between(four[0], four[1], four[2], four[3], sound_part(part))
+}
+
+/// Keeps the sum below the top. Too loud a piece is turned down as a whole and comes back within about a quarter of a second; the short moment before that takes
+/// effect is bent softly instead of cut off. Gives what is left of the volume.
+priv fn sound_top(left: Vec<f32>, right: Vec<f32>, mut out: Vec<i16>, count: u64, held: f32) -> f32 {
+    let loudest = 0.0f32
+    for i in 0..count { let (a, b) = (left[i].abs(), right[i].abs()); if a > loudest { loudest = a }; if b > loudest { loudest = b } }
+    // Up to here a sample counts as in its file, from now on 1 is the top.
+    loudest /= 32768.0f32
+    let want = if loudest > SOUND_TOP { SOUND_TOP / loudest } else { 1.0f32 }
+    let slow = held + (1.0f32 - held) * (count.to_f32() / 12000.0f32)
+    if slow > 0.999f32 { slow = 1.0f32 }
+    let to = std.f32.min(want, slow)
+    let over = if to < held { std.num.min(count, 64u64) } else { count }
+    let d = (to - held) / over.to_f32()
+    for i in 0..count {
+        let k = if i < over { held + d * i.to_f32() } else { to }
+        out.push(sound_bent(left[i] / 32768.0f32 * k))
+        out.push(sound_bent(right[i] / 32768.0f32 * k))
+    }
+    to
+}
+priv fn sound_bent(v: f32) -> i16 {
+    let a = v.abs()
+    if a > SOUND_TOP {
+        let more = (a - SOUND_TOP) / (1.0f32 - SOUND_TOP)
+        a = SOUND_TOP + (1.0f32 - SOUND_TOP) * (more / (1.0f32 + more))
+        if v < 0.0f32 { a = 0.0f32 - a }
+    } else { a = v }
+    std.f32.clamp(std.f32.floor(a * 32768.0f32 + 0.5f32), -32767.0f32, 32767.0f32).to_i16()
+}

@@ -1,0 +1,153 @@
+/// The way to the loudspeakers, asked for straight from Windows (waveOut).
+///
+///     let s = games.Speaker.open()
+///     while g.next() { ... s.mixer.play(hit) ... s.feed(); g.show() }
+///     s.close()
+///
+/// Small buffers of 512 samples wait in line, four of them (43 ms) at 60 pictures a second. `feed` fills those that were played. When pictures take longer, more
+/// wait, up to eight (85 ms), and fewer again after five quiet seconds. Without a device, or when it disappears, the sounds go on unheard and it asks for a device
+/// again every two seconds.
+namespace games
+
+pub shareable extern service Audio {
+    priv fn sound_open(out: u64, device: u32, format: u64, call: u64, extra: u64, how: u32) -> u32 = "waveOutOpen";
+    priv fn sound_prepare(line: u64, head: u64, size: u32) -> u32 = "waveOutPrepareHeader";
+    priv fn sound_unprepare(line: u64, head: u64, size: u32) -> u32 = "waveOutUnprepareHeader";
+    priv fn sound_write(line: u64, head: u64, size: u32) -> u32 = "waveOutWrite";
+    priv fn sound_reset(line: u64) -> u32 = "waveOutReset";
+    priv fn sound_close(line: u64) -> u32 = "waveOutClose";
+    priv fn sound_room(count: u64, size: u64) -> u64 = "calloc";
+}
+
+/// `Zeros` uses the device but sends it only silence, for trials. `Nowhere` leaves the device alone.
+@derive(Copy, Eq)
+pub enum SoundTo { Loudspeakers, Zeros, Nowhere }
+
+priv const SOUND_BUFFERS: u64 = 8
+priv const SOUND_FEWEST: u64 = 4
+priv const SOUND_BUFFER: u64 = 512
+/// In the memory of the line: its handle at 0, the format at 16, a head of 48 bytes for each buffer from 64 on, then the samples.
+priv const SOUND_HEADS: u64 = 64
+priv const SOUND_DOTS: u64 = 512
+
+pub struct Speaker {
+    pub mixer: Mixer
+    /// How often everything had been played before `feed` came: a slow picture that could be heard.
+    pub gaps: u64 = 0
+    /// How often the device went away.
+    pub lost: u64 = 0
+    /// Buffers sent since the device was opened.
+    pub sent: u64 = 0
+    /// So many buffers wait in line.
+    pub depth: u64 = SOUND_FEWEST
+    priv played: u64 = 0
+    /// When `feed` was last here, and when so many buffers were last needed.
+    priv fed: u64 = 0
+    priv needed: u64 = 0
+    priv to: SoundTo
+    /// Whatever device Windows uses for everything else.
+    priv device: u32 = 0xffffffff
+    priv line: u64 = 0
+    priv room: u64 = 0
+    /// When a buffer was last sent, when to ask for a device again, and up to when the sounds went on without one.
+    priv moved: u64 = 0
+    priv ask: u64 = 0
+    priv passed: u64 = 0
+}
+
+pub fn Speaker.open(to: SoundTo = .Loudspeakers, voices: u64 = 64) -> Speaker needs { Audio, std.Unsafe } {
+    let now = std.perf.now_ns()
+    let s = Speaker { mixer: Mixer.new(voices), to, passed: now }
+    if to != .Nowhere { s.connect(now) }
+    s
+}
+
+/// Whether there is a device now.
+pub fn Speaker.connected(s: Speaker) -> bool { s.line != 0 }
+
+priv fn sound_head(room: u64, n: u64) -> u64 { room + SOUND_HEADS + n * 48 }
+
+priv fn Speaker.connect(mut s: Speaker, now: u64) needs { Audio, std.Unsafe } {
+    s.ask = now + 2000000000
+    if s.room == 0 { s.room = Audio.sound_room(1, SOUND_DOTS + SOUND_BUFFERS * SOUND_BUFFER * 4) }
+    let r = s.room
+    if r == 0 { return }
+    // Whole numbers of 16 bits, two sides.
+    put(r + 16, 0x20001u32)
+    put(r + 20, SOUND_RATE)
+    put(r + 24, SOUND_RATE * 4u32)
+    put(r + 28, 0x100004u32)
+    put(r + 32, 0u32)
+    if Audio.sound_open(r, s.device, r + 16, 0, 0, 0u32) != 0u32 { return }
+    s.line = get_long(r)
+    s.sent = 0
+    s.played = 0
+    s.moved = now
+    for n in 0..SOUND_BUFFERS {
+        let h = sound_head(r, n)
+        for i in 0u64..6 { put_long(h + i * 8, 0) }
+        put_long(h, r + SOUND_DOTS + n * SOUND_BUFFER * 4)
+        put(h + 8, (SOUND_BUFFER * 4).to_u32())
+        if Audio.sound_prepare(s.line, h, 48u32) != 0u32 { s.lose(now); return }
+    }
+}
+
+priv fn Speaker.lose(mut s: Speaker, now: u64) needs { Audio } {
+    s.lost += 1
+    s.hang_up()
+    s.passed = now
+    s.ask = now + 2000000000
+}
+
+priv fn Speaker.hang_up(mut s: Speaker) needs { Audio } {
+    if s.line == 0 { return }
+    let _ = Audio.sound_reset(s.line)
+    let good = true
+    for n in 0..SOUND_BUFFERS { if Audio.sound_unprepare(s.line, sound_head(s.room, n), 48u32) != 0u32 { good = false } }
+    // When Windows does not let go of the memory, it keeps it, and the next line gets new memory.
+    if Audio.sound_close(s.line) != 0u32 || !good { s.room = 0 }
+    s.line = 0
+}
+
+/// Once for each picture: sends what is due. Takes no memory, and hardly any time.
+pub fn Speaker.feed(mut s: Speaker) needs { Audio, std.Unsafe } {
+    let now = std.perf.now_ns()
+    if s.line == 0 && s.to != .Nowhere && now >= s.ask { s.connect(now) }
+    if s.line == 0 { s.pass(now); return }
+    while s.played < s.sent && sound_played(s.room, s.played % SOUND_BUFFERS) { s.played += 1; s.moved = now }
+    let each = SOUND_BUFFER * 1000000000 / SOUND_RATE.to_u64()
+    // Loading before the first picture is no slow picture.
+    let step = if s.sent == 0 { 0 } else { now - s.fed }
+    s.fed = now
+    if s.sent > 0 && (s.played == s.sent || step > s.depth * each) { s.gaps += 1 }
+    // What one picture takes, and two more, as Windows takes them out early.
+    let need = std.num.clamp(step / each + 3, SOUND_FEWEST, SOUND_BUFFERS)
+    if need >= s.depth { s.depth = need; s.needed = now } else if now - s.needed > 5000000000 { s.depth -= 1; s.needed = now }
+    while s.sent - s.played < s.depth {
+        let n = s.sent % SOUND_BUFFERS
+        s.mixer.mix(SOUND_BUFFER)
+        sound_send(s.room + SOUND_DOTS + n * SOUND_BUFFER * 4, s.mixer.out, s.to == .Loudspeakers)
+        if Audio.sound_write(s.line, sound_head(s.room, n), 48u32) != 0u32 { s.lose(now); return }
+        if s.sent == s.played { s.moved = now }
+        s.sent += 1
+    }
+    // It plays nothing any more, without saying so.
+    if now > s.moved && now - s.moved > 1000000000 { s.lose(now) }
+}
+
+/// Windows sets the lowest bit once a buffer was played.
+priv fn sound_played(room: u64, n: u64) -> bool needs { std.Unsafe } { get(sound_head(room, n) + 24) & 1u32 == 1u32 }
+
+priv fn sound_send(at: u64, out: Vec<i16>, aloud: bool) needs { std.Unsafe } {
+    let to = std.ffi.MutPtr.from_raw<i16>(at)
+    for i in 0..SOUND_BUFFER * 2 { to.write_at(i, if aloud { out[i] } else { 0i16 }) }
+}
+
+/// Lets the time go by unheard, so that the music is where it should be when a device comes back, and effects end.
+priv fn Speaker.pass(mut s: Speaker, now: u64) {
+    let each = SOUND_BUFFER * 1000000000 / SOUND_RATE.to_u64()
+    if now - s.passed > each * 10 { s.passed = now - each * 10 }
+    while now - s.passed >= each { s.mixer.mix(SOUND_BUFFER); s.passed += each }
+}
+
+pub fn Speaker.close(mut s: Speaker) needs { Audio } { s.hang_up(); s.to = .Nowhere }

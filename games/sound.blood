@@ -1,0 +1,286 @@
+/// Sounds and music, many at once. This only calculates: `Speaker` (sound_windows.blood) sends the result to the loudspeakers, and a test looks at the numbers.
+///
+///     let hit = s.mixer.add(games.Sound.load("hit.wav")?)
+///     let song = s.mixer.add(games.Sound.load("song.wav")?)
+///     s.mixer.music(song, 2.0)
+///     let _ = s.mixer.play(hit, volume: 0.6, side: -0.3, pitch: 1.1)
+///
+/// Thousands of `play` in one picture are fine: the same sound starts again only after `gap` seconds, at most `most` of it are heard at once, and when all
+/// voices are taken the quietest gives way.
+namespace games
+
+/// Samples a second, everywhere in here.
+pub const SOUND_RATE: u32 = 48000
+
+/// The groups that have a volume of their own. 2 to 7 are free for the game.
+pub const EFFECTS: u32 = 0
+pub const MUSIC: u32 = 1
+
+/// A sound in memory. `dots` are its samples; with two sides first all of the left, then all of the right.
+pub struct Sound {
+    pub sides: u64
+    pub dots: Vec<i16>
+    /// Seconds before the same sound may start again. What comes earlier only makes the first one as loud as the loudest of them.
+    pub gap: f32 = 0.03
+    /// So many of it at once; one more ends the oldest.
+    pub most: u32 = 8
+    /// Its loudest sample.
+    priv top: f32 = 0.0
+}
+
+/// From samples of one's own, lying as in `Sound.dots`: `sides` is 1 or 2.
+pub fn Sound.of(move dots: Vec<i16>, sides: u64) -> Sound {
+    let two: u64 = if sides == 2 { 2 } else { 1 }
+    if dots.len() % two != 0 { dots.truncate(dots.len() - 1) }
+    let top = 0.0f32
+    for d in dots { top = std.f32.max(top, d.to_f32().abs() / 32768.0f32) }
+    Sound { sides: two, dots, top }
+}
+/// How many samples each side has.
+pub fn Sound.len(s: Sound) -> u64 { s.dots.len() / s.sides }
+pub fn Sound.seconds(s: Sound) -> f32 { s.len().to_f32() / 48000.0f32 }
+
+/// How a sound is played.
+@derive(Copy)
+pub struct Play {
+    pub volume: f32 = 1.0
+    /// -1 is left, 0 the middle, 1 right.
+    pub side: f32 = 0.0
+    /// 2 is twice as fast and an octave higher.
+    pub pitch: f32 = 1.0
+    /// Over and over, until it is stopped.
+    pub again: bool = false
+    /// Seconds until it has its full volume.
+    pub rise: f32 = 0.0
+    pub group: u32 = EFFECTS
+}
+
+/// A sound that was started, for changing or stopping it. Once it is over, this does nothing any more.
+@derive(Copy, Eq, Show)
+pub struct Playing { priv n: u32, priv life: u32 }
+/// What `play` gives when nothing new was started.
+pub const NOT_PLAYING: Playing = Playing { n: 0xffffffff, life: 0 }
+
+/// What one voice does now, for showing it. `loud` goes from 0 to about 1.
+@derive(Copy)
+pub struct VoiceLook { pub sound: u32, pub group: u32, pub side: f32, pub loud: f32 }
+
+@derive(Copy)
+priv struct SoundVoice {
+    live: bool = false
+    life: u32 = 0
+    sound: u32 = 0
+    group: u32 = 0
+    again: bool = false
+    /// Music: never gives way to another sound.
+    kept: bool = false
+    /// Nothing of it was heard yet.
+    fresh: bool = true
+    /// Goes quiet within the next piece.
+    ending: bool = false
+    /// Where it is, and how far it goes for each sample; the lower 32 bits are the part between two samples.
+    at: u64 = 0
+    step: u64 = 0
+    volume: f32 = 1.0
+    side: f32 = 0.0
+    fade: f32 = 1.0
+    fade_step: f32 = 0.0
+    /// How loud each side is at this moment.
+    left: f32 = 0.0
+    right: f32 = 0.0
+    loud: f32 = 0.0
+    born: u64 = 0
+}
+
+/// When a sound last started, and in which voice.
+@derive(Copy)
+priv struct SoundStart { ever: bool, clock: u64, voice: Playing }
+
+pub struct Mixer {
+    /// All sounds together.
+    pub volume: f32 = 1.0
+    /// What `mix` made: left and right in turn.
+    pub out: Vec<i16> = []
+    priv sounds: Vec<Sound> = []
+    priv starts: Vec<SoundStart> = []
+    priv voices: Vec<SoundVoice> = []
+    /// So many voices at once. The rest of `voices` is for those that are just going quiet.
+    priv limit: u64
+    priv groups: Vec<f32> = []
+    priv paused: Vec<bool> = []
+    /// The sum of all voices for each side.
+    priv left: Vec<f32> = []
+    priv right: Vec<f32> = []
+    priv line: Vec<f32> = []
+    /// What the limit at the top leaves of everything, 1 while it is not needed.
+    priv held: f32 = 1.0
+    priv clock: u64 = 0
+}
+
+/// 64 voices are plenty for a game; more only make it louder.
+pub fn Mixer.new(voices: u64 = 64) -> Mixer {
+    let limit = std.num.clamp(voices, 1u64, 1024u64)
+    Mixer {
+        limit, voices: Vec.filled<SoundVoice>(limit + 16, SoundVoice {}), groups: Vec.filled<f32>(8, 1.0f32), paused: Vec.filled<bool>(8, false),
+        left: Vec.filled<f32>(SOUND_PIECE, 0.0f32), right: Vec.filled<f32>(SOUND_PIECE, 0.0f32), line: Vec.filled<f32>(SOUND_PIECE, 0.0f32),
+    }
+}
+
+/// Takes a sound in and gives the number to play it by.
+pub fn Mixer.add(mut m: Mixer, move sound: Sound) -> u32 {
+    m.sounds.push(sound)
+    m.starts.push(SoundStart { ever: false, clock: 0, voice: NOT_PLAYING })
+    (m.sounds.len() - 1).to_u32()
+}
+
+/// Gives the memory of a sound back, at once. Its number stays and plays nothing.
+pub fn Mixer.forget(mut m: Mixer, sound: u32) {
+    if sound.to_u64() >= m.sounds.len() { return }
+    for i in 0..m.voices.len() { if m.voices[i].sound == sound { m.voices[i].live = false } }
+    m.sounds[sound.to_u64()] = Sound.of([], 1)
+}
+
+/// A number from the game, kept within limits; what is no number counts as `other`.
+priv fn sound_sane(v: f32, low: f32, high: f32, other: f32) -> f32 { if std.f32.is_nan(v) { other } else { std.f32.clamp(v, low, high) } }
+priv fn sound_step(pitch: f32) -> u64 { (sound_sane(pitch, 0.01, 16.0, 1.0).to_f64() * 4294967296.0).to_u64() }
+priv fn sound_group(g: u32) -> u64 { std.num.min(g.to_u64(), 7u64) }
+/// What each side gets. The middle leaves both as they are.
+priv fn sound_sides(side: f32) -> (f32, f32) {
+    let l = if side > 0.0f32 { std.f32.cos(side * std.f32.HALF_PI) } else { 1.0f32 }
+    let r = if side < 0.0f32 { std.f32.cos(side * std.f32.HALF_PI) } else { 1.0f32 }
+    (if side >= 1.0f32 { 0.0f32 } else { l }, if side <= -1.0f32 { 0.0f32 } else { r })
+}
+
+priv fn Mixer.find(m: Mixer, p: Playing) -> Option<u64> {
+    let n = p.n.to_u64()
+    if n >= m.voices.len() { return .None }
+    let v = m.voices[n]
+    if !v.live || v.ending || v.life != p.life { return .None }
+    .Some(n)
+}
+
+/// Ends a voice so quickly that it seems at once, but without a click.
+priv fn Mixer.cut(mut m: Mixer, n: u64) { if m.voices[n].fresh { m.voices[n].live = false } else { m.voices[n].ending = true } }
+
+/// Starts a sound with the next piece that is mixed. Gives `NOT_PLAYING` when nothing new was started, because it had only just begun or all voices are louder.
+pub fn Mixer.play(mut m: Mixer, sound: u32, how: Play = Play {}) -> Playing { m.start(sound, how, false) }
+
+priv fn Mixer.start(mut m: Mixer, sound: u32, how: Play, kept: bool) -> Playing {
+    let n = sound.to_u64()
+    if n >= m.sounds.len() || m.sounds[n].dots.len() == 0 { return NOT_PLAYING }
+    let volume = sound_sane(how.volume, 0.0, 8.0, 0.0)
+    let side = sound_sane(how.side, -1.0, 1.0, 0.0)
+    let group = sound_group(how.group)
+    let single = !how.again && !kept
+    let last = m.starts[n]
+    if single && last.ever && (m.clock - last.clock).to_f32() < m.sounds[n].gap * 48000.0f32 {
+        if m.find(last.voice) is .Some(i) { if volume > m.voices[i].volume { m.voices[i].volume = volume; m.voices[i].side = side } }
+        return NOT_PLAYING
+    }
+    let loud = volume * m.groups[group] * m.sounds[n].top
+    // One walk: how many there are, which one of the same sound is the oldest, and which one of all is the quietest.
+    let (count, same): (u64, u32) = (0, 0u32)
+    let oldest: Option<u64> = .None
+    let quietest: Option<u64> = .None
+    for i in 0..m.voices.len() {
+        let v = m.voices[i]
+        if !v.live || v.ending { continue }
+        count += 1
+        if v.kept { continue }
+        if single && !v.again && v.sound == sound {
+            same += 1u32
+            if oldest is .Some(o) { if v.born < m.voices[o].born { oldest = .Some(i) } } else { oldest = .Some(i) }
+        }
+        if quietest is .Some(q) {
+            let than = m.voices[q]
+            if v.loud < than.loud || (v.loud == than.loud && v.born < than.born) { quietest = .Some(i) }
+        } else { quietest = .Some(i) }
+    }
+    if same > 0u32 && same >= m.sounds[n].most {
+        if oldest is .Some(o) { m.cut(o) }
+    } else if count >= m.limit {
+        let .Some(q) = quietest else { return NOT_PLAYING }
+        if !kept && m.voices[q].loud > loud { return NOT_PLAYING }
+        m.cut(q)
+    }
+    // A free voice, or else the quietest of those that are going anyway.
+    let slot: Option<u64> = .None
+    for i in 0..m.voices.len() {
+        let v = m.voices[i]
+        if !v.live { slot = .Some(i); break }
+        if !v.ending { continue }
+        if slot is .Some(s) { if v.loud < m.voices[s].loud { slot = .Some(i) } } else { slot = .Some(i) }
+    }
+    let .Some(s) = slot else { return NOT_PLAYING }
+    let rise = sound_sane(how.rise, 0.0, 600.0, 0.0)
+    let life = m.voices[s].life.wrapping_add(1u32)
+    m.voices[s] = SoundVoice {
+        live: true, life, sound, group: group.to_u32(), again: how.again, kept, step: sound_step(how.pitch), volume, side, loud, born: m.clock,
+        fade: if rise > 0.0f32 { 0.0f32 } else { 1.0f32 }, fade_step: if rise > 0.0f32 { 1.0f32 / (rise * 48000.0f32) } else { 0.0f32 },
+    }
+    let p = Playing { n: s.to_u32(), life }
+    if single { m.starts[n] = SoundStart { ever: true, clock: m.clock, voice: p } }
+    p
+}
+
+/// Whether it can still be heard, or will be.
+pub fn Mixer.playing(m: Mixer, p: Playing) -> bool { m.find(p) is .Some(_) }
+
+/// Ends a sound, within `fade` seconds.
+pub fn Mixer.stop(mut m: Mixer, p: Playing, fade: f32 = 0.0) { if m.find(p) is .Some(i) { m.leave(i, fade) } }
+
+priv fn Mixer.leave(mut m: Mixer, i: u64, fade: f32) {
+    let long = sound_sane(fade, 0.0, 600.0, 0.0) * 48000.0f32
+    let v = m.voices[i]
+    if long < 1.0f32 || v.fade <= 0.0f32 { m.cut(i) } else { m.voices[i].fade_step = 0.0f32 - v.fade / long }
+}
+
+pub fn Mixer.set_volume(mut m: Mixer, p: Playing, volume: f32) { if m.find(p) is .Some(i) { m.voices[i].volume = sound_sane(volume, 0.0, 8.0, 0.0) } }
+pub fn Mixer.set_side(mut m: Mixer, p: Playing, side: f32) { if m.find(p) is .Some(i) { m.voices[i].side = sound_sane(side, -1.0, 1.0, 0.0) } }
+pub fn Mixer.set_pitch(mut m: Mixer, p: Playing, pitch: f32) { if m.find(p) is .Some(i) { m.voices[i].step = sound_step(pitch) } }
+
+/// The volume of a whole group, `EFFECTS`, `MUSIC` or one of the game's own.
+pub fn Mixer.set_group(mut m: Mixer, group: u32, volume: f32) { m.groups[sound_group(group)] = sound_sane(volume, 0.0, 8.0, 0.0) }
+/// Holds a group where it is, or lets it go on.
+pub fn Mixer.pause(mut m: Mixer, group: u32, on: bool) { m.paused[sound_group(group)] = on }
+
+/// Ends a whole group.
+pub fn Mixer.stop_group(mut m: Mixer, group: u32, fade: f32 = 0.0) {
+    for i in 0..m.voices.len() { let v = m.voices[i]; if v.live && !v.ending && v.group.to_u64() == sound_group(group) { m.leave(i, fade) } }
+}
+
+/// Plays music over and over. What played before goes within `fade` seconds while this one comes. The same music goes on as it is.
+pub fn Mixer.music(mut m: Mixer, sound: u32, fade: f32 = 1.0, volume: f32 = 1.0, again: bool = true) -> Playing {
+    if sound.to_u64() >= m.sounds.len() || m.sounds[sound.to_u64()].dots.len() == 0 { return NOT_PLAYING }
+    let going = 0u32
+    for i in 0..m.voices.len() {
+        let v = m.voices[i]
+        if !v.live || v.ending || !v.kept { continue }
+        if v.fade_step < 0.0f32 {
+            // Many changes in a row: only a few fade at once.
+            going += 1u32
+            if going > 3u32 { m.cut(i) }
+        } else if v.sound == sound {
+            m.voices[i].volume = sound_sane(volume, 0.0, 8.0, 0.0)
+            return Playing { n: i.to_u32(), life: v.life }
+        } else { m.leave(i, fade) }
+    }
+    m.start(sound, Play { volume, again, rise: fade, group: MUSIC }, true)
+}
+pub fn Mixer.music_end(mut m: Mixer, fade: f32 = 1.0) { for i in 0..m.voices.len() { let v = m.voices[i]; if v.live && !v.ending && v.kept { m.leave(i, fade) } } }
+
+/// How many voices there are to look at, and what each does; `.None` while it is free.
+pub fn Mixer.slots(m: Mixer) -> u64 { m.voices.len() }
+pub fn Mixer.look(m: Mixer, slot: u64) -> Option<VoiceLook> {
+    let v = m.voices[slot]
+    if !v.live { return .None }
+    .Some(VoiceLook { sound: v.sound, group: v.group, side: v.side, loud: v.loud })
+}
+/// How many sounds are heard now.
+pub fn Mixer.count(m: Mixer) -> u64 {
+    let n: u64 = 0
+    for v in m.voices { if v.live && !v.ending { n += 1 } }
+    n
+}
+/// How much the limit at the top leaves, 1 when nothing is too loud.
+pub fn Mixer.limited(m: Mixer) -> f32 { m.held }

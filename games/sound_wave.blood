@@ -1,0 +1,147 @@
+/// WAV files: 8, 16, 24 and 32 bits or float, one or two sides, any rate from 1,000 to 384,000. What is broken is refused with the reason.
+///
+///     let hit = games.Sound.load("hit.wav") catch { e => ... }
+namespace games
+
+/// Why a file is no sound.
+@derive(Show)
+pub struct BadSound { pub why: str }
+
+/// Half an hour. Longer ones would fill the memory, as a sound lies there as a whole.
+priv const SOUND_LONGEST: u64 = 86400000
+
+pub fn Sound.load(path: str) -> Sound needs { std.sys.Fs } fails { std.sys.IoError, BadSound } {
+    let file = std.sys.Fs.read(path)?
+    Sound.read(file.view_of())?
+}
+
+priv fn sound_word(b: [u8], at: u64, word: str) -> bool {
+    let i = at
+    for c in std.bytes.of_str(word) { if b[i] != c { return false }; i += 1 }
+    true
+}
+
+/// A whole WAV file that is already in memory.
+pub fn Sound.read(b: [u8]) -> Sound fails { BadSound } {
+    if b.len() < 12 || !sound_word(b, 0, "RIFF") || !sound_word(b, 8, "WAVE") { fail BadSound { why: "not a WAV file" } }
+    let (kind, sides, rate, bits, each): (u32, u64, u64, u64, u64) = (0u32, 0, 0, 0, 0)
+    let at: u64 = 12
+    while at + 8 <= b.len() {
+        let size = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let from = at + 8
+        let rest = b.len() - from
+        if sound_word(b, at, "data") {
+            if each == 0 { fail BadSound { why: "the samples come before their description" } }
+            // Programs that write into a pipe do not know the length yet.
+            if size == 0xffffffff { size = rest - rest % each }
+            if size > rest { fail BadSound { why: "the file ends too early" } }
+            if size == 0 || size % each != 0 { fail BadSound { why: "the length of the samples is wrong" } }
+            let count = size / each
+            if count * 48000 / rate > SOUND_LONGEST { fail BadSound { why: "longer than half an hour" } }
+            let wave: Vec<f32> = Vec.with_capacity<f32>(count * sides)
+            let wide = bits / 8
+            for s in 0..sides { for i in 0..count { wave.push(sound_sample(b, from + (i * sides + s) * wide, kind, bits)) } }
+            return Sound.of(sound_to_rate(wave, sides, rate), sides)
+        }
+        if size > rest { fail BadSound { why: "the file ends too early" } }
+        if sound_word(b, at, "fmt ") {
+            if size < 16 { fail BadSound { why: "its description is too short" } }
+            kind = std.bytes.load_u16_le(b, from).to_u32()
+            sides = std.bytes.load_u16_le(b, from + 2).to_u64()
+            rate = std.bytes.load_u32_le(b, from + 4).to_u64()
+            each = std.bytes.load_u16_le(b, from + 12).to_u64()
+            bits = std.bytes.load_u16_le(b, from + 14).to_u64()
+            // The longer description has the kind further behind.
+            if kind == 0xfffeu32 {
+                if size < 40 { fail BadSound { why: "its description is too short" } }
+                kind = std.bytes.load_u16_le(b, from + 24).to_u32()
+            }
+            if kind != 1u32 && kind != 3u32 { fail BadSound { why: "packed samples (kind $kind) are not known" } }
+            let known = if kind == 3u32 { bits == 32 } else { bits == 8 || bits == 16 || bits == 24 || bits == 32 }
+            if !known { fail BadSound { why: "samples of $bits bits are not known" } }
+            if sides != 1 && sides != 2 { fail BadSound { why: "it has $sides sides, not one or two" } }
+            if rate < 1000 || rate > 384000 { fail BadSound { why: "$rate samples a second" } }
+            if each != sides * bits / 8 { fail BadSound { why: "its description contradicts itself" } }
+        }
+        // Parts begin at even places.
+        at = from + size + size % 2
+    }
+    fail BadSound { why: "it has no samples" }
+}
+
+priv fn sound_sample(b: [u8], at: u64, kind: u32, bits: u64) -> f32 {
+    if kind == 3u32 { return sound_sane(std.f32.from_bits(std.bytes.load_u32_le(b, at)), -1.0, 1.0, 0.0) }
+    if bits == 16 { return std.bytes.load_i16_le(b, at).to_f32() / 32768.0f32 }
+    if bits == 8 { return (b[at].to_f32() - 128.0f32) / 128.0f32 }
+    if bits == 24 { return std.bytes.load_i24_le(b, at).to_f32() / 8388608.0f32 }
+    std.bytes.load_i32_le(b, at).to_f32() / 2147483648.0f32
+}
+
+priv fn sound_short(v: f32) -> i16 { std.f32.clamp(std.f32.floor(v * 32768.0f32 + 0.5f32), -32768.0f32, 32767.0f32).to_i16() }
+
+/// Brings samples to 48,000 a second, once while loading, so that playing costs nothing. Each new sample is weighed from the 48 around it (more when there are
+/// fewer afterwards), which keeps high notes from coming back as wrong low ones.
+priv fn sound_to_rate(wave: Vec<f32>, sides: u64, rate: u64) -> Vec<i16> {
+    let out: Vec<i16> = []
+    if rate == 48000 {
+        for v in wave { out.push(sound_short(v)) }
+        return out
+    }
+    let (a, c): (u64, u64) = (48000, rate)
+    while c != 0 { let r = a % c; a = c; c = r }
+    let (up, down) = (48000 / a, rate / a)
+    let narrow = if rate > 48000 { 48000.0f32 / rate.to_f32() } else { 1.0f32 }
+    let half = std.f32.ceil(24.0f32 / narrow).to_u64()
+    let taps = half * 2
+    // The weights for every place between two samples that occurs; for odd rates the nearest of 1024.
+    let phases = std.num.min(up, 1024u64)
+    let weights: Vec<f32> = Vec.with_capacity<f32>(phases * taps)
+    let cut = narrow * 0.93f32
+    for p in 0..phases {
+        let sum = 0.0f32
+        for t in 0..taps {
+            let x = t.to_f32() - (half - 1).to_f32() - p.to_f32() / phases.to_f32()
+            let y = x * cut * std.f32.PI
+            let s = if y.abs() < 0.0001f32 { 1.0f32 } else { std.f32.sin(y) / y }
+            let w = x / half.to_f32() * std.f32.PI
+            let v = if x.abs() >= half.to_f32() { 0.0f32 } else { s * (0.42f32 + 0.5f32 * std.f32.cos(w) + 0.08f32 * std.f32.cos(w * 2.0f32)) }
+            weights.push(v)
+            sum += v
+        }
+        for t in 0..taps { weights[p * taps + t] /= sum }
+    }
+    let count = wave.len() / sides
+    let (all, table) = (wave.view_of(), weights.view_of())
+    let many = (count * up + down - 1) / down
+    for s in 0..sides {
+        let side = all[s * count..(s + 1) * count]
+        for n in 0..many {
+            let base = n * down / up
+            let row = (n * down % up) * phases / up * taps
+            let w = table[row..row + taps]
+            if base + 1 >= half && base + half < count { out.push(sound_short(sound_weighed(w, side[base + 1 - half..base + 1 + half]))); continue }
+            // At the ends the last sample goes on, which keeps loops smooth.
+            let v = 0.0f32
+            for t in 0..taps {
+                let i = base + 1 + t
+                v += w[t] * side[if i < half { 0 } else { std.num.min(i - half, count - 1) }]
+            }
+            out.push(sound_short(v))
+        }
+    }
+    out
+}
+
+/// Eight at once.
+@overflow(wrap)
+priv fn sound_weighed(w: [f32], dots: [f32]) -> f32 {
+    let sum = std.simd.f32x8.splat(0.0f32)
+    let k: u64 = 0
+    while k + 8 <= w.len() {
+        sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(w, k), std.simd.f32x8.load_slice(dots, k), sum)
+        k += 8
+    }
+    let all = std.simd.f32x8.reduce_add(sum)
+    while k < w.len() { all += w[k] * dots[k]; k += 1 }
+    all
+}
