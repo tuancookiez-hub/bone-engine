@@ -1,0 +1,294 @@
+/// Scene files, read. A mistake names its line: "line 12: there is no colour \"#12\"".
+///
+/// What this engine does not know is a mistake, unless the file says that a newer one wrote it. Then it is kept as it stands and written again.
+namespace games
+
+pub struct SceneFault {
+    pub line: u64
+    pub why: str
+}
+impl std.Show for SceneFault { fn show(f: SceneFault, mut s: str) { if f.line > 0 { s.push("line ${f.line}: ") }; s.push(f.why) } }
+
+/// One word of a line. What stood in quotes is never a number or a mark.
+priv struct SceneWord { text: str, quoted: bool }
+
+/// The words of a line.
+priv fn scene_words(l: str, line: u64) -> Vec<SceneWord> fails { SceneFault } {
+    let out: Vec<SceneWord> = []
+    let i: u64 = 0
+    while i < l.len() {
+        let c = l.byte(i)
+        if c == 32u8 || c == 9u8 { i += 1; continue }
+        if c != 34u8 {
+            let start = i
+            while i < l.len() && l.byte(i) != 32u8 && l.byte(i) != 9u8 { i += 1 }
+            out.push(SceneWord { text: l[start..i].clone(), quoted: false })
+            continue
+        }
+        let s: str = ""
+        i += 1
+        let start = i
+        while true {
+            if i >= l.len() { fail SceneFault { line, why: "a quote is opened and not closed" } }
+            let c = l.byte(i)
+            if c == 34u8 { break }
+            if c == 92u8 && i + 1 < l.len() {
+                s.push(l[start..i])
+                let n = l.byte(i + 1)
+                if n == 110u8 { s.push("\n") } else if n == 34u8 { s.push("\"") } else if n == 92u8 { s.push("\\") } else { fail SceneFault { line, why: "a backslash stands only before n, a quote or another backslash" } }
+                i += 2
+                start = i
+                continue
+            }
+            i += 1
+        }
+        s.push(l[start..i])
+        i += 1
+        out.push(SceneWord { text: s, quoted: true })
+    }
+    out
+}
+
+priv fn scene_f(w: [SceneWord], i: u64, line: u64) -> f32 fails { SceneFault } {
+    if i >= w.len() { fail SceneFault { line, why: "a number is missing behind \"${w[0].text}\"" } }
+    let v = std.num.parse_f32(w[i].text) catch { _ => fail SceneFault { line, why: "\"${w[i].text}\" is not a number" } }
+    if w[i].quoted || !v.is_finite() { fail SceneFault { line, why: "\"${w[i].text}\" is not a number" } }
+    v
+}
+priv fn scene_n(w: [SceneWord], i: u64, line: u64, most: u64) -> u64 fails { SceneFault } {
+    if i >= w.len() { fail SceneFault { line, why: "a number is missing behind \"${w[0].text}\"" } }
+    let n = std.num.parse_u64(w[i].text) catch { _ => fail SceneFault { line, why: "\"${w[i].text}\" is not a whole number" } }
+    if n > most { fail SceneFault { line, why: "$n is too much, $most is the most" } }
+    n
+}
+priv fn scene_f3(w: [SceneWord], line: u64) -> V3 fails { SceneFault } { V3 { x: scene_f(w, 1, line)?, y: scene_f(w, 2, line)?, z: scene_f(w, 3, line)? } }
+priv fn scene_yes(w: [SceneWord], line: u64) -> bool fails { SceneFault } {
+    if w.len() > 1 { if w[1].text == "yes" { return true }; if w[1].text == "no" { return false } }
+    fail SceneFault { line, why: "\"${w[0].text}\" needs yes or no" }
+}
+priv fn scene_t(w: [SceneWord], line: u64) -> str fails { SceneFault } {
+    if w.len() < 2 || !w[1].quoted { fail SceneFault { line, why: "\"${w[0].text}\" needs words in quotes" } }
+    w[1].text.clone()
+}
+
+/// `#rrggbb` or `#rrggbbaa`.
+pub fn scene_colour_of(s: str) -> Option<u32> {
+    if (s.len() != 7 && s.len() != 9) || s.byte(0) != 35u8 { return .None }
+    let c: u32 = if s.len() == 7 { 0xff000000 } else { 0 }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        let d = if b >= 48u8 && b <= 57u8 { b - 48u8 } else if b >= 97u8 && b <= 102u8 { b - 87u8 } else if b >= 65u8 && b <= 70u8 { b - 55u8 } else { return .None }
+        // The first digit of each pair is the upper half of its byte.
+        let k = (i - 1) / 2 * 8 + if i % 2 == 1 { 4 } else { 0 }
+        c |= d.to_u32() << k.to_u32()
+    }
+    .Some(c)
+}
+priv fn scene_c(w: [SceneWord], line: u64) -> u32 fails { SceneFault } {
+    if w.len() > 1 { if scene_colour_of(w[1].text) is .Some(c) { return c } }
+    fail SceneFault { line, why: "there is no colour \"${if w.len() > 1 { w[1].text.clone() } else { "" }}\", write it like #b3543a" }
+}
+
+/// A parent is only a name until all things are known.
+priv struct SceneTie { name: str, line: u64 }
+
+pub fn Scene.read(text: str) -> Scene fails { SceneFault } {
+    let s = Scene {}
+    let ties: Vec<Option<SceneTie>> = []
+    let names: Map<str, u64> = Map.new()
+    let remarks: Vec<str> = []
+    let (line, begun, in_world): (u64, bool, bool) = (0, false, false)
+    for raw in std.text.lines(text) {
+        line += 1
+        let l = raw.trim_end()
+        let bare = l.trim()
+        if bare == "" { continue }
+        if bare.starts_with("//") { remarks.push(l); continue }
+        let w = scene_words(bare, line)?
+        if !begun {
+            if w.len() < 3 || w[0].text != "bone" || w[1].text != "scene" { fail SceneFault { line, why: "a scene file begins with \"bone scene 1\"" } }
+            s.form = scene_n(w.view_of(), 2, line, 1000000)?.to_u32()
+            begun = true
+            continue
+        }
+        let newer = s.form > SCENE_FORM
+        let first = l.byte(0)
+        if first != 32u8 && first != 9u8 {
+            // A new piece begins at the edge of the page.
+            in_world = w.len() == 1 && w[0].text == "world"
+            if in_world { for r in remarks { s.world.later.push(r.clone()) }; remarks.clear(); continue }
+            let kind: SceneKind = .Later
+            if SceneKind.of(w[0].text) is .Some(k) { kind = k } else if !newer { fail SceneFault { line, why: "there is no kind of thing called \"${w[0].text}\"" } }
+            if w.len() < 2 || !w[1].quoted || w[1].text == "" { fail SceneFault { line, why: "\"${w[0].text}\" needs a name in quotes" } }
+            if names.lookup(w[1].text) is .Some(before) { fail SceneFault { line, why: "\"${w[1].text}\" stands in line $before already, each name is given once" } }
+            names.insert(w[1].text.clone(), line)
+            let t = SceneThing.new(kind, w[1].text)
+            if kind == .Later { t.word = w[0].text.clone() }
+            if w.len() > 2 {
+                if w.len() != 4 || w[2].text != "in" || !w[3].quoted { fail SceneFault { line, why: "behind the name only \"in\" and the name of a parent may follow" } }
+                ties.push(.Some(SceneTie { name: w[3].text.clone(), line }))
+            } else { ties.push(.None) }
+            t.above = move remarks
+            remarks = []
+            // The rows of the file count, not the empty map of a new one.
+            if kind == .Tiles { t.cols = 0; t.rows = 0; t.cells = [] }
+            s.things.push(t)
+            continue
+        }
+        if in_world {
+            for r in remarks { s.world.later.push(r.clone()) }
+            remarks.clear()
+            if !scene_read_world(mut s.world, w.view_of(), line)? { if newer { s.world.later.push(l) } else { fail SceneFault { line, why: "the world has no \"${w[0].text}\"" } } }
+            continue
+        }
+        let n = s.things.len()
+        if n == 0 { fail SceneFault { line, why: "\"${w[0].text}\" stands before the first thing" } }
+        for r in remarks { s.things[n - 1].later.push(r.clone()) }
+        remarks.clear()
+        if s.things[n - 1].kind == .Later { s.things[n - 1].later.push(l); continue }
+        if !scene_read_thing(mut s.things[n - 1], w.view_of(), line)? { if newer { s.things[n - 1].later.push(l) } else { fail SceneFault { line, why: "nothing is called \"${w[0].text}\" here" } } }
+    }
+    if !begun { fail SceneFault { line: 1, why: "the file is empty, a scene begins with \"bone scene 1\"" } }
+    s.later = move remarks
+    for i in 0..s.things.len() {
+        let t = s.things[i].cols * s.things[i].rows
+        while s.things[i].cells.len() < t { s.things[i].cells.push(0u32) }
+    }
+    scene_tie(mut s, ties)?
+    s
+}
+
+/// Finds the parents, and brings all into the order of the tree.
+priv fn scene_tie(mut s: Scene, ties: Vec<Option<SceneTie>>) fails { SceneFault } {
+    let n = s.things.len()
+    let places: Map<str, u64> = Map.new()
+    for i in 0..n { places.insert(s.things[i].name.clone(), i) }
+    let ups: Vec<u64> = []
+    for i in 0..n {
+        if ties[i] is .Some(t) {
+            let .Some(p) = places.lookup(t.name) else { fail SceneFault { line: t.line, why: "there is nothing called \"${t.name}\" to hang on" } }
+            ups.push(p)
+        } else { ups.push(n) }
+    }
+    // Going up from any of them must end.
+    for i in 0..n {
+        let (at, steps) = (i, 0u64)
+        while at != n {
+            if steps > n { if ties[i] is .Some(t) { fail SceneFault { line: t.line, why: "\"${s.things[i].name}\" hangs on itself" } } }
+            at = ups[at]
+            steps += 1
+        }
+    }
+    let kids: Vec<Vec<u64>> = []
+    for _ in 0..n + 1 { kids.push([]) }
+    for i in 0..n { kids[ups[i]].push(i) }
+    let order: Vec<u64> = []
+    let rest: Vec<u64> = []
+    let k = kids[n].len()
+    while k > 0 { k -= 1; rest.push(kids[n][k]) }
+    while rest.len() > 0 {
+        let at = rest[rest.len() - 1]
+        rest.truncate(rest.len() - 1)
+        order.push(at)
+        let k = kids[at].len()
+        while k > 0 { k -= 1; rest.push(kids[at][k]) }
+    }
+    let now: Vec<u64> = Vec.filled(n, 0u64)
+    for k in 0..n { now[order[k]] = k }
+    let sorted: Vec<SceneThing> = []
+    for k in 0..n {
+        let i = order[k]
+        let t = s.things[i].clone()
+        if ups[i] != n { t.parent = .Some(now[ups[i]]) }
+        sorted.push(t)
+    }
+    s.things = sorted
+}
+
+/// False when it does not know the word.
+priv fn scene_read_world(mut o: SceneWorld, w: [SceneWord], line: u64) -> bool fails { SceneFault } {
+    match w[0].text {
+        "view" => { o.flat = w.len() > 1 && w[1].text == "2d" }
+        "page" => { o.page_w = std.f32.max(scene_f(w, 1, line)?, 1.0); o.page_h = std.f32.max(scene_f(w, 2, line)?, 1.0) }
+        "back" => { o.back = scene_c(w, line)? }
+        "sun" => { o.sun_high = scene_f(w, 1, line)?; o.sun_round = scene_f(w, 2, line)? }
+        "sun_colour" => { o.sun_colour = scene_c(w, line)? }
+        "sun_power" => { o.sun_power = scene_f(w, 1, line)? }
+        "shadows" => { o.shadows = scene_yes(w, line)? }
+        "shadow_reach" => { o.shadow_reach = scene_f(w, 1, line)? }
+        "sky" => { o.sky = scene_c(w, line)? }
+        "ground" => { o.ground = scene_c(w, line)? }
+        "fog" => { o.fog = scene_f(w, 1, line)? }
+        "pull" => { o.pull = scene_f(w, 1, line)? }
+        "pull2" => { o.pull2 = scene_f(w, 1, line)? }
+        _ => { return false }
+    }
+    true
+}
+
+priv fn scene_read_thing(mut t: SceneThing, w: [SceneWord], line: u64) -> bool fails { SceneFault } {
+    let flat = t.kind.flat()
+    match w[0].text {
+        "at" => { t.at = if flat { V3 { x: scene_f(w, 1, line)?, y: scene_f(w, 2, line)?, z: if w.len() > 3 { scene_f(w, 3, line)? } else { 0.0f32 } } } else { scene_f3(w, line)? } }
+        "turn" => { t.turn = if flat { V3 { z: scene_f(w, 1, line)? } } else { scene_f3(w, line)? } }
+        "size" => { t.size = if flat { V3 { x: scene_f(w, 1, line)?, y: scene_f(w, 2, line)?, z: 1.0 } } else { scene_f3(w, line)? } }
+        "zoom" => { t.zoom = scene_f(w, 1, line)? }
+        "hidden" => { t.hidden = scene_yes(w, line)? }
+        "locked" => { t.locked = scene_yes(w, line)? }
+        "file" => { t.file = scene_t(w, line)? }
+        "words" => { t.words = scene_t(w, line)? }
+        "side" => {
+            let to = if w.len() > 1 { w[1].text.clone() } else { "" }
+            t.side = if to == "left" { .Left } else if to == "middle" { .Middle } else if to == "right" { .Right } else { fail SceneFault { line, why: "a side is left, middle or right" } }
+        }
+        "colour" => { t.colour = scene_c(w, line)? }
+        "rough" => { t.rough = scene_f(w, 1, line)? }
+        "metal" => { t.metal = scene_f(w, 1, line)? }
+        "glow" => { t.glow = scene_f(w, 1, line)? }
+        "crisp" => { t.crisp = scene_yes(w, line)? }
+        "flip_x" => { t.flip_x = scene_yes(w, line)? }
+        "flip_y" => { t.flip_y = scene_yes(w, line)? }
+        "round" => { t.round = scene_f(w, 1, line)? }
+        "power" => { t.power = scene_f(w, 1, line)? }
+        "reach" => { t.reach = scene_f(w, 1, line)? }
+        "wide" => { t.wide = scene_f(w, 1, line)? }
+        "body" => {
+            let to = if w.len() > 1 { w[1].text.clone() } else { "" }
+            t.body = if to == "none" { .None } else if to == "still" { .Still } else if to == "moving" { .Moving } else if to == "hollow" { .Hollow } else { fail SceneFault { line, why: "a body is none, still, moving or hollow" } }
+        }
+        "weight" => { t.weight = scene_f(w, 1, line)? }
+        "grip" => { t.grip = scene_f(w, 1, line)? }
+        "bounce" => { t.bounce = scene_f(w, 1, line)? }
+        "tile" => { t.tile_w = scene_n(w, 1, line, 4096)?.to_u32(); t.tile_h = scene_n(w, 2, line, 4096)?.to_u32(); if t.tile_w == 0u32 || t.tile_h == 0u32 { fail SceneFault { line, why: "a tile needs a size" } } }
+        "map" => { t.cols = scene_n(w, 1, line, 4096)?; t.rows = scene_n(w, 2, line, 4096)?; t.cells = [] }
+        "walls" => { t.walls = []; for i in 1..w.len() { t.walls.push(scene_n(w, i, line, 0x1fffffff)?.to_u32()) } }
+        "row" => { scene_read_row(mut t, w, line)? }
+        "value" => {
+            if w.len() != 3 || !w[1].quoted { fail SceneFault { line, why: "a value is a name in quotes and then a number, yes, no or words in quotes" } }
+            let v: SceneFree = if w[2].quoted { .Text(w[2].text.clone()) } else if w[2].text == "yes" { .Yes(true) } else if w[2].text == "no" { .Yes(false) }
+                else { .Number(std.num.parse_f64(w[2].text) catch { _ => fail SceneFault { line, why: "\"${w[2].text}\" is not a number" } }) }
+            t.set(w[1].text, move v)
+        }
+        _ => { return false }
+    }
+    true
+}
+
+priv fn scene_read_row(mut t: SceneThing, w: [SceneWord], line: u64) fails { SceneFault } {
+    if t.kind != .Tiles || t.cols == 0 { fail SceneFault { line, why: "a row of tiles stands behind \"map\"" } }
+    if (w.len() - 1) != t.cols { fail SceneFault { line, why: "this row has ${w.len() - 1} tiles, the map has ${t.cols} columns" } }
+    if t.cells.len() >= t.cols * t.rows { fail SceneFault { line, why: "the map has only ${t.rows} rows" } }
+    for i in 1..w.len() {
+        let s = w[i].text.clone()
+        if s == "." { t.cells.push(0u32); continue }
+        let (end, marks) = (s.len(), 0u32)
+        while end > 0 && !std.text.is_ascii_digit(s.byte(end - 1)) {
+            let c = s.byte(end - 1)
+            if c == 120u8 { marks |= TILE_FLIP_X } else if c == 121u8 { marks |= TILE_FLIP_Y } else if c == 115u8 { marks |= TILE_FLIP_SIDES } else { fail SceneFault { line, why: "\"$s\" is not a tile" } }
+            end -= 1
+        }
+        let n = std.num.parse_u32(s[0..end]) catch { _ => fail SceneFault { line, why: "\"$s\" is not a tile" } }
+        if n > 0x1fffffffu32 { fail SceneFault { line, why: "\"$s\" is not a tile" } }
+        t.cells.push(n | marks)
+    }
+}

@@ -1,0 +1,153 @@
+/// Scene files, written. One thing after the other, only what differs from a new one, so that two versions are easy to compare:
+///
+///     bone scene 1
+///
+///     world
+///         back #8c9fb8
+///         sun 52 40
+///
+///     box "Crate" in "Floor"
+///         at 0 0.5 -2
+///         turn 0 45 0
+///         colour #b3543a
+///         body moving
+///         value "health" 100
+///
+/// Angles are in degrees here, because people read them. A line that begins with `//` is a remark and stays.
+namespace games
+
+pub fn Scene.text(s: Scene) -> str {
+    let out: str = "bone scene ${if s.form > SCENE_FORM { s.form } else { SCENE_FORM }}\n"
+    let world = scene_world_text(s.world)
+    if world != "" { out.push("\nworld\n"); out.push(world) }
+    for t in s.things {
+        out.push("\n")
+        for l in t.above { out.push(l); out.push("\n") }
+        out.push(if t.kind == .Later { t.word.clone() } else { t.kind.word() })
+        out.push(" ")
+        out.push(scene_quoted(t.name))
+        if t.parent is .Some(p) { out.push(" in "); out.push(scene_quoted(s.things[p].name)) }
+        out.push("\n")
+        scene_thing_text(mut out, t)
+    }
+    if s.later.len() > 0 { out.push("\n"); for l in s.later { out.push(l); out.push("\n") } }
+    out
+}
+
+/// At most four digits behind the point, and none that say nothing.
+pub fn scene_number(v: f32) -> str {
+    let s: str = ""
+    s.push_f64_trimmed(if v.is_finite() { v.to_f64() } else { 0.0 }, 4u8)
+    if s == "-0" { "0" } else { s }
+}
+priv fn scene_same(a: V3, b: V3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+priv fn scene_v3(v: V3) -> str { "${scene_number(v.x)} ${scene_number(v.y)} ${scene_number(v.z)}" }
+
+pub fn scene_colour_text(c: u32) -> str {
+    let s: str = "#"
+    for k in [0u32, 8u32, 16u32, 24u32] { if k < 24u32 || c >> 24u32 != 255u32 { s.push_hex_u64(((c >> k) & 255u32).to_u64(), 2) } }
+    s
+}
+
+/// In quotes, on one line.
+pub fn scene_quoted(t: str) -> str {
+    let s: str = "\""
+    for c in t.chars() {
+        let code: u32 = c
+        if code == 34u32 { s.push("\\\"") } else if code == 92u32 { s.push("\\\\") } else if code == 10u32 { s.push("\\n") } else if code >= 32u32 { s.push_scalar(code) }
+    }
+    s.push("\"")
+    s
+}
+
+priv fn scene_line(mut out: str, word: str, rest: str) {
+    out.push("    ")
+    out.push(word)
+    out.push(" ")
+    out.push(rest)
+    out.push("\n")
+}
+priv fn scene_line_f(mut out: str, word: str, v: f32, usual: f32) { if v != usual { scene_line(mut out, word, scene_number(v)) } }
+priv fn scene_line_yes(mut out: str, word: str, v: bool, usual: bool) { if v != usual { scene_line(mut out, word, if v { "yes" } else { "no" }) } }
+priv fn scene_line_colour(mut out: str, word: str, v: u32, usual: u32) { if v != usual { scene_line(mut out, word, scene_colour_text(v)) } }
+
+priv fn scene_world_text(w: SceneWorld) -> str {
+    let (out, n): (str, SceneWorld) = ("", SceneWorld {})
+    if w.flat { scene_line(mut out, "view", "2d") }
+    if w.page_w != n.page_w || w.page_h != n.page_h { scene_line(mut out, "page", "${scene_number(w.page_w)} ${scene_number(w.page_h)}") }
+    scene_line_colour(mut out, "back", w.back, n.back)
+    if w.sun_high != n.sun_high || w.sun_round != n.sun_round { scene_line(mut out, "sun", "${scene_number(w.sun_high)} ${scene_number(w.sun_round)}") }
+    scene_line_colour(mut out, "sun_colour", w.sun_colour, n.sun_colour)
+    scene_line_f(mut out, "sun_power", w.sun_power, n.sun_power)
+    scene_line_yes(mut out, "shadows", w.shadows, n.shadows)
+    scene_line_f(mut out, "shadow_reach", w.shadow_reach, n.shadow_reach)
+    scene_line_colour(mut out, "sky", w.sky, n.sky)
+    scene_line_colour(mut out, "ground", w.ground, n.ground)
+    scene_line_f(mut out, "fog", w.fog, n.fog)
+    scene_line_f(mut out, "pull", w.pull, n.pull)
+    scene_line_f(mut out, "pull2", w.pull2, n.pull2)
+    for l in w.later { out.push(l); out.push("\n") }
+    out
+}
+
+priv fn scene_thing_text(mut out: str, t: SceneThing) {
+    let n = SceneThing.new(t.kind, "")
+    let flat = t.kind.flat()
+    if !scene_same(t.at, n.at) { scene_line(mut out, "at", if !flat { scene_v3(t.at) } else if t.at.z == 0.0f32 { "${scene_number(t.at.x)} ${scene_number(t.at.y)}" } else { scene_v3(t.at) }) }
+    if !scene_same(t.turn, n.turn) { scene_line(mut out, "turn", if flat { scene_number(t.turn.z) } else { scene_v3(t.turn) }) }
+    if !scene_same(t.size, n.size) { scene_line(mut out, "size", if flat { "${scene_number(t.size.x)} ${scene_number(t.size.y)}" } else { scene_v3(t.size) }) }
+    scene_line_f(mut out, "zoom", t.zoom, n.zoom)
+    scene_line_yes(mut out, "hidden", t.hidden, false)
+    scene_line_yes(mut out, "locked", t.locked, false)
+    if t.file != "" { scene_line(mut out, "file", scene_quoted(t.file)) }
+    if t.words != n.words { scene_line(mut out, "words", scene_quoted(t.words)) }
+    if t.side != n.side { scene_line(mut out, "side", if t.side == .Middle { "middle" } else { "right" }) }
+    scene_line_colour(mut out, "colour", t.colour, n.colour)
+    scene_line_f(mut out, "rough", t.rough, n.rough)
+    scene_line_f(mut out, "metal", t.metal, n.metal)
+    scene_line_f(mut out, "glow", t.glow, n.glow)
+    scene_line_yes(mut out, "crisp", t.crisp, false)
+    scene_line_yes(mut out, "flip_x", t.flip_x, false)
+    scene_line_yes(mut out, "flip_y", t.flip_y, false)
+    scene_line_f(mut out, "round", t.round, n.round)
+    scene_line_f(mut out, "power", t.power, n.power)
+    scene_line_f(mut out, "reach", t.reach, n.reach)
+    scene_line_f(mut out, "wide", t.wide, n.wide)
+    if t.body != .None { scene_line(mut out, "body", match t.body { .Still => "still", .Moving => "moving", .Hollow => "hollow", .None => "none" }) }
+    scene_line_f(mut out, "weight", t.weight, n.weight)
+    scene_line_f(mut out, "grip", t.grip, n.grip)
+    scene_line_f(mut out, "bounce", t.bounce, n.bounce)
+    if t.kind == .Tiles { scene_tiles_text(mut out, t) }
+    for v in t.values {
+        let what = match v.value { .Number(x) => { let s: str = ""; s.push_f64_shortest_compact(x); s }, .Text(s) => scene_quoted(s), .Yes(y) => if y { "yes" } else { "no" } }
+        scene_line(mut out, "value", "${scene_quoted(v.name)} $what")
+    }
+    for l in t.later { out.push(l); out.push("\n") }
+}
+
+/// Each row of a map is a line: a number for each tile, a point where there is none, behind it `x`, `y` or `s` when it is mirrored or its sides are exchanged.
+/// Rows at the end that are empty are left out.
+priv fn scene_tiles_text(mut out: str, t: SceneThing) {
+    scene_line(mut out, "tile", "${t.tile_w} ${t.tile_h}")
+    scene_line(mut out, "map", "${t.cols} ${t.rows}")
+    if t.walls.len() > 0 {
+        let s: str = ""
+        for w in t.walls { if s != "" { s.push(" ") }; s.push("$w") }
+        scene_line(mut out, "walls", s)
+    }
+    let last: u64 = 0
+    for i in 0..t.cells.len() { if t.cells[i] != 0u32 { last = i / t.cols + 1 } }
+    for r in 0..last {
+        let s: str = ""
+        for c in 0..t.cols {
+            let cell = t.cells[r * t.cols + c]
+            if c > 0 { s.push(" ") }
+            if cell & 0x1fffffffu32 == 0u32 { s.push("."); continue }
+            s.push("${cell & 0x1fffffffu32}")
+            if cell & TILE_FLIP_X != 0u32 { s.push("x") }
+            if cell & TILE_FLIP_Y != 0u32 { s.push("y") }
+            if cell & TILE_FLIP_SIDES != 0u32 { s.push("s") }
+        }
+        scene_line(mut out, "row", s)
+    }
+}

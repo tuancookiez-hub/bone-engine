@@ -1,0 +1,346 @@
+/// Scenes: a list of things with names, places, colours and all the rest, as the editor makes it and a file keeps it. No window and no card is needed here.
+///
+///     let s = games.Scene.new()
+///     let floor = s.add(.Box, "Floor")
+///     s.things[floor].size = games.v3(20.0, 1.0, 20.0)
+///     let ball = s.add(.Ball, "Ball", .Some(floor))              // hangs on the floor
+///     let text = s.text()                                       // what stands in the file
+///     let again = games.Scene.read(text) catch { e => ... "$e" }  // "line 12: ..."
+///
+/// A game loads and shows one with `games/scene_level.blood`:
+///
+///     let level = g.scene("level1.scene")
+///     if level.find("Door") is .Some(door) { level.things[door].turn.y += 90.0f32 * g.step }
+///     g.show_scene(mut level)
+///
+/// The things stand in the order of the tree: a parent first, then all that hangs on it. Names are given once in a scene.
+namespace games
+
+/// The form of the file. Raise it when files get something that this engine would not understand.
+pub const SCENE_FORM: u32 = 1
+
+@derive(Copy, Eq, Show)
+pub enum SceneKind {
+    // In 3D.
+    Group, Box, Ball, Floor, Cylinder, Cone, Capsule, Model, Lamp, Camera, Inner
+    // In 2D.
+    Group2, Square, Circle, Picture, Words, Tiles, Camera2, Inner2
+    // From a newer engine: kept, not shown.
+    Later
+}
+
+/// The words of the file.
+const SCENE_KINDS: [(SceneKind, str); 19] = [
+    (.Group, "group"), (.Box, "box"), (.Ball, "ball"), (.Floor, "floor"), (.Cylinder, "cylinder"), (.Cone, "cone"), (.Capsule, "capsule"), (.Model, "model"), (.Lamp, "lamp"),
+    (.Camera, "camera"), (.Inner, "scene"), (.Group2, "group2"), (.Square, "square"), (.Circle, "circle"), (.Picture, "picture"), (.Words, "words"), (.Tiles, "tiles"),
+    (.Camera2, "camera2"), (.Inner2, "scene2"),
+]
+
+pub fn SceneKind.word(k: SceneKind) -> str {
+    for (kind, word) in SCENE_KINDS { if kind == k { return word.clone() } }
+    "later"
+}
+pub fn SceneKind.of(word: str) -> Option<SceneKind> {
+    for (kind, w) in SCENE_KINDS { if w == word { return .Some(kind) } }
+    .None
+}
+/// Whether it lies on the page and not in the world.
+pub fn SceneKind.flat(k: SceneKind) -> bool { k is .Group2 | .Square | .Circle | .Picture | .Words | .Tiles | .Camera2 | .Inner2 }
+/// Shapes made of triangles.
+pub fn SceneKind.solid(k: SceneKind) -> bool { k is .Box | .Ball | .Floor | .Cylinder | .Cone | .Capsule | .Model }
+
+/// A colour as in the file, `#rrggbb` or `#rrggbbaa`: red in the lowest byte, then green, blue and how solid, not multiplied by it.
+pub const SCENE_BONE: u32 = 0xffd6e3e9
+
+@derive(Copy, Eq, Show)
+pub enum SceneBody { None, Still, Moving, Hollow }
+
+/// A value of the game's own.
+pub enum SceneFree { Number(f64), Text(str), Yes(bool) }
+pub struct SceneValue { pub name: str, pub value: SceneFree }
+
+pub struct SceneThing {
+    pub name: str
+    pub kind: SceneKind
+    /// The word of a kind that only a newer engine knows.
+    pub word: str = ""
+    /// What it hangs on. Always stands before it in the list.
+    pub parent: Option<u64> = .None
+    /// Metres in 3D; dots to the right and down in 2D, where a larger `z` stands in front.
+    pub at: V3 = V3 {}
+    /// Degrees around x, y and z: first z, then x, then y. In 2D only `z` counts, to the right.
+    pub turn: V3 = V3 {}
+    /// How large the thing itself is, in metres or dots. For models and scenes how many times larger. What hangs on it does not grow with this, but with `zoom`.
+    pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub zoom: f32 = 1.0
+    pub hidden: bool = false
+    /// The editor leaves it alone.
+    pub locked: bool = false
+
+    pub colour: u32 = 0xffffffff
+    pub rough: f32 = 0.6
+    pub metal: f32 = 0.0
+    pub glow: f32 = 0.0
+    /// A picture around a shape, a model, a scene, or the sheet of a tile map.
+    pub file: str = ""
+    /// Keep the hard edges of pixel art.
+    pub crisp: bool = false
+    pub flip_x: bool = false
+    pub flip_y: bool = false
+    /// Round corners of a square, in dots.
+    pub round: f32 = 0.0
+    pub words: str = ""
+    pub side: TextSide = .Left
+
+    /// Of a lamp.
+    pub power: f32 = 20.0
+    pub reach: f32 = 12.0
+    /// How much a camera sees from top to bottom, in degrees.
+    pub wide: f32 = 45.0
+
+    pub body: SceneBody = .None
+    pub weight: f32 = 1.0
+    pub grip: f32 = 0.4
+    pub bounce: f32 = 0.0
+
+    /// Of a tile map: the size of a tile in its picture, columns and rows, one number for each, row by row, and which tiles stop things. `size` is that of a tile on the page.
+    pub tile_w: u32 = 16
+    pub tile_h: u32 = 16
+    pub cols: u64 = 0
+    pub rows: u64 = 0
+    pub cells: Vec<u32> = []
+    pub walls: Vec<u32> = []
+
+    pub values: Vec<SceneValue> = []
+    /// Lines of a newer engine and remarks, as they stood.
+    pub later: Vec<str> = []
+    pub above: Vec<str> = []
+}
+
+/// Sky, sun, air and page of a scene.
+pub struct SceneWorld {
+    /// Whether the editor opens it in 2D.
+    pub flat: bool = false
+    /// The page that a 2D scene is made for.
+    pub page_w: f32 = 1280.0
+    pub page_h: f32 = 720.0
+    pub back: u32 = 0xffb89f8c
+    /// How high the sun stands and from where it shines, in degrees.
+    pub sun_high: f32 = 52.0
+    pub sun_round: f32 = 40.0
+    pub sun_colour: u32 = 0xffdbf2ff
+    pub sun_power: f32 = 3.0
+    pub shadows: bool = true
+    pub shadow_reach: f32 = 20.0
+    pub sky: u32 = 0xff473329
+    pub ground: u32 = 0xff0d0f12
+    pub fog: f32 = 0.0
+    /// What pulls things down: metres a second for each second, and dots in 2D.
+    pub pull: f32 = 9.81
+    pub pull2: f32 = 1200.0
+    pub later: Vec<str> = []
+}
+
+pub struct Scene {
+    pub form: u32 = 1
+    pub world: SceneWorld = SceneWorld {}
+    pub things: Vec<SceneThing> = []
+    pub later: Vec<str> = []
+}
+
+pub fn Scene.new() -> Scene { Scene {} }
+
+/// A thing as it is when it is new.
+pub fn SceneThing.new(kind: SceneKind, name: str) -> SceneThing {
+    let t = SceneThing { name: name.clone(), kind }
+    match kind {
+        .Square => { t.size = v3(100.0, 100.0, 1.0) }
+        .Circle => { t.size = v3(100.0, 100.0, 1.0) }
+        // A picture of size 0 has as many dots as its file.
+        .Picture => { t.size = v3(0.0, 0.0, 1.0) }
+        .Words => { t.size = v3(0.0, 32.0, 1.0); t.words = "Words" }
+        .Tiles => { t.size = v3(32.0, 32.0, 1.0); t.cols = 40; t.rows = 22; t.cells = Vec.filled(880, 0u32) }
+        .Lamp => { t.colour = 0xff99d9ffu32 }
+        .Floor => { t.size = v3(10.0, 1.0, 10.0) }
+        _ => {}
+    }
+    t
+}
+
+pub fn Scene.find(s: Scene, name: str) -> Option<u64> { s.things.find_index { t => t.name == name } }
+
+/// The name itself when nobody has it, otherwise with a number behind it.
+pub fn Scene.free_name(s: Scene, name: str) -> str { scene_free(s.things.view_of(), [], name) }
+
+priv fn scene_named(some: [SceneThing], name: str) -> bool {
+    for t in some { if t.name == name { return true } }
+    false
+}
+priv fn scene_free(some: [SceneThing], more: [SceneThing], name: str) -> str {
+    let base = if name.trim() == "" { "Thing" } else { name.trim() }
+    if !scene_named(some, base) && !scene_named(more, base) { return base }
+    // "Box 2" goes on as "Box 3" and not as "Box 2 2".
+    let end = base.len()
+    while end > 0 && std.text.is_ascii_digit(base.byte(end - 1)) { end -= 1 }
+    let stem = if end < base.len() && end > 1 && base.byte(end - 1) == 32u8 { base[0..end - 1].clone() } else { base.clone() }
+    let n: u64 = 2
+    while scene_named(some, "$stem $n") || scene_named(more, "$stem $n") { n += 1 }
+    "$stem $n"
+}
+
+/// The place behind the last thing that hangs on `i`.
+pub fn Scene.end_of(s: Scene, i: u64) -> u64 {
+    let end = i + 1
+    while end < s.things.len() {
+        let .Some(p) = s.things[end].parent else { break }
+        // Whatever hangs on something before `i` is outside.
+        if p < i { break }
+        end += 1
+    }
+    end
+}
+
+/// How deep it hangs, 0 for what hangs on nothing.
+pub fn Scene.depth(s: Scene, i: u64) -> u64 {
+    let (n, at): (u64, u64) = (0, i)
+    while s.things[at].parent is .Some(p) { at = p; n += 1 }
+    n
+}
+/// Whether `i` hangs on `above`, directly or through others.
+pub fn Scene.under(s: Scene, i: u64, above: u64) -> bool {
+    let at = i
+    while s.things[at].parent is .Some(p) { if p == above { return true }; at = p }
+    false
+}
+/// Whether it or something it hangs on is hidden.
+pub fn Scene.unseen(s: Scene, i: u64) -> bool {
+    let at = i
+    while true {
+        if s.things[at].hidden { return true }
+        let .Some(p) = s.things[at].parent else { return false }
+        at = p
+    }
+    false
+}
+
+/// A new thing, at the end or as the last one of its parent. Where it stands now.
+pub fn Scene.add(mut s: Scene, kind: SceneKind, name: str, parent: Option<u64> = .None) -> u64 {
+    let free = s.free_name(name)
+    let t = SceneThing.new(kind, free)
+    t.parent = parent
+    let at = if parent is .Some(p) { s.end_of(p) } else { s.things.len() }
+    let one: Vec<SceneThing> = []
+    one.push(t)
+    scene_put_in(mut s, move one, at)
+    at
+}
+
+/// Puts things in at `at`. Their parents are numbers as they will be afterwards; those of the others are moved along.
+priv fn scene_put_in(mut s: Scene, move fresh: Vec<SceneThing>, at: u64) {
+    let n = fresh.len()
+    let all: Vec<SceneThing> = []
+    let i: u64 = 0
+    let waiting = move fresh
+    let behind: Vec<SceneThing> = []
+    for t in move std.mem.take(mut s.things) {
+        let t = t
+        if t.parent is .Some(p) { if p >= at { t.parent = .Some(p + n) } }
+        if i < at { all.push(t) } else { behind.push(t) }
+        i += 1
+    }
+    for t in move waiting { all.push(t) }
+    for t in move behind { all.push(t) }
+    s.things = all
+}
+
+/// Takes `i` out with all that hangs on it. Their parents count from the first of them, which has none.
+pub fn Scene.take(mut s: Scene, i: u64) -> Vec<SceneThing> {
+    let end = s.end_of(i)
+    let n = end - i
+    let (left, out): (Vec<SceneThing>, Vec<SceneThing>) = ([], [])
+    let k: u64 = 0
+    for t in move std.mem.take(mut s.things) {
+        let t = t
+        if k >= i && k < end {
+            t.parent = if k == i { .None } else if t.parent is .Some(p) { .Some(p - i) } else { .None }
+            out.push(t)
+        } else {
+            if t.parent is .Some(p) { if p >= end { t.parent = .Some(p - n) } }
+            left.push(t)
+        }
+        k += 1
+    }
+    s.things = left
+    out
+}
+
+/// A copy of `i` with all that hangs on it, as `take` gives it.
+pub fn Scene.twin(s: Scene, i: u64) -> Vec<SceneThing> {
+    let out: Vec<SceneThing> = []
+    for k in i..s.end_of(i) {
+        let t = s.things[k].clone()
+        t.parent = if k == i { .None } else if t.parent is .Some(p) { .Some(p - i) } else { .None }
+        out.push(t)
+    }
+    out
+}
+
+/// Puts in what `take` or `twin` gave: before the thing at `before`, otherwise as the last one of `parent`. Names that are taken get a number. Where the first one stands.
+pub fn Scene.insert(mut s: Scene, move some: Vec<SceneThing>, parent: Option<u64> = .None, before: Option<u64> = .None) -> u64 {
+    let at = if before is .Some(b) { b } else if parent is .Some(p) { s.end_of(p) } else { s.things.len() }
+    let fresh: Vec<SceneThing> = []
+    for t in move some {
+        let t = t
+        t.parent = if t.parent is .Some(p) { .Some(p + at) } else { parent }
+        t.name = scene_free(s.things.view_of(), fresh.view_of(), t.name)
+        fresh.push(t)
+    }
+    scene_put_in(mut s, move fresh, at)
+    at
+}
+
+/// Hangs `i` on something else, or on nothing, and before `before` when that is given. Where it stands afterwards. None when it would hang on itself.
+pub fn Scene.move_to(mut s: Scene, i: u64, parent: Option<u64>, before: Option<u64> = .None) -> Option<u64> {
+    let end = s.end_of(i)
+    if parent is .Some(p) { if p >= i && p < end { return .None } }
+    if before is .Some(b) { if b >= i && b < end { return .None } }
+    let n = end - i
+    let some = s.take(i)
+    let p = if parent is .Some(p) { Option.Some(if p >= end { p - n } else { p }) } else { parent }
+    let b = if before is .Some(b) { Option.Some(if b >= end { b - n } else { b }) } else { before }
+    .Some(s.insert(move some, p, b))
+}
+
+/// Gives another name, with a number when somebody has it already.
+pub fn Scene.rename(mut s: Scene, i: u64, name: str) {
+    if s.things[i].name == name { return }
+    let free = s.free_name(name)
+    s.things[i].name = free
+}
+
+priv fn scene_value_at(t: SceneThing, name: str) -> Option<u64> { t.values.find_index { v => v.name == name } }
+/// The game's own values, `level.things[i].number("health")`.
+pub fn SceneThing.number(t: SceneThing, name: str) -> Option<f64> {
+    let .Some(i) = scene_value_at(t, name) else { return .None }
+    match t.values[i].value { .Number(n) => .Some(n), _ => .None }
+}
+pub fn SceneThing.text(t: SceneThing, name: str) -> Option<str> {
+    let .Some(i) = scene_value_at(t, name) else { return .None }
+    match t.values[i].value { .Text(s) => .Some(s.clone()), _ => .None }
+}
+pub fn SceneThing.yes(t: SceneThing, name: str) -> bool {
+    let .Some(i) = scene_value_at(t, name) else { return false }
+    match t.values[i].value { .Yes(y) => y, _ => false }
+}
+pub fn SceneThing.set(mut t: SceneThing, name: str, move value: SceneFree) {
+    if scene_value_at(t, name) is .Some(i) { t.values[i].value = move value } else { t.values.push(SceneValue { name: name.clone(), value: move value }) }
+}
+
+/// A colour of a file as a tint for the card.
+pub fn scene_tint(c: u32) -> u32 {
+    let (r, g, b) = scene_rgb(c)
+    tint(r, g, b, (c >> 24u32).to_f32() / 255.0f32)
+}
+/// Red, green and blue from 0 to 1.
+pub fn scene_rgb(c: u32) -> (f32, f32, f32) { ((c & 255u32).to_f32() / 255.0f32, ((c >> 8u32) & 255u32).to_f32() / 255.0f32, ((c >> 16u32) & 255u32).to_f32() / 255.0f32) }
+pub fn scene_colour(r: f32, g: f32, b: f32, solid: f32 = 1.0) -> u32 { byte(r) | (byte(g) << 8u32) | (byte(b) << 16u32) | (byte(solid) << 24u32) }

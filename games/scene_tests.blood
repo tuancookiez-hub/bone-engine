@@ -1,0 +1,60 @@
+namespace games
+
+test "a scene is the same after it was written and read" {
+    let s = Scene.new()
+    s.world.fog = 0.02
+    let floor = s.add(.Box, "Floor")
+    s.things[floor].size = v3(20.0, 1.0, 20.0)
+    s.things[floor].body = .Still
+    let ball = s.add(.Ball, "Ball \"red\"", .Some(floor))
+    s.things[ball].at = v3(0.0, 1.25, -2.0)
+    s.things[ball].colour = 0x80332211u32
+    s.things[ball].set("health", .Number(100.0))
+    s.things[ball].set("says", .Text("a\nb"))
+    s.things[ball].set("open", .Yes(true))
+    let map = s.add(.Tiles, "Ground")
+    s.things[map].cells[41] = 3u32 | TILE_FLIP_X
+    let text = s.text()
+    let again = Scene.read(text)?
+    assert again.text() == text
+    assert again.things[1].parent == .Some(0u64)
+    assert again.things[1].number("health") == .Some(100.0)
+    assert again.things[2].cells[41] == 3u32 | TILE_FLIP_X
+    assert again.things[2].cells.len() == 880
+}
+
+priv fn scene_trouble(text: str) -> str { try { let _ = Scene.read(text)?; "" } catch { e => "$e" } }
+
+test "a broken scene names the line" {
+    assert scene_trouble("bone scene 1\n\nbox \"A\"\n    colour #12\n").starts_with("line 4: there is no colour")
+    assert scene_trouble("bone scene 1\nbox \"A\"\nball \"A\"\n").starts_with("line 3: \"A\" stands in line 2 already")
+    assert scene_trouble("bone scene 1\nbox \"A\" in \"B\"\nbox \"B\" in \"A\"\n") == "line 2: \"A\" hangs on itself"
+    assert scene_trouble("bone scene 1\nbox \"A\" in \"C\"\n").starts_with("line 2: there is nothing called \"C\"")
+    assert scene_trouble("bone scene 1\nbox \"A\"\n    at 1 two 3\n") == "line 3: \"two\" is not a number"
+    assert scene_trouble("bone scene 1\nblob \"A\"\n").starts_with("line 2: there is no kind")
+    assert scene_trouble("").starts_with("line 1")
+}
+
+test "what a newer engine wrote is kept" {
+    let text = "bone scene 9\n\nblob \"A\"\n    jelly 3\n\n// a remark\nbox \"B\" in \"A\"\n    at 1 2 3\n    shimmer yes\n"
+    assert Scene.read(text)?.text() == text
+}
+
+test "things keep their parents when others come, go and move" {
+    let s = Scene.new()
+    let a = s.add(.Group, "A")
+    let _ = s.add(.Box, "Z")
+    let b = s.add(.Box, "B", .Some(a))
+    let _ = s.add(.Box, "C", .Some(b))
+    // A B C Z
+    assert s.things[3].name == "Z" && s.things[2].parent == .Some(1u64)
+    assert s.move_to(1, .Some(3u64)) == .Some(2u64)
+    // A Z B C
+    assert s.things[2].name == "B" && s.things[2].parent == .Some(1u64) && s.things[3].parent == .Some(2u64)
+    assert s.move_to(1, .Some(3u64)) is .None
+    let at = s.insert(s.twin(2), .None, .Some(0u64))
+    // B 2, C 2, A Z B C
+    assert at == 0 && s.things[0].name == "B 2" && s.things[1].name == "C 2" && s.things[1].parent == .Some(0u64) && s.things[4].parent == .Some(3u64)
+    let gone = s.take(3)
+    assert gone.len() == 3 && s.things.len() == 3 && gone[2].parent == .Some(1u64)
+}
