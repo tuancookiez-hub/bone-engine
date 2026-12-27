@@ -40,12 +40,12 @@ priv fn run_view(g: Game) -> u32 { g.runs[g.runs.len() - 1].view }
 priv fn run_sheet(g: Game) -> u32 { g.runs[g.runs.len() - 1].sheet }
 
 /// The page, and what a window of another shape shows beside it.
-priv fn run_page(g: Game) -> Seen {
+priv fn run_page(g: Game) -> Sight {
     let (w, h) = (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32())
-    if w == 0.0f32 || h == 0.0f32 { return Seen { right: g.wide, bottom: g.high } }
+    if w == 0.0f32 || h == 0.0f32 { return Sight { right: g.wide, bottom: g.high } }
     let k = fit(w, h, g.wide, g.high) * 2.0f32
     let (x, y) = (g.wide / 2.0f32, g.high / 2.0f32)
-    Seen { left: x - w / k, top: y - h / k, right: x + w / k, bottom: y + h / k }
+    Sight { left: x - w / k, top: y - h / k, right: x + w / k, bottom: y + h / k }
 }
 
 /// `first`: how many pictures there are already. `runs` has at least one.

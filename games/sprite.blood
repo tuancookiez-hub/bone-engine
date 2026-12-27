@@ -81,7 +81,7 @@ pub fn Sprite.picture(s: Sprite) -> Picture {
 }
 
 /// Whether anything of a picture can be seen.
-pub fn Seen.shows(s: Seen, p: Picture) -> bool {
+pub fn Sight.shows(s: Sight, p: Picture) -> bool {
     if p.turn == 0.0f32 { return p.x + p.w / 2.0f32 > s.left && p.x - p.w / 2.0f32 < s.right && p.y + p.h / 2.0f32 > s.top && p.y - p.h / 2.0f32 < s.bottom }
     s.near(p.x, p.y, (p.w + p.h) / 2.0f32)
 }

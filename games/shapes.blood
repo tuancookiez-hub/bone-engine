@@ -15,10 +15,10 @@ pub const SHAPES: Sheet = Sheet { n: 0xffffffff, w: 1, h: 1 }
 /// All in the units of the page or the world. `rim` 0 is filled, otherwise only an edge of that width is drawn, inside of the shape. `soft` is how wide
 /// the edge fades, for shadows and light. `turn` as in `Picture`.
 @derive(Copy)
-pub struct Look { pub round: f32 = 0.0, pub rim: f32 = 0.0, pub soft: f32 = 0.0, pub turn: f32 = 0.0 }
+pub struct ShapeLook { pub round: f32 = 0.0, pub rim: f32 = 0.0, pub soft: f32 = 0.0, pub turn: f32 = 0.0 }
 
 /// A rectangle around a middle, as a picture that belongs to `SHAPES`.
-pub fn shape(x: f32, y: f32, w: f32, h: f32, tint: u32, look: Look) -> Picture {
+pub fn shape(x: f32, y: f32, w: f32, h: f32, tint: u32, look: ShapeLook) -> Picture {
     // The card gets shares of half the shorter side.
     let small = std.num.max(std.num.min(w, h) / 2.0f32, 0.000001f32)
     let rim = if look.rim > 0.0f32 { std.num.max(shape_share(look.rim / small), 1u32) } else { 0u32 }
@@ -30,7 +30,7 @@ priv fn shape_share(v: f32) -> u32 { (std.num.clamp(v, 0.0f32, 1.0f32) * 65535.0
 pub fn shape_line(x: f32, y: f32, to_x: f32, to_y: f32, thick: f32, tint: u32) -> Picture {
     let (dx, dy) = (to_x - x, to_y - y)
     let long = std.f32.sqrt(dx * dx + dy * dy)
-    shape((x + to_x) / 2.0f32, (y + to_y) / 2.0f32, long + thick, thick, tint, Look { round: thick / 2.0f32, turn: if long > 0.0f32 { std.f32.atan2(dy, dx) } else { 0.0f32 } })
+    shape((x + to_x) / 2.0f32, (y + to_y) / 2.0f32, long + thick, thick, tint, ShapeLook { round: thick / 2.0f32, turn: if long > 0.0f32 { std.f32.atan2(dy, dx) } else { 0.0f32 } })
 }
 
 /// Draws one shape, and leaves the sheet as it was.
@@ -45,8 +45,8 @@ priv fn shape_draw(mut g: Game, p: Picture) {
 }
 
 /// A rectangle around a middle.
-pub fn Game.box(mut g: Game, x: f32, y: f32, w: f32, h: f32, tint: u32, look: Look = Look {}) { shape_draw(mut g, shape(x, y, w, h, tint, look)) }
-pub fn Game.circle(mut g: Game, x: f32, y: f32, r: f32, tint: u32, look: Look = Look {}) {
+pub fn Game.box(mut g: Game, x: f32, y: f32, w: f32, h: f32, tint: u32, look: ShapeLook = ShapeLook {}) { shape_draw(mut g, shape(x, y, w, h, tint, look)) }
+pub fn Game.circle(mut g: Game, x: f32, y: f32, r: f32, tint: u32, look: ShapeLook = ShapeLook {}) {
     let l = look
     l.round = r
     shape_draw(mut g, shape(x, y, r * 2.0f32, r * 2.0f32, tint, l))

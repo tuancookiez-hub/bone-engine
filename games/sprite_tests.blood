@@ -75,7 +75,7 @@ test "a camera finds the place on the page and back, zoomed, turned and moved" {
     let (x, y) = c.to_world(px, py)
     assert (x - 620.0f32).abs() < 0.05f32 && (y + 250.0f32).abs() < 0.05f32
     // The corners of the page are in what is seen.
-    let s = c.view().seen(Seen { right: 1280.0, bottom: 720.0 })
+    let s = c.view().seen(Sight { right: 1280.0, bottom: 720.0 })
     let (kx, ky) = c.to_world(1280.0, 0.0)
     assert s.near(kx, ky, 0.1) && !s.near(500.0, 600.0, 10.0)
 }

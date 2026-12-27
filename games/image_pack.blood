@@ -8,10 +8,10 @@ namespace games
 
 /// Where an image lies: on which sheet, and its left upper corner there.
 @derive(Copy, Eq, Show)
-pub struct Spot { pub sheet: u64, pub x: u32, pub y: u32 }
+pub struct PackSpot { pub sheet: u64, pub x: u32, pub y: u32 }
 
 /// Finished sheets, and for each image its spot on them.
-pub struct Packed { pub sheets: Vec<Image>, pub spots: Vec<Spot> }
+pub struct Packed { pub sheets: Vec<Image>, pub spots: Vec<PackSpot> }
 
 /// Packs in shelves, the highest images first. `most`: how wide and high a sheet may be. An image that is larger than that, edge included, is a mistake.
 pub fn pack(images: [Image], most: u32 = 4096) -> Packed {
@@ -28,7 +28,7 @@ pub fn pack(images: [Image], most: u32 = 4096) -> Packed {
     // About as wide as high.
     let wide = 64u32
     while wide < most && (wide < widest || wide.to_u64() * wide.to_u64() < area) { wide = std.num.min(wide * 2u32, most) }
-    let spots: Vec<Spot> = Vec.filled(images.len(), Spot { sheet: 0, x: 0u32, y: 0u32 })
+    let spots: Vec<PackSpot> = Vec.filled(images.len(), PackSpot { sheet: 0, x: 0u32, y: 0u32 })
     let highs: Vec<u32> = []
     let (x, y, shelf): (u32, u32, u32) = (0, 0, 0)
     for i in order {
@@ -36,7 +36,7 @@ pub fn pack(images: [Image], most: u32 = 4096) -> Packed {
         if highs.len() == 0 { highs.push(0u32) }
         if x + w > wide { y += shelf; x = 0u32; shelf = 0u32 }
         if y + h > most { highs.push(0u32); x = 0u32; y = 0u32; shelf = 0u32 }
-        spots[i] = Spot { sheet: highs.len() - 1, x: x + 1u32, y: y + 1u32 }
+        spots[i] = PackSpot { sheet: highs.len() - 1, x: x + 1u32, y: y + 1u32 }
         x += w
         shelf = std.num.max(shelf, h)
         let last = highs.len() - 1

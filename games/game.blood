@@ -46,7 +46,8 @@ pub const WHITE: u32 = 0xffffffff
 pub fn tint(r: f32, g: f32, b: f32, solid: f32 = 1.0) -> u32 {
     byte(r * solid) | (byte(g * solid) << 8u32) | (byte(b * solid) << 16u32) | (byte(solid) << 24u32)
 }
-priv fn byte(v: f32) -> u32 { (std.num.clamp(v, 0.0, 1.0) * 255.0f32 + 0.5f32).to_u32() }
+// Plain comparisons: `std.num.clamp`, `min` and `max` of numbers with a point become calls once the engine is large, and the horde calls this for every foe.
+priv fn byte(v: f32) -> u32 { if v >= 1.0f32 { 255u32 } else if v > 0.0f32 { (v * 255.0f32 + 0.5f32).to_u32() } else { 0u32 } }
 
 /// What the finger or the mouse does, in places on the page.
 @derive(Copy)
@@ -72,7 +73,7 @@ pub struct Game {
     priv runs: Vec<Run> = []
     priv views: Vec<View> = []
     /// What can be seen of the page, or of the world after `look`. What lies outside need not be drawn.
-    pub seen: Seen = Seen {}
+    pub seen: Sight = Sight {}
     pub back: (f32, f32, f32)
     pub painter: Painter
     /// Go before other programs also while another window has the keyboard, for measuring.

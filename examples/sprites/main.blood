@@ -45,6 +45,17 @@ fn show_trial(mut g: games.Game, cuts: [games.Cut], other: games.Sheet, count: u
         }
         std.sys.Stdio.eprintln("$count sprites, ${if both { "two sheets by turns" } else { "one sheet" }}: ${sort / 200000} us sorted and written, ${show / 200000} us shown, ${g.painter.draws} goes")
     }
+    // Sheets that come, change and go while pictures are shown.
+    let (rounds, from): (u64, u64) = (0, std.perf.now_ns())
+    while rounds < 60 && g.next() {
+        let sheet = g.painter.add_image(games.Image.empty(256u32, 256u32))
+        for n in 0u32..8u32 { g.painter.change_sheet(sheet, n * 32u32, 0u32, 1u32, 1u32, [games.WHITE]) }
+        g.draw(sheet.whole().at(640.0, 360.0))
+        g.show()
+        g.painter.drop_sheet(sheet)
+        rounds += 1
+    }
+    std.sys.Stdio.eprintln("a sheet of 256 by 256 made, changed 8 times, shown and dropped: ${(std.perf.now_ns() - from) / 60000} us")
 }
 
 pub fn main() -> u8 {
