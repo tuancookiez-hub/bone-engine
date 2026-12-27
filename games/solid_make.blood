@@ -186,7 +186,7 @@ priv fn solid_paint_pass(mut p: Painter, format: u32, load: u32, shown: bool) ->
     put(part + 24, 1u32)
     put_long(part + 32, colour)
     solid_pass(mut p, [0u32, format, 1u32, load, 0u32, 2u32, 1u32, if load == 0u32 { 5u32 } else { 0u32 }, if shown { 2u32 } else { 5u32 }], part,
-        [0xffffffffu32, 0u32, 0x480u32, 0x480u32, 0x120u32, 0x1A0u32, 0u32, 0u32, 0xffffffffu32, 0x400u32, 0x480u32, 0x100u32, 0x1A0u32, 0u32])
+        [0xffffffffu32, 0u32, 0x488u32, 0x480u32, 0x120u32, 0x1A0u32, 0u32, 0u32, 0xffffffffu32, 0x400u32, 0x488u32, 0x100u32, 0x1A0u32, 0u32])
 }
 
 /// Begins a pass on the whole of a frame, and draws on all of it. `clear` lies on the desk, 16 bytes for each of `clears` images, or is 0.

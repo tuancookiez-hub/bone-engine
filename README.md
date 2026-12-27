@@ -80,7 +80,10 @@ Each file has a sample on top.
 |---|---|
 | Entities, and who is near whom among thousands | `entities`, `grid` |
 | Pictures, sheets, layers, stretched panels, frames | `sprite`, `sprite_sheet`, `sprite_film`, `image` |
-| 3D: shapes, things, camera, sun, shadows, lamps | `solid`, `mesh`, `space` |
+| 3D: shapes, things, camera, sun, shadows, lamps, glass, leaves, bumps | `solid`, `mesh`, `space` |
+| Sky for every hour, light from it, clouds, stars; glow, brightness and colours | `sky`, `glow` |
+| Fire, smoke and rain in 3D | `particles3` |
+| From a click to a place in the world and back; lines and boxes to look for faults | `solid_ray`, `solid_line` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
 | Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
 | Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
@@ -109,8 +112,8 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 ## Not yet
 
 - Phones, Mac and Linux. Other graphics cards than the one above were not tried.
-- 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, physics in 3D, see-through things,
-  and leaving out what the camera does not see. It has not been raced against Bevy.
+- 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, and physics in 3D.
+  It has not been raced against Bevy.
 - A visual editor.
 - Music from Ogg or MP3. Sound stops while the window is dragged.
 - Physics: things do not tip over or roll, and there are no joints.
