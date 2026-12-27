@@ -9,7 +9,7 @@ got = {w: [] for w in ways}
 for r in range(rounds):
     for way in ways[r * 3 % 8:] + ways[:r * 3 % 8]:
         workers, priority = way
-        p = subprocess.run([str(here / "out/survivors.exe"), "trial", foes, "3"], capture_output=True, text=True, timeout=120,
+        p = subprocess.run([str(here / "out/survivors.exe"), "trial", foes, "600"], capture_output=True, text=True, timeout=120,
                            env=dict(os.environ, BLOOD_THREADS=str(workers)),
                            creationflags=subprocess.ABOVE_NORMAL_PRIORITY_CLASS if priority == "above" else 0)
         f = p.stderr.strip().split("|")

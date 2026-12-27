@@ -1,5 +1,6 @@
 /// Survivors: walk with WASD or the arrows, everything else happens by itself.
-/// survivors trial FOES SECONDS [IMAGE.bmp] keeps that many foes alive, walks in a circle, and tells how quick it was.
+/// survivors trial FOES STEPS [IMAGE.bmp] keeps that many foes alive, walks in a circle, and tells how quick the second lot of STEPS was.
+/// survivors sheet FILE writes the pictures for rivals: 1024 by 128 dots of 4 bytes.
 namespace survivors
 
 const WIDE: f32 = 1280.0
@@ -65,7 +66,13 @@ pub fn main() -> u8 {
         let a = std.os.args()
         let trial = a.len() > 2 && a[0] == "trial"
         let count = if trial { a[1].parse_u64() ?? 1000 } else { 0 }
-        let seconds = if trial { (a[2].parse_u64() ?? 5).to_f64() } else { 0.0 }
+        let steps = if trial { a[2].parse_u64() ?? 400 } else { 0 }
+        if a.len() > 1 && a[0] == "sheet" {
+            let b = std.bytes.Bytes.new()
+            for d in sheet() { b.push_u32_le(d) }
+            std.sys.Fs.write(a[1], b.into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") }
+            return 0u8
+        }
         provide { std.Unsafe } { provide { games.Os, games.Card } {
             let g = games.Game.open("Bone Games: survivors", 1280u32, 720u32, !trial)
             g.back = (0.065, 0.08, 0.085)
@@ -79,7 +86,7 @@ pub fn main() -> u8 {
             let (was_live, was_paint): (u64, u64) = (0, 0)
             while g.next() {
                 let now = std.perf.now_ns()
-                if trial && warm == 0 && g.time > 6.0 { warm = now; frames = 0; live = 0; paint = 0; worst = 0 }
+                if trial && warm == 0 && frames == steps { warm = now; frames = 0; live = 0; paint = 0; worst = 0 }
                 if warm != 0 && frames > 0 {
                     let took = now - last
                     if took > 16666667 { slows += 1 }
@@ -108,7 +115,7 @@ pub fn main() -> u8 {
                 was_paint = std.perf.now_ns() - done
                 live += was_live
                 paint += was_paint
-                if trial && warm != 0 && (now - warm).to_f64() / 1000000000.0 >= seconds {
+                if trial && warm != 0 && frames == steps {
                     let spent = (now - warm).to_f64() / 1000000.0 / frames.to_f64()
                     let one = 1000000.0 * (frames + 1).to_f64()
                     std.sys.Stdio.eprintln("survivors|$count|${std.text.fmt_f64_fixed(1000.0 / spent, 1)}|${std.text.fmt_f64_fixed(live.to_f64() / one, 2)} rules|${std.text.fmt_f64_fixed(paint.to_f64() / one, 2)} pictures|${std.text.fmt_f64_fixed(worst.to_f64() / 1000000.0, 1)} worst (${slow.0 / 1000} rules, ${slow.1 / 1000} pictures, ${slow.2 / 1000} card and window, in us), $slows of $frames too slow|${w.bolts.len()} bolts, ${w.sparks.len()} sparks, ${w.kills} kills, ${g.pictures.len()} drawn")

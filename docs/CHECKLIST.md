@@ -20,7 +20,9 @@
 - [~] Survivors: player, enemies that chase and push apart, bullets, hits, gems, levels. Missing: a choice at each level, more weapons, start and end screens
 - [~] Work spread over all cores: the foes' walking; bolts, grid and drawing still run on one
 - [~] Sparks and damage numbers with a limit that protects the speed: built, the lowering itself not yet watched
-- [ ] The same horde in Bevy, and the race
+- [~] The same horde in Bevy, and the race (`rival-bevy/src/bin/horde.rs`, `bench/horde.py`): two rounds, both before other programs, PC about half busy, pictures a second.
+  1,000: Blood 1941 and 2964, Bevy 354 and 361. 10,000: 1255 and 1265, 80 and 88. 50,000: 256 and 277, 18 and 19. 100,000: 116 (one round), 10 and 13.
+  Kills differ by less than 0.4 %. Bevy with every foe handed over, also those outside: 50,000 at 4 and 5. Not tried: drawing in Bevy with a shader of one's own
 - [~] Single slow pictures: they came from waiting for a core another program held. The game goes before other programs while it is played (`bench/hitches.py`:
   worst picture 8 instead of 56 ms at 94 % load, none too slow). Not yet felt by a player. In races every rival gets the same priority
 
