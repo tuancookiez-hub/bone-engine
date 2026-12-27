@@ -82,8 +82,10 @@ Each file has a sample on top.
 | Pictures, sheets, layers, stretched panels, frames | `sprite`, `sprite_sheet`, `sprite_film`, `image` |
 | 3D: shapes, things, camera, sun, shadows, lamps | `solid`, `mesh`, `space` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
-| Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
-| Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
+| Text in all common languages from .ttf and .otf files, with wrapping, borders, shadows, emoji and several looks in one text | `text`, `text_write`, `text_game` |
+| A field to type into | `text_field` |
+| Effects and music, from WAV, Ogg Vorbis and MP3 files or worked out in code | `sound`, `sound_make`, `sound_game` |
+| Sounds with a place, rooms, echoes and walls | `sound_space`, `sound_bus` |
 | Keys, mouse, wheel, game pads | `keys`, `pads` |
 | Equal steps, timers, curves, tweens | `clock`, `clock_ease` |
 | Menu, play and pause; news between systems | `state`, `messages` |
@@ -112,9 +114,8 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 - 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, physics in 3D, see-through things,
   and leaving out what the camera does not see. It has not been raced against Bevy.
 - A visual editor.
-- Music from Ogg or MP3. Sound stops while the window is dragged.
 - Physics: things do not tip over or roll, and there are no joints.
-- Text: writing from right to left, letters that join, fonts in `.otf`.
+- Text: thickness of variable fonts, Khmer, Burmese and Tibetan spelling, words broken by a dictionary in Thai.
 
 ## Build
 
