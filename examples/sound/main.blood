@@ -1,205 +1,35 @@
-/// The example for sound: a bar for each voice, and effects by key.
+/// The example for sound: a bar for each voice, an engine that drives around the listener, and everything by key.
 ///
 ///     1 laser   2 blow   3 coin   4 jump   5 step   6 a thousand hits in one picture   7 engine on and off
 ///     M next music   N no music   P hold the music   + and - louder and quieter
+///     B rooms   W a wall on the right side   D the pitch changes with speed
 ///
-/// `example_sound shot FILE.bmp` plays by itself without any device, writes a picture and ends. `example_sound trial` measures, and sends the device only silence.
-/// `example_sound read FILE...` says what is in WAV files.
+/// Without a window, and never heard:
+/// `example_sound shot FILE.bmp` plays by itself without any device, writes a picture and ends.
+/// `example_sound read FILE...` says what is in sound files. `wave FILE OUT.wav` writes one unpacked, `mix FILE OUT.wav SECONDS` as it is played.
+/// `example_sound rooms OUT.wav` writes what buses and places do. `still` shows that sound goes on while the game stands still; the device gets only silence.
 namespace example_sound
 
-struct Effects { laser: u32, blow: u32, coin: u32, jump: u32, step: u32, engine: u32, day: u32, night: u32 }
-
-fn effects(mut m: games.Mixer) -> Effects {
-    let coin = games.Sound.make(988.0, 0.08, wave: .Square, volume: 0.25, end: 0.02).over(games.Sound.make(1319.0, 0.35, wave: .Square, volume: 0.25, level: 0.3, end: 0.3), 0.08)
-    let blow = games.Sound.make(95.0, 0.5, to: 38.0, volume: 0.6, end: 0.4).over(games.Sound.make(0.0, 0.4, wave: .Noise, dark: 1400.0, volume: 0.8, end: 0.35), 0.0)
-    Effects {
-        laser: m.add(games.Sound.make(1500.0, 0.2, to: 180.0, wave: .Saw, volume: 0.3, end: 0.15)),
-        blow: m.add(blow),
-        coin: m.add(coin),
-        jump: m.add(games.Sound.make(260.0, 0.22, to: 620.0, wave: .Triangle, volume: 0.5, end: 0.12)),
-        step: m.add(games.Sound.make(0.0, 0.07, wave: .Noise, dark: 700.0, volume: 0.7, end: 0.06)),
-        // Exactly 40 waves, so that it goes round without a seam.
-        engine: m.add(games.Sound.make(80.0, 0.5, wave: .Saw, dark: 500.0, volume: 0.25, rise: 0.0, fall: 0.0, level: 1.0, end: 0.0)),
-        day: m.add(tune([262.0f32, 330.0, 392.0, 523.0, 392.0, 330.0, 294.0, 349.0, 440.0, 587.0, 440.0, 349.0, 247.0, 294.0, 392.0, 494.0], 0.25)),
-        night: m.add(tune([220.0f32, 262.0, 330.0, 262.0, 175.0, 220.0, 262.0, 220.0, 196.0, 247.0, 294.0, 247.0, 165.0, 208.0, 247.0, 208.0], 0.4)),
-    }
-}
-
-fn tune(notes: [f32], each: f32) -> games.Sound {
-    let all = games.Sound.make(0.0, notes.len().to_f32() * each, volume: 0.0)
-    for i in 0..notes.len() {
-        let at = i.to_f32() * each
-        all = all.over(games.Sound.make(notes[i], each, wave: .Triangle, volume: 0.22, fall: 0.2, level: 0.4, end: 0.1), at)
-        if i % 4 == 0 { all = all.over(games.Sound.make(notes[i] / 2.0f32, each * 4.0f32, volume: 0.25, fall: 0.5, level: 0.5, end: 0.3), at) }
-    }
-    all
-}
-
-struct Desk { all: Effects, engine: games.Playing = games.NOT_PLAYING, night: bool = true, held: bool = false, lit: Vec<f32>, dice: u32 = 7 }
-
-/// The keys in the order they are shown.
-const KEYS: [u32; 10] = [49, 50, 51, 52, 53, 54, 55, 77, 78, 80]
-
-@overflow(wrap)
-fn Desk.roll(mut d: Desk) -> f32 { d.dice = d.dice * 1664525u32 + 1013904223u32; (d.dice >> 16u32).to_f32() / 65535.0f32 }
-
-fn Desk.press(mut d: Desk, mut m: games.Mixer, key: u32) {
-    for i in 0..KEYS.len() { if KEYS[i] == key { d.lit[i] = 1.0f32 } }
-    let side = d.roll() * 1.6f32 - 0.8f32
-    let pitch = 0.92f32 + d.roll() * 0.16f32
-    if key == 49u32 { let _ = m.play(d.all.laser, side: side, pitch: pitch) }
-    if key == 50u32 { let _ = m.play(d.all.blow, side: side, pitch: pitch) }
-    if key == 51u32 { let _ = m.play(d.all.coin) }
-    if key == 52u32 { let _ = m.play(d.all.jump, pitch: pitch) }
-    if key == 53u32 { let _ = m.play(d.all.step, side: side, pitch: pitch) }
-    if key == 54u32 { for _ in 0u64..1000 { let _ = m.play(d.all.blow, side: d.roll() * 2.0f32 - 1.0f32, volume: 0.2f32 + d.roll() * 0.8f32) } }
-    if key == 55u32 {
-        if m.playing(d.engine) { m.stop(d.engine, 0.3) } else { d.engine = m.play(d.all.engine, again: true, rise: 0.3) }
-    }
-    if key == 77u32 { d.night = !d.night; let _ = m.music(if d.night { d.all.night } else { d.all.day }, 2.0) }
-    if key == 78u32 { m.music_end(1.5) }
-    if key == 80u32 { d.held = !d.held; m.pause(games.MUSIC, d.held) }
-    if key == 0xBBu32 || key == 0x6Bu32 { m.volume = std.num.min(m.volume + 0.1f32, 1.0f32) }
-    if key == 0xBDu32 || key == 0x6Du32 { m.volume = std.num.max(m.volume - 0.1f32, 0.0f32) }
-}
-
-fn block(mut out: Vec<games.Picture>, x: f32, y: f32, w: f32, h: f32, tint: u32) {
-    out.push(games.Picture { x, y, w, h, turn: 0.0, tint, from: 0u32, to: 0xffffffffu32 })
-}
-
-/// 1 to 7, M, N and P, five dots wide and seven high.
-const SIGNS: [[u32; 7]; 10] = [
-    [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2], [31, 16, 30, 1, 1, 17, 14],
-    [14, 16, 16, 30, 17, 17, 14], [31, 1, 2, 4, 4, 4, 4], [17, 27, 21, 21, 17, 17, 17], [17, 25, 21, 19, 17, 17, 17], [30, 17, 17, 30, 16, 16, 16],
-]
-
-fn colour(sound: u32, group: u32, solid: f32) -> u32 {
-    if group == games.MUSIC { return games.tint(0.55, 0.72, 0.95, solid) }
-    match sound % 6u32 {
-        0u32 => games.tint(0.95, 0.42, 0.36, solid), 1u32 => games.tint(0.96, 0.62, 0.25, solid), 2u32 => games.tint(0.97, 0.85, 0.35, solid),
-        3u32 => games.tint(0.45, 0.82, 0.52, solid), 4u32 => games.tint(0.70, 0.62, 0.55, solid), _ => games.tint(0.75, 0.52, 0.90, solid),
-    }
-}
-
-fn Desk.draw(mut d: Desk, m: games.Mixer, mut out: Vec<games.Picture>, step: f32) {
-    // The voices stand on one line, 80 beside each other.
-    let n = m.slots()
-    let wide = 1160.0f32 / n.to_f32()
-    block(mut out, 640.0, 471.0, 1160.0, 2.0, games.tint(0.35, 0.34, 0.33))
-    for i in 0..n {
-        let x = 60.0f32 + (i.to_f32() + 0.5f32) * wide
-        block(mut out, x, 478.0, wide * 0.7f32, 4.0, games.tint(0.18, 0.18, 0.19))
-        if m.look(i) is .Some(v) {
-            let h = 6.0f32 + std.f32.sqrt(std.num.min(v.loud, 1.0f32)) * 340.0f32
-            block(mut out, x, 470.0f32 - h / 2.0f32, wide * 0.7f32, h, colour(v.sound, v.group, 1.0))
-            // Where it is between left and right.
-            block(mut out, x + v.side * wide * 0.3f32, 488.0, 4.0, 8.0, colour(v.sound, v.group, 1.0))
-        }
-    }
-    // What the limit at the top leaves of everything.
-    block(mut out, 640.0, 60.0, 1160.0, 8.0, games.tint(0.18, 0.18, 0.19))
-    block(mut out, 60.0f32 + 580.0f32 * m.limited(), 60.0, 1160.0f32 * m.limited(), 8.0, games.tint(0.85, 0.82, 0.75))
-    for i in 0..KEYS.len() {
-        d.lit[i] = std.num.max(d.lit[i] - step * 3.0f32, 0.0f32)
-        let (x, k) = (118.0f32 + i.to_f32() * 116.0f32, d.lit[i])
-        block(mut out, x, 600.0, 96.0, 96.0, if i < 7 { colour(match i { 5 => 1u32, 6 => 5u32, _ => i.to_u32() }, 0u32, 0.35f32 + 0.65f32 * k) } else { colour(0u32, games.MUSIC, 0.35f32 + 0.65f32 * k) })
-        for row in 0u64..7 { for col in 0u64..5 {
-            if (SIGNS[i][row] >> (4 - col).to_u32()) & 1u32 == 1u32 { block(mut out, x + (col.to_f32() - 2.0f32) * 7.0f32, 600.0f32 + (row.to_f32() - 3.0f32) * 7.0f32, 7.0, 7.0, games.WHITE) }
-        } }
-    }
-}
-
-/// How long it takes, and what a slow picture does. Nothing is heard: the device gets zeros.
-fn trial() needs { games.Audio, std.Unsafe, std.sys.Stdio } {
-    let began = std.perf.now_ns()
-    let s = games.Speaker.open(.Zeros)
-    std.sys.Stdio.eprintln("device ${s.connected()}, opened in ${(std.perf.now_ns() - began) / 1000} us")
-    for ms in [4u64, 16, 25, 33, 40, 50, 80] {
-        let (gaps, sent, from, worst) = (s.gaps, s.sent, std.perf.now_ns(), 0u64)
-        let longest: u64 = 0
-        while std.perf.now_ns() - from < 4000000000 {
-            let t = std.perf.now_ns()
-            s.feed()
-            worst = std.num.max(worst, std.perf.now_ns() - t)
-            // Without a pause, as Windows does not wake a program on time.
-            while std.perf.now_ns() - t < ms * 1000000 { }
-            longest = std.num.max(longest, std.perf.now_ns() - t)
-        }
-        let long = (std.perf.now_ns() - from) / 1000000
-        std.sys.Stdio.eprintln("a picture every $ms ms, the longest ${longest / 1000} us: ${s.depth} buffers wait, ran dry ${s.gaps - gaps} times, sent ${(s.sent - sent) * 512 * 1000 / long} samples a second, slowest feed ${worst / 1000} us")
-    }
-    std.sys.Stdio.eprintln("device lost ${s.lost} times")
-    s.close()
-    for pitch in [1.0f32, 1.1] { for sides in [1u64, 2] {
-        let m = games.Mixer.new()
-        for i in 0u64..64 {
-            let id = m.add(games.Sound.of(Vec.filled<i16>(48000, (i * 7 + 20).to_i16()), sides))
-            let _ = m.play(id, again: true, pitch: pitch)
-        }
-        m.mix(480000)
-        let (t, taken) = (std.perf.now_ns(), std.perf.heap_allocs())
-        m.mix(480000)
-        assert std.perf.heap_allocs() == taken
-        std.sys.Stdio.eprintln("64 voices, $sides sides, pitch $pitch: ${(std.perf.now_ns() - t) / 10000} ns for each ms of sound")
-    } }
-    let m = games.Mixer.new()
-    let id = m.add(games.Sound.make(300.0, 1.0))
-    let t = std.perf.now_ns()
-    for _ in 0u64..100000 { let _ = m.play(id) }
-    std.sys.Stdio.eprintln("a hit that comes too early: ${(std.perf.now_ns() - t) / 100000} ns")
-    // One minute of 44,100 samples a second, two sides.
-    let b: Vec<u8> = []
-    b.push_str("RIFF")
-    b.push_u32_le(10584036u32)
-    b.push_str("WAVEfmt ")
-    for v in [16u32, 0x20001u32, 44100u32, 176400u32, 0x100004u32] { b.push_u32_le(v) }
-    b.push_str("data")
-    b.push_u32_le(10584000u32)
-    for i in 0u32..2646000u32 { b.push_u32_le(i * 77u32) }
-    let r = std.perf.now_ns()
-    let song = games.Sound.read(b.view_of()) catch { e => { std.sys.Stdio.eprintln("${e.why}"); return } }
-    std.sys.Stdio.eprintln("one minute of music, ${song.seconds()} s, read in ${(std.perf.now_ns() - r) / 1000000} ms")
-}
-
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let a = std.os.args()
-        let shot = a.len() > 1 && a[0] == "shot"
-        provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-            if a.len() > 0 && a[0] == "trial" { trial(); return 0u8 }
-            if a.len() > 0 && a[0] == "read" {
-                for i in 1..a.len() {
-                    let said = try {
-                        let w = games.Sound.load(a[i])?
-                        let top = 0i32
-                        for d in w.dots { top = std.num.max(top, d.to_i32().abs()) }
-                        "${w.sides} sides, ${w.seconds()} s, loudest $top"
-                    } catch { games.BadSound { why } => "refused: $why", std.sys.IoError { .. } => "cannot be opened" }
-                    std.sys.Stdio.eprintln("${a[i]}: $said")
-                }
-                return 0u8
-            }
-            // Any word at all keeps the device out of it: only the bare program can be heard.
-            let s = games.Speaker.open(if a.len() > 0 { .Nowhere } else { .Loudspeakers })
-            let d = Desk { all: effects(mut s.mixer), lit: Vec.filled<f32>(KEYS.len(), 0.0f32) }
-            let g = games.Game.open("Bone Engine: sound", 1280u32, 720u32, !shot)
-            g.painter.sheet([games.WHITE], 1u32, 1u32)
-            let next = 0.0
-            let turn: u64 = 0
-            while g.next() {
-                if g.key != 0u32 { d.press(mut s.mixer, g.key) }
-                if shot && g.time >= next { d.press(mut s.mixer, [77u32, 55, 49, 51, 52, 53, 54, 50, 49][turn % 9]); turn += 1; next += 0.06 }
-                s.feed()
-                d.draw(s.mixer, mut g.pictures, g.step)
-                if shot && g.time > 1.2 {
-                    if g.shot() is .Some(p) { std.sys.Fs.write(a[1], p.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
-                    break
-                }
-                g.show()
-            }
-            g.close()
-            s.close()
-        } }
-    }
+        if a.len() > 1 && a[0] == "read" { read(a); return 0u8 }
+        if a.len() > 2 && (a[0] == "wave" || a[0] == "mix") { wave(a); return 0u8 }
+        if a.len() > 1 && a[0] == "rooms" { rooms(a[1]); return 0u8 }
+        if a.len() > 0 && a[0] == "still" { still(); return 0u8 }
+        if a.len() > 0 && a[0] != "shot" { std.sys.Stdio.eprintln("unknown: ${a[0]}"); return 1u8 }
+        let g = games.Game.start("Bone Engine: sound")
+        let d = Desk { all: effects(mut g), lit: Vec.filled<f32>(KEYS.len(), 0.0f32) }
+        let next = 0.0
+        let turn: u64 = 0
+        while g.next() {
+            if g.key != 0u32 { d.press(mut g, g.key) }
+            if g.posing() && g.time >= next { d.press(mut g, [77u32, 55, 49, 51, 52, 53, 54, 66, 87, 50, 49][turn % 11]); turn += 1; next += 0.06 }
+            d.drive(mut g)
+            d.draw(mut g)
+            g.show()
+        }
+        g.close()
+    } }
     0u8
 }

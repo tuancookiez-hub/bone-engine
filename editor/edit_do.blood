@@ -71,7 +71,7 @@ fn add_file(mut e: Edit, g: games.Game, file: str, x: f32, y: f32) {
         e.doc.things[i].at.y = to_step(s.y, e.snap_dots)
     } else {
         let (from, way) = ray(g, x, y)
-        if way.y < -0.01f32 { let p = from.plus(way.times(-from.y / way.y)); if p.minus(from).long() < 300.0f32 { e.doc.things[i].at = tidy(stands_up(e, i).told(games.v3(to_step(p.x, e.snap_move), if what == .Model { 0.5f32 } else { 0.0f32 }, to_step(p.z, e.snap_move)))) } }
+        if way.y < -0.01f32 { let p = from.plus(way.times(-from.y / way.y)); if p.minus(from).long() < 300.0f32 { e.doc.things[i].at = tidy(stands_up(e, i).told(games.v3(to_step(p.x, e.snap_move), 0.0, to_step(p.z, e.snap_move)))) } }
     }
     touch(mut e, "Add $name")
 }

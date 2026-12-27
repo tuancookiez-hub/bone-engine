@@ -1,0 +1,335 @@
+/// MP3 (MPEG 1, 2 and 2.5, layer III), from ISO/IEC 11172-3 and 13818-3: this file finds the frames and reads what is in them, `sound_mp3_play.blood` makes samples of it.
+/// Silence that the encoder put before and behind the music is cut off when the file tells how much it was, so that loops have no gap.
+namespace games
+
+/// Which code tables there are, and for the numbers 0 to 31 which of them is meant and how many more bits large values have.
+const MP3_WHICH: [u32; 32] = [99, 0, 1, 2, 99, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99, 12, 13, 13, 13, 13, 13, 13, 13, 13, 14, 14, 14, 14, 14, 14, 14, 14]
+const MP3_MORE: [u32; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13]
+const MP3_RATES: [u64; 9] = [44100, 48000, 32000, 22050, 24000, 16000, 11025, 12000, 8000]
+const MP3_SPEED: [u64; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+const MP3_SPEED_LOW: [u64; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+
+/// Bits from the highest on. Behind the end only zeros come.
+@derive(Copy)
+struct Mp3Bits { at: u64 = 0, end: u64 = 0 }
+
+/// The next 32 bits, the first one on top. Eight empty bytes lie behind the data.
+@inline
+@overflow(wrap)
+fn Mp3Bits.look(b: Mp3Bits, p: [u8]) -> u32 { ((std.bytes.load_u64_be(p, b.at >> 3u64) << (b.at & 7)) >> 32u64).to_u32() }
+@inline
+@overflow(wrap)
+fn Mp3Bits.skip(mut b: Mp3Bits, n: u64) { b.at += n; if b.at > b.end { b.at = b.end } }
+@inline
+@overflow(wrap)
+fn Mp3Bits.take(mut b: Mp3Bits, p: [u8], n: u32) -> u32 {
+    if n == 0u32 { return 0u32 }
+    let v = if b.at + n.to_u64() > b.end { 0u32 } else { b.look(p) >> (32u32 - n) }
+    b.skip(n.to_u64())
+    v
+}
+
+/// The first four bytes of a frame.
+@derive(Copy)
+struct Mp3Head {
+    /// MPEG 1, which has two halves in each frame. The low rates have one.
+    full: bool = true
+    /// Which of the nine rates.
+    rate: u64 = 0
+    sides: u64 = 2
+    /// Both sides told as sum and difference, and the right one only as a direction.
+    sums: bool = false
+    ways: bool = false
+    joint: bool = false
+    /// Bytes of the whole frame, and where its description begins.
+    size: u64 = 0
+    first: u64 = 4
+}
+
+/// What one half of a frame says about one side.
+@derive(Copy)
+struct Mp3Part {
+    bits: u64 = 0
+    pairs: u64 = 0
+    loud: i32 = 0
+    packing: u32 = 0
+    /// 0 long, 1 begins short ones, 2 three short ones, 3 ends them. `mixed`: the lowest are long all the same.
+    kind: u32 = 0
+    mixed: bool = false
+    tables: [u32; 3] = [0, 0, 0]
+    quiet: [i32; 3] = [0, 0, 0]
+    ends: [u64; 2] = [0, 0]
+    lift: bool = false
+    coarse: bool = false
+    fours: u64 = 0
+}
+
+struct Mp3Tape {
+    sides: u64 = 0
+    rate: u64 = 0
+    total: u64 = 0
+    /// Where the music begins, and the next frame.
+    start: u64 = 0
+    at: u64 = 0
+    /// So many samples at the start are not music, and so many were passed over so far.
+    skip: u64 = 0
+    passed: u64 = 0
+    given: u64 = 0
+    codes: Vec<SoundCodes> = []
+    /// n to the power of 4/3.
+    powers: Vec<f32> = []
+    /// Bytes that later frames may still use.
+    store: Vec<u8> = []
+    share: [[[u32; 39]; 2]; 2] = [[[0; 39]; 2]; 2]
+    /// 576 frequencies for each side, and how many of them are not zero.
+    lines: Vec<f32> = []
+    filled: [u64; 2] = [0, 0]
+    spare: Vec<f32> = []
+    works: Mp3Works
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+}
+
+priv fn mp3_head(f: [u8], at: u64) -> Option<Mp3Head> {
+    if at + 4 > f.len || f[at] != 255u8 || f[at + 1] & 0xe0u8 != 0xe0u8 { return .None }
+    let (version, layer) = ((f[at + 1] >> 3u8) & 3u8, (f[at + 1] >> 1u8) & 3u8)
+    let (speed, rate) = ((f[at + 2] >> 4u8).to_u64(), ((f[at + 2] >> 2u8) & 3u8).to_u64())
+    if version == 1u8 || layer != 1u8 || speed == 0 || speed == 15 || rate == 3 { return .None }
+    let full = version == 3u8
+    let r = rate + match version { 3u8 => 0u64, 2u8 => 3u64, _ => 6u64 }
+    let more = ((f[at + 2] >> 1u8) & 1u8).to_u64()
+    let size = (if full { 144000 * MP3_SPEED[speed] } else { 72000 * MP3_SPEED_LOW[speed] }) / MP3_RATES[r] + more
+    let mode = f[at + 3] >> 6u8
+    let how = (f[at + 3] >> 4u8) & 3u8
+    .Some(Mp3Head { full, rate: r, sides: if mode == 3u8 { 1 } else { 2 }, joint: mode == 1u8, sums: mode == 1u8 && how & 2u8 != 0u8, ways: mode == 1u8 && how & 1u8 != 0u8, size, first: if f[at + 1] & 1u8 == 0u8 { 6 } else { 4 } })
+}
+
+/// The next frame from `at` on that goes with `like`. A frame counts only when another one, or the end, follows it.
+priv fn mp3_find(f: [u8], from: u64, like: Option<Mp3Head>) -> Option<(u64, Mp3Head)> {
+    let at = from
+    while at + 4 <= f.len {
+        if f[at] == 255u8 { if mp3_head(f, at) is .Some(h) {
+            let fits = if like is .Some(l) { l.rate == h.rate && l.sides == h.sides } else { true }
+            let after = at + h.size
+            if fits && after <= f.len {
+                let end = after + 4 > f.len || f.len - after >= 3 && sound_word(f, after, "TAG")
+                let good = if end { true } else if mp3_head(f, after) is .Some(n) { n.rate == h.rate && n.sides == h.sides } else { false }
+                // In the middle of a song a frame may also stand before damaged bytes.
+                if good || like is .Some(_) && at == from { return .Some((at, h)) }
+            }
+        } }
+        at += 1
+    }
+    .None
+}
+
+/// Whether it looks like an MP3 file at all.
+priv fn mp3_likely(f: [u8]) -> bool { f.len > 10 && (sound_word(f, 0, "ID3") || f[0] == 255u8 && f[1] & 0xe0u8 == 0xe0u8) }
+
+fn Mp3Tape.open(f: [u8]) -> Mp3Tape fails { BadSound } {
+    let from: u64 = 0
+    // Names and pictures in front, each length in four times seven bits.
+    while from + 10 <= f.len && sound_word(f, from, "ID3") {
+        let n: u64 = 0
+        for i in 6u64..10 { n = n * 128 + (f[from + i] & 127u8).to_u64() }
+        from += n + if f[from + 5] & 16u8 != 0u8 { 20u64 } else { 10u64 }
+    }
+    let found = mp3_find(f, std.num.min(from, f.len), .None)
+    let .Some(first) = found else { fail BadSound { why: "no MP3 frames in it (layers I and II are not known)" } }
+    let (at, h) = first
+    let t = Mp3Tape { sides: h.sides, rate: MP3_RATES[h.rate], works: Mp3Works.new() }
+    let each: u64 = if h.full { 1152 } else { 576 }
+    t.start = at
+    let told: Option<u64> = .None
+    // The first frame may be a note about the file instead of music.
+    let note = at + 4 + if h.full { if h.sides == 2 { 32u64 } else { 17u64 } } else { if h.sides == 2 { 17u64 } else { 9u64 } }
+    if note + 120 <= f.len && h.size >= 60 && (sound_word(f, note, "Xing") || sound_word(f, note, "Info")) {
+        t.start = at + h.size
+        let has = std.bytes.load_u32_be(f, note + 4)
+        let i = note + 8
+        if has & 1u32 != 0u32 { told = .Some(std.bytes.load_u32_be(f, i).to_u64()); i += 4 }
+        i += (if has & 2u32 != 0u32 { 4u64 } else { 0u64 }) + (if has & 4u32 != 0u32 { 100u64 } else { 0u64 }) + if has & 8u32 != 0u32 { 4u64 } else { 0u64 }
+        // Behind it the encoder writes its name, and how much silence it added before and behind.
+        if i + 24 <= at + h.size && i + 24 <= f.len && f[i] != 0u8 {
+            let word = std.bytes.load_u24_be(f, i + 21)
+            let (before, behind) = ((word >> 12u32).to_u64(), (word & 4095u32).to_u64())
+            if before > 0 || behind > 0 {
+                t.skip = before + 529
+                if told is .Some(n) { let all = n * each; t.total = if all > before + behind { all - before - behind } else { 0 } }
+            }
+        }
+    }
+    if t.total == 0 {
+        // Nothing told: count.
+        let (n, pos) = (0u64, t.start)
+        while mp3_find(f, pos, .Some(h)) is .Some(p) { n += 1; pos = p.0 + p.1.size }
+        t.total = if n * each > t.skip { n * each - t.skip } else { 0 }
+    }
+    if t.total == 0 { fail BadSound { why: "an MP3 file without music" } }
+    for list in [MP3_CODES_1[0..], MP3_CODES_2[0..], MP3_CODES_3[0..], MP3_CODES_5[0..], MP3_CODES_6[0..], MP3_CODES_7[0..], MP3_CODES_8[0..], MP3_CODES_9[0..], MP3_CODES_10[0..], MP3_CODES_11[0..], MP3_CODES_12[0..], MP3_CODES_13[0..], MP3_CODES_15[0..], MP3_CODES_16[0..], MP3_CODES_24[0..], MP3_CODES_32[0..], MP3_CODES_33[0..]] {
+        t.codes.push(mp3_codes(list))
+    }
+    for i in 0u64..8207 { t.powers.push(std.f64.pow(i.to_f64(), 4.0 / 3.0).to_f32()) }
+    t.lines = Vec.filled<f32>(1152, 0.0f32)
+    t.spare = Vec.filled<f32>(576, 0.0f32)
+    t.at = t.start
+    t
+}
+
+priv fn mp3_codes(list: [u32]) -> SoundCodes {
+    let all: Vec<(u32, u32, u32)> = []
+    let at: u64 = 0
+    for word in list {
+        let len = word >> 8u32
+        all.push((at.to_u32(), len, word & 255u32))
+        at += 1u64 << (32u32 - len).to_u64()
+    }
+    sound_codes(all.view_of(), false)
+}
+
+/// Back to the first note.
+fn Mp3Tape.rewind(mut t: Mp3Tape) {
+    t.at = t.start
+    t.passed = 0
+    t.given = 0
+    t.store.clear()
+    t.works.clear()
+}
+
+/// Unpacks the next frame into `left` and `right`, which may also stay empty. False when the song is over.
+fn Mp3Tape.next(mut t: Mp3Tape, f: [u8]) -> bool {
+    t.left.clear()
+    t.right.clear()
+    if t.given >= t.total { return false }
+    let like = Mp3Head { rate: mp3_rate(t.rate), sides: t.sides }
+    let found = mp3_find(f, t.at, .Some(like))
+    let .Some(p) = found else { return false }
+    let (at, h) = p
+    t.at = at + h.size
+    mp3_frame(mut t, f[at..at + h.size], h)
+    let n = std.num.min(t.skip - std.num.min(t.passed, t.skip), t.left.len())
+    if n > 0 { t.left.drop_front(n); if t.sides == 2 { t.right.drop_front(n) }; t.passed += n }
+    let room = t.total - t.given
+    if t.left.len() > room { t.left.truncate(room) }
+    if t.right.len() > room { t.right.truncate(room) }
+    t.given += t.left.len()
+    true
+}
+priv fn mp3_rate(rate: u64) -> u64 { let n: u64 = 0; while n < 8 && MP3_RATES[n] != rate { n += 1 }; n }
+
+/// One frame. When bytes of earlier frames are missing, which happens at the start of a cut file, it is silent.
+priv fn mp3_frame(mut t: Mp3Tape, f: [u8], h: Mp3Head) {
+    let halves: u64 = if h.full { 2 } else { 1 }
+    let side = if h.full { if h.sides == 2 { 32u64 } else { 17u64 } } else { if h.sides == 2 { 17u64 } else { 9u64 } }
+    let head: Vec<u8> = []
+    if f.len < h.first + side { return }
+    head.push_bytes(f[h.first..h.first + side])
+    for _ in 0u64..8 { head.push(0u8) }
+    let b = Mp3Bits { end: side * 8 }
+    let p = head.view_of()
+    let back = b.take(p, if h.full { 9u32 } else { 8u32 }).to_u64()
+    let _ = b.take(p, if h.full { if h.sides == 2 { 3u32 } else { 5u32 } } else { h.sides.to_u32() })
+    let again: [u32; 2] = [0, 0]
+    if h.full { for s in 0..h.sides { again[s] = b.take(p, 4u32) } }
+    let parts: [[Mp3Part; 2]; 2] = [[Mp3Part {}, Mp3Part {}], [Mp3Part {}, Mp3Part {}]]
+    for g in 0..halves { for s in 0..h.sides { parts[g][s] = mp3_part(p, mut b, h) } }
+
+    // What this frame may use begins `back` bytes before its own.
+    let whole = t.store.len() >= back
+    if whole { t.store.drop_front(t.store.len() - back) }
+    t.store.push_bytes(f[h.first + side..f.len])
+    let bytes = std.mem.take(mut t.store)
+    let long = bytes.len()
+    for _ in 0u64..8 { bytes.push(0u8) }
+    let at: u64 = 0
+    for g in 0..halves {
+        for s in 0..h.sides {
+            let part = parts[g][s]
+            for i in s * 576..s * 576 + 576 { t.lines[i] = 0.0f32 }
+            t.filled[s] = 0
+            if !whole { continue }
+            let q = Mp3Bits { at: std.num.min(at, long * 8), end: std.num.min(at + part.bits, long * 8) }
+            let keep = if g == 1 { again[s] } else { 0u32 }
+            mp3_shares(mut t.share, bytes.view_of(), mut q, h, part, g, s, keep)
+            t.filled[s] = mp3_values(t.codes, t.powers.view_of(), bytes.view_of(), mut q, h, part, mut t.lines.items.slice_mut(s * 576, s * 576 + 576))
+            at += part.bits
+        }
+        mp3_half(mut t, h, parts[g], g)
+    }
+    bytes.truncate(long)
+    // No frame reaches back further than 511 bytes.
+    if long > 511 { bytes.drop_front(long - 511) }
+    t.store = bytes
+}
+
+priv fn mp3_part(p: [u8], mut b: Mp3Bits, h: Mp3Head) -> Mp3Part {
+    let d = Mp3Part { bits: b.take(p, 12u32).to_u64(), pairs: std.num.min(b.take(p, 9u32).to_u64(), 288u64), loud: b.take(p, 8u32).to_i32(), packing: b.take(p, if h.full { 4u32 } else { 9u32 }) }
+    let long = MP3_LONG[h.rate]
+    if b.take(p, 1u32) == 1u32 {
+        d.kind = b.take(p, 2u32)
+        d.mixed = b.take(p, 1u32) == 1u32
+        for i in 0u64..2 { d.tables[i] = b.take(p, 5u32) }
+        for i in 0u64..3 { d.quiet[i] = b.take(p, 3u32).to_i32() }
+        let sum: u32 = 0
+        if d.kind == 2u32 && !d.mixed { for i in 0u64..3 { sum += MP3_SHORT[h.rate][i] * 3u32 } } else { for i in 0u64..8 { sum += long[i] } }
+        d.ends = [sum.to_u64(), 576]
+    } else {
+        for i in 0u64..3 { d.tables[i] = b.take(p, 5u32) }
+        let one = b.take(p, 4u32).to_u64() + 1
+        let two = one + b.take(p, 3u32).to_u64() + 1
+        let sum: u32 = 0
+        for i in 0u64..22 { if i == one { d.ends[0] = sum.to_u64() }; if i == two { d.ends[1] = sum.to_u64() }; sum += long[i] }
+        if one >= 22 { d.ends[0] = 576 }
+        if two >= 22 { d.ends[1] = 576 }
+    }
+    if h.full { d.lift = b.take(p, 1u32) == 1u32 }
+    d.coarse = b.take(p, 1u32) == 1u32
+    d.fours = 15 + b.take(p, 1u32).to_u64()
+    d
+}
+
+/// The frequencies as whole numbers, turned into their size at once. Gives how many there are; behind them all are zero.
+@overflow(wrap)
+priv fn mp3_values(codes: Vec<SoundCodes>, powers: [f32], p: [u8], mut b: Mp3Bits, h: Mp3Head, d: Mp3Part, mut out: [f32]) -> u64 {
+    let (at, filled): (u64, u64) = (0, 0)
+    let many = d.pairs * 2
+    for zone in 0u64..3 {
+        let end = if zone < 2 { std.num.min(d.ends[zone], many) } else { many }
+        if at >= end { continue }
+        let n = d.tables[zone].to_u64()
+        let which = MP3_WHICH[n].to_u64()
+        if which == 99 { at = end; continue }
+        let more = MP3_MORE[n]
+        while at < end {
+            let what = mp3_symbol(codes[which], p, mut b)
+            let (x, y) = (what >> 4u32, what & 15u32)
+            if x == 15u32 && more > 0u32 { x += b.take(p, more) }
+            if x > 0u32 { let v = powers[x.to_u64()]; out[at] = if b.take(p, 1u32) == 1u32 { -v } else { v }; filled = at + 1 }
+            if y == 15u32 && more > 0u32 { y += b.take(p, more) }
+            if y > 0u32 { let v = powers[y.to_u64()]; out[at + 1] = if b.take(p, 1u32) == 1u32 { -v } else { v }; filled = at + 2 }
+            at += 2
+        }
+    }
+    // Then only zeros and ones, four at a time, up to the end of the bits.
+    while at + 4 <= 576 && b.at < b.end {
+        let what = mp3_symbol(codes[d.fours], p, mut b)
+        let four: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        for i in 0u64..4 { if (what >> (3 - i).to_u32()) & 1u32 == 1u32 {
+            // Cut off in the middle of its signs: not meant any more.
+            if b.at >= b.end { return filled }
+            four[i] = if b.take(p, 1u32) == 1u32 { -1.0f32 } else { 1.0f32 }
+        } }
+        for i in 0u64..4 { if four[i] != 0.0f32 { out[at + i] = four[i]; filled = at + i + 1 } }
+        at += 4
+    }
+    filled
+}
+@inline
+@overflow(wrap)
+priv fn mp3_symbol(c: SoundCodes, p: [u8], mut b: Mp3Bits) -> u32 {
+    let bits = b.look(p)
+    let word = c.quick[(bits >> 22u32).to_u64()]
+    if word == 0u32 { word = c.long(bits) }
+    b.skip((word & 63u32).to_u64())
+    word >> 6u32
+}

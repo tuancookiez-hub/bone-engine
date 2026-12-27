@@ -57,6 +57,14 @@ pub fn SceneKind.mesh(k: SceneKind) -> Mesh {
     }
 }
 
+/// The box from one corner to the other.
+priv fn scene_mesh_box(low: V3, high: V3) -> Mesh {
+    let m = Mesh.box(high.x - low.x, high.y - low.y, high.z - low.z)
+    let c = low.plus(high).times(0.5)
+    for k in 0..m.corners.len() { m.corners[k].x += c.x; m.corners[k].y += c.y; m.corners[k].z += c.z }
+    m
+}
+
 /// The box around a mesh: its lowest and its highest corner.
 pub fn Mesh.room(m: Mesh) -> (V3, V3) {
     if m.corners.len() == 0 { return (V3 {}, V3 {}) }

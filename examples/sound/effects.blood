@@ -1,0 +1,31 @@
+/// The sounds of the example, all worked out in code.
+namespace example_sound
+
+struct Effects { laser: u32, blow: u32, coin: u32, jump: u32, step: u32, engine: u32, day: u32, night: u32 }
+
+fn effects(mut g: games.Game) -> Effects needs { games.Machine } {
+    let coin = games.Sound.make(988.0, 0.08, wave: .Square, volume: 0.25, end: 0.02).over(games.Sound.make(1319.0, 0.35, wave: .Square, volume: 0.25, level: 0.3, end: 0.3), 0.08)
+    let blow = games.Sound.make(95.0, 0.5, to: 38.0, volume: 0.6, end: 0.4).over(games.Sound.make(0.0, 0.4, wave: .Noise, dark: 1400.0, volume: 0.8, end: 0.35), 0.0)
+    Effects {
+        laser: g.add_sound(games.Sound.make(1500.0, 0.2, to: 180.0, wave: .Saw, volume: 0.3, end: 0.15)),
+        blow: g.add_sound(blow),
+        coin: g.add_sound(coin),
+        jump: g.add_sound(games.Sound.make(260.0, 0.22, to: 620.0, wave: .Triangle, volume: 0.5, end: 0.12)),
+        step: g.add_sound(games.Sound.make(0.0, 0.07, wave: .Noise, dark: 700.0, volume: 0.7, end: 0.06)),
+        // Exactly 40 waves, so that it goes round without a seam.
+        engine: g.add_sound(games.Sound.make(80.0, 0.5, wave: .Saw, dark: 500.0, volume: 0.25, rise: 0.0, fall: 0.0, level: 1.0, end: 0.0)),
+        day: g.add_sound(tune([262.0f32, 330.0, 392.0, 523.0, 392.0, 330.0, 294.0, 349.0, 440.0, 587.0, 440.0, 349.0, 247.0, 294.0, 392.0, 494.0], 0.25)),
+        night: g.add_sound(tune([220.0f32, 262.0, 330.0, 262.0, 175.0, 220.0, 262.0, 220.0, 196.0, 247.0, 294.0, 247.0, 165.0, 208.0, 247.0, 208.0], 0.4)),
+    }
+}
+
+fn tune(notes: [f32], each: f32) -> games.Sound {
+    let all = games.Sound.make(0.0, notes.len().to_f32() * each, volume: 0.0)
+    for i in 0..notes.len() {
+        let at = i.to_f32() * each
+        all = all.over(games.Sound.make(notes[i], each, wave: .Triangle, volume: 0.22, fall: 0.2, level: 0.4, end: 0.1), at)
+        if i % 4 == 0 { all = all.over(games.Sound.make(notes[i] / 2.0f32, each * 4.0f32, volume: 0.25, fall: 0.5, level: 0.5, end: 0.3), at) }
+    }
+    all
+}
+

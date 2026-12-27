@@ -1,0 +1,297 @@
+/// MP3: from the whole numbers in a frame to samples. The names of the steps in the standard: scalefactors, requantizing, stereo, reordering, alias reduction, IMDCT, synthesis.
+namespace games
+
+/// What is worked out once, and what each side keeps from one half of a frame to the next.
+struct Mp3Works {
+    /// The cosines of the 18 and of the 6 frequencies in a band, row by row, and the bows for the four kinds of blocks.
+    long: Vec<f32> = []
+    short: Vec<f32> = []
+    bows: Vec<f32> = []
+    /// For the 32 bands: cosines of the even and of the odd rows, and the window.
+    even: Vec<f32> = []
+    odd: Vec<f32> = []
+    window: Vec<f32> = []
+    tail: Vec<f32> = []
+    ring: Vec<f32> = []
+    at: [u64; 2] = [0, 0]
+    bands: Vec<Mp3Band> = []
+    /// Directions of the right side; 255 for none.
+    ways: [u32; 39] = [0; 39]
+}
+
+/// A band: its lines are `at`, `at + step` and so on, `count` of them. `n`: its place among the shares.
+@derive(Copy)
+struct Mp3Band { at: u64, count: u64, step: u64, n: u64, lift: u32 }
+
+const MP3_LIFT: [u32; 22] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 2, 0]
+const MP3_FIRST: [u32; 16] = [0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4]
+const MP3_SECOND: [u32; 16] = [0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3]
+/// Low rates: how many shares have the same size, by packing and by long, short and mixed blocks.
+const MP3_GROUPS: [[[u64; 4]; 3]; 6] = [
+    [[6, 5, 5, 5], [9, 9, 9, 9], [6, 9, 9, 9]], [[6, 5, 7, 3], [9, 9, 12, 6], [6, 9, 12, 6]], [[11, 10, 0, 0], [18, 18, 0, 0], [15, 18, 0, 0]],
+    [[7, 7, 7, 0], [12, 12, 12, 0], [6, 15, 12, 0]], [[6, 6, 6, 3], [12, 9, 9, 6], [6, 12, 9, 6]], [[8, 8, 5, 0], [15, 12, 9, 0], [6, 18, 9, 0]],
+]
+const MP3_ALIAS: [f64; 8] = [-0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037]
+
+fn Mp3Works.new() -> Mp3Works {
+    let w = Mp3Works { tail: Vec.filled<f32>(1152, 0.0f32), ring: Vec.filled<f32>(2048, 0.0f32) }
+    for (n, wide) in [(18u64, true), (6u64, false)] {
+        for k in 0..n { for m in 0..n {
+            let v = std.f64.cos(std.f64.PI / n.to_f64() * (m.to_f64() + 0.5) * (k.to_f64() + 0.5)).to_f32()
+            if wide { w.long.push(v) } else { w.short.push(v) }
+        } }
+    }
+    for kind in 0u64..4 { for i in 0u64..36 {
+        let slow = std.f64.sin(std.f64.PI / 36.0 * (i.to_f64() + 0.5))
+        let quick = if i >= 18 { std.f64.sin(std.f64.PI / 12.0 * (i.to_f64() - 17.5)) } else { std.f64.sin(std.f64.PI / 12.0 * (i.to_f64() - 5.5)) }
+        let v = match kind {
+            0 => slow
+            1 => if i < 18 { slow } else if i < 24 { 1.0 } else if i < 30 { quick } else { 0.0 }
+            2 => if i < 12 { std.f64.sin(std.f64.PI / 12.0 * (i.to_f64() + 0.5)) } else { 0.0 }
+            _ => if i < 6 { 0.0 } else if i < 12 { quick } else if i < 18 { 1.0 } else { slow }
+        }
+        w.bows.push(v.to_f32())
+    } }
+    for j in 0u64..32 { for k in 0u64..16 {
+        let v = std.f64.cos((j * (k * 2 + 1)).to_f64() * std.f64.PI / 64.0).to_f32()
+        if j % 2 == 0 { w.even.push(v) } else { w.odd.push(v) }
+    } }
+    // Row by row for each input, so that sixteen sums go on side by side.
+    w.even = mp3_turned(w.even)
+    w.odd = mp3_turned(w.odd)
+    for i in 0u64..512 {
+        let v = MP3_WINDOW[if i <= 256 { i } else { 512 - i }].to_f32() / 65536.0f32
+        w.window.push(if i > 256 && i % 64 != 0 { -v } else { v })
+    }
+    w
+}
+priv fn mp3_turned(m: Vec<f32>) -> Vec<f32> { Vec.from_fn<f32>(256) { i => m[i % 16 * 16 + i / 16] } }
+
+fn Mp3Works.clear(mut w: Mp3Works) {
+    for i in 0..w.tail.len() { w.tail[i] = 0.0f32 }
+    for i in 0..w.ring.len() { w.ring[i] = 0.0f32 }
+}
+
+/// Reads how much each band is turned up or down.
+priv fn mp3_shares(mut share: [[[u32; 39]; 2]; 2], p: [u8], mut b: Mp3Bits, h: Mp3Head, d: Mp3Part, g: u64, s: u64, keep: u32) {
+    if h.full {
+        let (one, two) = (MP3_FIRST[d.packing.to_u64()], MP3_SECOND[d.packing.to_u64()])
+        if d.kind == 2u32 {
+            if d.mixed { for i in 0u64..8 { share[g][s][i] = b.take(p, one) } }
+            for i in (if d.mixed { 9u64 } else { 0u64 })..36 { share[g][s][i] = b.take(p, if i < 18 { one } else { two }) }
+            for i in 36u64..39 { share[g][s][i] = 0u32 }
+            return
+        }
+        let i: u64 = 0
+        for group in 0u32..4u32 {
+            let end = [6u64, 11, 16, 21][group.to_u64()]
+            let same = (keep >> (3u32 - group)) & 1u32 == 1u32
+            while i < end { share[g][s][i] = if same { share[0][s][i] } else { b.take(p, if group < 2u32 { one } else { two }) }; i += 1 }
+        }
+        share[g][s][21] = 0u32
+        return
+    }
+    let right = h.ways && s == 1
+    let n = if right { d.packing >> 1u32 } else { d.packing }
+    let (sizes, row): ([u32; 4], u64) = if right {
+        if n < 180u32 { ([n / 36u32, n % 36u32 / 6u32, n % 36u32 % 6u32, 0u32], 3) }
+        else if n < 244u32 { let m = n - 180u32; ([m % 64u32 >> 4u32, m % 16u32 >> 2u32, m % 4u32, 0u32], 4) }
+        else { let m = n - 244u32; ([m / 3u32, m % 3u32, 0u32, 0u32], 5) }
+    } else {
+        if n < 400u32 { ([(n >> 4u32) / 5u32, (n >> 4u32) % 5u32, n % 16u32 >> 2u32, n % 4u32], 0) }
+        else if n < 500u32 { let m = n - 400u32; ([(m >> 2u32) / 5u32, (m >> 2u32) % 5u32, m % 4u32, 0u32], 1) }
+        else { let m = n - 500u32; ([m / 3u32, m % 3u32, 0u32, 0u32], 2) }
+    }
+    for i in 0u64..39 { share[g][s][i] = 0u32 }
+    let mixed = d.kind == 2u32 && d.mixed
+    let groups = MP3_GROUPS[row][if mixed { 2u64 } else if d.kind == 2u32 { 1u64 } else { 0u64 }]
+    let i: u64 = 0
+    for k in 0u64..4 { for _ in 0..groups[k] {
+        // In a mixed block the short bands begin with the fourth.
+        let to = if mixed && i >= 6 { i + 3 } else { i }
+        let v = b.take(p, sizes[k])
+        if to < 39 { share[g][s][to] = if right && sizes[k] > 0u32 && v == (1u32 << sizes[k]) - 1u32 { v | 0x100u32 } else { v } }
+        i += 1
+    } }
+}
+
+/// The bands of a block, in the order in which the file has them.
+priv fn mp3_bands(mut out: Vec<Mp3Band>, h: Mp3Head, d: Mp3Part) {
+    out.clear()
+    let at: u64 = 0
+    let first: u64 = 0
+    if d.kind != 2u32 || d.mixed {
+        for i in 0u64..22 {
+            if d.kind == 2u32 && at >= 36 { break }
+            let count = MP3_LONG[h.rate][i].to_u64()
+            out.push(Mp3Band { at, count, step: 1, n: i, lift: MP3_LIFT[i] })
+            at += count
+        }
+        if d.kind != 2u32 { return }
+        first = 3
+    }
+    for i in first..13 {
+        let count = MP3_SHORT[h.rate][i].to_u64()
+        for w in 0u64..3 { if at + count * 3 <= 576 { out.push(Mp3Band { at: at + w, count, step: 3, n: i * 3 + w, lift: 0u32 }) } }
+        at += count * 3
+    }
+}
+
+/// One half of a frame: 576 samples more for each side.
+priv fn mp3_half(mut t: Mp3Tape, h: Mp3Head, parts: [Mp3Part; 2], g: u64) {
+    for s in 0..h.sides {
+        let d = parts[s]
+        mp3_bands(mut t.works.bands, h, d)
+        for i in 0u64..576 { t.spare[i] = 0.0f32 }
+        let from: u64 = 0
+        for band in t.works.bands {
+            if from >= t.filled[s] { break }
+            let v = (t.share[g][s][band.n] & 0xffu32) + if d.lift { band.lift } else { 0u32 }
+            let quarter = d.loud - 210i32 - (v * if d.coarse { 4u32 } else { 2u32 }).to_i32() - if band.step == 3 { d.quiet[band.n % 3] * 8i32 } else { 0i32 }
+            let k = std.f32.exp2(quarter.to_f32() / 4.0f32)
+            for i in 0..band.count { t.spare[band.at + i * band.step] = t.lines[s * 576 + from + i] * k }
+            from += band.count
+        }
+        for i in 0u64..576 { t.lines[s * 576 + i] = t.spare[i] }
+    }
+    if h.sides == 2 && (h.sums || h.ways) {
+        let right = t.share[g][1]
+        mp3_bands(mut t.works.bands, h, parts[1])
+        mp3_stereo(mut t.lines, t.works.bands, h, parts[1], right)
+    }
+    for s in 0..h.sides {
+        let d = parts[s]
+        let lines = t.lines.items.slice_mut(s * 576, s * 576 + 576)
+        let edges = if d.kind != 2u32 { 31u64 } else if d.mixed { 1u64 } else { 0u64 }
+        mp3_alias(mut lines, edges)
+        mp3_time(t.works.long.view_of(), t.works.short.view_of(), t.works.bows.view_of(), mut lines, mut t.works.tail.items.slice_mut(s * 576, s * 576 + 576), d)
+        let to = if s == 0 { 0u64 } else { 1u64 }
+        let ring = t.works.ring.items.slice_mut(s * 1024, s * 1024 + 1024)
+        let at = t.works.at[to]
+        for slot in 0u64..18 {
+            at = (at + 960) % 1024
+            if s == 0 { mp3_bank(t.works.even.view_of(), t.works.odd.view_of(), t.works.window.view_of(), lines, slot, mut ring, at, mut t.left) }
+            else { mp3_bank(t.works.even.view_of(), t.works.odd.view_of(), t.works.window.view_of(), lines, slot, mut ring, at, mut t.right) }
+        }
+        t.works.at[to] = at
+    }
+}
+
+/// Makes left and right of what was told as sum and difference, or as one side and a direction.
+priv fn mp3_stereo(mut lines: Vec<f32>, bands: Vec<Mp3Band>, h: Mp3Head, d: Mp3Part, share: [u32; 39]) {
+    // Directions are only meant above the last band in which the right side has anything of its own, for each of the short blocks alone.
+    let silent = [true, true, true]
+    let i = bands.len()
+    while i > 0 {
+        i -= 1
+        let b = bands[i]
+        let short = b.step == 3
+        let w = if short { b.n % 3 } else { 0u64 }
+        if h.ways && (if short { silent[w] } else { silent[0] && silent[1] && silent[2] }) {
+            for k in 0..b.count { if lines[576 + b.at + k * b.step] != 0.0f32 { if short { silent[w] = false } else { silent[0] = false }; break } }
+        } else if !short { silent[0] = false } else { silent[w] = false }
+        let quiet = if short { silent[w] } else { silent[0] && silent[1] && silent[2] }
+        if h.ways && quiet {
+            // The highest band has none of its own and takes that of the one before.
+            let v = share[if short && b.n >= 36 { b.n - 3 } else if !short && b.n == 21 { 20u64 } else { b.n }]
+            let none = if h.full { v == 7u32 } else { v >= 0x100u32 }
+            if !none {
+                let (l, r) = mp3_way(v, h.full, d.packing & 1u32 == 1u32)
+                for k in 0..b.count { let j = b.at + k * b.step; let x = lines[j]; lines[j] = x * l; lines[576 + j] = x * r }
+                continue
+            }
+        }
+        if h.sums { for k in 0..b.count {
+            let j = b.at + k * b.step
+            let (m, e) = (lines[j], lines[576 + j])
+            lines[j] = (m + e) * 0.70710678f32
+            lines[576 + j] = (m - e) * 0.70710678f32
+        } }
+    }
+}
+
+priv fn mp3_way(v: u32, full: bool, small: bool) -> (f32, f32) {
+    if full {
+        if v >= 6u32 { return (1.0, 0.0) }
+        let r = std.f32.tan(v.to_f32() * std.f32.PI / 12.0f32)
+        return (r / (1.0f32 + r), 1.0f32 / (1.0f32 + r))
+    }
+    let k = std.f32.exp2(((v + 1u32) / 2u32).to_f32() * if small { -0.5f32 } else { -0.25f32 })
+    if v % 2u32 == 1u32 { (k, 1.0) } else { (1.0, k) }
+}
+
+/// Neighbouring bands of the filter reach into each other; this takes it out again.
+@overflow(wrap)
+priv fn mp3_alias(mut x: [f32], edges: u64) {
+    for i in 0u64..8 {
+        let c = MP3_ALIAS[i]
+        let k = 1.0 / std.f64.sqrt(1.0 + c * c)
+        let (a, b) = (k.to_f32(), (c * k).to_f32())
+        for e in 1..edges + 1 {
+            let (u, v) = (x[e * 18 - 1 - i], x[e * 18 + i])
+            x[e * 18 - 1 - i] = u * a - v * b
+            x[e * 18 + i] = v * a + u * b
+        }
+    }
+}
+
+/// From 18 frequencies to 18 samples in each of the 32 bands. Half of each block lies over the one before.
+@overflow(wrap)
+priv fn mp3_time(long: [f32], short: [f32], bows: [f32], mut x: [f32], mut tail: [f32], d: Mp3Part) {
+    for band in 0u64..32 {
+        let at = band * 18
+        let any = false
+        for k in at..at + 18 { if x[k] != 0.0f32 { any = true } }
+        let y: [f32; 36] = [0.0f32; 36]
+        let kind = if d.mixed && band < 2 { 0u64 } else { d.kind.to_u64() }
+        if any && kind != 2 {
+            let c: [f32; 18] = [0.0f32; 18]
+            for k in 0u64..18 { let v = x[at + k]; let row = long[k * 18..k * 18 + 18]; for m in 0u64..18 { c[m] += v * row[m] } }
+            for i in 0u64..9 { y[i] = c[9 + i] }
+            for i in 9u64..27 { y[i] = -c[26 - i] }
+            for i in 27u64..36 { y[i] = -c[i - 27] }
+            for i in 0u64..36 { y[i] *= bows[kind * 36 + i] }
+        } else if any {
+            for w in 0u64..3 {
+                let c: [f32; 6] = [0.0f32; 6]
+                for k in 0u64..6 { let v = x[at + k * 3 + w]; for m in 0u64..6 { c[m] += v * short[k * 6 + m] } }
+                for i in 0u64..12 {
+                    let v = if i < 3 { c[3 + i] } else if i < 9 { -c[8 - i] } else { -c[i - 9] }
+                    y[6 + w * 6 + i] += v * bows[72 + i]
+                }
+            }
+        }
+        for i in 0u64..18 {
+            let v = y[i] + tail[at + i]
+            // Every second band runs the other way round.
+            x[at + i] = if band % 2 == 1 && i % 2 == 1 { -v } else { v }
+            tail[at + i] = y[18 + i]
+        }
+    }
+}
+
+/// Brings one sample from each of the 32 bands together to 32 samples.
+@overflow(wrap)
+priv fn mp3_bank(even: [f32], odd: [f32], window: [f32], x: [f32], slot: u64, mut ring: [f32], at: u64, mut out: Vec<f32>) {
+    let a: [f32; 16] = [0.0f32; 16]
+    let b: [f32; 16] = [0.0f32; 16]
+    for k in 0u64..16 {
+        let (u, v) = (x[k * 18 + slot], x[(31 - k) * 18 + slot])
+        let (p, q) = (u + v, u - v)
+        let (r, s) = (even[k * 16..k * 16 + 16], odd[k * 16..k * 16 + 16])
+        for j in 0u64..16 { a[j] += p * r[j]; b[j] += q * s[j] }
+    }
+    let c: [f32; 32] = [0.0f32; 32]
+    for j in 0u64..16 { c[j * 2] = a[j]; c[j * 2 + 1] = b[j] }
+    for i in 0u64..16 { ring[at + i] = c[16 + i]; ring[at + 48 + i] = -c[i] }
+    ring[at + 16] = 0.0f32
+    for i in 17u64..48 { ring[at + i] = -c[48 - i] }
+    let sum: [f32; 32] = [0.0f32; 32]
+    for i in 0u64..8 {
+        let (p, q) = ((at + i * 128) % 1024, (at + i * 128 + 64) % 1024 + 32)
+        let (u, v) = (ring[p..p + 32], ring[q..q + 32])
+        let (m, n) = (window[i * 64..i * 64 + 32], window[i * 64 + 32..i * 64 + 64])
+        for j in 0u64..32 { sum[j] += u[j] * m[j] + v[j] * n[j] }
+    }
+    for j in 0u64..32 { out.push(sum[j]) }
+}

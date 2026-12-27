@@ -1,0 +1,264 @@
+/// A field the player types into: a cursor, selecting with the mouse or Shift, copy and paste, taking back, accents and every language Windows can type.
+///
+///     let name = games.TextField.new("Tuna")
+///     while g.next() {
+///         if name.show(mut g, 40.0, 40.0, 300.0) { hero = name.words.clone() }     // true in the picture in which the words changed
+///         if name.entered { ... }                                                  // Enter was pressed
+///         if !name.active { walk(g.steer()) }                                      // while it is typed into, letters are not steps
+///         g.show()
+///     }
+///
+/// It is typed into after a click on it, or after `name.take(g)`. Click elsewhere or press Escape to leave it. Several fields side by side need nothing more.
+/// What it takes is in `rules`, how it looks in `look`:
+///
+///     let age = games.TextField.new("7")
+///     age.rules.only = .Whole
+///     age.rules.most = 3
+///     let story = games.TextField.new("")
+///     story.rules.many = true                 // several lines
+///     story.look.high = 200.0
+///     story.look.hint = "Once upon a time"
+///
+/// The editing itself (`type`, `erase`, `go`, `undo`) needs no window, so a game can also do it by hand.
+namespace games
+
+/// Which letters are taken.
+@derive(Copy, Eq, Show)
+pub enum FieldOnly { Any, Whole, Number }
+
+pub struct FieldRules {
+    /// Several lines, with Enter for the next one.
+    pub many: bool = false
+    /// So many letters at most. 0: as many as one likes.
+    pub most: u64 = 0
+    /// `Whole` takes digits and a minus, `Number` also a point.
+    pub only: FieldOnly = .Any
+    /// Shows dots in place of the letters, and does not give them to the clipboard.
+    pub secret: bool = false
+    /// Can be read and copied, but not changed.
+    pub locked: bool = false
+}
+
+pub struct FieldLook {
+    /// 0: as high as one line, or four when there may be several.
+    pub high: f32 = 0.0
+    /// 0: the size of the style.
+    pub size: f32 = 0.0
+    /// A style from `g.font`. None: the first one.
+    pub style: Option<TextStyle> = .None
+    pub tint: u32 = 0xffffffff
+    pub back: u32 = 0xff30241e
+    pub rim: u32 = 0xff6a5648
+    pub rim_active: u32 = 0xffe0a860
+    pub mark: u32 = 0xff8a5a30
+    pub round: f32 = 6.0
+    /// Room between the edge and the words.
+    pub inside: f32 = 8.0
+    /// Shown paler while the field is empty.
+    pub hint: str = ""
+}
+
+pub struct TextField {
+    pub words: str
+    /// Places in `words`, counted in bytes: where the cursor stands, and where selecting began. The same when nothing is selected.
+    pub at: u64 = 0
+    pub from: u64 = 0
+    pub rules: FieldRules = FieldRules {}
+    pub look: FieldLook = FieldLook {}
+    /// It is typed into now.
+    pub active: bool = false
+    /// In this picture: Enter was pressed, Tab was pressed (then `take` the next field), or the field was left.
+    pub entered: bool = false
+    pub tabbed: bool = false
+    pub left: bool = false
+    priv changed: bool = false
+    /// What it was before, for Ctrl+Z, and what was taken back, for Ctrl+Y.
+    priv before: Vec<FieldState> = []
+    priv after: Vec<FieldState> = []
+    /// Letters typed in a row are taken back as one.
+    priv typing: bool = false
+    priv dragging: bool = false
+    priv clicked: f64 = -10.0
+    priv clicks: u32 = 0
+    /// Scrolled by so much, and when the cursor last moved.
+    priv slid_x: f32 = 0.0
+    priv slid_y: f32 = 0.0
+    priv moved: f64 = 0.0
+    /// The place across that the cursor keeps while it goes up and down.
+    priv column: f32 = -1.0
+}
+priv struct FieldState { words: str, at: u64, from: u64 }
+
+pub fn TextField.new(words: str) -> TextField { TextField { words: words.clone(), at: words.len(), from: words.len() } }
+
+/// Other words, as if they had always been there.
+pub fn TextField.set(mut f: TextField, words: str) {
+    if f.words == words { return }
+    f.words = words.clone()
+    f.at = words.len()
+    f.from = f.at
+    f.before.clear()
+    f.after.clear()
+    f.typing = false
+}
+
+/// Whether anything is selected, where it starts and ends, and what it is.
+pub fn TextField.marked(f: TextField) -> bool { f.at != f.from }
+pub fn TextField.span(f: TextField) -> (u64, u64) { if f.at < f.from { (f.at, f.from) } else { (f.from, f.at) } }
+pub fn TextField.chosen(f: TextField) -> str { let (a, b) = f.span(); f.words[a..b].clone() }
+pub fn TextField.choose_all(mut f: TextField) { f.from = 0; f.at = f.words.len(); f.typing = false }
+
+/// The words as a number, when they are one.
+pub fn TextField.number(f: TextField) -> Option<f64> { (try std.num.parse_f64(f.words.trim())).ok() }
+
+priv fn field_keep(mut f: TextField, typing: bool) {
+    if typing && f.typing { return }
+    f.typing = typing
+    f.before.push(FieldState { words: f.words.clone(), at: f.at, from: f.from })
+    if f.before.len() > 200 { f.before.drop_front(50) }
+    f.after.clear()
+}
+
+/// Puts words in the place of what is selected, or at the cursor. What the rules refuse is left out.
+pub fn TextField.type(mut f: TextField, words: str) { field_put(mut f, words, false) }
+
+priv fn field_put(mut f: TextField, words: str, typing: bool) {
+    if f.rules.locked { return }
+    let (a, b) = f.span()
+    let room: u64 = 0xffffffff
+    if f.rules.most > 0 {
+        let there = std.text.char_count(f.words) - std.text.char_count(f.words[a..b])
+        room = f.rules.most - std.num.min(there, f.rules.most)
+    }
+    let new = ""
+    for c in words.chars() {
+        let code: u32 = c
+        // In a field of one line, the end of a line is a space.
+        if code == 10u32 && !f.rules.many { code = 32u32 }
+        if code < 32u32 && code != 10u32 && code != 9u32 || code == 127u32 { continue }
+        if !field_takes(f.rules.only, code) { continue }
+        if room == 0 { break }
+        room -= 1
+        new.push_scalar(code)
+    }
+    if new.len() == 0 && (a == b || words.len() > 0) { return }
+    field_keep(mut f, typing && a == b)
+    let whole = f.words[0..a].clone()
+    whole.push(new)
+    whole.push(f.words[b..f.words.len()])
+    f.words = whole
+    f.at = a + new.len()
+    f.from = f.at
+    f.changed = true
+}
+
+priv fn field_takes(only: FieldOnly, code: u32) -> bool {
+    if only == .Any || code >= 48u32 && code <= 57u32 || code == 45u32 { return true }
+    only == .Number && (code == 46u32 || code == 101u32)
+}
+
+/// Takes away what is selected, or else the letter before the cursor (`back`) or the one behind it. `word` takes a whole word.
+pub fn TextField.erase(mut f: TextField, back: bool, word: bool = false) {
+    if f.rules.locked { return }
+    let (a, b) = f.span()
+    if a == b {
+        if back { a = field_before(f.words, b, word) } else { b = field_after(f.words, a, word) }
+        if a == b { return }
+    }
+    field_keep(mut f, false)
+    let whole = f.words[0..a].clone()
+    whole.push(f.words[b..f.words.len()])
+    f.words = whole
+    f.at = a
+    f.from = a
+    f.changed = true
+}
+
+/// Moves the cursor to a place. `mark` selects from where it was, as Shift does.
+pub fn TextField.go(mut f: TextField, to: u64, mark: bool = false) {
+    f.at = f.words.floor_char_boundary(std.num.min(to, f.words.len()))
+    if !mark { f.from = f.at }
+    f.typing = false
+}
+
+/// Takes the last change back, and brings it back again.
+pub fn TextField.undo(mut f: TextField) { field_turn(mut f, true) }
+pub fn TextField.redo(mut f: TextField) { field_turn(mut f, false) }
+
+priv fn field_turn(mut f: TextField, back: bool) {
+    let got = if back { f.before.try_pop() } else { f.after.try_pop() }
+    let .Some(s) = got else { return }
+    let now = FieldState { words: f.words.clone(), at: f.at, from: f.from }
+    if back { f.after.push(now) } else { f.before.push(now) }
+    f.at = s.at
+    f.from = s.from
+    f.words = s.words.clone()
+    f.typing = false
+    f.changed = true
+}
+
+/// The place of the letter, or of the word, before or behind a place. What belongs to one letter, such as its accents, stays together.
+priv fn field_before(s: str, at: u64, word: bool) -> u64 {
+    if at == 0 { return 0 }
+    let i = std.text.prev_grapheme(s, at)
+    if !word { return i }
+    // Over what is no word, and then to the start of the word.
+    while i > 0 && !field_wordy(s, i) { i = std.text.prev_grapheme(s, i) }
+    while i > 0 { let p = std.text.prev_grapheme(s, i); if !field_wordy(s, p) { break }; i = p }
+    i
+}
+priv fn field_after(s: str, at: u64, word: bool) -> u64 {
+    if at >= s.len() { return s.len() }
+    if !word { return std.text.next_grapheme(s, at) }
+    let i = at
+    while i < s.len() && field_wordy(s, i) { i = std.text.next_grapheme(s, i) }
+    while i < s.len() && !field_wordy(s, i) { i = std.text.next_grapheme(s, i) }
+    i
+}
+priv fn field_wordy(s: str, at: u64) -> bool { let c = std.text.decode_char(s, at).c; let code: u32 = c; code == 95u32 || std.text.is_alphanumeric(c) }
+
+/// The word around a place, and the line.
+priv fn field_word(s: str, at: u64) -> (u64, u64) {
+    let (a, b) = (at, at)
+    while a > 0 { let p = std.text.prev_grapheme(s, a); if !field_wordy(s, p) { break }; a = p }
+    while b < s.len() && field_wordy(s, b) { b = std.text.next_grapheme(s, b) }
+    (a, b)
+}
+priv fn field_line(s: str, at: u64) -> (u64, u64) {
+    let (a, b) = (at, at)
+    while a > 0 && s.byte(a - 1) != 10u8 { a -= 1 }
+    while b < s.len() && s.byte(b) != 10u8 { b += 1 }
+    (a, b)
+}
+
+test "typing, selecting, taking away and taking back" {
+    let f = TextField.new("")
+    f.type("hello wörld")
+    assert f.at == 12
+    f.erase(true, true)
+    assert f.words == "hello "
+    f.undo()
+    assert f.words == "hello wörld" && f.at == 12
+    f.redo()
+    assert f.words == "hello "
+    f.go(0)
+    f.go(5, true)
+    assert f.chosen() == "hello"
+    f.type("one\ntwo")
+    assert f.words == "one two "
+    f.rules.many = true
+    f.choose_all()
+    f.type("a\r\nb")
+    assert f.words == "a\nb"
+    f.rules.only = .Whole
+    f.rules.most = 4
+    f.choose_all()
+    f.type("-12x345")
+    assert f.words == "-123" && f.number() == .Some(-123.0)
+    // An accent that stands apart goes with its letter: a, e, and an accent for the e.
+    let e = TextField.new("ae")
+    e.words.push_scalar(0x301u32)
+    e.go(9)
+    e.erase(true)
+    assert e.words == "a"
+}

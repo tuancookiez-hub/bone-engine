@@ -1,0 +1,121 @@
+/// Ogg files: pages with a check sum, and in them packets of any length (RFC 3533).
+namespace games
+
+struct OggTape {
+    sums: Vec<u32> = []
+    /// Whose packets are wanted, once it is known.
+    serial: u32 = 0
+    known: bool = false
+    /// Where the next page begins, and the present one: its list of lengths, how many are left of it, and where its bytes go on.
+    next: u64 = 0
+    list: u64 = 0
+    left: u64 = 0
+    body: u64 = 0
+    /// The packet read last, with eight empty bytes behind it, and how long it is without them.
+    packet: Vec<u8> = []
+    long: u64 = 0
+}
+
+fn OggTape.new() -> OggTape {
+    let o = OggTape {}
+    for i in 0u32..256u32 {
+        let r = i << 24u32
+        for _ in 0u32..8u32 { r = if r & 0x80000000u32 != 0u32 { (r << 1u32) ^ 0x04c11db7u32 } else { r << 1u32 } }
+        o.sums.push(r)
+    }
+    o
+}
+
+/// Where the page that begins at `at` has its bytes, and where it ends. None when no whole page begins there.
+priv fn ogg_page(f: [u8], at: u64) -> Option<(u64, u64)> {
+    if at + 27 > f.len || !sound_word(f, at, "OggS") || f[at + 4] != 0u8 { return .None }
+    let count = f[at + 26].to_u64()
+    let body = at + 27 + count
+    if body > f.len { return .None }
+    let end = body
+    for n in f[at + 27..body] { end += n.to_u64() }
+    if end > f.len { return .None }
+    .Some((body, end))
+}
+
+@overflow(wrap)
+priv fn ogg_sound(f: [u8], at: u64, end: u64, sums: [u32]) -> bool {
+    let sum: u32 = 0
+    let i: u64 = 0
+    for b in f[at..end] {
+        // Its own place counts as empty.
+        let v = if i >= 22 && i < 26 { 0u32 } else { b.to_u32() }
+        sum = (sum << 8u32) ^ sums[((sum >> 24u32) ^ v).to_u64() & 255]
+        i += 1
+    }
+    sum == std.bytes.load_u32_le(f, at + 22)
+}
+
+/// Goes to the next good page of the same song. What is damaged is passed over.
+fn OggTape.turn_page(mut o: OggTape, f: [u8]) -> bool {
+    while o.next + 27 <= f.len {
+        let at = o.next
+        if ogg_page(f, at) is .Some(p) {
+            let (body, end) = p
+            if ogg_sound(f, at, end, o.sums.view_of()) {
+                o.next = end
+                let serial = std.bytes.load_u32_le(f, at + 14)
+                if o.known && serial != o.serial { continue }
+                o.known = true
+                o.serial = serial
+                o.list = at + 27
+                o.left = body - at - 27
+                o.body = body
+                let goes_on = f[at + 5] & 1u8 != 0u8
+                // The end of a packet whose start is lost.
+                if goes_on && o.packet.len() == 0 {
+                    while o.left > 0 { let n = f[o.list]; o.list += 1; o.left -= 1; o.body += n.to_u64(); if n < 255u8 { break } }
+                }
+                if !goes_on { o.packet.clear() }
+                return true
+            }
+        }
+        o.next = at + 1
+        while o.next + 4 <= f.len && !sound_word(f, o.next, "OggS") { o.next += 1 }
+    }
+    false
+}
+
+/// Reads the next packet. False at the end.
+fn OggTape.read(mut o: OggTape, f: [u8]) -> bool {
+    o.packet.clear()
+    while true {
+        while o.left > 0 {
+            let n = f[o.list].to_u64()
+            o.list += 1
+            o.left -= 1
+            o.packet.push_bytes(f[o.body..o.body + n])
+            o.body += n
+            if n < 255 {
+                o.long = o.packet.len()
+                for _ in 0u64..8 { o.packet.push(0u8) }
+                return true
+            }
+        }
+        if !o.turn_page(f) { return false }
+    }
+    false
+}
+
+/// How many samples each side has: the last page of the song says so.
+fn OggTape.length(o: OggTape, f: [u8]) -> u64 {
+    let (at, last): (u64, u64) = (0, 0)
+    while at + 27 <= f.len {
+        let page = ogg_page(f, at)
+        let .Some(p) = page else {
+            at += 1
+            while at + 4 <= f.len && !sound_word(f, at, "OggS") { at += 1 }
+            continue
+        }
+        let n = std.bytes.load_u64_le(f, at + 6)
+        // All ones: no packet ends on this page.
+        if std.bytes.load_u32_le(f, at + 14) == o.serial && n != 0xffffffffffffffffu64 && n < 0x100000000000u64 { last = n }
+        at = p.1
+    }
+    last
+}

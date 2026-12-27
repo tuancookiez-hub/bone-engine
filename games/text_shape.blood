@@ -1,0 +1,124 @@
+/// From characters to the shapes of a font: joins letters and marks, chooses the forms of Arabic letters, and carries out the rules of the font.
+namespace games
+
+/// The names of scripts in a font, in the order of the numbers in `UNI_WHAT`; the second name is an older one for the same.
+const SHAPE_SCRIPTS: [[u32; 2]; 32] = [
+    [0, 0], [0, 0], [0x6C61746E, 0], [0x6772656B, 0], [0x6379726C, 0], [0x61726D6E, 0], [0x68656272, 0], [0x61726162, 0], [0x73797263, 0], [0x64657632, 0x64657661], [0x626E6732, 0x62656E67],
+    [0x67757232, 0x67757275], [0x676A7232, 0x67756A72], [0x6F727932, 0x6F727961], [0x746D6C32, 0x74616D6C], [0x74656C32, 0x74656C75], [0x6B6E6432, 0x6B6E6461], [0x6D6C6D32, 0x6D6C796D],
+    [0x73696E68, 0], [0x74686169, 0], [0x6C616F20, 0], [0x74696274, 0], [0x6D796D32, 0x6D796D72], [0x67656F72, 0], [0x68616E67, 0], [0x65746869, 0], [0x6B686D72, 0], [0x6D6F6E67, 0],
+    [0x6B616E61, 0], [0x6B616E61, 0], [0x68616E69, 0], [0, 0],
+]
+const SHAPE_ARABIC: u32 = 7
+const SHAPE_INDIA: u32 = 9
+const SHAPE_INDIA_END: u32 = 17
+const SHAPE_THAI: u32 = 19
+
+/// The rules of one font for one script, in the groups in which they are carried out.
+struct ShapePlan { font: u64, script: u32, sub: Vec<Vec<FontLookup>> = [], pos: Vec<FontLookup> = [], old_pairs: bool = false }
+
+/// Bits of `FontItem.mask`. The first is for all letters, the next four for the forms in Arabic, the rest for the scripts of India.
+const MASK_ALONE: u32 = 2
+const MASK_END: u32 = 4
+const MASK_MIDDLE: u32 = 8
+const MASK_START: u32 = 16
+const MASK_REPH: u32 = 32
+const MASK_HALF: u32 = 64
+const MASK_AFTER: u32 = 128
+
+priv fn shape_plan(f: Font, font: u64, script: u32) -> ShapePlan {
+    let p = ShapePlan { font, script }
+    let names = SHAPE_SCRIPTS[script.to_u64()]
+    let groups: Vec<Vec<(u32, u32)>> = []
+    let (locl, ccmp, rlig, liga, clig, calt, rclt) = (0x6C6F636Cu32, 0x63636D70u32, 0x726C6967u32, 0x6C696761u32, 0x636C6967u32, 0x63616C74u32, 0x72636C74u32)
+    if script == SHAPE_ARABIC || script == SHAPE_ARABIC + 1u32 {
+        groups = [
+            [(locl, 1u32), (ccmp, 1u32)], [(0x69736F6Cu32, MASK_ALONE)], [(0x66696E61u32, MASK_END)], [(0x6D656469u32, MASK_MIDDLE)], [(0x696E6974u32, MASK_START)]
+            [(rlig, 1u32)], [(calt, 1u32), (rclt, 1u32), (liga, 1u32), (clig, 1u32), (0x6D736574u32, 1u32)]
+        ]
+    } else if script >= SHAPE_INDIA && script <= SHAPE_INDIA_END {
+        // nukt, akhn, rphf, rkrf, pref, blwf, abvf, half, pstf, vatu, cjct, each by itself; then the rest together.
+        groups = [
+            [(locl, 1u32), (ccmp, 1u32)], [(0x6E756B74u32, 1u32)], [(0x616B686Eu32, 1u32)], [(0x72706866u32, MASK_REPH)], [(0x726B7266u32, 1u32)], [(0x70726566u32, MASK_AFTER)]
+            [(0x626C7766u32, MASK_AFTER)], [(0x61627666u32, MASK_AFTER)], [(0x68616C66u32, MASK_HALF)], [(0x70737466u32, MASK_AFTER)], [(0x76617475u32, 1u32)], [(0x636A6374u32, 1u32)]
+            [(0x696E6974u32, MASK_START), (0x70726573u32, 1u32), (0x61627673u32, 1u32), (0x626C7773u32, 1u32), (0x70737473u32, 1u32), (0x68616C6Eu32, 1u32), (rlig, 1u32), (calt, 1u32), (clig, 1u32), (liga, 1u32), (rclt, 1u32)]
+        ]
+    } else if script == 24u32 { groups = [[(locl, 1u32), (ccmp, 1u32)], [(0x6C6A6D6Fu32, MASK_START)], [(0x766A6D6Fu32, MASK_MIDDLE)], [(0x746A6D6Fu32, MASK_END)], [(liga, 1u32), (clig, 1u32), (rlig, 1u32)]] }
+    else { groups = [[(locl, 1u32), (ccmp, 1u32), (rlig, 1u32), (liga, 1u32), (clig, 1u32), (calt, 1u32), (rclt, 1u32)]] }
+    let b = f.file.view_of()
+    for g in groups { let l: Vec<FontLookup> = []; rules_find(b, f.rules.sub, names, g.view_of(), mut l) catch { _ => () }; p.sub.push(l) }
+    let kern = 0x6B65726Eu32
+    rules_find(b, f.rules.pos, names, [(kern, 1u32)], mut p.pos) catch { _ => () }
+    p.old_pairs = p.pos.len() == 0 && f.pair_count > 0
+    let all = [(kern, 1u32), (0x64697374u32, 1u32), (0x63757273u32, 1u32), (0x6D61726Bu32, 1u32), (0x6D6B6D6Bu32, 1u32), (0x6162766Du32, 1u32), (0x626C776Du32, 1u32)]
+    rules_find(b, f.rules.pos, names, all, mut p.pos) catch { _ => () }
+    p
+}
+
+/// Turns characters that share a font, a script and a direction into shapes with their places, in units of the font and in the order of reading.
+priv fn shape_run(f: Font, p: ShapePlan, codes: [u32], what: [u32], from: [u32], end: u32, backwards: bool, mut items: Vec<FontItem>, mut spare: Vec<FontItem>) {
+    items.clear()
+    for i in 0..codes.len {
+        let (code, at, to) = (codes[i], from[i], if i + 1 < codes.len { from[i + 1] } else { end })
+        // How an emoji is to look was asked for when the font was chosen.
+        if code >= 0xfe00u32 && code <= 0xfe0fu32 && items.len() > 0 { items[items.len() - 1].to = to; continue }
+        if items.len() > 0 && (what[i] & 0x8000u32 != 0u32 || code >= 0x1161u32 && code < 0x11c3u32) {
+            let last = items[items.len() - 1]
+            let one = uni_joined(last.code, code)
+            if one != 0u32 && f.shape(one) != 0u32 { items[items.len() - 1].code = one; items[items.len() - 1].glyph = f.shape(one); items[items.len() - 1].to = to; continue }
+        }
+        // The Thai and Lao long "am" is a ring above and a letter behind it; the ring belongs under the tone.
+        if code == 0xe33u32 || code == 0xeb3u32 {
+            let (ring, letter) = if code == 0xe33u32 { (0xe4du32, 0xe32u32) } else { (0xecdu32, 0xeb2u32) }
+            if f.shape(ring) != 0u32 {
+                let k = items.len()
+                items.push(FontItem { glyph: f.shape(ring), code: ring, at, to })
+                while k > 0 && (items[k - 1].code & 0xff7fu32) >= 0xe48u32 && (items[k - 1].code & 0xff7fu32) <= 0xe4bu32 { let t = items[k - 1]; items[k - 1] = items[k]; items[k] = t; k -= 1 }
+                items.push(FontItem { glyph: f.shape(letter), code: letter, at, to })
+                continue
+            }
+        }
+        let seen = if backwards { uni_mirror(code) } else { code }
+        let shape = f.shape(if code < 32u32 { 32u32 } else { seen })
+        items.push(FontItem { glyph: shape, code, at, to })
+        // The sign for a double letter stands under the vowels.
+        if code == 0x651u32 {
+            let k = items.len() - 1
+            while k > 0 && items[k - 1].code >= 0x64bu32 && items[k - 1].code <= 0x650u32 { let t = items[k - 1]; items[k - 1] = items[k]; items[k] = t; k -= 1 }
+        }
+    }
+    for i in 0..items.len() { let v = items[i]; rules_name(f, mut v); items[i] = v }
+    let joined: u32 = 0
+    let india = p.script >= SHAPE_INDIA && p.script <= SHAPE_INDIA_END
+    if p.script == SHAPE_ARABIC || p.script == SHAPE_ARABIC + 1u32 { shape_arabic(mut items) }
+    if p.script == 24u32 { for i in 0..items.len() { let c = items[i].code; if c >= 0x1100u32 && c < 0x1160u32 { items[i].mask |= MASK_START } else if c >= 0x1160u32 && c < 0x11a8u32 { items[i].mask |= MASK_MIDDLE } else if c >= 0x11a8u32 && c < 0x1200u32 { items[i].mask |= MASK_END } } }
+    if india { india_first(f, p.script, mut items, mut spare) }
+    for g in 0..p.sub.len() {
+        if india && g == p.sub.len() - 1 { india_last(p.script, mut items, mut spare) }
+        if p.sub[g].len() > 0 { sub_run(f, mut items, p.sub[g], mut joined) }
+        // Only the fifth group makes the r that stands in front.
+        if india && g == 5 { for i in 0..items.len() { if items[i].role == INDIA_PULL && items[i].joined == 0u32 { items[i].role = INDIA_STOP } } }
+    }
+    for i in 0..items.len() {
+        let c = items[i].code
+        items[i].wide = if c == 9u32 { f.wide(f.shape(32u32)) * 4.0f32 } else if c < 32u32 || (c >= 0xadu32 && uni(c) & 0x10000u32 != 0u32) { 0.0f32 } else { f.wide(items[i].glyph) }
+    }
+    if p.pos.len() > 0 { pos_run(f, mut items, p.pos, backwards) }
+    if p.old_pairs { for i in 1..std.num.max(items.len(), 1) { items[i - 1].wide += f.pair(items[i - 1].glyph, items[i].glyph) } }
+    if f.rules.def.len > 0 && !india { for i in 0..items.len() { if items[i].kind == 3u32 { items[i].wide = 0.0 } } }
+}
+
+/// Which of its four forms each letter takes. A letter joins the next one when both want to; marks between them do not matter.
+priv fn shape_arabic(mut items: Vec<FontItem>) {
+    let before: u64 = 0
+    let can = false
+    for i in 0..items.len() {
+        let j = (uni(items[i].code) >> 4u32) & 7u32
+        // 1 to 4: joins the next one, the one before, both, or both without a form of its own. 5: a mark.
+        if j == 5u32 { continue }
+        let back = can && (j == 2u32 || j == 3u32 || j == 4u32)
+        if back { let m = items[before].mask; items[before].mask = if m & MASK_END != 0u32 { m & ~MASK_END | MASK_MIDDLE } else { m & ~MASK_ALONE | MASK_START } }
+        if j != 0u32 { items[i].mask |= if back { MASK_END } else { MASK_ALONE } }
+        can = j == 1u32 || j == 3u32 || j == 4u32
+        before = i
+    }
+}

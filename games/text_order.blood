@@ -1,0 +1,185 @@
+/// Which way text runs when Arabic or Hebrew stands beside Latin and numbers, from Unicode's public report 9 (the bidirectional algorithm).
+/// The invisible signs that force a direction by hand are not obeyed.
+namespace games
+
+/// The names of the report: strong ones, numbers, and neutral ones.
+const RUNS_L: u32 = 0
+const RUNS_R: u32 = 1
+const RUNS_AL: u32 = 2
+const RUNS_EN: u32 = 3
+const RUNS_ES: u32 = 4
+const RUNS_ET: u32 = 5
+const RUNS_AN: u32 = 6
+const RUNS_CS: u32 = 7
+const RUNS_NSM: u32 = 8
+const RUNS_BN: u32 = 9
+const RUNS_B: u32 = 10
+const RUNS_S: u32 = 11
+const RUNS_WS: u32 = 12
+const RUNS_ON: u32 = 13
+
+/// Everything the tables say about a character.
+@overflow(wrap)
+priv fn uni(code: u32) -> u32 {
+    let (low, high): (u64, u64) = (0, UNI_FROM.len())
+    while high - low > 1 { let mid = (low + high) / 2; if UNI_FROM[mid] <= code { low = mid } else { high = mid } }
+    UNI_WHAT[low]
+}
+priv fn uni_script(what: u32) -> u32 { (what >> 7u32) & 31u32 }
+priv fn uni_break(what: u32) -> u32 { (what >> 12u32) & 7u32 }
+priv fn text_is_mark(code: u32) -> bool { code >= 768u32 && uni(code) & 0x8000u32 != 0u32 }
+
+/// The sign that looks the other way, or the same.
+priv fn uni_mirror(code: u32) -> u32 {
+    if code > 65535u32 { return code }
+    let (low, high): (u64, u64) = (0, UNI_MIRROR.len())
+    while low < high {
+        let mid = (low + high) / 2
+        let c = UNI_MIRROR[mid] >> 16u32
+        if c == code { return UNI_MIRROR[mid] & 0xffffu32 }
+        if c < code { low = mid + 1 } else { high = mid }
+    }
+    code
+}
+
+/// The one character for a letter and a mark behind it. 0 when there is none.
+priv fn uni_joined(letter: u32, mark: u32) -> u32 {
+    // The syllables of Korean are reckoned and not listed.
+    if letter >= 0x1100u32 && letter < 0x1113u32 && mark >= 0x1161u32 && mark < 0x1176u32 { return 0xac00u32 + ((letter - 0x1100u32) * 21u32 + mark - 0x1161u32) * 28u32 }
+    if letter >= 0xac00u32 && letter <= 0xd7a3u32 && (letter - 0xac00u32) % 28u32 == 0u32 && mark > 0x11a7u32 && mark < 0x11c3u32 { return letter + mark - 0x11a7u32 }
+    let wanted = (mark.to_u64() << 21u64) | letter.to_u64()
+    let (low, high): (u64, u64) = (0, UNI_PAIR.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if UNI_PAIR[mid] == wanted { return UNI_ONE[mid] }
+        if UNI_PAIR[mid] < wanted { low = mid + 1 } else { high = mid }
+    }
+    0u32
+}
+
+/// Memory for one paragraph, used again.
+struct TextOrder { kinds: Vec<u32> = [], where_: Vec<u32> = [], open: Vec<(u32, u32)> = [], pairs: Vec<(u32, u32)> = [], levels: Vec<u32> = [] }
+
+/// The level of each character goes to `o.levels`: even runs to the right, odd to the left. Gives that of the paragraph, from its first letter.
+priv fn order_run(mut o: TextOrder, codes: [u32], what: [u32]) -> u32 {
+    o.levels.clear()
+    let plain = true
+    for w in what { let k = w & 15u32; if k == RUNS_R || k == RUNS_AL || k == RUNS_AN { plain = false; break } }
+    if plain { for _ in codes { o.levels.push(0u32) }; return 0u32 }
+    let base = 0u32
+    for w in what { let k = w & 15u32; if k == RUNS_L { break }; if k == RUNS_R || k == RUNS_AL { base = 1u32; break } }
+    // Signs that are only for machines take no part.
+    o.kinds.clear()
+    o.where_.clear()
+    for i in 0..codes.len { let k = what[i] & 15u32; if k != RUNS_BN { o.kinds.push(k); o.where_.push(i.to_u32()) } }
+    order_weak(mut o.kinds, base)
+    order_brackets(mut o, codes, what, base)
+    order_neutral(mut o.kinds, base)
+    for _ in codes { o.levels.push(TEXT_NONE) }
+    for i in 0..o.kinds.len() {
+        let k = o.kinds[i]
+        o.levels[o.where_[i].to_u64()] = if k == RUNS_L { base * 2u32 } else if k == RUNS_R { 1u32 } else { 2u32 }
+    }
+    // Spaces at the end belong to the paragraph, and what took no part to the character before it.
+    let i = codes.len
+    while i > 0 { let k = what[i - 1] & 15u32; if k == RUNS_WS || k == RUNS_BN || k == RUNS_S || k == RUNS_B { i -= 1; o.levels[i] = base } else { break } }
+    let before = base
+    for j in 0..codes.len { if o.levels[j] == TEXT_NONE { o.levels[j] = before }; before = o.levels[j] }
+    base
+}
+
+/// Numbers, their signs, and marks: the rules W1 to W7.
+priv fn order_weak(mut k: Vec<u32>, base: u32) {
+    let n = k.len()
+    let before = base
+    for i in 0..n { if k[i] == RUNS_NSM { k[i] = before }; before = k[i] }
+    let strong = base
+    for i in 0..n { if k[i] <= RUNS_AL { strong = k[i] } else if k[i] == RUNS_EN && strong == RUNS_AL { k[i] = RUNS_AN } }
+    for i in 0..n { if k[i] == RUNS_AL { k[i] = RUNS_R } }
+    for i in 1..std.num.max(n, 2) - 1 {
+        if n < 3 { break }
+        let (a, c) = (k[i - 1], k[i + 1])
+        if a == c && (a == RUNS_EN && (k[i] == RUNS_ES || k[i] == RUNS_CS) || a == RUNS_AN && k[i] == RUNS_CS) { k[i] = a }
+    }
+    let i: u64 = 0
+    while i < n {
+        if k[i] != RUNS_ET { i += 1; continue }
+        let end = i
+        while end < n && k[end] == RUNS_ET { end += 1 }
+        let number = i > 0 && k[i - 1] == RUNS_EN || end < n && k[end] == RUNS_EN
+        for j in i..end { k[j] = if number { RUNS_EN } else { RUNS_ON } }
+        i = end
+    }
+    strong = base
+    for j in 0..n {
+        if k[j] == RUNS_ES || k[j] == RUNS_CS { k[j] = RUNS_ON }
+        if k[j] <= RUNS_R { strong = k[j] } else if k[j] == RUNS_EN && strong == RUNS_L { k[j] = RUNS_L }
+    }
+}
+
+/// Which way a kind counts for its neighbours. 9 for none.
+priv fn order_way(k: u32) -> u32 { if k == RUNS_L { 0u32 } else if k == RUNS_R || k == RUNS_EN || k == RUNS_AN { 1u32 } else { 9u32 } }
+
+/// Two brackets that belong together run the same way: the rule N0.
+priv fn order_brackets(mut o: TextOrder, codes: [u32], what: [u32], base: u32) {
+    o.open.clear()
+    o.pairs.clear()
+    for i in 0..o.kinds.len() {
+        if o.kinds[i] != RUNS_ON { continue }
+        let at = o.where_[i].to_u64()
+        let side = (what[at] >> 18u32) & 3u32
+        if side == 1u32 { if o.open.len() >= 63 { break }; o.open.push((uni_mirror(codes[at]), i.to_u32())) }
+        if side == 2u32 {
+            let j = o.open.len()
+            while j > 0 { j -= 1; if o.open[j].0 == codes[at] { o.pairs.push((o.open[j].1, i.to_u32())); o.open.truncate(j); break } }
+        }
+    }
+    o.pairs.sort_by { a, b => a.0.cmp(b.0) }
+    for n in 0..o.pairs.len() {
+        let (from, to) = (o.pairs[n].0.to_u64(), o.pairs[n].1.to_u64())
+        let (same, other) = (false, false)
+        for i in from + 1..to { let w = order_way(o.kinds[i]); if w == base { same = true; break }; if w != 9u32 { other = true } }
+        if !same && !other { continue }
+        let way = base
+        if !same {
+            let (i, before) = (from, base)
+            while i > 0 { i -= 1; let w = order_way(o.kinds[i]); if w != 9u32 { before = w; break } }
+            way = before
+        }
+        o.kinds[from] = way
+        o.kinds[to] = way
+        let i = to + 1
+        while i < o.kinds.len() && what[o.where_[i].to_u64()] & 15u32 == RUNS_NSM { o.kinds[i] = way; i += 1 }
+    }
+}
+
+/// What lies between two that run the same way runs so too, all else as the paragraph: the rules N1 and N2.
+priv fn order_neutral(mut k: Vec<u32>, base: u32) {
+    let (i, n) = (0u64, k.len())
+    let before = base
+    while i < n {
+        let w = order_way(k[i])
+        if w != 9u32 { before = w; i += 1; continue }
+        let end = i
+        while end < n && order_way(k[end]) == 9u32 { end += 1 }
+        let after = if end < n { order_way(k[end]) } else { base }
+        for j in i..end { k[j] = if before == after { before } else { base } }
+        i = end
+    }
+}
+
+priv fn order_try(mut o: TextOrder, s: str) -> u32 {
+    let (codes, what): (Vec<u32>, Vec<u32>) = ([], [])
+    let at: u64 = 0
+    while at < s.len() { let c = std.text.decode_char(s, at); let code: u32 = c.c; codes.push(code); what.push(uni(code)); at += c.len }
+    order_run(mut o, codes.view_of(), what.view_of())
+}
+test "a number and brackets within Hebrew, and Hebrew within Latin" {
+    let o = TextOrder {}
+    assert order_try(mut o, "a \u{5d0}\u{5d1} b") == 0u32
+    let one = [0u32, 0, 1, 1, 0, 0]
+    for i in 0..one.len() { assert o.levels[i] == one[i] }
+    assert order_try(mut o, "\u{5d0} (12) a") == 1u32
+    let two = [1u32, 1, 1, 2, 2, 1, 1, 2]
+    for i in 0..two.len() { assert o.levels[i] == two[i] }
+}

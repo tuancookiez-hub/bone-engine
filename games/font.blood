@@ -1,4 +1,4 @@
-/// A font file (.ttf), read by hand: which letter has which shape, how wide it is, and the shape itself as points.
+/// A font file (.ttf, .otf, .ttc), read by hand: which letter has which shape, how wide it is, and the shape itself as points.
 /// Most games only need `games/text.blood`. A game brings its own font file; Bone Engine has none.
 ///
 ///     let font = games.Font.read(std.sys.Fs.read("my-font.ttf")?)?
@@ -14,7 +14,7 @@ pub enum FontError {
     Cut
     /// One of the tables every letter needs is not there.
     Missing
-    /// Its shapes are written in the way of PostScript (.otf), which is not read.
+    /// Its shapes are written in a newer way of PostScript (CFF2), which is not read.
     PostScript
     /// A number in it cannot be right.
     Broken
@@ -39,6 +39,11 @@ pub struct Font {
     priv codes_long: bool
     priv pairs: u64
     priv pair_count: u64
+    /// Shapes in the way of PostScript, and where their table lies.
+    priv drawn: Option<CffFont> = .None
+    priv drawn_at: FontTable = FontTable {}
+    priv rules: FontRules = FontRules {}
+    priv colours: FontColours = FontColours {}
     /// How many shapes it has.
     pub count: u32
     /// All lengths are in these units: so many for the size of the font.
@@ -81,15 +86,15 @@ priv fn font_must(b: [u8], start: u64, name: u32, least: u64) -> FontTable fails
     t
 }
 
-/// Reads a font from the bytes of its file. From a collection (.ttc) it takes the first one.
-pub fn Font.read(move file: Vec<u8>) -> Font fails { FontError } {
+/// Reads a font from the bytes of its file. From a collection (.ttc) it takes the one with number `nth`.
+pub fn Font.read(move file: Vec<u8>, nth: u32 = 0) -> Font fails { FontError } {
     let b = file.view_of()
     if b.len < 12 { fail .NotAFont }
     let start: u64 = 0
-    if font_u32(b, 0)? == 0x74746366u32 { start = font_u32(b, 12)?.to_u64() }
+    if font_u32(b, 0)? == 0x74746366u32 { if nth >= font_u32(b, 8)? { fail .Missing }; start = font_u32(b, 12 + nth.to_u64() * 4)?.to_u64() }
     let kind = font_u32(b, start)?
-    if kind == 0x4F54544Fu32 { fail .PostScript }
-    if kind != 0x10000u32 && kind != 0x74727565u32 { fail .NotAFont }
+    let script = kind == 0x4F54544Fu32
+    if !script && kind != 0x10000u32 && kind != 0x74727565u32 { fail .NotAFont }
 
     let head = font_must(b, start, 0x68656164u32, 54)?
     let units = font_u16(b, head.at + 18)?
@@ -103,12 +108,26 @@ pub fn Font.read(move file: Vec<u8>) -> Font fails { FontError } {
     let width_count = font_u16(b, line.at + 34)?
     if width_count == 0u32 || width_count > count { fail .Broken }
     let widths = font_must(b, start, 0x686D7478u32, width_count.to_u64() * 4)?
-    let places = font_must(b, start, 0x6C6F6361u32, (count.to_u64() + 1) * if long_places { 4u64 } else { 2u64 })?
-    let shapes = font_must(b, start, 0x676C7966u32, 0)?
+    let (places, shapes, drawn_at) = (FontTable {}, FontTable {}, FontTable {})
+    let drawn: Option<CffFont> = .None
+    if script {
+        let own = font_table(b, start, 0x43464620u32)?
+        let .Some(c) = own else { fail .PostScript }
+        drawn_at = c
+        let read = cff_read(b[c.at..c.at + c.len])?
+        if read.glyphs.count < count.to_u64() { fail .Broken }
+        drawn = .Some(read)
+    } else {
+        places = font_must(b, start, 0x6C6F6361u32, (count.to_u64() + 1) * if long_places { 4u64 } else { 2u64 })?
+        shapes = font_must(b, start, 0x676C7966u32, 0)?
+    }
+    let none = FontTable {}
+    let rules = FontRules { sub: font_table(b, start, 0x47535542u32)? ?? none, pos: font_table(b, start, 0x47504F53u32)? ?? none, def: font_table(b, start, 0x47444546u32)? ?? none }
+    let colours = colour_read(b, font_table(b, start, 0x434F4C52u32)?, font_table(b, start, 0x4350414Cu32)?)?
     let (codes, codes_long) = font_codes(b, font_must(b, start, 0x636D6170u32, 4)?)?
     let (pairs, pair_count) = font_pairs(b, font_table(b, start, 0x6B65726Eu32)?)?
     let (up, down, gap) = (font_i16(b, line.at + 4)?.to_f32(), -font_i16(b, line.at + 6)?.to_f32(), font_i16(b, line.at + 8)?.to_f32())
-    Font { file, shapes, places, long_places, widths, width_count, codes, codes_long, pairs, pair_count, count, units: units.to_f32(), up, down, gap }
+    Font { file, shapes, places, long_places, widths, width_count, codes, codes_long, pairs, pair_count, drawn, drawn_at, rules, colours, count, units: units.to_f32(), up, down, gap }
 }
 
 /// The list that tells which character has which shape: one with all of Unicode before one with its first 65,536.
@@ -132,7 +151,7 @@ priv fn font_codes(b: [u8], t: FontTable) -> (u64, bool) fails { FontError } {
     (short, false)
 }
 
-/// Pairs that stand closer together, from the old and simple table `kern`. Many newer fonts keep theirs in `GPOS` only, which is not read.
+/// Pairs that stand closer together, from the old and simple table `kern`. Newer fonts keep theirs in `GPOS`: `font_pos.blood`.
 priv fn font_pairs(b: [u8], table: Option<FontTable>) -> (u64, u64) fails { FontError } {
     let .Some(t) = table else { return (0, 0) }
     if font_u16(b, t.at)? != 0u32 { return (0, 0) }
@@ -226,6 +245,7 @@ priv fn font_points(f: Font, shape: u32, mut out: Vec<FontPoint>, deep: u32, mut
     parts += 1u32
     if deep > 6u32 || parts > 100u32 || shape >= f.count { fail .Broken }
     let b = f.file.view_of()
+    if f.drawn is .Some(c) { cff_points(b[f.drawn_at.at..f.drawn_at.at + f.drawn_at.len], c, shape, mut out)?; return }
     let n = shape.to_u64()
     let (from, to) = if f.long_places { (font_u32(b, f.places.at + n * 4)?.to_u64(), font_u32(b, f.places.at + n * 4 + 4)?.to_u64()) }
         else { (font_u16(b, f.places.at + n * 2)?.to_u64() * 2, font_u16(b, f.places.at + n * 2 + 2)?.to_u64() * 2) }

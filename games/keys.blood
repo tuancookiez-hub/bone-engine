@@ -43,6 +43,9 @@ pub struct Keys {
     priv marks: Vec<u8> = Vec.filled(256, 0u8)
     /// The keys that changed since the last picture.
     priv changed: Vec<u32> = []
+    /// What was typed since the last picture, in order: for `TextField` (games/text_field.blood).
+    pub typed: Vec<Typed> = []
+    priv half: u32 = 0
     /// Mouse buttons that are down.
     priv buttons: u32 = 0
 }
@@ -65,6 +68,7 @@ pub fn Keys.turn(mut k: Keys, key: u32, down: bool) {
 pub fn Keys.next(mut k: Keys) {
     for key in k.changed { k.marks[key.to_u64()] = k.marks[key.to_u64()] & KEY_IS_DOWN }
     k.changed.clear()
+    k.typed.clear()
 }
 
 /// Everything goes up, because another window has the keyboard now and nobody would tell.
@@ -72,6 +76,7 @@ pub fn Keys.let_go(mut k: Keys) { for key in 0u32..256u32 { k.turn(key, false) }
 
 /// Whether a message of Windows was about a key or a mouse button. `w` is the first number that came with it.
 priv fn keys_message(mut k: Keys, what: u32, w: u64) -> bool {
+    typed_message(mut k, what, w)
     let key = w.to_u32() & 0xffffu32
     // The two buttons at the side share one message.
     let side = if (w >> 16u64) & 0xffff == 1 { MOUSE_BACK } else { MOUSE_FORWARD }

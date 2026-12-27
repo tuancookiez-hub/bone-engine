@@ -87,3 +87,23 @@ test "letters can lie on a part of a larger sheet" {
     t.copy_into(mut sheet)
     assert sheet[10 * 64 + 43] == 5u32 && sheet[10 * 64 + 44] == 0u32 && sheet[17 * 64 + 51] == WHITE
 }
+
+test "a sheet that may grow does, and letters drawn denser stand where they stood" {
+    let t = Text.new(20u32, 20u32)
+    t.grows(80u32)
+    let font = t.add(Font.read(font_made(true))?)
+    let style = t.style(font, 26.0)
+    let (a, b): (Vec<Picture>, Vec<Picture>) = ([], [])
+    t.write(mut a, style, "ABE", 10.0, 10.0, TextLook { still: false })
+    assert a.len() == 3 && t.failed == 0 && t.w > 20u32
+    t.forget(2.0)
+    t.write(mut b, style, "ABE", 10.0, 10.0, TextLook { still: false })
+    for i in 0..3 { assert (a[i].x - b[i].x).abs() < 1.0f32 && (a[i].y - b[i].y).abs() < 1.0f32 }
+}
+
+test "a cursor in Hebrew stands on the left of what was read" {
+    let (t, style) = text_ready(128u32, 128u32)?
+    let s = "A\u{5d0}\u{5d1}"
+    // A to the right, then the two Hebrew letters from right to left.
+    assert t.caret(style, s, TextLook {}, 1).x > 17.9f32 && (t.caret(style, s, TextLook {}, 3).x - 12.0f32).abs() < 0.01f32
+}

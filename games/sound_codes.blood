@@ -1,0 +1,132 @@
+/// What Ogg Vorbis and MP3 have in common: codes of different lengths, and turning frequencies back into samples.
+namespace games
+
+/// Codes where the frequent ones are short. `quick` answers the first ten bits, all longer ones are searched for.
+struct SoundCodes {
+    /// What the code stands for times 64, plus how long it is. 0: longer than ten bits, or none.
+    quick: Vec<u32> = []
+    /// The long ones, from the highest bit downwards and in order, and what they stand for as above.
+    codes: Vec<u32> = []
+    means: Vec<u32> = []
+}
+
+/// `list`: each code with its first bit on top, how long it is, and what it stands for. `low_first`: the file gives its bits from the lowest on.
+priv fn sound_codes(list: [(u32, u32, u32)], low_first: bool) -> SoundCodes {
+    let c = SoundCodes { quick: Vec.filled<u32>(1024, 0u32) }
+    let long: Vec<(u32, u32)> = []
+    for (code, len, what) in list {
+        let word = (what << 6u32) | len
+        if len > 10u32 { long.push((code, word)); continue }
+        // Every row of ten bits that begins with it.
+        let first = code >> 22u32
+        for more in 0u32..(1u32 << (10u32 - len)) {
+            let row = first | more
+            c.quick[(if low_first { row.reverse_bits() >> 22u32 } else { row }).to_u64()] = word
+        }
+    }
+    long.sort_by { a, b => a.0.cmp(b.0) }
+    for (code, word) in long { c.codes.push(code); c.means.push(word) }
+    c
+}
+
+/// The word (as in `quick`) for the code that begins with these 32 bits, the first one on top. 0 when there is none.
+fn SoundCodes.long(c: SoundCodes, bits: u32) -> u32 {
+    let (low, high): (u64, u64) = (0, c.codes.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if c.codes[mid] <= bits { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { return 0u32 }
+    let word = c.means[low - 1]
+    if (c.codes[low - 1] ^ bits) >> (32u32 - (word & 63u32)) != 0u32 { return 0u32 }
+    word
+}
+
+/// Turns `size` frequencies into samples (a DCT of the fourth kind) by way of a Fourier transform of half that size. `size` is a power of two.
+struct SoundTurn {
+    size: u64
+    /// Turns before and after, then the ones within: cosine and sine.
+    round_c: Vec<f32> = []
+    round_s: Vec<f32> = []
+    last_c: Vec<f32> = []
+    last_s: Vec<f32> = []
+    step_c: Vec<f32> = []
+    step_s: Vec<f32> = []
+    order: Vec<u32> = []
+    re: Vec<f32> = []
+    im: Vec<f32> = []
+}
+
+fn SoundTurn.new(size: u64) -> SoundTurn {
+    let half = size / 2
+    let t = SoundTurn { size, re: Vec.filled<f32>(half, 0.0f32), im: Vec.filled<f32>(half, 0.0f32) }
+    for n in 0..half {
+        let a = std.f64.PI * (n * 4 + 1).to_f64() / (size * 4).to_f64()
+        t.round_c.push(std.f64.cos(a).to_f32())
+        t.round_s.push(std.f64.sin(a).to_f32())
+        let z = std.f64.PI * n.to_f64() / size.to_f64()
+        t.last_c.push(std.f64.cos(z).to_f32())
+        t.last_s.push(std.f64.sin(z).to_f32())
+        let b = std.f64.TAU * n.to_f64() / half.to_f64()
+        t.step_c.push(std.f64.cos(b).to_f32())
+        t.step_s.push(std.f64.sin(b).to_f32())
+        let (back, rest, width): (u64, u64, u64) = (0, n, half)
+        while width > 1 { back = back * 2 + rest % 2; rest /= 2; width /= 2 }
+        t.order.push(back.to_u32())
+    }
+    t
+}
+
+/// `x` in place. No factor is put in.
+@overflow(wrap)
+fn SoundTurn.run(mut t: SoundTurn, mut x: [f32]) {
+    let n = t.size / 2
+    for i in 0..n {
+        let (a, b) = (x[i * 2], x[t.size - 1 - i * 2])
+        let (c, s) = (t.round_c[i], t.round_s[i])
+        let to = t.order[i].to_u64()
+        t.re[to] = a * c + b * s
+        t.im[to] = b * c - a * s
+    }
+    sound_fourier(mut t.re, mut t.im, t.step_c.view_of(), t.step_s.view_of(), n)
+    for i in 0..n {
+        let (a, b, c, s) = (t.re[i], t.im[i], t.last_c[i], t.last_s[i])
+        x[i * 2] = a * c + b * s
+        x[t.size - 1 - i * 2] = a * s - b * c
+    }
+}
+
+@overflow(wrap)
+priv fn sound_fourier(mut re: Vec<f32>, mut im: Vec<f32>, c: [f32], s: [f32], n: u64) {
+    let (wide, skip): (u64, u64) = (1, n / 2)
+    while wide < n {
+        let at: u64 = 0
+        while at < n {
+            for k in 0..wide {
+                let (p, q) = (at + k, at + k + wide)
+                let (wc, ws) = (c[k * skip], s[k * skip])
+                let (a, b) = (re[q] * wc + im[q] * ws, im[q] * wc - re[q] * ws)
+                let (u, v) = (re[p], im[p])
+                re[q] = u - a
+                im[q] = v - b
+                re[p] = u + a
+                im[p] = v + b
+            }
+            at += wide * 2
+        }
+        wide *= 2
+        skip /= 2
+    }
+}
+
+test "the quick way gives the same samples as the sum it stands for" {
+    let t = SoundTurn.new(32)
+    let x = Vec.from_fn<f32>(32) { i => ((i * 37 + 11) % 64).to_f32() / 32.0f32 - 1.0f32 }
+    let y = x.clone()
+    t.run(mut y.items.slice_mut(0, 32))
+    for m in 0u64..32 {
+        let sum = 0.0
+        for k in 0u64..32 { sum += x[k].to_f64() * std.f64.cos(std.f64.PI / 32.0 * (m.to_f64() + 0.5) * (k.to_f64() + 0.5)) }
+        assert (sum.to_f32() - y[m]).abs() < 0.0001f32
+    }
+}

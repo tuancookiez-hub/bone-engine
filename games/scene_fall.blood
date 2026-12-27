@@ -1,70 +1,80 @@
-/// STAND-IN until `games.Hulls` (3D bodies of the part "physics") is joined: things fall straight, stop on what is under them and bounce. They do not tip, and
-/// slanted things count as the upright box around them. Only `games/scene_play.blood` calls it.
+/// The bodies of a scene in 3D, with `games.Hulls`. Only `games/scene_play.blood` calls it.
 namespace games
 
+/// Which thing a body stands for, and where it put it last.
 @derive(Copy)
-struct SceneFaller { thing: u64, place: V3, half: V3, speed: V3 = V3 {}, moves: bool, hollow: bool, stands: bool = false, bounce: f32, grip: f32, at: V3 }
-struct SceneFall { pull: f32 = 9.81, list: Vec<SceneFaller> = [], met: Vec<SceneTouch> = [], met_before: Vec<SceneTouch> = [] }
+struct SceneFaller { thing: u64, who: Entity, moves: bool, at: V3, turn: V3, off: V3 }
+struct SceneFall { pull: f32 = 9.81, hulls: Hulls = Hulls {}, all: Entities = Entities.new(), list: Vec<SceneFaller> = [] }
 
 priv fn scene_fall_empty(f: SceneFall) -> bool { f.list.len() == 0 }
-priv fn scene_fall_push(mut l: Level, i: u64, by: V3) { for k in 0..l.stage.solids.list.len() { if l.stage.solids.list[k].thing == i { l.stage.solids.list[k].speed = l.stage.solids.list[k].speed.plus(by) } } }
-priv fn scene_fall_stands(l: Level, i: u64) -> bool { l.stage.solids.list.any { f => f.thing == i && f.stands } }
-priv fn scene_fall_touches(l: Level, mut out: Vec<SceneTouch>) { for t in l.stage.solids.met { out.push(t) } }
-priv fn scene_fall_meet(mut f: SceneFall, a: u64, b: u64) {
-    let (a, b) = if a < b { (a, b) } else { (b, a) }
-    if !(f.met.any { t => t.a == a && t.b == b }) { let fresh = !(f.met_before.any { t => t.a == a && t.b == b }); f.met.push(SceneTouch { a, b, fresh }) }
+
+/// The mesh of a thing as large as it is in the world.
+priv fn scene_fall_mesh(l: Level, i: u64, size: V3) -> Mesh {
+    let m = l.mesh(i) ?? Mesh.box(1.0, 1.0, 1.0)
+    for k in 0..m.corners.len() { m.corners[k].x *= size.x; m.corners[k].y *= size.y; m.corners[k].z *= size.z }
+    m
 }
 
 priv fn scene_fall_add(mut l: Level, i: u64) {
-    let (p, size) = (l.places[i], l.solid_size(i))
-    let flat: f32 = if l.things[i].kind == .Floor { 0.0 } else { size.y / 2.0f32 }
-    let (x, y, z) = (p.spin.turn(v3(size.x / 2.0f32, 0.0, 0.0)), p.spin.turn(v3(0.0, flat, 0.0)), p.spin.turn(v3(0.0, 0.0, size.z / 2.0f32)))
-    let half = if l.things[i].kind == .Ball { v3(size.x / 2.0f32, size.y / 2.0f32, size.z / 2.0f32) } else { v3(x.x.abs() + y.x.abs() + z.x.abs(), x.y.abs() + y.y.abs() + z.y.abs(), x.z.abs() + y.z.abs() + z.z.abs()) }
-    l.stage.solids.list.push(SceneFaller { thing: i, place: p.place, half, moves: l.things[i].body == .Moving, hollow: l.things[i].body == .Hollow, bounce: l.things[i].bounce, grip: l.things[i].grip, at: l.things[i].at })
+    let (p, size, kind) = (l.places[i], l.solid_size(i), l.things[i].kind)
+    let moves = l.things[i].body == .Moving
+    let off = V3 {}
+    let h = if kind == .Ball { Hull.ball(p.place, size.x / 2.0f32) } else if kind == .Capsule { Hull.pill(p.place, size.x / 4.0f32, size.y) }
+        else if kind == .Floor { off = v3(0.0, -0.1, 0.0); Hull.box(p.place, v3(size.x, 0.2, size.z)) }
+        else if kind == .Model {
+            // The box around it, whose middle need not be the middle of the model.
+            let (low, high) = scene_fall_mesh(l, i, size).room()
+            off = low.plus(high).times(0.5)
+            Hull.box(p.place, high.minus(low))
+        }
+        else if kind is .Cylinder | .Cone { let n = l.stage.solids.hulls.points(mesh_points(scene_fall_mesh(l, i, size)).view_of()); Hull.of(n, p.place) } else { Hull.box(p.place, size) }
+    h.place = p.place.plus(p.spin.turn(off))
+    h.spin = p.spin
+    h.weight = if moves { std.f32.max(l.things[i].weight, 0.001) } else { 0.0f32 }
+    h.hollow = l.things[i].body == .Hollow
+    h.rough = l.things[i].grip
+    h.bounce = l.things[i].bounce
+    let e = l.stage.solids.all.spawn()
+    l.stage.solids.hulls.list.put(e, h)
+    l.stage.solids.list.push(SceneFaller { thing: i, who: e, moves, at: l.things[i].at, turn: l.things[i].turn, off })
 }
 
-priv fn scene_fall_step(mut f: SceneFall, step: f32) {
-    std.mem.swap(mut f.met, mut f.met_before)
-    f.met.clear()
-    for i in 0..f.list.len() {
-        let a = f.list[i]
-        a.stands = false
-        if !a.moves || a.hollow { continue }
-        a.speed.y -= f.pull * step
-        a.place = a.place.plus(a.speed.times(step))
-        for k in 0..f.list.len() {
-            let b = f.list[k]
-            if k == i { continue }
-            let (d, r) = (a.place.minus(b.place), a.half.plus(b.half))
-            let (x, y, z) = (r.x - d.x.abs(), r.y - d.y.abs(), r.z - d.z.abs())
-            if x <= 0.0f32 || y <= 0.0f32 || z <= 0.0f32 { continue }
-            scene_fall_meet(mut f, a.thing, b.thing)
-            if b.hollow { continue }
-            // Out by the shortest way.
-            if y <= x && y <= z {
-                let side = if d.y < 0.0f32 { -1.0f32 } else { 1.0f32 }
-                a.place.y += side * y
-                if side > 0.0f32 { a.stands = true }
-                if a.speed.y * side < 0.0f32 { let back = -a.speed.y * std.f32.max(a.bounce, b.bounce); a.speed.y = if back.abs() < f.pull * step * 4.0f32 { 0.0f32 } else { back } }
-                let keep = 1.0f32 / (1.0f32 + std.f32.max(a.grip, 0.0) * 10.0f32 * step)
-                a.speed.x *= keep
-                a.speed.z *= keep
-            } else if x <= z { a.place.x += if d.x < 0.0f32 { -x } else { x }; a.speed.x = 0.0 } else { a.place.z += if d.z < 0.0f32 { -z } else { z }; a.speed.z = 0.0 }
-        }
-        f.list[i] = a
-    }
-}
+priv fn scene_fall_step(mut f: SceneFall, step: f32) { f.hulls.pull = v3(0.0, -f.pull, 0.0); f.hulls.step(step) }
 
 /// The things go where their bodies are, and bodies where the game put their things.
 priv fn scene_fall_back(mut l: Level) {
     for k in 0..l.stage.solids.list.len() {
         let f = l.stage.solids.list[k]
-        if !scene_same(f.at, l.things[f.thing].at) { f.place = l.places[f.thing].place }
-        else if f.moves {
+        let .Some(n) = l.stage.solids.hulls.list.find(f.who) else { continue }
+        if !scene_same(f.at, l.things[f.thing].at) || !scene_same(f.turn, l.things[f.thing].turn) {
+            let p = l.places[f.thing]
+            l.stage.solids.hulls.list.items[n].place = p.place.plus(p.spin.turn(f.off))
+            l.stage.solids.hulls.list.items[n].spin = p.spin
+            l.stage.solids.hulls.wake(f.who)
+        } else if f.moves {
             let up = if l.things[f.thing].parent is .Some(p) { l.places[p] } else { ScenePlace {} }
-            l.things[f.thing].at = up.told(f.place)
+            let h = l.stage.solids.hulls.list.items[n]
+            l.things[f.thing].at = up.told(h.place.minus(h.spin.turn(f.off)))
+            l.things[f.thing].turn = scene_degrees(h.spin.then(scene_back(up.spin)))
         }
         f.at = l.things[f.thing].at
+        f.turn = l.things[f.thing].turn
         l.stage.solids.list[k] = f
     }
+}
+
+priv fn scene_fall_push(mut l: Level, i: u64, by: V3) {
+    for k in 0..l.stage.solids.list.len() {
+        let f = l.stage.solids.list[k]
+        if f.thing != i || by.long() == 0.0f32 { continue }
+        if l.stage.solids.hulls.list.find(f.who) is .Some(n) { l.stage.solids.hulls.list.items[n].speed = l.stage.solids.hulls.list.items[n].speed.plus(by); l.stage.solids.hulls.wake(f.who) }
+    }
+}
+priv fn scene_fall_stands(l: Level, i: u64) -> bool {
+    for f in l.stage.solids.list { if f.thing == i { if l.stage.solids.hulls.list.get(f.who) is .Some(h) { return h.stands } } }
+    false
+}
+priv fn scene_fall_touches(l: Level, mut out: Vec<SceneTouch>) {
+    // Entities are numbered in the order of `list`.
+    for t in l.stage.solids.hulls.touches { out.push(SceneTouch { a: l.stage.solids.list[t.a.n.to_u64()].thing, b: l.stage.solids.list[t.b.n.to_u64()].thing, fresh: t.fresh }) }
 }

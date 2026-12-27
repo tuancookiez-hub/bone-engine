@@ -1,0 +1,116 @@
+/// What the keys do, and how it looks.
+namespace example_sound
+
+struct Desk {
+    all: Effects
+    engine: games.Playing = games.NOT_PLAYING
+    night: bool = true
+    held: bool = false
+    bus: u64 = 0
+    wall: bool = false
+    doppler: bool = false
+    loud: f32 = 1.0
+    /// How far the engine has gone round.
+    round: f32 = 0.0
+    lit: Vec<f32>
+    dice: u32 = 7
+}
+
+/// The keys in the order they are shown.
+const KEYS: [u32; 13] = [49, 50, 51, 52, 53, 54, 55, 77, 78, 80, 66, 87, 68]
+const NAMES: [str; 13] = ["laser", "blow", "coin", "jump", "step", "1000 hits", "engine", "next music", "no music", "hold it", "room", "wall", "doppler"]
+const ROOMS: [str; 5] = ["no room", "hall", "echo", "cave", "under water"]
+
+@overflow(wrap)
+fn Desk.roll(mut d: Desk) -> f32 { d.dice = d.dice * 1664525u32 + 1013904223u32; (d.dice >> 16u32).to_f32() / 65535.0f32 }
+
+fn Desk.press(mut d: Desk, mut g: games.Game, key: u32) {
+    for i in 0..KEYS.len() { if KEYS[i] == key { d.lit[i] = 1.0f32 } }
+    let side = d.roll() * 1.6f32 - 0.8f32
+    let pitch = 0.92f32 + d.roll() * 0.16f32
+    if key == 49u32 { let _ = g.play(d.all.laser, side: side, pitch: pitch) }
+    if key == 50u32 { let _ = g.play(d.all.blow, side: side, pitch: pitch) }
+    if key == 51u32 { let _ = g.play(d.all.coin) }
+    if key == 52u32 { let _ = g.play(d.all.jump, pitch: pitch) }
+    if key == 53u32 { let _ = g.play(d.all.step, side: side, pitch: pitch) }
+    if key == 54u32 { for _ in 0u64..1000 { let _ = g.play(d.all.blow, side: d.roll() * 2.0f32 - 1.0f32, volume: 0.2f32 + d.roll() * 0.8f32) } }
+    if key == 55u32 {
+        if g.sounding(d.engine) { g.stop(d.engine, 0.3); d.engine = games.NOT_PLAYING } else {
+            let (x, y) = d.car()
+            d.engine = g.play_there(d.all.engine, x, y, again: true, rise: 0.3, far: 12.0)
+        }
+    }
+    if key == 77u32 { d.night = !d.night; g.music(if d.night { d.all.night } else { d.all.day }, 2.0) }
+    if key == 78u32 { g.music_end(1.5) }
+    if key == 80u32 { d.held = !d.held; g.hold_sounds(games.MUSIC, d.held) }
+    if key == 66u32 {
+        d.bus = (d.bus + 1) % ROOMS.len()
+        g.bus(games.EFFECTS, match d.bus { 1 => games.Bus { room: 0.35, room_size: 0.4 }, 2 => games.Bus { echo: 0.5, echo_time: 0.3 }, 3 => games.Bus { room: 0.7, room_size: 1.0, echo: 0.2, echo_time: 0.5 }, 4 => games.Bus { dull: 0.8, room: 0.2 }, _ => games.Bus {} })
+    }
+    if key == 87u32 { d.wall = !d.wall }
+    if key == 68u32 { d.doppler = !d.doppler; g.doppler(if d.doppler { 1.0f32 } else { 0.0f32 }) }
+    if key == 0xBBu32 || key == 0x6Bu32 { d.loud = std.num.min(d.loud + 0.1f32, 1.0f32); g.volume(d.loud) }
+    if key == 0xBDu32 || key == 0x6Du32 { d.loud = std.num.max(d.loud - 0.1f32, 0.0f32); g.volume(d.loud) }
+}
+
+/// Where the engine drives: around the listener in the middle of the map, nearer on one side.
+fn Desk.car(d: Desk) -> (f32, f32) { (640.0f32 + 420.0f32 * std.f32.sin(d.round), 250.0f32 - 90.0f32 * std.f32.cos(d.round)) }
+
+/// The engine moves on, and is heard from where it is.
+fn Desk.drive(mut d: Desk, mut g: games.Game) {
+    d.round += g.step * 1.2f32
+    let (x, y) = d.car()
+    g.move_sound(d.engine, games.v3(x, y, 0.0))
+    g.wall_sound(d.engine, if d.wall && x > 640.0f32 { 1.0f32 } else { 0.0f32 })
+}
+
+fn colour(sound: u32, group: u32, solid: f32) -> u32 {
+    if group == games.MUSIC { return games.tint(0.55, 0.72, 0.95, solid) }
+    match sound % 6u32 {
+        0u32 => games.tint(0.95, 0.42, 0.36, solid), 1u32 => games.tint(0.96, 0.62, 0.25, solid), 2u32 => games.tint(0.97, 0.85, 0.35, solid),
+        3u32 => games.tint(0.45, 0.82, 0.52, solid), 4u32 => games.tint(0.70, 0.62, 0.55, solid), _ => games.tint(0.75, 0.52, 0.90, solid),
+    }
+}
+
+
+fn Desk.draw(mut d: Desk, mut g: games.Game) needs { games.Machine } {
+    let grey = games.tint(0.18, 0.18, 0.19)
+    // The map: who listens, the wall, and the engine.
+    g.box(640.0, 250.0, 1160.0, 260.0, games.tint(0.10, 0.105, 0.11), round: 10.0)
+    g.circle(640.0, 250.0, 14.0, games.tint(0.85, 0.82, 0.75))
+    if d.wall { g.box(700.0, 250.0, 10.0, 240.0, games.tint(0.55, 0.42, 0.32)) }
+    let (x, y) = d.car()
+    if g.sounding(d.engine) { for k in 1u32..4u32 { g.circle(x, y, 14.0f32 + 16.0f32 * std.f32.fract(g.time.to_f32() * 1.5f32) + 16.0f32 * k.to_f32(), games.tint(0.75, 0.52, 0.90, 0.35f32 / k.to_f32()), rim: 2.0) } }
+    g.circle(x, y, 12.0, colour(d.all.engine, 0u32, 1.0))
+    g.write("listener", 640.0, 270.0, size: 16.0, side: .Middle, tint: games.tint(0.6, 0.6, 0.6))
+    g.write("engine", x, y + 18.0f32, size: 16.0, side: .Middle, tint: games.tint(0.6, 0.6, 0.6))
+
+    // The voices stand on one line, 80 beside each other.
+    g.box(640.0, 561.0, 1160.0, 2.0, games.tint(0.35, 0.34, 0.33))
+    let bars: Vec<(f32, f32, f32, u32)> = []
+    let held = 1.0f32
+    if g.speaker() is .Some(s) {
+        let n = s.slots()
+        let wide = 1160.0f32 / n.to_f32()
+        for i in 0..n { if s.look(i) is .Some(v) { bars.push((60.0f32 + (i.to_f32() + 0.5f32) * wide, 4.0f32 + std.f32.sqrt(std.num.min(v.loud, 1.0f32)) * 160.0f32, v.side, colour(v.sound, v.group, 1.0))) } }
+        held = s.limited()
+    }
+    for (bx, h, side, tint) in bars {
+        g.box(bx, 560.0f32 - h / 2.0f32, 10.0, h, tint)
+        // Where it is between left and right.
+        g.box(bx + side * 5.0f32, 572.0, 4.0, 8.0, tint)
+    }
+    // What the limit at the top leaves of everything.
+    g.box(640.0, 100.0, 1160.0, 6.0, grey)
+    g.box(60.0f32 + 580.0f32 * held, 100.0, 1160.0f32 * held, 6.0, games.tint(0.85, 0.82, 0.75))
+    for i in 0..KEYS.len() {
+        d.lit[i] = std.num.max(d.lit[i] - g.step * 3.0f32, 0.0f32)
+        let kx = 101.0f32 + i.to_f32() * 89.8f32
+        let on = i == 10 && d.bus > 0 || i == 11 && d.wall || i == 12 && d.doppler || i == 9 && d.held
+        let glow = if on { 1.0f32 } else { 0.35f32 + 0.65f32 * d.lit[i] }
+        g.box(kx, 650.0, 82.0, 82.0, if i < 7 { colour(match i { 5 => 1u32, 6 => 5u32, _ => i.to_u32() }, 0u32, glow) } else { colour(0u32, games.MUSIC, glow) }, round: 8.0)
+        let sign = std.text.from_scalar(KEYS[i])
+        g.write(sign, kx, 612.0, side: .Middle)
+        g.write(if i == 10 { ROOMS[d.bus] } else { NAMES[i] }, kx, 656.0, size: 14.0, side: .Middle, wrap: 80.0)
+    }
+}

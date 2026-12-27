@@ -1,0 +1,293 @@
+/// The shapes of `.otf` fonts: small programs that draw, from Adobe's public notes 5176 (CFF) and 5177 (Type 2 Charstrings).
+/// They become the same points as those of `.ttf` fonts. Hints for coarse screens are passed over.
+namespace games
+
+/// A list of pieces: where the piece `i` lies is told at `offsets + i * size`, counted from `base`.
+@derive(Copy)
+struct CffIndex { count: u64 = 0, size: u64 = 1, offsets: u64 = 0, base: u64 = 0, end: u64 = 0 }
+
+struct CffFont {
+    glyphs: CffIndex = CffIndex {}
+    global: CffIndex = CffIndex {}
+    /// The routines that belong to each part of the font; most have one part. `select` tells which part a shape belongs to.
+    locals: Vec<CffIndex> = []
+    select: u64 = 0
+}
+
+priv fn cff_index(b: [u8], at: u64) -> CffIndex fails { FontError } {
+    let count = font_u16(b, at)?.to_u64()
+    if count == 0 { return CffIndex { end: at + 2 } }
+    let size = font_u8(b, at + 2)?.to_u64()
+    if size == 0 || size > 4 { fail .Broken }
+    let i = CffIndex { count, size, offsets: at + 3, base: at + 2 + (count + 1) * size }
+    i.end = i.base + cff_offset(b, i, count)?
+    if i.end > b.len { fail .Cut }
+    i
+}
+priv fn cff_offset(b: [u8], i: CffIndex, n: u64) -> u64 fails { FontError } {
+    let v: u64 = 0
+    for k in 0..i.size { v = v * 256 + font_u8(b, i.offsets + n * i.size + k)?.to_u64() }
+    v
+}
+/// From where to where a piece goes.
+priv fn cff_piece(b: [u8], i: CffIndex, n: u64) -> (u64, u64) fails { FontError } {
+    if n >= i.count { fail .Broken }
+    let (from, to) = (i.base + cff_offset(b, i, n)?, i.base + cff_offset(b, i, n + 1)?)
+    if from > to || to > b.len { fail .Cut }
+    (from, to)
+}
+
+/// The numbers before a word of a dictionary: up to two of them. `word` above 255 is 12 and another byte.
+priv fn cff_dict(b: [u8], from: u64, to: u64, word: u32) -> Option<(i64, i64)> fails { FontError } {
+    let (at, last, before): (u64, i64, i64) = (from, 0, 0)
+    while at < to {
+        let v = font_u8(b, at)?
+        at += 1
+        if v <= 21u32 {
+            let w = v
+            if v == 12u32 { w = 0xc00u32 + font_u8(b, at)?; at += 1 }
+            if w == word { return .Some((before, last)) }
+            last = 0
+            before = 0
+            continue
+        }
+        before = last
+        if v == 28u32 { last = font_i16(b, at)?.to_i64(); at += 2 }
+        else if v == 29u32 { last = font_u32(b, at)?.cast_signed().to_i64(); at += 4 }
+        else if v == 30u32 {
+            // A number with a point, in halves of bytes. None of those is needed.
+            while at < to { let h = font_u8(b, at)?; at += 1; if h & 15u32 == 15u32 || h >> 4u32 == 15u32 { break } }
+            last = 0
+        } else if v >= 32u32 && v <= 246u32 { last = v.to_i64() - 139 }
+        else if v >= 247u32 && v <= 250u32 { last = (v.to_i64() - 247) * 256 + font_u8(b, at)?.to_i64() + 108; at += 1 }
+        else if v >= 251u32 && v <= 254u32 { last = -(v.to_i64() - 251) * 256 - font_u8(b, at)?.to_i64() - 108; at += 1 }
+        else { fail .Broken }
+    }
+    .None
+}
+priv fn cff_place(n: i64, most: u64) -> u64 fails { FontError } { if n < 0 || n.to_u64() >= most { fail .Cut } else { n.to_u64() } }
+
+/// `b`: only the table itself, from which all places are counted.
+priv fn cff_read(b: [u8]) -> CffFont fails { FontError } {
+    if font_u8(b, 0)? != 1u32 { fail .PostScript }
+    let names = cff_index(b, font_u8(b, 2)?.to_u64())?
+    let tops = cff_index(b, names.end)?
+    let words = cff_index(b, tops.end)?
+    let c = CffFont { global: cff_index(b, words.end)? }
+    let (from, to) = cff_piece(b, tops, 0)?
+    let shapes = cff_dict(b, from, to, 17u32)?
+    let .Some(s) = shapes else { fail .Missing }
+    c.glyphs = cff_index(b, cff_place(s.1, b.len)?)?
+    let parts = cff_dict(b, from, to, 0xc24u32)?
+    if parts is .Some(p) {
+        let list = cff_index(b, cff_place(p.1, b.len)?)?
+        for i in 0..list.count { let (x, y) = cff_piece(b, list, i)?; c.locals.push(cff_local(b, x, y)?) }
+        let which = cff_dict(b, from, to, 0xc25u32)?
+        let .Some(w) = which else { fail .Missing }
+        c.select = cff_place(w.1, b.len)?
+    } else { c.locals.push(cff_local(b, from, to)?) }
+    if c.locals.len() == 0 { fail .Broken }
+    c
+}
+/// The routines of one part.
+priv fn cff_local(b: [u8], from: u64, to: u64) -> CffIndex fails { FontError } {
+    let own = cff_dict(b, from, to, 18u32)?
+    let .Some(p) = own else { return CffIndex {} }
+    let at = cff_place(p.1, b.len + 1)?
+    let long = cff_place(p.0, b.len + 1)?
+    if at + long > b.len { fail .Cut }
+    let subs = cff_dict(b, at, at + long, 19u32)?
+    let .Some(s) = subs else { return CffIndex {} }
+    cff_index(b, cff_place(s.1 + at.to_i64(), b.len)?)?
+}
+priv fn cff_part(b: [u8], c: CffFont, glyph: u64) -> u64 fails { FontError } {
+    if c.select == 0 { return 0 }
+    let kind = font_u8(b, c.select)?
+    if kind == 0u32 { return font_u8(b, c.select + 1 + glyph)?.to_u64() }
+    if kind != 3u32 { fail .Broken }
+    for i in 0..font_u16(b, c.select + 1)?.to_u64() {
+        let at = c.select + 3 + i * 3
+        if font_u16(b, at + 3)?.to_u64() > glyph { return font_u8(b, at + 2)?.to_u64() }
+    }
+    fail .Broken
+}
+
+/// What a drawing program has at hand.
+struct CffPen { stack: [f32; 52] = [0.0; 52], n: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, hints: u64 = 0, wide: bool = false, open: bool = false, done: bool = false, steps: u64 = 0 }
+
+/// Adds the points of a shape.
+priv fn cff_points(b: [u8], c: CffFont, glyph: u32, mut out: Vec<FontPoint>) fails { FontError } {
+    let part = cff_part(b, c, glyph.to_u64())?
+    if part >= c.locals.len() { fail .Broken }
+    let (from, to) = cff_piece(b, c.glyphs, glyph.to_u64())?
+    let p = CffPen {}
+    cff_run(b, c, c.locals[part], from, to, mut p, mut out, 0u32)?
+    cff_close(mut p, mut out)
+}
+priv fn cff_close(mut p: CffPen, mut out: Vec<FontPoint>) { if p.open && out.len() > 0 { out[out.len() - 1].last = true }; p.open = false }
+
+priv fn cff_move(mut p: CffPen, dx: f32, dy: f32, mut out: Vec<FontPoint>) {
+    cff_close(mut p, mut out)
+    p.x += dx
+    p.y += dy
+    out.push(FontPoint { x: p.x, y: p.y, on: true, last: false })
+    p.open = true
+}
+priv fn cff_line(mut p: CffPen, dx: f32, dy: f32, mut out: Vec<FontPoint>) {
+    if !p.open { cff_move(mut p, 0.0, 0.0, mut out) }
+    p.x += dx
+    p.y += dy
+    out.push(FontPoint { x: p.x, y: p.y, on: true, last: false })
+}
+/// A bow with two points that pull, each told from the one before. Three bows with one such point each come so near that nobody sees a difference.
+priv fn cff_bow(mut p: CffPen, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, mut out: Vec<FontPoint>) {
+    if !p.open { cff_move(mut p, 0.0, 0.0, mut out) }
+    let (x0, y0) = (p.x, p.y)
+    let (x1, y1) = (x0 + ax, y0 + ay)
+    let (x2, y2) = (x1 + bx, y1 + by)
+    let (x3, y3) = (x2 + cx, y2 + cy)
+    for i in 0u32..3u32 {
+        let (s, t) = (i.to_f32() / 3.0f32, (i + 1u32).to_f32() / 3.0f32)
+        // Where the tangents at both ends of the piece would meet, near enough: the middle of what each end asks for.
+        let (px, py) = (cff_at(x0, x1, x2, x3, s), cff_at(y0, y1, y2, y3, s))
+        let (qx, qy) = (cff_at(x0, x1, x2, x3, t), cff_at(y0, y1, y2, y3, t))
+        let k = 1.0f32 / 12.0f32
+        let (ux, uy) = (cff_way(x0, x1, x2, x3, s), cff_way(y0, y1, y2, y3, s))
+        let (vx, vy) = (cff_way(x0, x1, x2, x3, t), cff_way(y0, y1, y2, y3, t))
+        out.push(FontPoint { x: (px + qx) / 2.0f32 + (ux - vx) * k, y: (py + qy) / 2.0f32 + (uy - vy) * k, on: false, last: false })
+        out.push(FontPoint { x: qx, y: qy, on: true, last: false })
+    }
+    p.x = x3
+    p.y = y3
+}
+priv fn cff_at(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { let s = 1.0f32 - t; s * s * s * a + 3.0f32 * s * s * t * b + 3.0f32 * s * t * t * c + t * t * t * d }
+priv fn cff_way(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { let s = 1.0f32 - t; 3.0f32 * (s * s * (b - a) + 2.0f32 * s * t * (c - b) + t * t * (d - c)) }
+
+priv fn cff_routine(i: CffIndex, n: f32) -> u64 fails { FontError } {
+    let v = n + if i.count < 1240 { 107.0f32 } else if i.count < 33900 { 1131.0f32 } else { 32768.0f32 }
+    if v < 0.0f32 || v >= i.count.to_f32() { fail .Broken }
+    v.to_u64()
+}
+
+priv fn cff_run(b: [u8], c: CffFont, local: CffIndex, from: u64, to: u64, mut p: CffPen, mut out: Vec<FontPoint>, deep: u32) fails { FontError } {
+    if deep > 10u32 { fail .Broken }
+    let at = from
+    while at < to && !p.done {
+        p.steps += 1
+        if p.steps > 200000 || out.len() > FONT_POINTS * 6 { fail .Broken }
+        let v = font_u8(b, at)?
+        at += 1
+        if v >= 32u32 || v == 28u32 {
+            let n: f32 = 0.0
+            if v == 28u32 { n = font_i16(b, at)?.to_f32(); at += 2 }
+            else if v <= 246u32 { n = v.to_f32() - 139.0f32 }
+            else if v <= 250u32 { n = (v.to_f32() - 247.0f32) * 256.0f32 + font_u8(b, at)?.to_f32() + 108.0f32; at += 1 }
+            else if v <= 254u32 { n = -(v.to_f32() - 251.0f32) * 256.0f32 - font_u8(b, at)?.to_f32() - 108.0f32; at += 1 }
+            else { n = font_u32(b, at)?.cast_signed().to_f32() / 65536.0f32; at += 4 }
+            if p.n >= 52 { fail .Broken }
+            p.stack[p.n] = n
+            p.n += 1
+            continue
+        }
+        if v == 10u32 || v == 29u32 {
+            if p.n == 0 { fail .Broken }
+            p.n -= 1
+            let list = if v == 10u32 { local } else { c.global }
+            let (x, y) = cff_piece(b, list, cff_routine(list, p.stack[p.n])?)?
+            cff_run(b, c, local, x, y, mut p, mut out, deep + 1u32)?
+            continue
+        }
+        if v == 11u32 { return }
+        let n = p.n
+        let s = p.stack
+        // The first word that draws or hints may have the width in front, which is known already.
+        let i: u64 = 0
+        if !p.wide {
+            let odd = match v { 1u32 | 3u32 | 18u32 | 23u32 | 19u32 | 20u32 => n % 2 == 1, 21u32 => n > 2, 4u32 | 22u32 => n > 1, 14u32 => n == 1 || n == 5, _ => false }
+            if odd { i = 1 }
+            p.wide = true
+        }
+        match v {
+            1u32 | 3u32 | 18u32 | 23u32 => { p.hints += n / 2 }
+            19u32 | 20u32 => { p.hints += n / 2; at += (p.hints + 7) / 8 }
+            21u32 => { if n < i + 2 { fail .Broken }; cff_move(mut p, s[i], s[i + 1], mut out) }
+            22u32 => { if n < i + 1 { fail .Broken }; cff_move(mut p, s[i], 0.0, mut out) }
+            4u32 => { if n < i + 1 { fail .Broken }; cff_move(mut p, 0.0, s[i], mut out) }
+            14u32 => { p.done = true }
+            12u32 => { let w = font_u8(b, at)?; at += 1; cff_flex(w, s, n, mut p, mut out)? }
+            _ => cff_draw(v, s, n, mut p, mut out)?
+        }
+        p.n = 0
+    }
+}
+
+/// The words that draw several lines or bows at once.
+priv fn cff_draw(word: u32, s: [f32; 52], n: u64, mut p: CffPen, mut out: Vec<FontPoint>) fails { FontError } {
+    let i: u64 = 0
+    match word {
+        5u32 => { while i + 2 <= n { cff_line(mut p, s[i], s[i + 1], mut out); i += 2 } }
+        6u32 | 7u32 => {
+            let flat = word == 6u32
+            while i < n { if flat { cff_line(mut p, s[i], 0.0, mut out) } else { cff_line(mut p, 0.0, s[i], mut out) }; flat = !flat; i += 1 }
+        }
+        8u32 => { while i + 6 <= n { cff_bow(mut p, s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5], mut out); i += 6 } }
+        24u32 => {
+            while i + 8 <= n { cff_bow(mut p, s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5], mut out); i += 6 }
+            if i + 2 <= n { cff_line(mut p, s[i], s[i + 1], mut out) }
+        }
+        25u32 => {
+            while i + 8 <= n { cff_line(mut p, s[i], s[i + 1], mut out); i += 2 }
+            if i + 6 <= n { cff_bow(mut p, s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5], mut out) }
+        }
+        26u32 => {
+            let more: f32 = 0.0
+            if n % 4 == 1 { more = s[0]; i = 1 }
+            while i + 4 <= n { cff_bow(mut p, more, s[i], s[i + 1], s[i + 2], 0.0, s[i + 3], mut out); more = 0.0; i += 4 }
+        }
+        27u32 => {
+            let more: f32 = 0.0
+            if n % 4 == 1 { more = s[0]; i = 1 }
+            while i + 4 <= n { cff_bow(mut p, s[i], more, s[i + 1], s[i + 2], s[i + 3], 0.0, mut out); more = 0.0; i += 4 }
+        }
+        30u32 | 31u32 => {
+            let flat = word == 31u32
+            while i + 4 <= n {
+                // The last bow may end in any direction.
+                let end = if n - i == 5 { s[i + 4] } else { 0.0f32 }
+                if flat { cff_bow(mut p, s[i], 0.0, s[i + 1], s[i + 2], end, s[i + 3], mut out) } else { cff_bow(mut p, 0.0, s[i], s[i + 1], s[i + 2], s[i + 3], end, mut out) }
+                flat = !flat
+                i += 4
+            }
+        }
+        _ => { fail .Broken }
+    }
+}
+
+/// Two flat bows in one word.
+priv fn cff_flex(word: u32, s: [f32; 52], n: u64, mut p: CffPen, mut out: Vec<FontPoint>) fails { FontError } {
+    match word {
+        0u32 => { }
+        34u32 => {
+            if n < 7 { fail .Broken }
+            cff_bow(mut p, s[0], 0.0, s[1], s[2], s[3], 0.0, mut out)
+            cff_bow(mut p, s[4], 0.0, s[5], -s[2], s[6], 0.0, mut out)
+        }
+        35u32 => {
+            if n < 12 { fail .Broken }
+            cff_bow(mut p, s[0], s[1], s[2], s[3], s[4], s[5], mut out)
+            cff_bow(mut p, s[6], s[7], s[8], s[9], s[10], s[11], mut out)
+        }
+        36u32 => {
+            if n < 9 { fail .Broken }
+            cff_bow(mut p, s[0], s[1], s[2], s[3], s[4], 0.0, mut out)
+            cff_bow(mut p, s[5], 0.0, s[6], s[7], s[8], -(s[1] + s[3] + s[7]), mut out)
+        }
+        37u32 => {
+            if n < 11 { fail .Broken }
+            let (dx, dy) = (s[0] + s[2] + s[4] + s[6] + s[8], s[1] + s[3] + s[5] + s[7] + s[9])
+            cff_bow(mut p, s[0], s[1], s[2], s[3], s[4], s[5], mut out)
+            if dx.abs() > dy.abs() { cff_bow(mut p, s[6], s[7], s[8], s[9], s[10], -dy, mut out) } else { cff_bow(mut p, s[6], s[7], s[8], s[9], -dx, s[10], mut out) }
+        }
+        _ => { fail .Broken }
+    }
+}

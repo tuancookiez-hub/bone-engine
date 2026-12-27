@@ -15,14 +15,14 @@ pub fn main() -> u8 {
         let scale: f32 = if act.on || g.posing() { 1.0 } else { games.ui_scale() }
         if std.sys.Env.var_non_empty("BONE_SCALE") is .Some(want) { scale = std.f32.clamp(std.num.parse_f32(want) ?? scale, 0.5, 4.0) }
         let e = Edit { ui: games.Ui.new(mut g, scale), tiles: new_brush(), tried: act.on || g.posing() }
-        let floor = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+        g.solid_open()
         begin(mut e)
         while !e.quit {
             // The window wants to close: first the question about unsaved work.
             if !g.next() { if g.act_over() { break }; e.playing = false; wish(mut e, .Close, ""); continue }
             g.fill_window(scale)
             act.play(mut g, mut e.ui)
-            picture(mut e, mut g, floor)
+            picture(mut e, mut g)
             g.show_act(mut act)
         }
         g.close()
@@ -42,7 +42,7 @@ priv fn begin(mut e: Edit) needs { games.Machine } {
 }
 
 /// One picture of the editor.
-priv fn picture(mut e: Edit, mut g: games.Game, floor: games.Model) needs { games.Machine, std.sys.Process } {
+priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.Process } {
     e.ui.question = e.ask != .None
     e.ui.begin(mut g)
     e.note_time -= g.step
@@ -58,11 +58,12 @@ priv fn picture(mut e: Edit, mut g: games.Game, floor: games.Model) needs { game
     g.space.eye = eye(e, g)
     if e.flat {
         g.back = (0.063, 0.063, 0.070)
+        g.space.air.kind = .Plain
         draw_page_grid(e, mut g)
         g.show_flats(mut e.level, page_camera(e, g))
     } else {
         g.show_solids(mut e.level)
-        if e.grid { grid(mut g, floor, e.middle, e.far) }
+        if e.grid { grid(mut g, e.middle, e.far) }
     }
     draw_marks(mut e, mut g)
     handles(mut e, mut g)

@@ -1,0 +1,158 @@
+/// Text in a game that begins with `Game.start`.
+///
+///     g.write("Score", 40.0, 40.0)                                      // with the first font named, or one of Windows
+///     let title = g.font("title.otf", 60.0, 3.0)                        // .ttf, .otf and .ttc; a rim of 3
+///     g.fallback("NotoSansSC.ttf")                                      // for letters the others do not have
+///     g.write_parts([games.words("You found "), games.words("12 coins", tint: .Some(gold)), games.words("!")], 40.0, 80.0)
+///
+/// Arabic and Hebrew run from the right, Chinese, Japanese and Thai break into lines without spaces, and emoji have their colours, all by themselves. For letters that
+/// no font of the game has, one of Windows is taken from the next picture on; a game that has to look the same everywhere names its own with `fallback`.
+namespace games
+
+/// The font of the words, as long as the game brings none.
+const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"
+const START_PAGE: u32 = 1024
+/// Fonts of Windows, and for which scripts (`UNI_WHAT`) each is asked: the first is for coloured emoji, the last for all other signs.
+const TEXT_SYSTEM: [str; 11] = ["seguiemj.ttf", "YuGothR.ttc", "msyh.ttc", "malgun.ttf", "LeelawUI.ttf", "Nirmala.ttc", "segoeui.ttf", "mmrtext.ttf", "ebrima.ttf", "himalaya.ttf", "seguisym.ttf"]
+
+/// A font file in a size, for `write_in`. The first one is also what `write` uses from then on. With `rim`, every letter has a dark border that wide.
+pub fn Game.font(mut g: Game, name: str, size: f32, rim: f32 = 0.0) -> Option<TextStyle> needs { Machine } {
+    let read = game_font(mut g, name)
+    let .Some(n) = read else { return .None }
+    let style = g.kit.texts[0].style(n, size, rim)
+    if g.kit.style is .None { g.kit.style = .Some(style) }
+    .Some(style)
+}
+/// The same font in another size, or another look, without reading its file again.
+pub fn Game.font_again(mut g: Game, style: TextStyle, size: f32, rim: f32 = 0.0) -> TextStyle { let n = g.kit.texts[0].faces[style.n].font; g.kit.texts[0].style(n, size, rim) }
+
+/// A font for letters that the others do not have, after those named before. False when it cannot be used.
+pub fn Game.fallback(mut g: Game, name: str) -> bool needs { Machine } {
+    let read = game_font(mut g, name)
+    let .Some(n) = read else { return false }
+    g.kit.texts[0].fallback(n)
+    true
+}
+
+priv fn game_font(mut g: Game, name: str) -> Option<u64> needs { Machine } {
+    let .Some(file) = start_file(name) else { std.sys.Stdio.eprintln("$name: not found, also not in assets"); return .None }
+    let font: Option<Font> = try { .Some(Font.read(file)?) } catch { e => { std.sys.Stdio.eprintln("$name: $e"); .None } }
+    let .Some(font) = font else { return .None }
+    if g.kit.texts.len() == 0 {
+        g.kit.texts.push(Text.new(START_PAGE, START_PAGE, 1.0))
+        g.kit.texts[0].grows(std.num.min(g.painter.most, 4096u32))
+        let empty = Image.empty(START_PAGE, START_PAGE)
+        g.kit.sheet = g.painter.add_image(empty, true)
+    }
+    .Some(g.kit.texts[0].add(font))
+}
+
+/// The first font of the game, or else one of Windows.
+priv fn game_style(mut g: Game) -> Option<TextStyle> needs { Machine } {
+    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
+    g.kit.style
+}
+
+/// Writes words with the first font, or with one of Windows when the game brought none.
+/// `g.write("Score", 40.0, 40.0)`, `g.write("Over", 640.0, 300.0, size: 60.0, side: .Middle, tint: games.tint(1.0, 0.4, 0.4))`.
+pub fn Game.write(mut g: Game, words: str, x: f32, y: f32, look: TextLook = TextLook {}) needs { Machine } {
+    if game_style(mut g) is .Some(style) { g.write_in(style, words, x, y, look) }
+}
+/// Words in several colours, sizes or fonts: pieces from `games.words`.
+pub fn Game.write_parts(mut g: Game, parts: [TextPart], x: f32, y: f32, look: TextLook = TextLook {}) needs { Machine } {
+    let found = game_style(mut g)
+    let .Some(style) = found else { return }
+    let was = game_text_before(mut g)
+    g.kit.texts[0].write_parts(mut g.pictures, style, parts, x, y, look)
+    game_text_after(mut g, was)
+}
+
+/// The same as `write` in a style from `font`.
+pub fn Game.write_in(mut g: Game, style: TextStyle, words: str, x: f32, y: f32, look: TextLook = TextLook {}) {
+    let was = game_text_before(mut g)
+    g.kit.texts[0].write(mut g.pictures, style, words, x, y, look)
+    game_text_after(mut g, was)
+}
+/// How much room words take.
+pub fn Game.measure(mut g: Game, words: str, look: TextLook = TextLook {}) -> TextRoom needs { Machine } {
+    if game_style(mut g) is .Some(style) { g.kit.texts[0].measure(style, words, look) } else { TextRoom { w: 0.0, h: 0.0, lines: 0 } }
+}
+
+/// What has to be known after writing: the sheet before, and how many pictures and how large the letters' sheet were.
+@derive(Copy)
+struct GameWrote { sheet: Sheet, count: u64, w: u32, h: u32 }
+
+priv fn game_text_before(mut g: Game) -> GameWrote {
+    // Once for each picture: a sheet that was full begins anew, and letters are drawn as large as the window shows them, a moment after it changed its size.
+    if g.time > g.kit.text_at {
+        g.kit.text_at = g.time
+        let (w, h) = (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32())
+        let want = if w > 0.0f32 && h > 0.0f32 { std.f32.clamp(fit(w, h, g.wide, g.high), 0.5f32, 4.0f32) } else { g.kit.texts[0].dense }
+        if (want / g.kit.texts[0].dense - 1.0f32).abs() < 0.02f32 { g.kit.sized_at = g.time }
+        if g.kit.texts[0].full { g.kit.texts[0].forget() } else if g.time - g.kit.sized_at > 0.25 { g.kit.texts[0].forget(want) }
+    }
+    let was = GameWrote { sheet: g.sheet_now(), count: g.pictures.len(), w: g.kit.texts[0].w, h: g.kit.texts[0].h }
+    g.on(g.kit.sheet)
+    was
+}
+priv fn game_text_after(mut g: Game, was: GameWrote) {
+    g.on(was.sheet)
+    let (w, h) = (g.kit.texts[0].w, g.kit.texts[0].h)
+    if w == was.w && h == was.h { return }
+    // The sheet grew: what was written before in this picture lies on a smaller part of it now.
+    let (kx, ky) = (w / was.w, h / was.h)
+    for i in 0..g.runs.len() {
+        if g.runs[i].sheet != g.kit.sheet.n { continue }
+        let end = if i + 1 < g.runs.len() { g.runs[i + 1].first } else { was.count }
+        for j in g.runs[i].first..std.num.max(std.num.min(end, was.count), g.runs[i].first) {
+            let p = g.pictures[j]
+            g.pictures[j].from = (p.from & 0xffffu32) / kx | (p.from >> 16u32) / ky << 16u32
+            g.pictures[j].to = (p.to & 0xffffu32) / kx | (p.to >> 16u32) / ky << 16u32
+        }
+    }
+}
+
+/// Before each picture: new letters go to the card, a sheet that grew gets a larger place there, and letters that no font had are looked for in those of Windows.
+priv fn game_text_next(mut g: Game) needs { Machine } {
+    if g.kit.texts.len() == 0 { return }
+    let (w, h) = (g.kit.texts[0].w, g.kit.texts[0].h)
+    if w != g.kit.sheet.w || h != g.kit.sheet.h {
+        let old = g.kit.sheet
+        g.painter.drop_sheet(old)
+        g.kit.sheet = g.painter.add_sheet(g.kit.texts[0].dots.view_of(), w, h, true)
+        for i in 0..g.runs.len() { if g.runs[i].sheet == old.n { g.runs[i].sheet = g.kit.sheet.n } }
+        g.kit.texts[0].handed_over()
+    }
+    if g.kit.texts[0].changed {
+        let (from, to) = (g.kit.texts[0].fresh_from, g.kit.texts[0].fresh_to)
+        let all = g.kit.texts[0].dots.view_of()
+        g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
+        g.kit.texts[0].handed_over()
+    }
+    if g.kit.texts[0].missing.len() > 0 { game_text_missing(mut g) }
+}
+
+priv fn game_text_missing(mut g: Game) needs { Machine } {
+    let missing = std.mem.take(mut g.kit.texts[0].missing)
+    let wanted: u32 = 0
+    for c in missing {
+        let what = uni(c)
+        let script = uni_script(what)
+        let n = if script == 28u32 || script == 29u32 { 1u32 } else if script == 30u32 || c >= 0x3000u32 && c < 0x3040u32 || c >= 0xff00u32 && c < 0xfff0u32 { 2u32 } else if script == 24u32 { 3u32 }
+            else if script == 19u32 || script == 20u32 || script == 26u32 { 4u32 } else if script >= 9u32 && script <= 18u32 { 5u32 } else if script >= 2u32 && script <= 8u32 || script == 23u32 { 6u32 }
+            else if script == 22u32 { 7u32 } else if script == 25u32 { 8u32 } else if script == 21u32 { 9u32 } else { 10u32 }
+        wanted |= if what & 0x20000u32 != 0u32 { 1u32 } else { 1u32 << n }
+        // A sign may also be an emoji, asked for by the one behind it.
+        if n == 10u32 { wanted |= 1u32 }
+    }
+    // Japanese words have signs of both kinds, and should have them from one font.
+    let fresh = wanted & ~g.kit.asked
+    g.kit.asked |= wanted
+    for i in 0u64..TEXT_SYSTEM.len() {
+        if (fresh >> i.to_u32()) & 1u32 == 0u32 { continue }
+        let file: Option<Vec<u8>> = try std.sys.Fs.read("C:/Windows/Fonts/${TEXT_SYSTEM[i]}")
+        let .Some(bytes) = file else { continue }
+        let font: Option<Font> = try { .Some(Font.read(bytes)?) } catch { _ => .None }
+        if font is .Some(f) { let n = g.kit.texts[0].add(f.clone()); g.kit.texts[0].fallback(n) }
+    }
+}

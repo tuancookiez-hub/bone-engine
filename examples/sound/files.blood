@@ -1,0 +1,86 @@
+/// The ways without a window: what is in a file, how it sounds unpacked, and what buses and places do, all written to files for looking at.
+namespace example_sound
+
+/// Writes what comes out of a file, for looking at it with other programs.
+fn wave(a: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let file = std.sys.Fs.read(a[1])?
+        let began = std.perf.now_ns()
+        let s = if a[0] == "wave" { games.Sound.unpacked(file.view_of())? } else { games.Sound.read(file.view_of())? }
+        if a[0] == "mix" {
+            let m = games.Mixer.new()
+            let packed = s.packed()
+            let id = m.add(s)
+            let _ = m.music(id, 0.0)
+            let all: Vec<i16> = []
+            for _ in 0..(if a.len() > 3 { a[3].parse_u64()? } else { 20 }) * 100 {
+                m.mix(480)
+                all.append_copy(m.out)
+            }
+            let both: Vec<i16> = []
+            for side in 0u64..2 { for i in 0..all.len() / 2 { both.push(all[i * 2 + side]) } }
+            s = games.Sound.of(both, 2)
+            std.sys.Stdio.eprintln("unpacked while it plays: $packed")
+        }
+        std.sys.Stdio.eprintln("${s.sides} sides, ${s.seconds()} s, in ${(std.perf.now_ns() - began) / 1000000} ms")
+        std.sys.Fs.write(a[2], s.wav())?
+    } catch { games.BadSound { why } => std.sys.Stdio.eprintln("refused: $why"), std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("$path: cannot be opened"), std.Malformed { .. } | std.Overflow => std.sys.Stdio.eprintln("no number of seconds") }
+}
+
+
+/// Says what is in each file.
+fn read(a: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    for i in 1..a.len() {
+        let said = try {
+            let file = std.sys.Fs.read(a[i])?
+            let kept = games.Sound.read(file.view_of())?.packed()
+            let w = games.Sound.unpacked(file.view_of())?
+            let top = 0i32
+            for d in w.dots { top = std.num.max(top, d.to_i32().abs()) }
+            "${w.sides} sides, ${w.seconds()} s, loudest $top${if kept { ", unpacked while it plays" } else { "" }}"
+        } catch { games.BadSound { why } => "refused: $why", std.sys.IoError { .. } => "cannot be opened" }
+        std.sys.Stdio.eprintln("${a[i]}: $said")
+    }
+}
+
+/// Two seconds for each: a click as it is, in a small and a large room, with an echo, dull, and behind a wall; then an engine that drives past, left to right.
+fn rooms(to: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let m = games.Mixer.new()
+    let click = m.add(games.Sound.make(0.0, 0.03, wave: .Noise, volume: 0.8, end: 0.02))
+    let engine = m.add(games.Sound.make(200.0, 1.0, wave: .Saw, volume: 0.5, rise: 0.0, fall: 0.0, level: 1.0, end: 0.0))
+    let all: Vec<i16> = []
+    for n in 0u64..6 {
+        m.bus(games.EFFECTS, match n { 1 => games.Bus { room: 0.6, room_size: 0.1 }, 2 => games.Bus { room: 0.6, room_size: 1.0 }, 3 => games.Bus { echo: 0.6, echo_time: 0.3 }, 4 => games.Bus { dull: 0.8 }, _ => games.Bus {} })
+        m.mix(4800)
+        all.append_copy(m.out)
+        let _ = m.play(click, wall: if n == 5 { 1.0f32 } else { 0.0f32 })
+        m.mix(91200)
+        all.append_copy(m.out)
+    }
+    m.ear.doppler = 1.0
+    let car = m.play(engine, again: true, place: .Some(games.v3(-80.0, 0.0, -5.0)), near: 5.0, far: 200.0)
+    for i in 0u64..240 {
+        m.set_place(car, games.v3(-80.0f32 + i.to_f32() / 60.0f32 * 40.0f32, 0.0, -5.0))
+        m.mix(800)
+        all.append_copy(m.out)
+    }
+    let both: Vec<i16> = []
+    for side in 0u64..2 { for i in 0..all.len() / 2 { both.push(all[i * 2 + side]) } }
+    std.sys.Fs.write(to, games.Sound.of(both, 2).wav()) catch { e => std.sys.Stdio.eprintln("not written: $e") }
+}
+
+/// Whether sound goes on while the game stands still, as it does while its window is dragged. The device gets only zeros.
+fn still() needs { games.Audio, std.Unsafe, std.sys.Stdio } {
+    let s = games.Speaker.open(.Zeros)
+    let id = s.add(games.Sound.make(300.0, 1.0))
+    let p = s.play(id, again: true)
+    for ms in [1000u64, 16, 2000, 16] {
+        let (from, sent) = (std.perf.now_ns(), s.sent)
+        while std.perf.now_ns() - from < ms * 1000000 { }
+        s.feed()
+        std.sys.Stdio.eprintln("the game stood still for $ms ms: device ${s.connected()}, sent ${(s.sent - sent) * 512} samples, wanted ${ms * 48}, ran dry ${s.gaps} times, still playing ${s.playing(p)}")
+    }
+    let from = std.perf.now_ns()
+    s.close()
+    std.sys.Stdio.eprintln("closed in ${(std.perf.now_ns() - from) / 1000000} ms")
+}

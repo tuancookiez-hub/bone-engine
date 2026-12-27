@@ -1,0 +1,202 @@
+/// Other places for letters that stand together: closer pairs, and marks on their letters, from the table `GPOS`.
+namespace games
+
+/// Carries the rules out on all items. Their widths have to be there already.
+priv fn pos_run(f: Font, mut items: Vec<FontItem>, lookups: Vec<FontLookup>, backwards: bool) {
+    let work: u64 = 20000 + items.len() * 200
+    for l in lookups { pos_one(f, mut items, l, backwards, mut work) catch { _ => () } }
+    // What hangs together in height goes up and down with the others.
+    for i in 0..items.len() {
+        let (at, sum, left) = (i, items[i].y, 60u32)
+        while items[at].tied > 0u32 && left > 0u32 { at = items[at].tied.to_u64() - 1; sum += items[at].y; left -= 1u32 }
+        items[i].lift = sum
+    }
+    for i in 0..items.len() { if items[i].tied > 0u32 { items[i].y = items[i].lift } }
+}
+
+priv fn pos_one(f: Font, mut items: Vec<FontItem>, l: FontLookup, backwards: bool, mut work: u64) fails { FontError } {
+    let b = f.file.view_of()
+    let (kind, skip, at, count) = rules_open(b, f.rules.pos, f.rules.def, l.n)?
+    let i: u64 = 0
+    while i < items.len() {
+        if items[i].mask & l.mask == 0u32 || rules_skips(b, skip, items[i]) { i += 1; continue }
+        let next = pos_at(f, mut items, kind, skip, at, count, i, 0u32, backwards, mut work)?
+        i = next ?? i + 1
+    }
+}
+
+priv fn pos_at(f: Font, mut items: Vec<FontItem>, kind: u32, skip: FontSkip, at: u64, count: u64, i: u64, deep: u32, backwards: bool, mut work: u64) -> Option<u64> fails { FontError } {
+    let b = f.file.view_of()
+    for k in 0..count {
+        if work == 0 { fail .Broken }
+        work -= 1
+        let (p, what) = rules_piece(b, at, k, kind, 9u32)?
+        let done: Option<u64> = match what {
+            1u32 => pos_single(b, mut items, p, i)?
+            2u32 => pos_pair(b, mut items, skip, p, i)?
+            3u32 => pos_chain(b, mut items, skip, p, i, backwards)?
+            4u32 => pos_mark(b, mut items, p, i, false)?
+            5u32 => pos_mark(b, mut items, p, i, true)?
+            6u32 => pos_on_mark(b, mut items, skip, p, i)?
+            7u32 | 8u32 => pos_between(f, b, mut items, skip, p, i, what == 8u32, deep, backwards, mut work)?
+            _ => .None
+        }
+        if done is .Some(_) { return done }
+    }
+    .None
+}
+
+/// Four numbers of which only those named in `form` are there.
+priv fn pos_value(b: [u8], at: u64, form: u32) -> (f32, f32, f32) fails { FontError } {
+    let (x, y, wide, p): (f32, f32, f32, u64) = (0.0, 0.0, 0.0, at)
+    if form & 1u32 != 0u32 { x = font_i16(b, p)?.to_f32(); p += 2 }
+    if form & 2u32 != 0u32 { y = font_i16(b, p)?.to_f32(); p += 2 }
+    if form & 4u32 != 0u32 { wide = font_i16(b, p)?.to_f32() }
+    (x, y, wide)
+}
+priv fn pos_size(form: u32) -> u64 { (form & 0xffu32).popcount().to_u64() * 2 }
+priv fn pos_move(mut items: Vec<FontItem>, i: u64, v: (f32, f32, f32)) {
+    items[i].x += v.0
+    items[i].y += v.1
+    items[i].wide += v.2
+}
+
+priv fn pos_single(b: [u8], mut items: Vec<FontItem>, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let form = font_u16(b, p + 4)?
+    let v = if font_u16(b, p)? == 1u32 { pos_value(b, p + 6, form)? } else { pos_value(b, p + 8 + n.to_u64() * pos_size(form), form)? }
+    pos_move(mut items, i, v)
+    .Some(i + 1)
+}
+
+priv fn pos_pair(b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let next = rules_after(b, items, skip, i + 1)
+    let .Some(j) = next else { return .None }
+    let right = items[j].glyph
+    let (one, two) = (font_u16(b, p + 4)?, font_u16(b, p + 6)?)
+    let (first, second) = (pos_size(one), pos_size(two))
+    if font_u16(b, p)? == 1u32 {
+        let set = p + font_u16(b, p + 10 + n.to_u64() * 2)?.to_u64()
+        let size = 2 + first + second
+        let (low, high): (u64, u64) = (0, font_u16(b, set)?.to_u64())
+        while low < high {
+            let mid = (low + high) / 2
+            let r = set + 2 + mid * size
+            let g = font_u16(b, r)?
+            if g < right { low = mid + 1; continue }
+            if g > right { high = mid; continue }
+            pos_move(mut items, i, pos_value(b, r + 2, one)?)
+            pos_move(mut items, j, pos_value(b, r + 2 + first, two)?)
+            return .Some(if two != 0u32 { j + 1 } else { j })
+        }
+        return .None
+    }
+    let (a, c) = (rules_class(b, p + font_u16(b, p + 8)?.to_u64(), items[i].glyph)?, rules_class(b, p + font_u16(b, p + 10)?.to_u64(), right)?)
+    let (rows, wide) = (font_u16(b, p + 12)?, font_u16(b, p + 14)?)
+    if a >= rows || c >= wide { return .None }
+    let r = p + 16 + (a.to_u64() * wide.to_u64() + c.to_u64()) * (first + second)
+    pos_move(mut items, i, pos_value(b, r, one)?)
+    pos_move(mut items, j, pos_value(b, r + first, two)?)
+    .Some(if two != 0u32 { j + 1 } else { j })
+}
+
+/// A point to which something is attached. None when there is none.
+priv fn pos_anchor(b: [u8], base: u64, off: u32) -> Option<(f32, f32)> fails { FontError } {
+    if off == 0u32 { return .None }
+    let a = base + off.to_u64()
+    .Some((font_i16(b, a + 2)?.to_f32(), font_i16(b, a + 4)?.to_f32()))
+}
+
+/// Letters that lead into each other: where one ends the next begins.
+priv fn pos_chain(b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64, backwards: bool) -> Option<u64> fails { FontError } {
+    let cover = p + font_u16(b, p + 2)?.to_u64()
+    let n = rules_cover(b, cover, items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let found = rules_before(b, items, skip, i)
+    let .Some(j) = found else { return .None }
+    let m = rules_cover(b, cover, items[j].glyph)?
+    if m == TEXT_NONE { return .None }
+    let entry = pos_anchor(b, p, font_u16(b, p + 6 + n.to_u64() * 4)?)?
+    let exit = pos_anchor(b, p, font_u16(b, p + 8 + m.to_u64() * 4)?)?
+    let .Some(e) = entry else { return .None }
+    let .Some(x) = exit else { return .None }
+    if backwards {
+        let d = x.0 + items[j].x
+        items[j].wide -= d
+        items[j].x -= d
+        items[i].wide = e.0 + items[i].x
+    } else {
+        items[j].wide = x.0 + items[j].x
+        let d = e.0 + items[i].x
+        items[i].wide -= d
+        items[i].x -= d
+    }
+    // Who keeps its height: the first letter, or the last one when the rule says so.
+    if skip.flag & 1u32 != 0u32 { items[j].tied = i.to_u32() + 1u32; items[j].y = e.1 - x.1 } else { items[i].tied = j.to_u32() + 1u32; items[i].y = x.1 - e.1 }
+    .Some(i + 1)
+}
+
+/// Puts mark `i` on letter `j`: `row` is the list of points of that letter, one for each class of marks.
+priv fn pos_put(b: [u8], mut items: Vec<FontItem>, marks: u64, n: u32, base: u64, row: u64, classes: u64, i: u64, j: u64) -> Option<u64> fails { FontError } {
+    let class = font_u16(b, marks + 2 + n.to_u64() * 4)?.to_u64()
+    if class >= classes { return .None }
+    let mine = pos_anchor(b, marks, font_u16(b, marks + 4 + n.to_u64() * 4)?)?
+    let its = pos_anchor(b, base, font_u16(b, row + class * 2)?)?
+    let .Some(a) = mine else { return .None }
+    let .Some(c) = its else { return .None }
+    items[i].x = c.0 - a.0
+    items[i].y = c.1 - a.1
+    items[i].on = j.to_u32() + 1u32
+    .Some(i + 1)
+}
+
+/// A mark on a letter, or on one part of a joined one.
+priv fn pos_mark(b: [u8], mut items: Vec<FontItem>, p: u64, i: u64, joined: bool) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    // The letter before all marks.
+    let found = rules_before(b, items, FontSkip { flag: 8 }, i)
+    let .Some(j) = found else { return .None }
+    let m = rules_cover(b, p + font_u16(b, p + 4)?.to_u64(), items[j].glyph)?
+    if m == TEXT_NONE { return .None }
+    let classes = font_u16(b, p + 6)?.to_u64()
+    let (marks, bases) = (p + font_u16(b, p + 8)?.to_u64(), p + font_u16(b, p + 10)?.to_u64())
+    if !joined { return pos_put(b, mut items, marks, n, bases, bases + 2 + m.to_u64() * classes * 2, classes, i, j)? }
+    let list = bases + font_u16(b, bases + 2 + m.to_u64() * 2)?.to_u64()
+    let parts = font_u16(b, list)?.to_u64()
+    if parts == 0 { return .None }
+    let part = if items[i].joined != 0u32 && items[i].joined == items[j].joined && items[i].part > 0u32 { std.num.min(items[i].part.to_u64(), parts) - 1 } else { parts - 1 }
+    pos_put(b, mut items, marks, n, list, list + 2 + part * classes * 2, classes, i, j)?
+}
+
+/// A mark on another mark.
+priv fn pos_on_mark(b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let found = rules_before(b, items, FontSkip { flag: skip.flag & 0xfff1u32, set: skip.set }, i)
+    let .Some(j) = found else { return .None }
+    if items[j].kind != 3u32 || items[j].joined != items[i].joined || items[j].part != items[i].part { return .None }
+    let m = rules_cover(b, p + font_u16(b, p + 4)?.to_u64(), items[j].glyph)?
+    if m == TEXT_NONE { return .None }
+    let classes = font_u16(b, p + 6)?.to_u64()
+    let (marks, bases) = (p + font_u16(b, p + 8)?.to_u64(), p + font_u16(b, p + 10)?.to_u64())
+    pos_put(b, mut items, marks, n, bases, bases + 2 + m.to_u64() * classes * 2, classes, i, j)?
+}
+
+priv fn pos_between(f: Font, b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64, chained: bool, deep: u32, backwards: bool, mut work: u64) -> Option<u64> fails { FontError } {
+    let places: [u64; 32] = [0; 32]
+    let (n, list, count) = rules_context(b, items, skip, i, p, chained, mut places)?
+    if n == 0 { return .None }
+    if deep <= 5u32 {
+        for k in 0..count {
+            let (which, lookup) = (font_u16(b, list + k * 4)?.to_u64(), font_u16(b, list + k * 4 + 2)?)
+            if which >= n { continue }
+            let (kind, inner, at, parts) = rules_open(b, f.rules.pos, f.rules.def, lookup)?
+            let _ = pos_at(f, mut items, kind, inner, at, parts, places[which], deep + 1u32, backwards, mut work)?
+        }
+    }
+    .Some(places[n - 1] + 1)
+}

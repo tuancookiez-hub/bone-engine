@@ -1,6 +1,5 @@
 /// STAND-INS for what other parts of the engine are making. All of them are in this file, so that they are easy to replace once that work is joined:
 ///
-/// - `grid` : thin glowing boxes; `g.line3` of the part "looks" draws real lines in 3D.
 /// - `ray`, `on_page` : the same as `g.ray` and `g.on_page` of "looks", but they know that the middle of the view lies beside the panels (`Eye.aside`).
 /// - Models (`scene_mesh.blood`, `SceneKind.mesh`) show a box until `g.load_model` of "models" is there.
 namespace editor
@@ -45,27 +44,17 @@ fn line(mut g: games.Game, a: games.V3, b: games.V3, thick: f32, tint: u32) {
 }
 
 /// The floor of the world: a line for each metre, or for ten when the eye is far away.
-fn grid(mut g: games.Game, box: games.Model, middle: games.V3, far: f32) {
+fn grid(mut g: games.Game, middle: games.V3, far: f32) {
     let unit: f32 = if far > 60.0f32 { 10.0 } else { 1.0 }
     let (cx, cz) = ((middle.x / unit).floor() * unit, (middle.z / unit).floor() * unit)
-    let eye = g.space.eye.place
     let n: u64 = 24
-    for i in 0..n * 2 + 1 {
-        let off = (i.to_f32() - n.to_f32()) * unit
-        for side in 0u64..2 {
-            let at = if side == 0 { cx + off } else { cz + off }
-            let long = 8.0f32 * unit
-            for part in 0u64..6 {
-                let along = (part.to_f32() - 2.5f32) * long
-                let p = if side == 0 { games.v3(at, 0.0, cz + along) } else { games.v3(cx + along, 0.0, at) }
-                let d = p.minus(eye).long()
-                let thick = std.f32.max(d * 0.0011f32, 0.002)
-                let axis = at.abs() < 0.01f32
-                let tenth = (at / unit / 10.0f32 - std.f32.round(at / unit / 10.0f32)).abs() < 0.01f32
-                let t = if axis { if side == 0 { games.tint(0.20, 0.32, 0.55) } else { games.tint(0.52, 0.20, 0.20) } } else if tenth { games.tint(0.30, 0.30, 0.32) } else { games.tint(0.215, 0.215, 0.23) }
-                let size = if side == 0 { games.v3(thick * if axis { 1.8f32 } else { 1.0f32 }, 0.001, long) } else { games.v3(long, 0.001, thick * if axis { 1.8f32 } else { 1.0f32 }) }
-                g.solid(box, games.Solid { place: p, size, tint: t, kind: games.made(1.0, 0.0, 1.0) })
-            }
-        }
-    }
+    let long = n.to_f32() * unit
+    for i in 0..n * 2 + 1 { for side in 0u64..2 {
+        let at = (if side == 0 { cx } else { cz }) + (i.to_f32() - n.to_f32()) * unit
+        let axis = at.abs() < 0.01f32
+        let tenth = (at / unit / 10.0f32 - std.f32.round(at / unit / 10.0f32)).abs() < 0.01f32
+        let tint = if axis { if side == 0 { games.tint(0.24, 0.42, 0.75, 0.8) } else { games.tint(0.75, 0.26, 0.26, 0.8) } } else { games.tint(0.5, 0.5, 0.53, if tenth { 0.55 } else { 0.25 }) }
+        let (a, b) = if side == 0 { (games.v3(at, 0.0, cz - long), games.v3(at, 0.0, cz + long)) } else { (games.v3(cx - long, 0.0, at), games.v3(cx + long, 0.0, at)) }
+        g.line3(a, b, tint, if axis { 1.8f32 } else { 1.0f32 })
+    } }
 }

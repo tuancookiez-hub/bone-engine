@@ -18,7 +18,8 @@ namespace games
 /// What a thing needs from the card.
 @derive(Copy)
 struct SceneLook { model: Option<u64> = .None, cut: Option<Cut> = .None }
-priv struct SceneOnCard { key: str, model: Model, mesh: Mesh }
+/// A shape, or a figure from a file; `mesh` is then the box around it.
+priv struct SceneOnCard { key: str, model: Option<Model>, figure: Option<Figure>, mesh: Mesh }
 priv struct SceneCut { key: str, cut: Cut, found: bool }
 
 pub struct Level {
@@ -131,9 +132,15 @@ priv fn scene_dress(mut l: Level, mut g: Game, i: u64) -> SceneLook needs { Mach
     if (l.models.find_index { m => m.key == key }) is .Some(n) { return SceneLook { model: .Some(n) } }
     let sheet: Option<Sheet> = .None
     if file != "" && kind != .Model { sheet = .Some(scene_cut(mut l, mut g, file, crisp).sheet) }
+    if kind == .Model && file != "" {
+        let figure = g.load_model(scene_path(l.folder, file))
+        let (low, high) = g.model_box(figure)
+        l.models.push(SceneOnCard { key, model: .None, figure: .Some(figure), mesh: scene_mesh_box(low, high) })
+        return SceneLook { model: .Some(l.models.len() - 1) }
+    }
     let mesh = kind.mesh()
     let model = g.model(mesh, sheet)
-    l.models.push(SceneOnCard { key, model, mesh })
+    l.models.push(SceneOnCard { key, model: .Some(model), figure: .None, mesh })
     SceneLook { model: .Some(l.models.len() - 1) }
 }
 priv fn scene_cut(mut l: Level, mut g: Game, file: str, crisp: bool) -> Cut needs { Machine } {
@@ -150,7 +157,7 @@ pub fn Level.forget(mut l: Level, file: str) {
     for c in move std.mem.take(mut l.cuts) { if !c.key.starts_with("$file|") { kept.push(c) } }
     l.cuts = kept
     let models: Vec<SceneOnCard> = []
-    for m in move std.mem.take(mut l.models) { if m.key.contains("|$file|") && file != "" { models.push(SceneOnCard { key: "", model: m.model, mesh: m.mesh }) } else { models.push(m) } }
+    for m in move std.mem.take(mut l.models) { if m.key.contains("|$file|") && file != "" { models.push(SceneOnCard { key: "", model: m.model, figure: m.figure, mesh: m.mesh }) } else { models.push(m) } }
     l.models = models
 }
 
@@ -240,6 +247,8 @@ pub fn Game.show_scene(mut g: Game, mut l: Level) needs { Machine } {
 pub fn Game.show_solids(mut g: Game, mut l: Level) {
     let w = l.world.clone()
     g.back = scene_rgb(w.back)
+    // The sky of a scene is one colour, until its file can say more.
+    g.space.air.kind = .Plain
     g.space.sun = w.sun()
     g.space.sun_colour = scene_light(w.sun_colour)
     g.space.sun_power = w.sun_power
@@ -258,7 +267,8 @@ pub fn Game.show_solids(mut g: Game, mut l: Level) {
         }
         let .Some(n) = l.looks[i].model else { continue }
         let size = l.solid_size(i)
-        g.solid(l.models[n].model, Solid { place: p.place, spin: p.spin, size, tint: scene_tint(l.things[i].colour), kind: made(l.things[i].rough, l.things[i].metal, l.things[i].glow) })
+        if l.models[n].figure is .Some(f) { g.show_model(f, p.place, p.spin, size, scene_tint(l.things[i].colour)) }
+        if l.models[n].model is .Some(m) { g.solid(m, Solid { place: p.place, spin: p.spin, size, tint: scene_tint(l.things[i].colour), kind: made(l.things[i].rough, l.things[i].metal, l.things[i].glow) }) }
     }
 }
 priv fn scene_light(c: u32) -> V3 { let (r, g, b) = scene_rgb(c); v3(r, g, b) }

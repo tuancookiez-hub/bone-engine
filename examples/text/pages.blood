@@ -1,0 +1,68 @@
+/// Languages, and words with several looks.
+namespace example_text
+
+const GOLD: u32 = 0xff40c8ff
+const GREY: u32 = 0xff9a928a
+
+const TONGUES: [(str, str); 14] = [
+    ("English", "AVATAR, Wave, To: pairs stand close. Office, affluent.")
+    ("العربية", "مرحبا بالعالم! اللعبة بدأت في عام 2026 (المستوى 3) مع Bone Engine الآن.")
+    ("עברית", "שלום עולם! השחקן אסף 12 מטבעות (מתוך 40).")
+    ("中文", "你好，世界！玩家收集了十二枚金币，然后打开了「古老的门」。这里的文字会自动换行。")
+    ("日本語", "こんにちは、世界！プレイヤーは「古い扉」を開けて、コインを十二枚集めました。")
+    ("한국어", "안녕하세요! 플레이어가 동전 열두 개를 모았습니다.")
+    ("ไทย", "สวัสดีชาวโลก ผู้เล่นเก็บเหรียญได้สิบสองเหรียญ ที่นี่มีน้ำ")
+    ("हिन्दी", "नमस्ते दुनिया! खिलाड़ी ने बारह सिक्के इकट्ठे किए। विद्यार्थी, धर्म, क्षत्रिय")
+    ("বাংলা", "ওহে বিশ্ব! খেলোয়াড় বারোটি মুদ্রা সংগ্রহ করেছে। কর্ম")
+    ("தமிழ்", "வணக்கம் உலகம்! வீரர் பன்னிரண்டு நாணயங்களை சேகரித்தார்.")
+    ("Ελληνικά", "Γειά σου Κόσμε! Ο παίκτης μάζεψε δώδεκα νομίσματα.")
+    ("Русский", "Привет, мир! Игрок собрал двенадцать монет.")
+    ("Việt", "Xin chào thế giới! Người chơi nhặt được mười hai đồng xu.")
+    ("Emoji", "😀 👍🏽 👨\u{200d}👩\u{200d}👧 ❤\u{fe0f}\u{200d}🔥 🇩🇪 1\u{fe0f}\u{20e3} 🐱 ⚔\u{fe0f}")
+]
+
+fn tongues_page(mut g: games.Game) needs { games.Machine } {
+    g.write("One font named, all others found by themselves", 40.0, 24.0, size: 30.0)
+    for i in 0..TONGUES.len() {
+        let (x, y) = (40.0f32 + (i / 7).to_f32() * 620.0f32, 84.0f32 + (i % 7).to_f32() * 84.0f32)
+        g.write(TONGUES[i].0, x, y, size: 16.0, tint: GREY)
+        g.write(TONGUES[i].1, x + 90.0f32, y - 5.0f32, size: 22.0, wrap: 480.0)
+    }
+}
+
+struct Looks { large: Option<games.TextStyle> = .None, rim: Option<games.TextStyle> = .None }
+
+fn looks_page(mut l: Looks, mut g: games.Game) needs { games.Machine } {
+    g.write("Several looks in one text", 40.0, 24.0, size: 30.0)
+    if l.large is .None { if g.font("C:/Windows/Fonts/segoeuib.ttf", 44.0) is .Some(s) { l.large = .Some(s); l.rim = .Some(g.font_again(s, 44.0, 4.0)) } }
+    let red = games.tint(1.0, 0.35, 0.3)
+    let story = [
+        games.words("You found "), games.words("12 gold coins", tint: .Some(GOLD), style: l.large), games.words(" and a "), games.words("cursed sword", tint: .Some(red))
+        games.words(". The line grows with its largest word, and all of it breaks as one text. "), games.words("Take it? ", tint: .Some(games.tint(0.5, 0.9, 0.6))), games.words("السيف الملعون", tint: .Some(GOLD)), games.words(" 🗡\u{fe0f}🪙")
+    ]
+    g.box(340.0, 210.0, 620.0, 240.0, games.tint(0.13, 0.14, 0.18), round: 12.0)
+    g.write_parts(story, 56.0, 106.0, wrap: 570.0)
+    // Middle, right, turned, with a shadow, and fading.
+    g.write_parts(story, 1230.0, 100.0, wrap: 520.0, side: .Right, size: 20.0)
+    let t = g.time.to_f32()
+    if l.rim is .Some(s) {
+        g.write_in(s, "Critical hit! 💥", 330.0, 440.0, side: .Middle, stand: .Middle, turn: std.f32.sin(t * 2.0f32) * 0.1f32, tint: GOLD, still: false)
+        g.write_in(s, "ضربة قاضية", 900.0, 440.0, side: .Middle, stand: .Middle, shadow: 4.0, tint: red)
+    }
+    for i in 0u32..8u32 { g.write("fades 👻", 60.0f32 + i.to_f32() * 145.0f32, 540.0, tint: games.tint(1.0, 1.0, 1.0, 1.0f32 - i.to_f32() / 8.0f32)) }
+    let room = g.measure("measured", games.TextLook { size: 40.0 })
+    g.box(60.0f32 + room.w / 2.0f32, 610.0f32 + room.h / 2.0f32, room.w, room.h, games.tint(0.2, 0.3, 0.4))
+    g.write("measured", 60.0, 610.0, size: 40.0)
+}
+
+/// Large letters of many kinds, more than the first sheet of 1024 by 1024 holds.
+fn many_page(mut styles: Vec<games.TextStyle>, mut g: games.Game) needs { games.Machine } {
+    g.write("A sheet that grows with its letters", 40.0, 24.0, size: 30.0)
+    if styles.len() == 0 { if g.font("C:/Windows/Fonts/segoeui.ttf", 30.0) is .Some(s) { for i in 0u32..5u32 { styles.push(g.font_again(s, 60.0f32 + i.to_f32() * 25.0f32)) } } }
+    let y = 90.0f32
+    for i in 0..styles.len() {
+        let words = ["AaBbCcDdEeFfGgHhIiJjKk", "LlMmNnOoPpQqRrSs", "TtUuVvWwXxYyZz", "0123456789", "ÄÖÜßçøå&%"][i]
+        g.write_in(styles[i], words, 40.0, y)
+        y += 70.0f32 + i.to_f32() * 27.0f32
+    }
+}

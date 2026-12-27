@@ -1,0 +1,172 @@
+/// Buses: every group of sounds has a volume and effects of its own.
+///
+///     g.bus(games.EFFECTS, room: 0.35, room_size: 0.8)                 // the footsteps in a cave
+///     g.bus(games.EFFECTS, echo: 0.4, echo_time: 0.3)                  // a valley
+///     g.bus(games.MUSIC, volume: 0.6, dull: 0.7)                       // the music while the game is paused
+///     g.bus(games.EFFECTS)                                             // all of it off again
+///
+/// What is not named is off. Changes come within a few hundredths of a second and do not click. `EFFECTS`, `MUSIC` and 2 to 7 are the groups.
+namespace games
+
+@derive(Copy)
+pub struct Bus {
+    pub volume: f32 = 1.0
+    /// 0 is clear, 1 as from under water.
+    pub dull: f32 = 0.0
+    /// How loud what comes back is, after how many seconds, and how much of that comes back once more.
+    pub echo: f32 = 0.0
+    pub echo_time: f32 = 0.35
+    pub echo_again: f32 = 0.4
+    /// The sound of a room, from 0 to 1, and how large it is.
+    pub room: f32 = 0.0
+    pub room_size: f32 = 0.5
+}
+
+/// Two seconds for the echo at most.
+const BUS_LONGEST: u64 = 96000
+/// Lengths of the ways that sound goes round in a room: without common factors, so that they do not ring together.
+const BUS_ROUND: [u64; 6] = [1601, 1789, 1949, 2131, 2269, 2417]
+const BUS_THROUGH: [u64; 2] = [557, 241]
+
+/// A low pass of two steps for left and right.
+@derive(Copy)
+priv struct SoundDull { a: f32 = 0.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 0.0 }
+
+priv struct SoundBus {
+    look: Bus = Bus {}
+    /// The sum of the voices of this group.
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+    dull: SoundDull = SoundDull {}
+    dulled: f32 = 0.0
+    /// The past, for the echo, and how loud it is now.
+    past_left: Vec<f32> = []
+    past_right: Vec<f32> = []
+    at: u64 = 0
+    echo: f32 = 0.0
+    time: f32 = 0.35
+    /// The rounds and passages of the room, one after the other for each side, and where each one is.
+    rounds: Vec<f32> = []
+    places: [u64; 16] = [0; 16]
+    soft: [f32; 12] = [0.0; 12]
+    room: f32 = 0.0
+    /// So many samples more can still be heard after the last voice.
+    rest: u64 = 0
+}
+
+priv fn bus_works(b: SoundBus) -> bool { b.look.dull > 0.001f32 || b.look.echo > 0.001f32 || b.look.room > 0.001f32 || b.dulled > 0.001f32 || b.echo > 0.001f32 || b.room > 0.001f32 }
+
+priv fn bus_sane(b: Bus) -> Bus {
+    Bus {
+        volume: sound_sane(b.volume, 0.0, 8.0, 0.0), dull: sound_sane(b.dull, 0.0, 1.0, 0.0), echo: sound_sane(b.echo, 0.0, 1.0, 0.0), echo_time: sound_sane(b.echo_time, 0.01, 1.9, 0.35)
+        echo_again: sound_sane(b.echo_again, 0.0, 0.95, 0.0), room: sound_sane(b.room, 0.0, 1.0, 0.0), room_size: sound_sane(b.room_size, 0.0, 1.0, 0.5)
+    }
+}
+
+/// How much of the way to the next sample a dull sound goes: from 20,000 down to 300 waves a second.
+priv fn sound_dull_step(dull: f32) -> f32 { 1.0f32 - std.f32.exp(-std.f32.TAU * 20000.0f32 * std.f32.pow(0.015f32, dull) / 48000.0f32) }
+
+@overflow(wrap)
+priv fn sound_dull(mut s: SoundDull, step: f32, mut left: [f32], mut right: [f32]) {
+    let v = s
+    for i in 0..std.num.min(left.len, right.len) {
+        v.a += (left[i] - v.a) * step
+        v.b += (v.a - v.b) * step
+        v.c += (right[i] - v.c) * step
+        v.d += (v.c - v.d) * step
+        left[i] = v.b
+        right[i] = v.d
+    }
+    // Numbers too small to be heard slow the processor down.
+    if v.b.abs() + v.d.abs() + v.a.abs() + v.c.abs() < 0.0001f32 { v = SoundDull {} }
+    s = v
+}
+
+/// Works on the sum of a group and adds it to the whole. `heard`: at least one voice was in it.
+priv fn bus_run(mut b: SoundBus, count: u64, heard: bool, mut left: Vec<f32>, mut right: Vec<f32>) {
+    if heard { b.rest = 480000 } else if b.rest > count { b.rest -= count } else { b.rest = 0 }
+    // Towards what is wanted, within some pieces.
+    b.dulled += (b.look.dull - b.dulled) * 0.2f32
+    if b.dulled < 0.001f32 { b.dulled = 0.0 }
+    if b.rest == 0 { b.echo = b.look.echo; b.room = b.look.room; return }
+    if b.dulled > 0.0f32 { sound_dull(mut b.dull, sound_dull_step(b.dulled), mut b.left.items.slice_mut(0, count), mut b.right.items.slice_mut(0, count)) }
+    let (echo, room) = (b.echo, b.room)
+    b.echo += (b.look.echo - b.echo) * 0.2f32
+    b.room += (b.look.room - b.room) * 0.2f32
+    if b.look.echo == 0.0f32 && b.echo < 0.001f32 { b.echo = 0.0 }
+    if b.look.room == 0.0f32 && b.room < 0.001f32 { b.room = 0.0 }
+    for i in 0..count { left[i] += b.left[i]; right[i] += b.right[i] }
+    if echo > 0.0f32 || b.echo > 0.0f32 { bus_echo(mut b, count, echo, mut left, mut right) }
+    if room > 0.0f32 || b.room > 0.0f32 { bus_room(mut b, count, room, mut left, mut right) }
+}
+
+@overflow(wrap)
+priv fn bus_echo(mut b: SoundBus, count: u64, from: f32, mut left: Vec<f32>, mut right: Vec<f32>) {
+    if b.past_left.len() == 0 { b.past_left = Vec.filled<f32>(BUS_LONGEST, 0.0f32); b.past_right = Vec.filled<f32>(BUS_LONGEST, 0.0f32); b.time = b.look.echo_time }
+    // Another time slides there, as a tape would.
+    let slide = sound_sane(b.look.echo_time - b.time, -0.002, 0.002, 0.0) / count.to_f32()
+    let by = (b.echo - from) / count.to_f32()
+    for i in 0..count {
+        b.time += slide
+        let back = b.time * 48000.0f32
+        let whole = back.to_u64()
+        let part = back - whole.to_f32()
+        let (p, q) = ((b.at + BUS_LONGEST - whole) % BUS_LONGEST, (b.at + BUS_LONGEST - whole - 1) % BUS_LONGEST)
+        let l = b.past_left[p] * (1.0f32 - part) + b.past_left[q] * part
+        let r = b.past_right[p] * (1.0f32 - part) + b.past_right[q] * part
+        let loud = from + by * i.to_f32()
+        left[i] += l * loud
+        right[i] += r * loud
+        // What comes back once more changes sides a little.
+        b.past_left[b.at] = b.left[i] + (l * 0.8f32 + r * 0.2f32) * b.look.echo_again + 0.000001f32
+        b.past_right[b.at] = b.right[i] + (r * 0.8f32 + l * 0.2f32) * b.look.echo_again + 0.000001f32
+        b.at = (b.at + 1) % BUS_LONGEST
+    }
+}
+
+/// Six rounds beside each other that each lose a little and get duller, then two passages that blur them; the right side is a little longer than the left.
+@overflow(wrap)
+priv fn bus_room(mut b: SoundBus, count: u64, from: f32, mut left: Vec<f32>, mut right: Vec<f32>) {
+    if b.rounds.len() == 0 { b.rounds = Vec.filled<f32>(27000, 0.0f32) }
+    let again = 0.72f32 + 0.25f32 * b.look.room_size
+    let by = (b.room - from) / count.to_f32()
+    for side in 0u64..2 {
+        let base = side * 13500
+        let more = side * 31
+        let start = base
+        let wet: [f32; 256] = [0.0f32; 256]
+        for k in 0u64..6 {
+            let long = BUS_ROUND[k] + more
+            let (at, soft) = (b.places[side * 8 + k], b.soft[side * 6 + k])
+            for i in 0..count {
+                let v = b.rounds[start + at]
+                soft += (v - soft) * 0.62f32
+                b.rounds[start + at] = (b.left[i] + b.right[i]) * 0.5f32 + soft * again + 0.000001f32
+                wet[i] += v
+                at += 1
+                if at == long { at = 0 }
+            }
+            b.places[side * 8 + k] = at
+            b.soft[side * 6 + k] = soft
+            start += long
+        }
+        for k in 0u64..2 {
+            let long = BUS_THROUGH[k] + more
+            let at = b.places[side * 8 + 6 + k]
+            for i in 0..count {
+                let v = b.rounds[start + at]
+                let w = wet[i] + v * 0.5f32
+                b.rounds[start + at] = w
+                wet[i] = v - w * 0.5f32
+                at += 1
+                if at == long { at = 0 }
+            }
+            b.places[side * 8 + 6 + k] = at
+            start += long
+        }
+        for i in 0..count {
+            let v = wet[i] * 0.17f32 * (from + by * i.to_f32())
+            if side == 0 { left[i] += v } else { right[i] += v }
+        }
+    }
+}
