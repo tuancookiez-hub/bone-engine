@@ -25,8 +25,6 @@ namespace games
 /// What a function of a game needs when it calls `next`, `show`, `image`, `sound` or `font`: `needs { games.Machine }`.
 pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe }
 
-/// The font of the words, as long as the game brings none.
-const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"
 const START_PAGE: u32 = 1024
 
 /// Everything beyond the pictures, made when it is first asked for.
@@ -60,7 +58,8 @@ pub fn Game.start(title: str, w: u32 = 1280, h: u32 = 720) -> Game needs { Machi
 pub fn Game.posing(g: Game) -> bool { g.kit.shot_to != "" }
 
 /// The first place where a file lies.
-priv fn start_file(name: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env } {
+priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } {
+    if on_phone() { return os_file(name) }
     let places: Vec<str> = [name.clone(), "assets/$name"]
     if std.os.argv0_bytes() is .Some(own) {
         let path = own.to_str() ?? ""
@@ -75,6 +74,9 @@ priv fn start_file(name: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env
     }
     .None
 }
+
+/// A file of the game as it is, found in the same places as pictures and sounds. On a phone it comes out of the app.
+pub fn Game.file(g: Game, name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } { start_file(name) }
 
 /// A PNG file as a sheet of its own. `soft: false` as the second word keeps the dots of pixel art hard. Cut it with `cell` or `cut`, or draw all of it: `g.draw(hero.at(x, y))`.
 pub fn Game.image(mut g: Game, name: str, soft: bool = true) -> Cut needs { Machine } {
@@ -102,7 +104,7 @@ pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } {
 
 /// A sound that was worked out with `Sound.make`.
 pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
-    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() { .Nowhere } else { .Loudspeakers })) }
+    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() || on_phone() { .Nowhere } else { .Loudspeakers })) }
     g.kit.speakers[0].mixer.add(sound)
 }
 
@@ -138,10 +140,10 @@ pub fn Game.font(mut g: Game, name: str, size: f32, rim: f32 = 0.0) -> Option<Te
     .Some(style)
 }
 
-/// Writes words with the first font, or with one of Windows when the game brought none.
+/// Writes words with the first font, or with one of the system when the game brought none.
 /// `g.write("Score", 40.0, 40.0)`, `g.write("Over", 640.0, 300.0, size: 60.0, side: .Middle, tint: games.tint(1.0, 0.4, 0.4))`.
 pub fn Game.write(mut g: Game, words: str, x: f32, y: f32, look: TextLook = TextLook {}) needs { Machine } {
-    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
+    if g.kit.style is .None && !g.kit.no_font { if g.font(os_font(), 28.0) is .None { g.kit.no_font = true } }
     if g.kit.style is .Some(style) { g.write_in(style, words, x, y, look) }
 }
 
@@ -161,7 +163,8 @@ priv fn start_before_show(mut g: Game) needs { Machine } {
         g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
         g.kit.texts[0].handed_over()
     }
-    if g.kit.speakers.len() > 0 { g.kit.speakers[0].feed() }
+    if g.kit.speakers.len() == 0 { return }
+    if on_phone() { if !g.os.away { os_sound(mut g.os.sound, mut g.kit.speakers[0].mixer) } } else { g.kit.speakers[0].feed() }
 }
 
 /// True when this picture was the one to keep. The game ends with the next `next`.

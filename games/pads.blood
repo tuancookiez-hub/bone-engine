@@ -1,4 +1,4 @@
-/// Game pads, up to four, through XInput. It is looked for when the game starts; without it there are simply no pads.
+/// Game pads, up to four: on Windows through XInput, which is looked for when the game starts; without it there are simply no pads. On Android the first one.
 ///
 ///     let pad = g.pads[0]
 ///     if pad.there { hero.x += pad.x * 200.0f32 * g.step }
@@ -62,27 +62,7 @@ priv fn pad_trigger(v: u32) -> f32 { if v <= 30u32 { 0.0f32 } else { (v - 30u32)
 /// The same pad with nothing pushed.
 priv fn pad_silent(p: Pad) -> Pad { Pad { there: p.there, before: p.now } }
 
-/// The address of XInput's question, or 0.
-priv fn pad_find() -> u64 needs { Card } {
-    let library = Card.library(c"xinput1_4.dll")
-    if library == 0 { library = Card.library(c"xinput9_1_0.dll") }
-    if library == 0 { return 0 }
-    Card.find_in(library, c"XInputGetState")
-}
-
-/// Asks all pads. Asking for one that is not there takes long, so that happens only once a second, and for one of them.
-priv fn pads_read(mut pads: [Pad; 4], ask: u64, note: u64, time: f64, mut next: f64) needs { Os, std.Unsafe } {
-    if ask == 0 { return }
-    let due = time >= next
-    if due { next = time + 0.25 }
-    let turn = (time * 4.0).to_u64() % 4
-    for n in 0u64..4 {
-        if !pads[n].there && !(due && turn == n) { continue }
-        if Os.pad(ask, n.to_u32(), note) != 0u32 {
-            // Pulled out: everything it held is released.
-            pads[n] = Pad { before: pads[n].now }
-            continue
-        }
-        pads[n] = pad_after(pads[n], get(note + 4), get(note + 8), get(note + 12))
-    }
-}
+/// A phone tells of each button and stick by itself.
+priv fn pad_turn(mut p: Pad, button: u32, down: bool) { p.there = true; p.now = if down { p.now | button } else { p.now & ~button } }
+/// The next picture begins: what was pressed is over.
+priv fn pad_next(mut p: Pad) { p.before = p.now }

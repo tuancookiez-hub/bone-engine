@@ -146,9 +146,9 @@ pub fn Save.read(path: str) -> Save needs { std.sys.Fs } fails { SaveFault } {
     Save.unpack(b.view_of())?
 }
 
-/// `%APPDATA%/GAME/NAME.save`, and makes the folder. None when Windows names no such place.
+/// `%APPDATA%/GAME/NAME.save`, on phones the app's own folder, and makes the folder. None when Windows names no such place.
 pub fn save_path(game: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
-    let .Some(home) = std.sys.Env.var_non_empty("APPDATA") else { return .None }
+    let .Some(home) = std.sys.Env.var_non_empty(if on_phone() { "BONE_HOME" } else { "APPDATA" }) else { return .None }
     let folder = "$home/$game"
     if !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir(folder) catch { _ => return .None } }
     .Some("$folder/$name.save")

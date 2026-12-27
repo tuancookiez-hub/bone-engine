@@ -10,6 +10,11 @@ pub shareable extern service Card {
     priv fn copy_solids(to: u64, @ptr from: [Solid], bytes: u64) -> u64 = "memcpy";
     priv fn copy_corners(to: u64, @ptr from: [Corner], bytes: u64) -> u64 = "memcpy";
     priv fn copy_dots(to: u64, @ptr from: [u32], bytes: u64) -> u64 = "memcpy";
+    /// The same on Android.
+    priv fn library_on_phone(name: std.ffi.CStr, how: i32) -> u64 = "dlopen";
+    priv fn find_in_on_phone(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    priv fn window_wide(window: u64) -> i32 = "ANativeWindow_getWidth";
+    priv fn window_high(window: u64) -> i32 = "ANativeWindow_getHeight";
     @indirect priv fn find(f: u64, instance: u64, name: std.ffi.CStr) -> u64;
     @indirect priv fn c1(f: u64, a: u64) -> i32;
     @indirect priv fn c2(f: u64, a: u64, b: u64) -> i32;
@@ -110,6 +115,10 @@ pub struct Painter {
     priv pages: Pages
     priv waits: bool
     pub name: str
+    /// How the page lies on the window. `Game.show` sets it.
+    fit: PageFit = .Whole
+    /// Android: what `surface` was made of.
+    window: u64 = 0
     /// The widest and highest a sheet can be.
     pub most: u32
     /// How many times the card was told to draw for the last picture of the window.
@@ -166,9 +175,9 @@ priv fn card_buffer(mut p: Painter, bytes: u64, use_: u32, wants: u32) -> (u64, 
 
 /// Opens the card for a window. `waits`: whether a picture waits for the screen, as games do. Without, it goes as fast as it can, for measuring.
 pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Card, std.Unsafe } {
-    let library = Card.library(c"vulkan-1.dll")
-    assert library != 0
-    let v = Vk { get: Card.find_in(library, c"vkGetInstanceProcAddr"), instance: 0, device: 0 }
+    let find = card_door()
+    assert find != 0
+    let v = Vk { get: find, instance: 0, device: 0 }
     let d = Desk { at: Card.room(1, 65536), used: 0 }
     let out = d.block(8, 0u32)
 
@@ -178,17 +187,13 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     put_long(make + 24, app)
     let parts = d.block(16, 0u32)
     put_long(parts, c"VK_KHR_surface".as_ptr())
-    put_long(parts + 8, c"VK_KHR_win32_surface".as_ptr())
+    put_long(parts + 8, if std.os.target() is .Windows { c"VK_KHR_win32_surface".as_ptr() } else { c"VK_KHR_android_surface".as_ptr() })
     put(make + 48, 2u32)
     put_long(make + 56, parts)
     good(Card.c3(vk(v, c"vkCreateInstance"), make, 0, out))
     v.instance = get_long(out)
 
-    let look = d.block(40, 1000009000u32)
-    put_long(look + 24, module)
-    put_long(look + 32, window)
-    good(Card.c4(vk(v, c"vkCreateWin32SurfaceKHR"), v.instance, look, 0, out))
-    let surface = get_long(out)
+    let surface = card_surface(mut d, v, window, module)
 
     // The card: one of its own before one inside the processor.
     let count = d.block(8, 0u32)
@@ -247,7 +252,9 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     let _ = Card.c4(vk(v, c"vkGetPhysicalDeviceSurfaceFormatsKHR"), physical, surface, count, formats)
     let (format, space) = (get(formats), get(formats + 4))
     for i in 0u64..get(count).to_u64() {
-        if get(formats + i * 8) == 44u32 { format = 44u32; space = get(formats + i * 8 + 4); break }
+        // Blue in the lowest byte, as Windows has it, or red, as Android does.
+        let wanted = if std.os.target() is .Windows { 44u32 } else { 37u32 }
+        if get(formats + i * 8) == wanted { format = wanted; space = get(formats + i * 8 + 4); break }
     }
 
     v.wait = vk(v, c"vkWaitForFences")
@@ -273,7 +280,7 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     d.used = 0
     let p = Painter {
         v, desk: d, physical, queue, family, surface, kinds, format, space, pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 0, smooth: 0, crisp: 0, pool: 0
-        turns: [], pages: Pages {}, waits, name, most
+        turns: [], pages: Pages {}, waits, name, most, window
     }
     p.pass = p.make_pass(false)
     p.pass_over = p.make_pass(true)
@@ -473,15 +480,18 @@ priv fn card_make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
     put(order + 48, h)
     put(order + 52, 1u32)
     put(order + 56, 0x11u32)
-    put(order + 80, get(facts + 40))
-    put(order + 84, 1u32)
+    // Android turns the picture with the phone when it is told that it comes upright.
+    put(order + 80, if get(facts + 36) & 1u32 == 1u32 { 1u32 } else { get(facts + 40) })
+    // Not see-through, or whatever the window wants.
+    let covers = get(facts + 44)
+    put(order + 84, if covers & 1u32 == 1u32 { 1u32 } else if covers & 8u32 == 8u32 { 8u32 } else { covers & (~covers + 1u32) })
     put(order + 88, way)
     put(order + 92, 1u32)
     put_long(order + 96, old)
     let out = p.desk.block(8, 0u32)
     good(Card.c4(vk(v, c"vkCreateSwapchainKHR"), v.device, order, 0, out))
     let chain = get_long(out)
-    p.forget_pages()
+    card_forget_pages(mut p)
     put(count, 16u32)
     let all = p.desk.block(128, 0u32)
     good(Card.c4(vk(v, c"vkGetSwapchainImagesKHR"), v.device, chain, count, all))
@@ -507,7 +517,7 @@ priv fn card_make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
     true
 }
 
-priv fn Painter.forget_pages(mut p: Painter) needs { Card } {
+priv fn card_forget_pages(mut p: Painter) needs { Card } {
     let v = p.v
     solid_forget(mut p)
     for f in p.pages.frames { let _ = Card.c3(vk(v, c"vkDestroyFramebuffer"), v.device, f, 0) }

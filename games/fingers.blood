@@ -1,0 +1,81 @@
+/// Several fingers at once. On the PC the pressed mouse is the only one, so the same code can be tried there.
+///
+///     for f in g.fingers {
+///         if f.began { spark(f.x, f.y) }
+///         if f.down { pull(f.x - f.from_x, f.y - f.from_y) }
+///     }
+///
+/// `g.touch` is the first of them, for games that need only one.
+namespace games
+
+@derive(Copy)
+pub struct Finger {
+    /// The same number for as long as this finger stays on the screen.
+    pub id: u32
+    /// Where it is on the page, and where it went down.
+    pub x: f32
+    pub y: f32
+    pub from_x: f32
+    pub from_y: f32
+    pub down: bool = true
+    /// Went down, or was lifted, since the last picture. A quick tap is both at once.
+    pub began: bool = true
+    pub ended: bool = false
+}
+
+pub fn Game.finger(g: Game, id: u32) -> Option<Finger> {
+    for f in g.fingers { if f.id == id { return .Some(f) } }
+    .None
+}
+
+const FINGER_DOWN: u32 = 0
+const FINGER_MOVE: u32 = 1
+const FINGER_UP: u32 = 2
+/// The phone took the finger away for a gesture of its own. It lets go far away, so that nothing counts as pressed.
+const FINGER_LOST: u32 = 3
+const FINGER_FAR: f32 = -1000000.0
+
+/// From a dot of a screen of `w` by `h` to a place on the page.
+priv fn page_place(g: Game, x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
+    let k = page_zoom(g.fit, w, h, g.wide, g.high)
+    ((x - (w - g.wide * k) / 2.0f32) / k, (y - (h - g.high * k) / 2.0f32) / k)
+}
+
+/// A new picture begins: who was lifted is gone.
+priv fn fingers_next(mut g: Game) {
+    g.touch.began = false
+    g.touch.ended = false
+    let kept: u64 = 0
+    for i in 0..g.fingers.len() {
+        let f = g.fingers[i]
+        if !f.down { continue }
+        f.began = false
+        g.fingers[kept] = f
+        kept += 1
+    }
+    g.fingers.truncate(kept)
+}
+
+priv fn finger_news(mut g: Game, id: u32, what: u32, x: f32, y: f32) {
+    let (px, py) = if what == FINGER_LOST { (FINGER_FAR, FINGER_FAR) } else { (x, y) }
+    if what == FINGER_DOWN && !g.touch.down { g.touch_id = id }
+    if id == g.touch_id {
+        g.touch.x = px
+        g.touch.y = py
+        if what == FINGER_DOWN { g.touch.down = true; g.touch.began = true }
+        if what >= FINGER_UP && g.touch.down { g.touch.down = false; g.touch.ended = true }
+    }
+    if what == FINGER_DOWN { g.fingers.push(Finger { id, x: px, y: py, from_x: px, from_y: py }); return }
+    for i in 0..g.fingers.len() {
+        if g.fingers[i].id != id || !g.fingers[i].down { continue }
+        g.fingers[i].x = px
+        g.fingers[i].y = py
+        if what >= FINGER_UP { g.fingers[i].down = false; g.fingers[i].ended = true }
+    }
+}
+
+/// Everything is lifted, because nobody will tell any more.
+priv fn fingers_let_go(mut g: Game) {
+    if g.touch.down { g.touch.down = false; g.touch.ended = true }
+    for i in 0..g.fingers.len() { if g.fingers[i].down { g.fingers[i].down = false; g.fingers[i].ended = true } }
+}

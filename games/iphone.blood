@@ -1,0 +1,200 @@
+/// The iPhone's part of `os.blood`, as far as the game's own thread asks: files of the app, sound through an audio queue, a rest. Blood sends the
+/// Objective-C messages itself. What the iPhone tells by itself comes through `iphone_door.blood`.
+namespace games
+
+/// An object of Objective-C. Blood stops the game when a call answers nothing where one was promised, so calls that may do so promise a number.
+@derive(Copy)
+@repr(transparent) pub struct Apple { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct AppleWord { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+struct AppleTwo { x: f64, y: f64 }
+/// A rectangle, or the edges of a view: top, left, bottom, right.
+@repr(C) @derive(Copy)
+struct AppleFour { a: f64, b: f64, c: f64, d: f64 }
+@repr(C) @derive(Copy)
+struct AppleSound { rate: f64, id: u32, flags: u32, packet_bytes: u32, packet_frames: u32, frame_bytes: u32, sides: u32, bits: u32, rest: u32 }
+
+pub shareable extern service OsIphone {
+    priv fn nap(us: u32) -> i32 = "usleep";
+    priv fn setting(name: std.ffi.CStr) -> u64 = "getenv";
+    priv fn set_setting(name: std.ffi.CStr, @ptr value: [u8], over: i32) -> i32 = "setenv";
+    priv fn thread_end(value: u64) = "pthread_exit";
+    priv fn thread_begin(mut thread: u64, how: u64, call: u64, with: u64) -> i32 = "pthread_create";
+    priv fn thread_how(how: u64) -> i32 = "pthread_attr_init";
+    priv fn thread_stack(how: u64, bytes: u64) -> i32 = "pthread_attr_setstacksize";
+    priv fn thread_free(how: u64, loose: i32) -> i32 = "pthread_attr_setdetachstate";
+    priv fn room(count: u64, size: u64) -> u64 = "calloc";
+    priv fn give_back(at: u64) = "free";
+    priv fn constant(library: i64, name: std.ffi.CStr) -> u64 = "dlsym";
+
+    // The language underneath.
+    priv fn class(name: std.ffi.CStr) -> Apple = "objc_getClass";
+    priv fn class_if(name: std.ffi.CStr) -> u64 = "objc_getClass";
+    priv fn word(name: std.ffi.CStr) -> AppleWord = "sel_registerName";
+    priv fn new_class(parent: Apple, name: std.ffi.CStr, extra: u64) -> Apple = "objc_allocateClassPair";
+    priv fn end_class(class: Apple) = "objc_registerClassPair";
+    priv fn class_of(o: Apple) -> Apple = "object_getClass";
+    priv fn add_method(class: Apple, word: AppleWord, call: u64, types: std.ffi.CStr) -> bool = "class_addMethod";
+    priv fn protocol(name: std.ffi.CStr) -> u64 = "objc_getProtocol";
+    priv fn add_protocol(class: Apple, protocol: u64) -> bool = "class_addProtocol";
+    priv fn pool() -> u64 = "objc_autoreleasePoolPush";
+    priv fn pool_end(pool: u64) = "objc_autoreleasePoolPop";
+    priv fn release(o: u64) = "objc_release";
+    @objc("new") priv fn make(class: Apple) -> Apple;
+    @objc("stringWithUTF8String:") priv fn string(class: Apple, @ptr s: [u8]) -> u64;
+    @objc("UTF8String") priv fn letters(o: Apple) -> u64;
+
+    // Files and fonts.
+    @objc("mainBundle") priv fn bundle(class: Apple) -> Apple;
+    @objc("resourcePath") priv fn files(o: Apple) -> u64;
+    priv fn home() -> Apple = "NSHomeDirectory";
+    priv fn font(name: Apple, size: f64) -> u64 = "CTFontDescriptorCreateWithNameAndSize";
+    priv fn font_fact(font: Apple, name: Apple) -> u64 = "CTFontDescriptorCopyAttribute";
+    @objc("path") priv fn path(o: Apple) -> u64;
+
+    // Sound.
+    priv fn line_open(format: AppleSound, call: u64, with: u64, loop_: u64, mode: u64, flags: u32, mut line: u64) -> i32 = "AudioQueueNewOutput";
+    priv fn line_room(line: u64, bytes: u32, mut buffer: u64) -> i32 = "AudioQueueAllocateBuffer";
+    priv fn line_send(line: u64, buffer: u64, packets: u32, facts: u64) -> i32 = "AudioQueueEnqueueBuffer";
+    priv fn line_start(line: u64, at: u64) -> i32 = "AudioQueueStart";
+    priv fn line_end(line: u64, now: bool) -> i32 = "AudioQueueDispose";
+    @c_symbol("games_iphone_played") priv fn on_played() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @objc("sharedInstance") priv fn session(class: Apple) -> Apple;
+    @objc("setCategory:error:") priv fn session_kind(o: Apple, name: Apple, error: u64) -> bool;
+    @objc("setActive:error:") priv fn session_on(o: Apple, on: bool, error: u64) -> bool;
+
+    // The page.
+    priv fn run(argc: i32, argv: u64, principal: u64, delegate: Apple) -> i32 = "UIApplicationMain";
+    @objc("setWindowScene:") priv fn set_scene(o: Apple, scene: Apple);
+    @objc("setRootViewController:") priv fn set_root(o: Apple, page: Apple);
+    @objc("setView:") priv fn set_view(o: Apple, view: Apple);
+    @objc("makeKeyAndVisible") priv fn show(o: Apple);
+    @objc("sharedApplication") priv fn app(class: Apple) -> Apple;
+    @objc("setIdleTimerDisabled:") priv fn stay_awake(o: Apple, on: bool);
+    @objc("layer") priv fn layer(o: Apple) -> Apple;
+    @objc("bounds") priv fn bounds(o: Apple) -> AppleFour;
+    @objc("safeAreaInsets") priv fn free_edges(o: Apple) -> AppleFour;
+    @objc("traitCollection") priv fn traits(o: Apple) -> Apple;
+    @objc("displayScale") priv fn sharp(o: Apple) -> f64;
+    @objc("setContentScaleFactor:") priv fn set_sharp(o: Apple, k: f64);
+    @objc("setMultipleTouchEnabled:") priv fn set_many(o: Apple, on: bool);
+    @objc("setTag:") priv fn set_note(o: Apple, note: i64);
+    @objc("tag") priv fn note(o: Apple) -> i64;
+    @objc("allObjects") priv fn list(o: Apple) -> Apple;
+    @objc("count") priv fn count(o: Apple) -> u64;
+    @objc("objectAtIndex:") priv fn item(o: Apple, i: u64) -> Apple;
+    @objc("locationInView:") priv fn place(o: Apple, view: Apple) -> AppleTwo;
+
+    @c_symbol("games_iphone_scene") priv fn on_scene() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_front") priv fn on_front() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_back") priv fn on_back() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_layout") priv fn on_layout() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("games_iphone_layer") priv fn on_layer() -> std.ffi.CFn<fn(u64, u64) -> u64>;
+    @c_symbol("games_iphone_yes") priv fn on_yes() -> std.ffi.CFn<fn(u64, u64) -> u64>;
+    @c_symbol("games_iphone_edges") priv fn on_edges() -> std.ffi.CFn<fn(u64, u64) -> u64>;
+    @c_symbol("games_iphone_down") priv fn on_down() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_move") priv fn on_move() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_up") priv fn on_up() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_lost") priv fn on_lost() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>;
+}
+
+priv fn iphone_pause(ms: u32) needs { OsIphone } { let _ = OsIphone.nap(ms * 1000u32) }
+priv fn iphone_setting(name: std.ffi.CStr) -> u64 needs { OsIphone } { OsIphone.setting(name) }
+priv fn iphone_leave() needs { OsIphone } { OsIphone.thread_end(0) }
+
+/// A text for Apple's functions, and one from them. 0 is no text.
+priv fn iphone_text(s: str) -> Apple needs { OsIphone } { Apple { raw: OsIphone.string(OsIphone.class(c"NSString"), phone_text(s).view_of()) } }
+priv fn iphone_words(o: u64) -> str needs { OsIphone, std.Unsafe } { if o == 0 { "" } else { phone_words(OsIphone.letters(Apple { raw: o })) } }
+
+priv fn iphone_file(name: str) -> Option<Vec<u8>> needs { OsIphone, std.sys.Fs, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let folder = iphone_words(OsIphone.files(OsIphone.bundle(OsIphone.class(c"NSBundle"))))
+    OsIphone.pool_end(pool)
+    let file: Option<Vec<u8>> = try std.sys.Fs.read("$folder/$name")
+    file
+}
+
+priv fn iphone_home() -> str needs { OsIphone, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let home = iphone_words(OsIphone.home().raw)
+    OsIphone.pool_end(pool)
+    "$home/Library"
+}
+
+/// Where the iPhone keeps Arial. Its fonts have other places in every version.
+priv fn iphone_font() -> str needs { OsIphone, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let out = ""
+    let name = OsIphone.constant(-2i64, c"kCTFontURLAttribute")
+    let font = OsIphone.font(iphone_text("ArialMT"), 0.0)
+    if name != 0 && font != 0 {
+        let url = OsIphone.font_fact(Apple { raw: font }, Apple { raw: get_long(name) })
+        if url != 0 { out = iphone_words(OsIphone.path(Apple { raw: url })) }
+        OsIphone.release(url)
+    }
+    OsIphone.release(font)
+    OsIphone.pool_end(pool)
+    out
+}
+
+const IPHONE_BUFFERS: u64 = 16
+
+/// Buffers of 512 samples wait in line, as many as `phone_depth` says. `room` has a number for each: 1 when it was played and may be filled again.
+priv fn iphone_sound(mut s: PhoneSound, mut m: Mixer) needs { OsIphone, std.Unsafe } {
+    let now = std.perf.now_ns()
+    let depth = phone_depth(mut s, now) / PHONE_PIECE
+    if s.line == 0 {
+        if now < s.ask { return }
+        s.ask = now + 1000000000
+        iphone_sound_open(mut s)
+        if s.line == 0 { return }
+    }
+    let waits: u64 = 0
+    for n in 0..IPHONE_BUFFERS { if get_long(s.room + n * 16) == 0 { waits += 1 } }
+    while waits < depth && waits < IPHONE_BUFFERS {
+        let at = s.room + s.sent % IPHONE_BUFFERS * 16
+        // They come back in the order they went.
+        if get_long(at) == 0 { return }
+        m.mix(PHONE_PIECE)
+        let buffer = get_long(at + 8)
+        let to = std.ffi.MutPtr.from_raw<i16>(get_long(buffer + 8))
+        for i in 0..PHONE_PIECE * 2 { to.write_at(i, m.out[i]) }
+        put(buffer + 16, (PHONE_PIECE * 4).to_u32())
+        put_long(at, 0)
+        if OsIphone.line_send(s.line, buffer, 0u32, 0) != 0i32 { iphone_sound_end(mut s); return }
+        s.sent += 1
+        waits += 1
+    }
+}
+
+priv fn iphone_sound_open(mut s: PhoneSound) needs { OsIphone, std.Unsafe } {
+    // Whole numbers of 16 bits, two sides, side by side.
+    let format = AppleSound { rate: 48000.0, id: 0x6c70636d, flags: 12, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, sides: 2, bits: 16, rest: 0 }
+    let line: u64 = 0
+    if OsIphone.line_open(format, OsIphone.on_played().raw(), 0, 0, 0, 0u32, mut line) != 0i32 { return }
+    s.line = line
+    s.sent = 0
+    s.room = OsIphone.room(IPHONE_BUFFERS, 16)
+    for n in 0..IPHONE_BUFFERS {
+        let buffer: u64 = 0
+        if OsIphone.line_room(line, (PHONE_PIECE * 4).to_u32(), mut buffer) != 0i32 { iphone_sound_end(mut s); return }
+        // Its own note: where to say that it was played.
+        put_long(buffer + 24, s.room + n * 16)
+        put_long(s.room + n * 16, 1)
+        put_long(s.room + n * 16 + 8, buffer)
+    }
+    if OsIphone.line_start(line, 0) != 0i32 { iphone_sound_end(mut s) }
+}
+
+priv fn iphone_sound_end(mut s: PhoneSound) needs { OsIphone } {
+    if s.line != 0 { let _ = OsIphone.line_end(s.line, true); OsIphone.give_back(s.room) }
+    s.line = 0
+    s.room = 0
+    s.fed = 0
+}
+
+/// On a thread of the sound system.
+@c_fn("games_iphone_played") @target(os = "macos")
+pub fn iphone_on_played(with: u64, line: u64, buffer: u64) { provide { std.Unsafe } { put_long(get_long(buffer + 24), 1) } }

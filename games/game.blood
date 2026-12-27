@@ -34,6 +34,22 @@ pub fn fit(w: f32, h: f32, wide: f32, high: f32) -> f32 {
     if a < b { a } else { b }
 }
 
+/// What a screen of another shape than the page shows. The middle of the page is always in the middle of the screen.
+@derive(Copy, Eq, Show)
+pub enum PageFit {
+    /// All of the page, and more of the world beside it: `g.screen` tells how much.
+    Whole
+    /// Nothing but the page. Two of its edges are cut off, so what matters belongs into `g.safe`.
+    Fill
+    /// All of its width, or all of its height, whatever becomes of the other.
+    Wide
+    High
+}
+pub fn page_zoom(how: PageFit, w: f32, h: f32, wide: f32, high: f32) -> f32 {
+    let (a, b) = (w / wide, h / high)
+    match how { .Whole => if a < b { a } else { b }, .Fill => if a > b { a } else { b }, .Wide => a, .High => b }
+}
+
 /// A part of a sheet of `w` by `h` dots, for `Picture.from` and `to`.
 pub fn part(x: u32, y: u32, wide: u32, high: u32, w: u32, h: u32) -> (u32, u32) {
     (short(x, w) | (short(y, h) << 16u32), short(x + wide, w) | (short(y + high, h) << 16u32))
@@ -49,7 +65,7 @@ pub fn tint(r: f32, g: f32, b: f32, solid: f32 = 1.0) -> u32 {
 // Plain comparisons: `std.num.clamp`, `min` and `max` of numbers with a point become calls once the engine is large, and the horde calls this for every foe.
 priv fn byte(v: f32) -> u32 { if v >= 1.0f32 { 255u32 } else if v > 0.0f32 { (v * 255.0f32 + 0.5f32).to_u32() } else { 0u32 } }
 
-/// What the finger or the mouse does, in places on the page.
+/// What the finger or the mouse does, in places on the page. With several fingers this is the first one; all of them are in `Game.fingers`.
 @derive(Copy)
 pub struct Touch { pub x: f32 = 0.0, pub y: f32 = 0.0, pub down: bool = false, pub began: bool = false, pub ended: bool = false }
 
@@ -60,6 +76,9 @@ pub struct Game {
     pub step: f32 = 0.0
     pub time: f64 = 0.0
     pub touch: Touch = Touch {}
+    /// Everything that touches the screen, and on the PC the pressed mouse: `games/fingers.blood`.
+    pub fingers: Vec<Finger> = []
+    priv touch_id: u32 = 0
     /// The key that was pressed since the last picture, as Windows counts them, or 0.
     pub key: u32 = 0
     /// Every key and mouse button: `g.pressed`, `g.held`, `g.released` in `games/keys.blood`.
@@ -74,6 +93,13 @@ pub struct Game {
     priv views: Vec<View> = []
     /// What can be seen of the page, or of the world after `look`. What lies outside need not be drawn.
     pub seen: Sight = Sight {}
+    /// How the page lies on a screen of another shape, what of it can be seen, and what of that is free of the camera's notch, round corners and system bars.
+    pub fit: PageFit = .Whole
+    pub screen: Sight = Sight {}
+    pub safe: Sight = Sight {}
+    /// Phones: true for one picture when the game goes out of sight, the moment to save. `next` then waits until it is seen again, which `came_back` tells.
+    pub leaving: bool = false
+    pub came_back: bool = false
     pub back: (f32, f32, f32)
     pub painter: Painter
     /// The world in 3D: `games/solid.blood`.
@@ -82,95 +108,37 @@ pub struct Game {
     pub kit: Kit = Kit {}
     /// Go before other programs also while another window has the keyboard, for measuring.
     pub eager: bool = false
-    priv ahead: bool = false
-    /// Whether the window has the keyboard.
-    priv listens: bool = false
-    priv pads_ask: u64
-    priv pads_next: f64 = 0.0
-    priv window: u64
-    priv note: u64
+    /// What belongs to the system: `games/os.blood`.
+    priv os: OsState
     priv began: u64
     priv last: u64
 }
 
 /// Opens a window whose inside is `w` by `h` dots, on a page of the same size. `waits` as in `Painter.open`. One that does not wait leaves the keyboard where it was.
 pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs { Os, Card, std.Unsafe } {
-    let _ = Os.aware(-4i64)
-    let note = Card.room(1, 8192)
-    let module = Os.module(0)
-    put_text(note + 1024, "BoneEngine")
-    put(note, 80u32)
-    put_long(note + 8, Os.procedure().raw())
-    put_long(note + 24, module)
-    put_long(note + 40, Os.pointer_load(0, 32512))
-    put_long(note + 64, note + 1024)
-    let _ = Os.class(note)
-    put_text(note + 2048, title)
-    // The window is larger than its inside by its frame.
-    put(note + 512, 0u32)
-    put(note + 516, 0u32)
-    put(note + 520, w)
-    put(note + 524, h)
-    let _ = Os.around(note + 512, 0xCF0000u32, 0i32, 0u32)
-    let left = get_int(note + 512)
-    let top = get_int(note + 516)
-    let (ww, hh) = (get_int(note + 520) - left, get_int(note + 524) - top)
-    let window = Os.window(0u32, note + 1024, note + 2048, 0xCF0000u32, 80i32, 60i32, ww, hh, 0, 0, module, 0)
-    assert window != 0
-    let _ = Os.reveal(window, if waits { 1i32 } else { 4i32 })
+    let os = os_open(title, w, h, waits)
+    let painter = Painter.open(os.window, os.module, waits)
     let now = std.perf.now_ns()
-    Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter: Painter.open(window, module, waits), pads_ask: pad_find(), window, note, began: now, last: now }
+    Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter, os, began: now, last: now }
 }
 
 /// Reads what happened, and starts the next picture. False once the window is closed.
-pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
+pub fn Game.next(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
     if g.kit.done { return false }
-    g.touch.began = false
-    g.touch.ended = false
     g.key = 0u32
     g.wheel = 0.0
+    g.leaving = false
+    g.came_back = false
     g.keys.next()
-    let m = g.note
-    while Os.peek(m, 0, 0u32, 0u32, 1u32) != 0i32 {
-        let (what, w, l) = (get(m + 8), get_long(m + 16), get(m + 24))
-        if what == 0x12u32 { return false }
-        let known = keys_message(mut g.keys, what, w)
-        // While any button is down, the mouse is followed beyond the window.
-        if known && what > 0x200u32 { if g.keys.buttons > 0u32 { let _ = Os.capture(g.window) } else { let _ = Os.capture_end() } }
-        if what == 0x20Au32 { g.wheel += (w >> 16u64).to_u16().to_i16().to_f32() / 120.0f32 }
-        if what == 0x200u32 || what == 0x201u32 || what == 0x202u32 {
-            let _ = Os.inside(g.window, m + 512)
-            let (iw, ih) = (get(m + 520).to_f32(), get(m + 524).to_f32())
-            let k = fit(iw, ih, g.wide, g.high)
-            let (x, y) = ((l & 0xffffu32).to_u16().to_i16().to_f32(), (l >> 16u32).to_u16().to_i16().to_f32())
-            g.touch.x = (x - (iw - g.wide * k) / 2.0f32) / k
-            g.touch.y = (y - (ih - g.high * k) / 2.0f32) / k
-            if what == 0x201u32 { g.touch.down = true; g.touch.began = true }
-            if what == 0x202u32 { g.touch.down = false; g.touch.ended = true }
-        }
-        if what == 0x100u32 { g.key = w.to_u32() }
-        // Alt alone would open the window's menu, and everything would stand still. With F4 it closes the window.
-        if (what == 0x104u32 || what == 0x105u32) && w != 0x73 { continue }
-        let _ = Os.dispatch(m)
-    }
-    let listens = Os.focus() == g.window
-    if g.listens && !listens {
-        g.keys.let_go()
-        if g.touch.down { g.touch.down = false; g.touch.ended = true }
-    }
-    g.listens = listens
-    // Before other programs while it is played. Otherwise one core that somebody else holds keeps the whole picture waiting: on a PC with 94 % load
-    // that was 256 instead of 136 pictures a second, and none too slow (bench/hitches.py).
-    let first = g.eager || listens
-    if first != g.ahead { g.ahead = first; let _ = Os.rank(Os.myself(), if first { 0x8000u32 } else { 0x20u32 }) }
+    fingers_next(mut g)
+    if !os_news(mut g) { return false }
     let now = std.perf.now_ns()
     g.step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.time = (now - g.began).to_f64() / 1000000000.0
     g.last = now
     // For a picture of itself, the game runs the same each time.
     if g.posing() { g.step = 1.0f32 / 60.0f32; g.kit.posed += 1; g.time = g.kit.posed.to_f64() / 60.0 }
-    // Pads speak to every program at once: only the one that is played listens.
-    if listens { pads_read(mut g.pads, g.pads_ask, m + 768, g.time, mut g.pads_next) } else { for n in 0u64..4 { g.pads[n] = pad_silent(g.pads[n]) } }
+    os_pads(mut g)
     g.clear()
     space_clear(mut g.space)
     true
@@ -180,15 +148,19 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
 pub fn Game.show(mut g: Game) needs { Machine } {
     start_before_show(mut g)
     if start_pose(mut g) { return }
-    if g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, false) is .None { Os.pause(5u32) }
+    g.painter.fit = g.fit
+    if g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, false) is .None { os_pause(5u32) }
 }
 
 /// Shows it and gives the image back, for checking.
-pub fn Game.shot(mut g: Game) -> Option<Shot> needs { Card, std.Unsafe } { g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, true) }
+pub fn Game.shot(mut g: Game) -> Option<Shot> needs { Card, std.Unsafe } {
+    g.painter.fit = g.fit
+    g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, true)
+}
 
 pub fn Game.close(g: Game) needs { Os, Card } {
     g.painter.rest()
-    let _ = Os.destroy(g.window)
+    os_close(g.os)
 }
 
 /// The image as a BMP file.

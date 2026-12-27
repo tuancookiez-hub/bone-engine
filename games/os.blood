@@ -1,0 +1,81 @@
+/// Everything that the engine asks the system for goes through the few functions of this file. Each system has a file of its own behind them:
+/// `windows.blood`, `android.blood` and `iphone.blood`. The code of the other two is left out when a game is built.
+///
+/// | What | Function |
+/// |---|---|
+/// | A window, or the place on the phone's screen | `os_open`, `os_close` |
+/// | What happened: keys, mouse, fingers, out of sight and back | `os_news` |
+/// | Game pads | `os_pads` |
+/// | A little rest | `os_pause` |
+/// | A file of the game. Where saved progress belongs, a phone's door writes into the setting `BONE_HOME` | `os_file` |
+/// | A font that is always there | `os_font` |
+/// | Sound on phones; on Windows it is `sound_windows.blood` | `os_sound`, `os_sound_end` |
+///
+/// The graphics card is apart from this: `vulkan.blood` on Windows and Android, `metal.blood` on the iPhone.
+namespace games
+
+pub bundle Os = { OsWindows, OsAndroid, OsIphone }
+
+/// What a system's file has to remember for the game.
+struct OsState {
+    /// The window, or on phones the surface that the card draws into.
+    window: u64 = 0
+    module: u64 = 0
+    /// Memory for questions to the system.
+    note: u64 = 0
+    pads_ask: u64 = 0
+    pads_next: f64 = 0.0
+    ahead: bool = false
+    /// Whether the window has the keyboard.
+    listens: bool = false
+    /// Phones: the box between the phone's own thread and the game's, `games/phone_box.blood`, and what was taken from it.
+    box: u64 = 0
+    news: Vec<PhoneNews> = []
+    says: Vec<str> = []
+    /// The screen in dots, and how many of them on each side are not free: left, top, right, bottom. 0 by 0: ask the painter.
+    w: f32 = 0.0
+    h: f32 = 0.0
+    edges: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    away: bool = false
+    away_at: u64 = 0
+    sound: PhoneSound = PhoneSound {}
+}
+
+/// Whether this is a phone.
+pub fn on_phone() -> bool { match std.os.target() { .Linux => true, .MacOs => true, _ => false } }
+
+priv fn os_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs { Os, std.Unsafe } {
+    match std.os.target() { .Windows => windows_open(title, w, h, waits), _ => phone_open() }
+}
+
+priv fn os_close(o: OsState) needs { Os } { if std.os.target() is .Windows { windows_close(o) } }
+
+/// Everything that happened since the last picture. False once the game is to end.
+priv fn os_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
+    match std.os.target() { .Windows => windows_news(mut g), _ => phone_news(mut g) }
+}
+
+priv fn os_pads(mut g: Game) needs { Os, std.Unsafe } { if std.os.target() is .Windows { windows_pads(mut g) } }
+
+pub fn os_pause(ms: u32) needs { Os } {
+    match std.os.target() { .Windows => windows_pause(ms), .Linux => android_pause(ms), _ => iphone_pause(ms) }
+}
+
+/// A file that came with the game on a phone. Names are those in `assets`. None on Windows, where files are looked for in folders.
+priv fn os_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.Unsafe } {
+    let inside = if name.starts_with("assets/") { name[7..name.len()].clone() } else { name.clone() }
+    match std.os.target() { .Linux => android_file(inside), .MacOs => iphone_file(inside), _ => .None }
+}
+
+/// The font of the words, as long as the game brings none.
+priv fn os_font() -> str needs { Os, std.Unsafe } {
+    match std.os.target() { .Windows => "C:/Windows/Fonts/segoeui.ttf", .Linux => "/system/fonts/Roboto-Regular.ttf", _ => iphone_font() }
+}
+
+/// Phones: sends what the mixer has to the loudspeaker, once for each picture.
+priv fn os_sound(mut line: PhoneSound, mut m: Mixer) needs { Os, std.Unsafe } {
+    match std.os.target() { .Linux => android_sound(mut line, mut m), .MacOs => iphone_sound(mut line, mut m), _ => {} }
+}
+priv fn os_sound_end(mut line: PhoneSound) needs { Os, std.Unsafe } {
+    match std.os.target() { .Linux => android_sound_end(mut line), .MacOs => iphone_sound_end(mut line), _ => {} }
+}

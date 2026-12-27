@@ -1,0 +1,71 @@
+/// Where Vulkan comes from and what it draws into, on Windows and on Android. A phone takes the window away when the game goes out of sight and gives
+/// another one later; everything else on the card stays.
+namespace games
+
+/// The address of the function that finds all others, or 0.
+priv fn card_door() -> u64 needs { Card } {
+    match std.os.target() {
+        .Windows => card_door_windows()
+        .Linux => Card.find_in_on_phone(Card.library_on_phone(c"libvulkan.so", 2i32), c"vkGetInstanceProcAddr")
+        _ => 0
+    }
+}
+priv fn card_door_windows() -> u64 needs { Card } {
+    let library = Card.library(c"vulkan-1.dll")
+    if library == 0 { 0 } else { Card.find_in(library, c"vkGetInstanceProcAddr") }
+}
+
+/// What a window is for the card.
+priv fn card_surface(mut d: Desk, v: Vk, window: u64, module: u64) -> u64 needs { Card, std.Unsafe } {
+    let out = d.block(8, 0u32)
+    if std.os.target() is .Windows {
+        let look = d.block(40, 1000009000u32)
+        put_long(look + 24, module)
+        put_long(look + 32, window)
+        good(Card.c4(vk(v, c"vkCreateWin32SurfaceKHR"), v.instance, look, 0, out))
+    } else {
+        let look = d.block(32, 1000008000u32)
+        put_long(look + 24, window)
+        good(Card.c4(vk(v, c"vkCreateAndroidSurfaceKHR"), v.instance, look, 0, out))
+    }
+    get_long(out)
+}
+
+/// Whether the window got another size without Vulkan saying so, as when a phone is turned.
+priv fn card_other_size(p: Painter) -> bool needs { Card } {
+    if std.os.target() is .Linux {
+        if p.pages.chain == 0 { return false }
+        return Card.window_wide(p.window).to_u32() != p.pages.w || Card.window_high(p.window).to_u32() != p.pages.h
+    }
+    false
+}
+
+/// The window goes. Until `card_take_window`, `show` draws nothing.
+priv fn card_leave_window(mut p: Painter) needs { Card, std.Unsafe } {
+    if p.surface == 0 { return }
+    p.rest()
+    card_forget_pages(mut p)
+    let _ = Card.c3(vk(p.v, c"vkDestroySurfaceKHR"), p.v.instance, p.surface, 0)
+    p.surface = 0
+    p.window = 0
+}
+
+priv fn card_take_window(mut p: Painter, window: u64) needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    p.surface = card_surface(mut p.desk, p.v, window, 0)
+    p.window = window
+    // Vulkan wants to be asked before a surface is drawn into.
+    p.desk.used = 0
+    let shows = p.desk.block(8, 0u32)
+    let _ = Card.c4(vk(p.v, c"vkGetPhysicalDeviceSurfaceSupportKHR"), p.physical, p.family.to_u64(), p.surface, shows)
+}
+
+/// Gives everything back. The painter is of no use after this.
+priv fn card_end(mut p: Painter) needs { Card, std.Unsafe } {
+    p.rest()
+    for n in 0..p.sheets.len() { p.drop_sheet(Sheet { n: n.to_u32(), w: 0u32, h: 0u32 }) }
+    card_leave_window(mut p)
+    // What is left goes with the device.
+    let _ = Card.c2(vk(p.v, c"vkDestroyDevice"), p.v.device, 0)
+    let _ = Card.c2(vk(p.v, c"vkDestroyInstance"), p.v.instance, 0)
+}

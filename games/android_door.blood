@@ -1,0 +1,253 @@
+/// How a game begins on Android, and what Android's own thread tells it. `phone/android.sh` writes the few lines that call this; a game does not.
+///
+/// The app is Android's own `NativeActivity`, so there is no Java in it. `android_begin` is for a game that is the whole app. A game inside a view of an
+/// app gives `android_run`, `android_surface` and `android_touch` what that app hears.
+namespace games
+
+/// The game's thread needs room for large arrays: 8 MB, as on the PC.
+const ANDROID_STACK: u64 = 8388608
+
+/// Starts the thread that runs a game. `play` is a function of C that gets the number of the box.
+pub fn android_run(box: u64, play: u64) -> bool needs { OsAndroid, std.Unsafe } {
+    let _ = OsAndroid.set_setting(PHONE_BOX_NAME, phone_text("$box").view_of(), 1i32)
+    let how = OsAndroid.room(1, 256)
+    let _ = OsAndroid.thread_how(how)
+    let _ = OsAndroid.thread_stack(how, ANDROID_STACK)
+    let _ = OsAndroid.thread_free(how, 1i32)
+    let thread: u64 = 0
+    OsAndroid.thread_begin(mut thread, how, play, box) == 0i32
+}
+
+/// The page of the whole app opens. `activity` is what `ANativeActivity_onCreate` was given.
+pub fn android_begin(activity: u64, play: u64) needs { Os, std.Unsafe } {
+    let box = phone_box_new(true)
+    let b = phone_take(box)
+    b.files = get_long(activity + 64)
+    phone_put(box, move b)
+    put_long(activity + 56, box)
+    let _ = OsAndroid.set_setting(PHONE_HOME_NAME, phone_text(phone_words(get_long(activity + 32))).view_of(), 1i32)
+    let calls = get_long(activity)
+    put_long(calls + 8, OsAndroid.on_front().raw())
+    put_long(calls + 24, OsAndroid.on_back().raw())
+    put_long(calls + 40, OsAndroid.on_end().raw())
+    put_long(calls + 48, OsAndroid.on_focus().raw())
+    put_long(calls + 56, OsAndroid.on_window().raw())
+    put_long(calls + 64, OsAndroid.on_window().raw())
+    put_long(calls + 80, OsAndroid.on_window_end().raw())
+    put_long(calls + 88, OsAndroid.on_queue().raw())
+    put_long(calls + 96, OsAndroid.on_queue_end().raw())
+    put_long(calls + 112, OsAndroid.on_turned().raw())
+    let _ = android_run(box, play)
+}
+
+/// A Java surface that a view of an app has now, or 0 when it is taken away. Comes back when the game no longer draws into the one before.
+pub fn android_surface(box: u64, env: u64, surface: u64) needs { Os } {
+    let window: u64 = if surface == 0 { 0 } else { OsAndroid.window_of(env, surface) }
+    android_window(box, window)
+}
+
+priv fn android_window(box: u64, window: u64) needs { Os } {
+    let b = phone_take(box)
+    let before = b.window
+    phone_put(box, move b)
+    if window != 0 { phone_size(box, OsAndroid.window_wide(window).to_f32(), OsAndroid.window_high(window).to_f32()) }
+    if window == before {
+        // Only its size is another one. The one reference that the box has is enough.
+        if window != 0 { OsAndroid.window_drop(window) }
+        return
+    }
+    phone_window(box, window)
+    if before != 0 { OsAndroid.window_drop(before) }
+}
+
+@c_fn("games_android_window") @target(os = "linux")
+pub fn android_on_window(activity: u64, window: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        OsAndroid.window_keep(window)
+        android_window(get_long(activity + 56), window)
+        android_free_edges(activity)
+    } }
+}
+@c_fn("games_android_window_end") @target(os = "linux")
+pub fn android_on_window_end(activity: u64, window: u64) { provide { std.Unsafe } { provide { Os } { android_window(get_long(activity + 56), 0) } } }
+
+@c_fn("games_android_front") @target(os = "linux")
+pub fn android_on_front(activity: u64) { provide { std.Unsafe } { provide { Os } { phone_front(get_long(activity + 56), true) } } }
+@c_fn("games_android_back") @target(os = "linux")
+pub fn android_on_back(activity: u64) { provide { std.Unsafe } { provide { Os } { phone_front(get_long(activity + 56), false) } } }
+@c_fn("games_android_end") @target(os = "linux")
+pub fn android_on_end(activity: u64) { provide { std.Unsafe } { provide { Os } { let _ = phone_end(get_long(activity + 56)) } } }
+
+/// Only the game is on the screen. The bars come back for a moment when somebody wipes in from an edge.
+@c_fn("games_android_focus") @target(os = "linux")
+pub fn android_on_focus(activity: u64, has: i32) {
+    provide { std.Unsafe } { provide { Os } {
+        if has != 0i32 {
+            let j = AndroidJava { env: get_long(activity + 16) }
+            j.begin()
+            j.none(j.decor(activity), c"setSystemUiVisibility", c"(I)V", [0x1706])
+            j.end()
+        }
+        android_free_edges(activity)
+    } }
+}
+@c_fn("games_android_turned") @target(os = "linux")
+pub fn android_on_turned(activity: u64) { provide { std.Unsafe } { provide { Os } { android_free_edges(activity) } } }
+
+/// How much the camera takes from each side.
+priv fn android_free_edges(activity: u64) needs { Os, std.Unsafe } {
+    let j = AndroidJava { env: get_long(activity + 16) }
+    j.begin()
+    let all = j.object(j.decor(activity), c"getRootWindowInsets", c"()Landroid/view/WindowInsets;")
+    let hole = j.object(all, c"getDisplayCutout", c"()Landroid/view/DisplayCutout;")
+    let edges = [j.int(hole, c"getSafeInsetLeft"), j.int(hole, c"getSafeInsetTop"), j.int(hole, c"getSafeInsetRight"), j.int(hole, c"getSafeInsetBottom")]
+    j.end()
+    // Android answers nothing before the page is laid out. What was known before stays then.
+    if all != 0 { phone_edges(get_long(activity + 56), edges) }
+}
+
+/// A few questions to Java. A method that does not exist, or that is asked of nothing, answers 0.
+@derive(Copy)
+struct AndroidJava { env: u64 }
+priv fn AndroidJava.f(j: AndroidJava, n: u64) -> u64 needs { std.Unsafe } { get_long(get_long(j.env) + n * 8) }
+priv fn AndroidJava.begin(j: AndroidJava) needs { OsAndroid, std.Unsafe } { let _ = OsAndroid.java1(j.f(19), j.env, 32) }
+priv fn AndroidJava.end(j: AndroidJava) needs { OsAndroid, std.Unsafe } { let _ = OsAndroid.java1(j.f(20), j.env, 0) }
+/// After a call that failed, Java refuses all others until this is asked.
+priv fn AndroidJava.calm(j: AndroidJava) -> bool needs { OsAndroid, std.Unsafe } {
+    if OsAndroid.java1(j.f(228), j.env, 0) & 255 == 0 { return true }
+    let _ = OsAndroid.java1(j.f(17), j.env, 0)
+    false
+}
+priv fn AndroidJava.method(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { OsAndroid, std.Unsafe } {
+    if o == 0 { return 0 }
+    let m = OsAndroid.java_find(j.f(33), j.env, OsAndroid.java1(j.f(31), j.env, o), name, types)
+    if j.calm() { m } else { 0 }
+}
+priv fn AndroidJava.object(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { OsAndroid, std.Unsafe } {
+    let m = j.method(o, name, types)
+    if m == 0 { return 0 }
+    let r = OsAndroid.java_call(j.f(36), j.env, o, m, [0])
+    if j.calm() { r } else { 0 }
+}
+priv fn AndroidJava.int(j: AndroidJava, o: u64, name: std.ffi.CStr) -> f32 needs { OsAndroid, std.Unsafe } {
+    let m = j.method(o, name, c"()I")
+    if m == 0 { return 0.0 }
+    let r = OsAndroid.java_call(j.f(51), j.env, o, m, [0])
+    if j.calm() { (r & 0xffffffff).to_f32() } else { 0.0 }
+}
+priv fn AndroidJava.none(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) needs { OsAndroid, std.Unsafe } {
+    let m = j.method(o, name, types)
+    if m == 0 { return }
+    let _ = OsAndroid.java_call(j.f(63), j.env, o, m, with)
+    let _ = j.calm()
+}
+/// The view that holds the whole page.
+priv fn AndroidJava.decor(j: AndroidJava, activity: u64) -> u64 needs { OsAndroid, std.Unsafe } {
+    j.object(j.object(get_long(activity + 24), c"getWindow", c"()Landroid/view/Window;"), c"getDecorView", c"()Landroid/view/View;")
+}
+
+/// Fingers, keys and game pads come through a queue, on the phone's own thread.
+@c_fn("games_android_queue") @target(os = "linux")
+pub fn android_on_queue(activity: u64, queue: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        // Both numbers that the queue's news need, for as long as the app lives.
+        let with = OsAndroid.room(2, 8)
+        put_long(with, get_long(activity + 56))
+        put_long(with + 8, queue)
+        OsAndroid.queue_join(queue, OsAndroid.my_looper(), -2i32, OsAndroid.on_input().raw(), with)
+    } }
+}
+@c_fn("games_android_queue_end") @target(os = "linux")
+pub fn android_on_queue_end(activity: u64, queue: u64) { provide { std.Unsafe } { provide { Os } { OsAndroid.queue_leave(queue) } } }
+
+@c_fn("games_android_input") @target(os = "linux")
+pub fn android_on_input(fd: i32, what: i32, with: u64) -> i32 {
+    provide { std.Unsafe } { provide { Os } {
+        let (box, queue) = (get_long(with), get_long(with + 8))
+        let event: u64 = 0
+        while OsAndroid.queue_next(queue, mut event) >= 0i32 {
+            // The keyboard on the screen may want it first.
+            if OsAndroid.queue_early(queue, event) != 0i32 { continue }
+            let used = if OsAndroid.event_kind(event) == 2i32 { android_motion(box, event) } else { android_key(box, event) }
+            OsAndroid.queue_done(queue, event, if used { 1i32 } else { 0i32 })
+        }
+    } }
+    // Goes on listening.
+    1i32
+}
+
+priv fn android_motion(box: u64, event: u64) -> bool needs { Os } {
+    // A game pad's sticks: the left one, the right one, the triggers, and the cross.
+    if OsAndroid.event_source(event) & 0x01000010i32 == 0x01000010i32 {
+        let axis = [(0u32, 0i32, 1i32), (1u32, 11i32, 14i32), (2u32, 17i32, 18i32)]
+        for (id, a, b) in axis {
+            let (x, y) = (OsAndroid.move_axis(event, a, 0), OsAndroid.move_axis(event, b, 0))
+            let rest = if x * x + y * y < 0.05f32 { 0.0f32 } else { 1.0f32 }
+            phone_tell(box, PhoneNews { what: PHONE_STICK, id, x: x * rest, y: y * rest })
+        }
+        let (x, y) = (OsAndroid.move_axis(event, 15i32, 0), OsAndroid.move_axis(event, 16i32, 0))
+        for (button, on) in [(PAD_LEFT, x < -0.5f32), (PAD_RIGHT, x > 0.5f32), (PAD_UP, y < -0.5f32), (PAD_DOWN, y > 0.5f32)] {
+            phone_tell(box, PhoneNews { what: PHONE_PAD, id: button, x: if on { 1.0 } else { 0.0 } })
+        }
+        return true
+    }
+    let action = OsAndroid.move_what(event)
+    let (what, which) = (action & 255i32, (action >> 8i32).to_u64() & 255)
+    let count = OsAndroid.move_count(event)
+    for i in 0u64..count {
+        // 0 and 5: a finger comes, 1 and 6: one goes, 3: Android took all of them, 2: any may have moved.
+        let news = match what {
+            0i32 | 5i32 => if i == which { PHONE_DOWN } else { continue }
+            1i32 | 6i32 => if i == which { PHONE_UP } else { continue }
+            2i32 => PHONE_MOVE
+            3i32 => PHONE_LOST
+            _ => { return false }
+        }
+        phone_tell(box, PhoneNews { what: news, id: OsAndroid.move_id(event, i).to_u32(), x: OsAndroid.move_x(event, i), y: OsAndroid.move_y(event, i) })
+    }
+    true
+}
+
+/// True when the game has a use for this key. Going back is Escape.
+priv fn android_key(box: u64, event: u64) -> bool needs { Os } {
+    let (down, code) = (OsAndroid.key_what(event) == 0i32, OsAndroid.key_code(event))
+    let x: f32 = if down { 1.0 } else { 0.0 }
+    let button: u32 = match code {
+        19i32 => PAD_UP, 20i32 => PAD_DOWN, 21i32 => PAD_LEFT, 22i32 => PAD_RIGHT, 96i32 => PAD_A, 97i32 => PAD_B, 99i32 => PAD_X, 100i32 => PAD_Y
+        102i32 => PAD_SHOULDER_LEFT, 103i32 => PAD_SHOULDER_RIGHT, 106i32 => PAD_STICK_LEFT, 107i32 => PAD_STICK_RIGHT, 108i32 => PAD_START, 109i32 => PAD_BACK
+        _ => 0u32
+    }
+    if button != 0u32 { phone_tell(box, PhoneNews { what: PHONE_PAD, id: button, x }); return true }
+    let key: u32 = match code {
+        4i32 | 111i32 => KEY_ESCAPE, 61i32 => KEY_TAB, 62i32 => KEY_SPACE, 66i32 => KEY_ENTER, 67i32 => KEY_BACKSPACE, 112i32 => KEY_DELETE
+        59i32 | 60i32 => KEY_SHIFT, 57i32 | 58i32 => KEY_ALT, 113i32 | 114i32 => KEY_CONTROL
+        _ => if code >= 29i32 && code <= 54i32 { code.to_u32() + 36u32 } else if code >= 7i32 && code <= 16i32 { code.to_u32() + 41u32 } else { 0u32 }
+    }
+    if key == 0u32 { return false }
+    phone_tell(box, PhoneNews { what: PHONE_KEY, id: key, x })
+    true
+}
+
+/// Fingers on a view of an app: `event` is Java's own MotionEvent.
+pub fn android_touch(box: u64, env: u64, event: u64) needs { Os, std.Unsafe } {
+    let j = AndroidJava { env }
+    j.begin()
+    let action = j.int(event, c"getActionMasked").to_u32()
+    let which = j.int(event, c"getActionIndex").to_u32()
+    let count = j.int(event, c"getPointerCount").to_u32()
+    let (id, x, y) = (j.method(event, c"getPointerId", c"(I)I"), j.method(event, c"getX", c"(I)F"), j.method(event, c"getY", c"(I)F"))
+    for i in 0u32..count {
+        let mine = i == which
+        let news = match action {
+            0u32 | 5u32 => if mine { PHONE_DOWN } else { continue }
+            1u32 | 6u32 => if mine { PHONE_UP } else { continue }
+            2u32 => PHONE_MOVE
+            3u32 => PHONE_LOST
+            _ => { continue }
+        }
+        let n = i.to_u64()
+        let number = OsAndroid.java_call(j.f(51), env, event, id, [n]) & 0xffffffff
+        phone_tell(box, PhoneNews { what: news, id: number.to_u32(), x: OsAndroid.java_float(j.f(57), env, event, x, [n]), y: OsAndroid.java_float(j.f(57), env, event, y, [n]) })
+    }
+    j.end()
+}
