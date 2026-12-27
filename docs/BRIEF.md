@@ -1,4 +1,4 @@
-# Bone Games: brief for every helper
+# Bone Engine: brief for every helper
 
 **Goal.** What Bevy gives for 2D games, in Blood: "bone native bevy edition". The product is the ENGINE in `games/`; examples only show it. Natively on Windows now, phones later, so
 keep everything that asks Windows for something apart from what only calculates.

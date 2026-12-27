@@ -50,7 +50,7 @@ test "wrong lengths behind a right sum do no harm" {
 test "writing replaces the old file wholly, and a failed one leaves it" {
     provide { std.sys.Host } {
         let folder = std.sys.Env.var_non_empty("TEMP") ?? "."
-        let path = "$folder/bone-games-save-test.save"
+        let path = "$folder/bone-engine-save-test.save"
         std.sys.Fs.remove(path) catch { _ => () }
         assert (try { Save.read(path)? }) is .Err(.Missing)
         save_sample().write(path)?

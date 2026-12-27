@@ -1,5 +1,5 @@
 /// A font file (.ttf), read by hand: which letter has which shape, how wide it is, and the shape itself as points.
-/// Most games only need `games/text.blood`. A game brings its own font file; Bone Games has none.
+/// Most games only need `games/text.blood`. A game brings its own font file; Bone Engine has none.
 ///
 ///     let font = games.Font.read(std.sys.Fs.read("my-font.ttf")?)?
 ///

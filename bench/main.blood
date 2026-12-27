@@ -39,7 +39,7 @@ pub fn main() -> u8 {
         let count = number(a.view_of(), 0, 1000)
         let seconds = number(a.view_of(), 1, 5).to_f64()
         provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-            let g = games.Game.open("Bone Games: $count pictures", 1280u32, 720u32, false)
+            let g = games.Game.open("Bone Engine: $count pictures", 1280u32, 720u32, false)
             g.painter.sheet(bead().view_of(), 64u32, 64u32)
             let (from, to) = games.part(0u32, 0u32, 64u32, 64u32, 64u32, 64u32)
             let dice = Dice { n: 7u32 }

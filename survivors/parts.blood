@@ -239,7 +239,7 @@ fn draw_parts(c: Crowd, mut out: Vec<games.Picture>) {
 }
 
 fn trial_parts(foes: u64, steps: u64, image: str) needs { games.Machine, std.tasks.Tasks } {
-    let g = games.Game.open("Bone Games: the horde from entities", 1280u32, 720u32, false)
+    let g = games.Game.open("Bone Engine: the horde from entities", 1280u32, 720u32, false)
     g.back = (0.065, 0.08, 0.085)
     g.eager = true
     g.painter.sheet(sheet().view_of(), CELL * 16, CELL * 2)

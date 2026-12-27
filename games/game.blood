@@ -98,7 +98,7 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
     let _ = Os.aware(-4i64)
     let note = Card.room(1, 8192)
     let module = Os.module(0)
-    put_text(note + 1024, "BoneGames")
+    put_text(note + 1024, "BoneEngine")
     put(note, 80u32)
     put_long(note + 8, Os.procedure().raw())
     put_long(note + 24, module)

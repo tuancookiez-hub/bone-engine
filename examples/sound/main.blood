@@ -182,7 +182,7 @@ pub fn main() -> u8 {
             // Any word at all keeps the device out of it: only the bare program can be heard.
             let s = games.Speaker.open(if a.len() > 0 { .Nowhere } else { .Loudspeakers })
             let d = Desk { all: effects(mut s.mixer), lit: Vec.filled<f32>(KEYS.len(), 0.0f32) }
-            let g = games.Game.open("Bone Games: sound", 1280u32, 720u32, !shot)
+            let g = games.Game.open("Bone Engine: sound", 1280u32, 720u32, !shot)
             g.painter.sheet([games.WHITE], 1u32, 1u32)
             let next = 0.0
             let turn: u64 = 0

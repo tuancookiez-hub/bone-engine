@@ -64,7 +64,7 @@ pub fn main() -> u8 {
         let shot = a.len() > 1 && a[0] == "shot"
         let trial = a.len() > 1 && a[0] == "trial"
         provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-            let g = games.Game.open("Bone Games: sprites", 1280u32, 720u32, !shot && !trial)
+            let g = games.Game.open("Bone Engine: sprites", 1280u32, 720u32, !shot && !trial)
             // All on one sheet with hard edges: 0 to 3 the hero, 4 to 9 the coin, 10 a tree, 11 a panel, then the ground.
             let images: Vec<games.Image> = []
             for n in 0u64..4 { images.push(hero(n)) }

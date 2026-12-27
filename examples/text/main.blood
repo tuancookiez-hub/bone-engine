@@ -18,14 +18,14 @@ fn styles(mut t: games.Text, file: str) -> Styles needs { std.sys.Fs } fails { s
     t.prepare(s.small, games.TEXT_LETTERS)?
     t.prepare(s.plain, games.TEXT_LETTERS)?
     t.prepare(s.plain, MORE)?
-    t.prepare(s.big, "Bone Games")?
+    t.prepare(s.big, "Bone Engine")?
     t.prepare(s.hit, "0123456789CRITKO!")?
     s
 }
 
 fn draw(mut g: games.Game, mut t: games.Text, s: Styles, time: f32) {
     let warm = games.tint(1.0, 0.85, 0.55)
-    t.write(mut g.pictures, s.big, "Bone Games", 640.0, 20.0, games.TextLook { side: .Middle, tint: games.tint(1.0, 0.55, 0.45), shadow: 5.0 })
+    t.write(mut g.pictures, s.big, "Bone Engine", 640.0, 20.0, games.TextLook { side: .Middle, tint: games.tint(1.0, 0.55, 0.45), shadow: 5.0 })
 
     t.write(mut g.pictures, s.small, "Left, 340 wide", 40.0, 150.0, games.TextLook { tint: warm })
     t.write(mut g.pictures, s.plain, STORY, 40.0, 175.0, games.TextLook { wrap: 340.0 })
@@ -73,7 +73,7 @@ pub fn main() -> u8 {
         let .Some(s) = got else { return 1u8 }
         if shot { std.sys.Stdio.eprintln("font read and letters drawn in ${(std.perf.now_ns() - began) / 1000} us, sheet filled down to row ${t.fresh_to} of ${t.h}") }
         provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-            let g = games.Game.open("Bone Games: text", 1280u32, 720u32, !shot)
+            let g = games.Game.open("Bone Engine: text", 1280u32, 720u32, !shot)
             g.back = (0.09, 0.10, 0.13)
             let (frames, spent, room, grown): (u64, u64, u64, u64) = (0, 0, 0, 0)
             while g.next() {

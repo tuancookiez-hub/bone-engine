@@ -1,4 +1,4 @@
-# Bone Games: what is to be done
+# Bone Engine: what is to be done
 
 `[ ]` not started, `[~]` partly (what is missing), `[x]` seen working after its last edit, `[-]` dropped (why).
 
