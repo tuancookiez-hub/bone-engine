@@ -82,6 +82,7 @@ Each file has a sample on top.
 | Pictures, sheets, layers, stretched panels, frames | `sprite`, `sprite_sheet`, `sprite_film`, `image` |
 | 3D: shapes, things, camera, sun, shadows, lamps | `solid`, `mesh`, `space` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
+| Models from glTF files as Blender writes them, animations, pictures that repeat | `gltf_show`, `skin`, `sheet_surface` |
 | Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
 | Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
 | Keys, mouse, wheel, game pads | `keys`, `pads` |
