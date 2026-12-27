@@ -1,0 +1,336 @@
+/// Models from glTF 2.0 files, `.glb` or `.gltf`, as Blender writes them. A game says `g.load_model("fox.glb")`, see `gltf_show.blood`.
+/// This side only calculates and asks no system for anything:
+///
+///     let beside = [...]                                          // the bytes of each file named by `ModelFile.wants(file)?`
+///     let fox = games.ModelFile.read(file.view_of(), beside)?
+///
+/// Read are shapes, the tree they hang in, materials with their first picture (PNG or JPEG), bones and animations. Everything of one material
+/// becomes one part, so the card draws it in one go. A broken file fails with the reason.
+///
+/// Not read: shapes that melt into others (morph targets), cameras, lamps, colours of single corners, packed shapes (Draco, meshopt).
+namespace games
+
+/// A whole model in memory.
+pub struct ModelFile {
+    pub parts: Vec<ModelPart> = []
+    pub paints: Vec<ModelPaint> = []
+    pub pictures: Vec<ModelPicture> = []
+    /// The tree of the file, with its animations. Also models that stand still have one: things can be hung on it.
+    pub bones: Bones = Bones {}
+    /// The box around it, as it stands at rest.
+    pub low: V3 = V3 {}
+    pub high: V3 = V3 {}
+    /// Whether bones or animations move its corners.
+    pub moving: bool = false
+}
+
+/// All of a model that has the same material. `holds` has four numbers for each corner when bones move it: which four, and how strongly.
+pub struct ModelPart { pub mesh: Mesh = Mesh {}, pub holds: Vec<u32> = [], pub paint: u64 = 0 }
+
+/// What is behind a surface: nothing, holes with hard edges, or everything shines through.
+@derive(Copy, Eq, Show)
+pub enum ModelSheer { Solid, Holes, Glass }
+
+@derive(Copy)
+pub struct ModelPaint {
+    pub tint: u32 = WHITE
+    pub rough: f32 = 1.0
+    pub metal: f32 = 1.0
+    pub glow: f32 = 0.0
+    pub picture: Option<u64> = .None
+    pub sheer: ModelSheer = .Solid
+    /// Below this a dot is a hole.
+    pub hole: f32 = 0.5
+    pub both_sides: bool = false
+    /// Which of the two places on the picture its corners use, and how that is moved, turned and stretched.
+    priv spot: u64 = 0
+    priv shift: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+}
+
+pub struct ModelPicture { pub image: Image, pub wrap: Wrap = Wrap {} }
+
+/// A file that lies beside the model.
+pub struct ModelBeside { pub name: str, pub bytes: Vec<u8> }
+
+/// A stretch of a buffer. Checked once: it lies wholly inside.
+@derive(Copy)
+struct GltfView { block: u64, from: u64, size: u64, step: u64 }
+
+/// Numbers in a stretch: how many, of what kind, how many for each. `parts` 0 is a kind that is not used here.
+@derive(Copy)
+struct GltfTake {
+    view: Option<u64> = .None, from: u64 = 0, kind: u64 = 0, count: u64 = 0, parts: u64 = 0, share: bool = false
+    /// Some of them changed: how many, which ones (stretch, from, kind), and to what (stretch, from).
+    few: u64 = 0, few_at: [u64; 3] = [0, 0, 0], few_new: [u64; 2] = [0, 0]
+}
+
+/// The file while it is read.
+struct GltfIn { views: Vec<GltfView> = [], takes: Vec<GltfTake> = [], blocks: Vec<Vec<u8>> = [], beside: Vec<ModelBeside> = [], bin: Option<(u64, u64)> = .None }
+
+/// More than this in one model is a mistake or an attack.
+priv const GLTF_MOST: u64 = 24000000
+
+/// Where the words of the file lie, and the bytes behind them in a `.glb`.
+priv fn gltf_words(b: [u8]) -> (u64, u64, Option<(u64, u64)>) fails { BadFile } {
+    if b.len() < 4 { fail BadFile { why: "the file is empty" } }
+    if !(b[0] == 0x67u8 && b[1] == 0x6cu8 && b[2] == 0x54u8 && b[3] == 0x46u8) {
+        // Some editors begin with a mark for the kind of letters.
+        return (if b[0] == 0xefu8 { 3 } else { 0 }, b.len(), .None)
+    }
+    if b.len() < 20 { fail BadFile { why: "the file ends too early" } }
+    if std.bytes.load_u32_le(b, 4) != 2u32 { fail BadFile { why: "only glTF 2 is read" } }
+    let size = std.bytes.load_u32_le(b, 12).to_u64()
+    if std.bytes.load_u32_le(b, 16) != 0x4e4f534au32 { fail BadFile { why: "the first part is not the description" } }
+    if size > b.len() - 20 { fail BadFile { why: "the file ends too early" } }
+    let at = 20 + size
+    if b.len() - at < 8 { return (20, at, .None) }
+    let more = std.bytes.load_u32_le(b, at).to_u64()
+    if std.bytes.load_u32_le(b, at + 4) != 0x004e4942u32 { return (20, at, .None) }
+    if more > b.len() - at - 8 { fail BadFile { why: "the file ends too early" } }
+    (20, at, .Some((at + 8, at + 8 + more)))
+}
+
+priv fn gltf_doc(b: [u8]) -> std.json.Doc fails { BadFile } {
+    let (from, to, _) = gltf_words(b)?
+    std.json.Doc.parse_bytes(b[from..to]) catch { e => fail BadFile { why: "its description cannot be read: $e" } }
+}
+
+/// The files that belong to it and lie beside it.
+pub fn ModelFile.wants(b: [u8]) -> Vec<str> fails { BadFile } {
+    let doc = gltf_doc(b)?
+    let root = doc.root()
+    let names: Vec<str> = []
+    for key in ["buffers", "images"] {
+        if root.get(key) is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(n) {
+                if gltf_text(n, "uri") is .Some(uri) {
+                    if uri.starts_with("data:") { continue }
+                    let name = gltf_name(uri)?
+                    if !names.contains(name) { names.push(name) }
+                }
+            }
+        }
+    }
+    names
+}
+
+/// `%20` and the like become letters. Only files beside the model or below it are asked for, no addresses and no whole paths.
+priv fn gltf_name(uri: str) -> str fails { BadFile } {
+    let name = ""
+    std.enc.push_percent_decode_lossy(mut name, uri)
+    if name == "" || name.contains(":") || name.starts_with("/") || name.starts_with("\\") { fail BadFile { why: "it asks for the file \"$name\", which does not lie beside it" } }
+    name
+}
+
+pub fn ModelFile.read(b: [u8], move beside: Vec<ModelBeside> = []) -> ModelFile fails { BadFile } {
+    let doc = gltf_doc(b)?
+    let (_, _, bin) = gltf_words(b)?
+    let root = doc.root()
+    if root.get("asset") is .Some(asset) {
+        if gltf_text(asset, "version") is .Some(v) { if !v.starts_with("2") { fail BadFile { why: "only glTF 2 is read, this is $v" } } }
+    } else { fail BadFile { why: "this is not a glTF file" } }
+    if root.get("extensionsRequired") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(n) {
+            let name = n.as_str() ?? "?"
+            let known = name == "KHR_mesh_quantization" || name == "KHR_texture_transform" || name == "KHR_materials_emissive_strength" || name == "KHR_materials_unlit"
+            if !known { fail BadFile { why: "it needs $name, which is not read here; save it without" } }
+        }
+    }
+    let f = GltfIn { beside, bin }
+    gltf_blocks(mut f, root, b)?
+    gltf_views(mut f, root)?
+    gltf_takes(mut f, root)?
+    let m = ModelFile {}
+    gltf_paints(mut m, f, root)?
+    gltf_build(mut m, f, root)?
+    m
+}
+
+priv fn gltf_text(n: std.json.DocNode, key: str) -> Option<str> { if n.get(key) is .Some(v) { v.as_str() } else { .None } }
+
+/// A whole number, or `other` when it is not there. None of a file reaches 4 billion, so sums of them never run over.
+priv fn gltf_whole(n: std.json.DocNode, key: str, other: u64) -> u64 fails { BadFile } {
+    let .Some(v) = n.get(key) else { return other }
+    if v.as_u64() is .Some(w) { if w <= 0xffffffff { return w } }
+    fail BadFile { why: "\"$key\" is not a whole number that can be" }
+}
+
+/// The number of something in one of the lists.
+priv fn gltf_index(n: std.json.DocNode, key: str, count: u64, what: str) -> Option<u64> fails { BadFile } {
+    if n.get(key) is .None { return .None }
+    let i = gltf_whole(n, key, 0)?
+    if i >= count { fail BadFile { why: "\"$key\" names $what $i, and there are only $count" } }
+    .Some(i)
+}
+
+priv fn gltf_number(n: std.json.DocNode, key: str, other: f32) -> f32 fails { BadFile } {
+    let .Some(v) = n.get(key) else { return other }
+    if v.as_f64() is .Some(x) { if x.abs() < 1.0e30 { return x.to_f32() } }
+    fail BadFile { why: "\"$key\" is not a number that can be" }
+}
+
+/// Exactly `count` numbers, or an empty list when it is not there.
+priv fn gltf_numbers(n: std.json.DocNode, key: str, count: u64) -> Vec<f32> fails { BadFile } {
+    let all: Vec<f32> = []
+    let .Some(list) = n.get(key) else { return all }
+    let it = list.elems()
+    while it.next(list) is .Some(v) {
+        let x = v.as_f64() ?? 1.0e300
+        if x.abs() < 1.0e30 { all.push(x.to_f32()) }
+    }
+    if all.len() != count || list.len() != count { fail BadFile { why: "\"$key\" needs $count numbers" } }
+    all
+}
+
+/// Whole numbers that name things of a list with `count` in it.
+priv fn gltf_indexes(n: std.json.DocNode, key: str, count: u64) -> Vec<u64> fails { BadFile } {
+    let all: Vec<u64> = []
+    let .Some(list) = n.get(key) else { return all }
+    let it = list.elems()
+    while it.next(list) is .Some(v) {
+        let i = v.as_u64() ?? count
+        if i >= count { fail BadFile { why: "\"$key\" names something that is not there" } }
+        all.push(i)
+    }
+    all
+}
+
+priv fn gltf_count(root: std.json.DocNode, key: str) -> u64 { if root.get(key) is .Some(list) { list.len() } else { 0 } }
+
+/// The bytes behind a name in the file: packed into it as text, or a file beside it.
+priv fn gltf_bytes(f: GltfIn, uri: str) -> Vec<u8> fails { BadFile } {
+    if uri.starts_with("data:") {
+        let letters = std.bytes.of_str(uri)
+        let at: u64 = 0
+        while at < letters.len() && letters[at] != 44u8 { at += 1 }
+        if at < 7 || at == letters.len() || letters[at - 1] != 52u8 { fail BadFile { why: "bytes inside its text are not base64" } }
+        return std.enc.base64_decode_vec_with(letters[at + 1..letters.len()], .Standard, .Lenient) catch { _ => fail BadFile { why: "bytes inside its text are damaged" } }
+    }
+    let name = gltf_name(uri)?
+    for x in f.beside { if x.name == name { return x.bytes.clone() } }
+    fail BadFile { why: "$name is missing beside it" }
+}
+
+priv fn gltf_blocks(mut f: GltfIn, root: std.json.DocNode, b: [u8]) fails { BadFile } {
+    let .Some(list) = root.get("buffers") else { return }
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
+        let size = gltf_whole(n, "byteLength", 0)?
+        let block: Vec<u8> = []
+        if gltf_text(n, "uri") is .Some(uri) { block = gltf_bytes(f, uri)? }
+        else if f.blocks.len() == 0 && f.bin is .Some(bin) { block.push_bytes(b[bin.0..bin.1]) }
+        else { fail BadFile { why: "a buffer has no bytes" } }
+        if block.len() < size { fail BadFile { why: "a buffer is shorter than it says" } }
+        f.blocks.push(block)
+    }
+}
+
+priv fn gltf_views(mut f: GltfIn, root: std.json.DocNode) fails { BadFile } {
+    let .Some(list) = root.get("bufferViews") else { return }
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
+        let .Some(block) = gltf_index(n, "buffer", f.blocks.len(), "buffer")? else { fail BadFile { why: "a stretch without a buffer" } }
+        let v = GltfView { block, from: gltf_whole(n, "byteOffset", 0)?, size: gltf_whole(n, "byteLength", 0)?, step: gltf_whole(n, "byteStride", 0)? }
+        if v.from + v.size > f.blocks[block].len() || v.step > 1024 { fail BadFile { why: "a stretch reaches beyond its buffer" } }
+        f.views.push(v)
+    }
+}
+
+/// How many bytes a number has.
+priv fn gltf_wide(kind: u64) -> u64 { match kind { 5120 | 5121 => 1, 5122 | 5123 => 2, 5125 | 5126 => 4, _ => 0 } }
+
+priv fn gltf_takes(mut f: GltfIn, root: std.json.DocNode) fails { BadFile } {
+    let .Some(list) = root.get("accessors") else { return }
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
+        let t = GltfTake { view: gltf_index(n, "bufferView", f.views.len(), "stretch")?, from: gltf_whole(n, "byteOffset", 0)?, kind: gltf_whole(n, "componentType", 0)?, count: gltf_whole(n, "count", 0)? }
+        let shape = gltf_text(n, "type") ?? ""
+        t.parts = match shape { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => 0 }
+        if n.get("normalized") is .Some(v) { t.share = v.as_bool() ?? false }
+        let wide = gltf_wide(t.kind)
+        if wide == 0 { fail BadFile { why: "numbers of an unknown kind" } }
+        if t.count > GLTF_MOST { fail BadFile { why: "it is too large" } }
+        if t.parts > 0 && t.count > 0 {
+            if t.view is .Some(v) { gltf_fits(f.views[v], t.from, t.count, t.parts * wide)? }
+        }
+        if n.get("sparse") is .Some(few) {
+            t.few = gltf_whole(few, "count", 0)?
+            let (.Some(at), .Some(new)) = (few.get("indices"), few.get("values")) else { fail BadFile { why: "changed numbers without their places" } }
+            let (.Some(av), .Some(nv)) = (gltf_index(at, "bufferView", f.views.len(), "stretch")?, gltf_index(new, "bufferView", f.views.len(), "stretch")?) else { fail BadFile { why: "changed numbers without their places" } }
+            t.few_at = [av, gltf_whole(at, "byteOffset", 0)?, gltf_whole(at, "componentType", 0)?]
+            t.few_new = [nv, gltf_whole(new, "byteOffset", 0)?]
+            let small = gltf_wide(t.few_at[2])
+            if small == 0 || t.few > t.count { fail BadFile { why: "changed numbers do not fit" } }
+            if t.few > 0 {
+                gltf_fits(GltfView { step: 0, ..f.views[av] }, t.few_at[1], t.few, small)?
+                gltf_fits(GltfView { step: 0, ..f.views[nv] }, t.few_new[1], t.few, t.parts * wide)?
+            }
+        }
+        f.takes.push(t)
+    }
+}
+
+/// `count` pieces of `size` bytes from `from` on have to lie inside.
+priv fn gltf_fits(v: GltfView, from: u64, count: u64, size: u64) fails { BadFile } {
+    let step = if v.step == 0 { size } else { v.step }
+    if from + (count - 1) * step + size > v.size { fail BadFile { why: "numbers reach beyond their stretch" } }
+}
+
+/// One number from a place that was checked before. With `share` whole numbers stand for 0 to 1, or -1 to 1.
+priv fn gltf_one(b: [u8], at: u64, kind: u64, share: bool) -> f32 {
+    match kind {
+        5126 => std.f32.from_bits(std.bytes.load_u32_le(b, at))
+        5120 => { let v = b[at].to_i8().to_f32(); if !share { v } else if v < -127.0f32 { -1.0f32 } else { v / 127.0f32 } }
+        5121 => { let v = b[at].to_f32(); if share { v / 255.0f32 } else { v } }
+        5122 => { let v = std.bytes.load_u16_le(b, at).to_i16().to_f32(); if !share { v } else if v < -32767.0f32 { -1.0f32 } else { v / 32767.0f32 } }
+        5123 => { let v = std.bytes.load_u16_le(b, at).to_f32(); if share { v / 65535.0f32 } else { v } }
+        _ => { let v = std.bytes.load_u32_le(b, at).to_f32(); if share { v / 4294967295.0f32 } else { v } }
+    }
+}
+
+priv fn gltf_one_whole(b: [u8], at: u64, kind: u64) -> u32 {
+    match kind { 5121 => b[at].to_u32(), 5123 => std.bytes.load_u16_le(b, at).to_u32(), _ => std.bytes.load_u32_le(b, at) }
+}
+
+/// All numbers of a list, `parts` for each, one after the other.
+priv fn gltf_floats(f: GltfIn, n: u64, parts: u64) -> Vec<f32> fails { BadFile } {
+    let t = f.takes[n]
+    if t.parts != parts { fail BadFile { why: "a list has ${t.parts} numbers for each and should have $parts" } }
+    let wide = gltf_wide(t.kind)
+    let all: Vec<f32> = Vec.filled(t.count * parts, 0.0f32)
+    if t.view is .Some(view) {
+        let v = f.views[view]
+        let b = f.blocks[v.block].view_of()[v.from..v.from + v.size]
+        let step = if v.step == 0 { parts * wide } else { v.step }
+        for i in 0..t.count { for k in 0..parts { all[i * parts + k] = gltf_one(b, t.from + i * step + k * wide, t.kind, t.share) } }
+    }
+    if t.few > 0 {
+        let (a, c) = (f.views[t.few_at[0]], f.views[t.few_new[0]])
+        let at = f.blocks[a.block].view_of()[a.from..a.from + a.size]
+        let new = f.blocks[c.block].view_of()[c.from..c.from + c.size]
+        for i in 0..t.few {
+            let to = gltf_one_whole(at, t.few_at[1] + i * gltf_wide(t.few_at[2]), t.few_at[2]).to_u64()
+            if to >= t.count { fail BadFile { why: "changed numbers do not fit" } }
+            for k in 0..parts { all[to * parts + k] = gltf_one(new, t.few_new[1] + (i * parts + k) * wide, t.kind, t.share) }
+        }
+    }
+    // What is no number, or endless, would make everything it touches the same.
+    for x in all { if !(x.abs() < 1.0e30f32) { fail BadFile { why: "a list holds something that is no number" } } }
+    all
+}
+
+/// Whole numbers: which corners, which bones.
+priv fn gltf_wholes(f: GltfIn, n: u64, parts: u64) -> Vec<u32> fails { BadFile } {
+    let t = f.takes[n]
+    if t.parts != parts || t.few > 0 || (t.kind != 5121 && t.kind != 5123 && t.kind != 5125) { fail BadFile { why: "a list of whole numbers is of the wrong kind" } }
+    let all: Vec<u32> = Vec.with_capacity(t.count * parts)
+    let .Some(view) = t.view else { return Vec.filled(t.count * parts, 0u32) }
+    let v = f.views[view]
+    let b = f.blocks[v.block].view_of()[v.from..v.from + v.size]
+    let wide = gltf_wide(t.kind)
+    let step = if v.step == 0 { parts * wide } else { v.step }
+    for i in 0..t.count { for k in 0..parts { all.push(gltf_one_whole(b, t.from + i * step + k * wide, t.kind)) } }
+    all
+}

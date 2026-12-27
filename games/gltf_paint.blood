@@ -1,0 +1,130 @@
+/// Materials of a glTF file, and the pictures they need.
+namespace games
+
+/// Light as it is becomes the number that a tint has for it.
+priv fn gltf_shade(v: f32) -> f32 { if v <= 0.0f32 { 0.0f32 } else if v >= 1.0f32 { 1.0f32 } else { std.f32.pow(v, 1.0f32 / 2.2f32) } }
+
+priv fn gltf_paints(mut m: ModelFile, f: GltfIn, root: std.json.DocNode) fails { BadFile } {
+    // For each picture that is made already: which texture, and whether it lets light through.
+    let made: Vec<(u64, bool)> = []
+    if root.get("materials") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(n) { m.paints.push(gltf_paint(mut m.pictures, mut made, f, root, n)?) }
+    }
+    // The last one is for shapes without a material.
+    m.paints.push(ModelPaint { metal: 0.0, rough: 0.8 })
+}
+
+priv fn gltf_paint(mut pictures: Vec<ModelPicture>, mut made: Vec<(u64, bool)>, f: GltfIn, root: std.json.DocNode, n: std.json.DocNode) -> ModelPaint fails { BadFile } {
+    let p = ModelPaint {}
+    let how = gltf_text(n, "alphaMode") ?? "OPAQUE"
+    p.sheer = if how == "MASK" { .Holes } else if how == "BLEND" { .Glass } else { .Solid }
+    p.hole = gltf_number(n, "alphaCutoff", 0.5)?
+    if n.get("doubleSided") is .Some(v) { p.both_sides = v.as_bool() ?? false }
+    let textures = gltf_count(root, "textures")
+    let base: Vec<f32> = []
+    let on: Option<u64> = .None
+    if n.get("pbrMetallicRoughness") is .Some(s) {
+        base = gltf_numbers(s, "baseColorFactor", 4)?
+        p.metal = gltf_number(s, "metallicFactor", 1.0)?
+        p.rough = gltf_number(s, "roughnessFactor", 1.0)?
+        if s.get("baseColorTexture") is .Some(t) {
+            on = gltf_index(t, "index", textures, "texture")?
+            gltf_spot(mut p, t)?
+        }
+        // The picture of what is metal is not drawn. Its middle stands for all of it.
+        if s.get("metallicRoughnessTexture") is .Some(t) {
+            if gltf_index(t, "index", textures, "texture")? is .Some(x) {
+                let image = gltf_image(f, root, x)?.image
+                let (green, blue): (u64, u64) = (0, 0)
+                for d in image.dots { green += ((d >> 8u32) & 255u32).to_u64(); blue += ((d >> 16u32) & 255u32).to_u64() }
+                let all = image.dots.len().to_f32() * 255.0f32
+                p.rough = p.rough * green.to_f32() / all
+                p.metal = p.metal * blue.to_f32() / all
+            }
+        }
+    }
+    if base.len() == 0 { base = [1.0f32, 1.0f32, 1.0f32, 1.0f32].to_vec() }
+    // Glow has the colour of the surface here. A thing without a picture takes the colour it glows in.
+    let glow = gltf_numbers(n, "emissiveFactor", 3)?
+    if glow.len() == 3 {
+        let most = if glow[0] > glow[1] { glow[0] } else { glow[1] }
+        if glow[2] > most { most = glow[2] }
+        let same = true
+        if n.get("emissiveTexture") is .Some(t) { let from = gltf_index(t, "index", textures, "texture")?; same = from is .None || from == on }
+        if most > 0.0f32 && same {
+            let power: f32 = 1.0
+            if n.get("extensions") is .Some(e) { if e.get("KHR_materials_emissive_strength") is .Some(s) { power = gltf_number(s, "emissiveStrength", 1.0)? } }
+            // The shader takes a glow of 1 four times.
+            p.glow = most * power / 4.0f32
+            if on is .None { for k in 0u64..3 { base[k] = glow[k] / most } }
+        }
+    }
+    let solid = if p.sheer == .Solid { 1.0f32 } else { base[3] }
+    p.tint = tint(gltf_shade(base[0]), gltf_shade(base[1]), gltf_shade(base[2]), solid)
+    if on is .Some(t) {
+        let through = p.sheer != .Solid
+        for i in 0..made.len() { if made[i] == (t, through) { p.picture = .Some(i) } }
+        if p.picture is .None {
+            let picture = gltf_image(f, root, t)?
+            for i in 0..picture.image.dots.len() {
+                let d = picture.image.dots[i]
+                picture.image.dots[i] = if through { solid_dot(d & 255u32, (d >> 8u32) & 255u32, (d >> 16u32) & 255u32, d >> 24u32) } else { d | 0xff000000u32 }
+            }
+            p.picture = .Some(pictures.len())
+            pictures.push(picture)
+            made.push((t, through))
+        }
+    }
+    p
+}
+
+/// Which place of a corner is meant, and how the picture is moved on it.
+priv fn gltf_spot(mut p: ModelPaint, t: std.json.DocNode) fails { BadFile } {
+    p.spot = gltf_whole(t, "texCoord", 0)?
+    let .Some(e) = t.get("extensions") else { return }
+    let .Some(x) = e.get("KHR_texture_transform") else { return }
+    p.spot = gltf_whole(x, "texCoord", p.spot)?
+    let (move_, size) = (gltf_numbers(x, "offset", 2)?, gltf_numbers(x, "scale", 2)?)
+    let (s, c) = std.f32.sin_cos(gltf_number(x, "rotation", 0.0)?)
+    let (w, h) = if size.len() == 2 { (size[0], size[1]) } else { (1.0f32, 1.0f32) }
+    let (ox, oy) = if move_.len() == 2 { (move_[0], move_[1]) } else { (0.0f32, 0.0f32) }
+    p.shift = [c * w, -s * w, s * h, c * h, ox, oy]
+}
+
+/// The picture of a texture, colours not multiplied by how solid they are.
+priv fn gltf_image(f: GltfIn, root: std.json.DocNode, n: u64) -> ModelPicture fails { BadFile } {
+    let missing = BadFile { why: "a texture has no picture that can be read (PNG and JPEG are)" }
+    let .Some(all) = root.get("textures") else { fail missing }
+    let .Some(t) = all.at(n) else { fail missing }
+    let .Some(source) = gltf_index(t, "source", gltf_count(root, "images"), "picture")? else { fail missing }
+    let wrap = Wrap {}
+    if gltf_index(t, "sampler", gltf_count(root, "samplers"), "sampler")? is .Some(k) {
+        if root.get("samplers") is .Some(list) { if list.at(k) is .Some(s) {
+            wrap.across = gltf_wrap(gltf_whole(s, "wrapS", 10497)?)
+            wrap.down = gltf_wrap(gltf_whole(s, "wrapT", 10497)?)
+            wrap.soft = gltf_whole(s, "magFilter", 9729)? != 9728
+        } }
+    }
+    let .Some(images) = root.get("images") else { fail missing }
+    let .Some(i) = images.at(source) else { fail missing }
+    if gltf_text(i, "uri") is .Some(uri) {
+        let bytes = gltf_bytes(f, uri)?
+        return ModelPicture { image: Image.any(bytes.view_of())?, wrap }
+    }
+    let .Some(view) = gltf_index(i, "bufferView", f.views.len(), "stretch")? else { fail missing }
+    let v = f.views[view]
+    ModelPicture { image: Image.any(f.blocks[v.block].view_of()[v.from..v.from + v.size])?, wrap }
+}
+
+priv fn gltf_wrap(n: u64) -> Edge { match n { 33071 => .Stay, 33648 => .Mirror, _ => .Again } }
+
+/// A PNG or a JPEG file, whatever it is called. The colours are as in the file, not multiplied by how solid they are as in `Image.png`.
+pub fn Image.any(b: [u8]) -> Image fails { BadFile } {
+    if b.len() > 2 && b[0] == 0xffu8 && b[1] == 0xd8u8 { return Image.jpeg(b)? }
+    Image.png(b, false) catch {
+        ImageError.NotPng => fail BadFile { why: "a picture is neither PNG nor JPEG" }
+        ImageError.Broken => fail BadFile { why: "a PNG picture is damaged" }
+        ImageError.TooLarge => fail BadFile { why: "a PNG picture is too large" }
+    }
+}

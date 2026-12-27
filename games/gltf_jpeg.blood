@@ -1,0 +1,426 @@
+/// Images from JPEG files, the usual kind and the one that comes in steps (progressive), grey or in colours:
+///
+///     let image = games.Image.jpeg(file.view_of()) catch { BadFile { why } => ... }
+///
+/// First all numbers of the squares are read, then each square of 8 by 8 becomes dots, then the colours come together.
+namespace games
+
+/// Why a file cannot be used, in words.
+@derive(Show)
+pub struct BadFile { pub why: str }
+
+priv const JPEG_CUT: str = "the JPEG picture is cut off or damaged"
+
+/// The order in which the 64 numbers of a square are stored.
+priv const JPEG_ZIG: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+]
+
+/// One of its colours. `h` and `v` say how fine it is, across and down.
+struct JpegPlane {
+    id: u32, h: u32, v: u32, table: u64
+    /// Squares in a row and rows of them, as they are stored.
+    wide: u64 = 0, high: u64 = 0
+    numbers: Vec<i16> = [], dots: Vec<u8> = []
+    first: u64 = 0, rest: u64 = 0, last: i32 = 0
+}
+
+/// What the words of a table mean: for all 16 bits that may follow, how many belong to the word, times 256, and its value.
+struct JpegWords { look: Vec<u16> = [] }
+
+/// Where the reading is. `made` counts bits that were made up behind the end.
+@derive(Copy)
+struct JpegBits { at: u64, hold: u64 = 0, have: u32 = 0, made: u32 = 0, bad: bool = false, run: u32 = 0 }
+
+/// What one walk through the squares brings: which of the 64 numbers, and which of their bits.
+@derive(Copy)
+struct JpegWalk { from: u64, to: u64, before: u32, bit: u32 }
+
+struct JpegState {
+    w: u32 = 0, h: u32 = 0, steps: bool = false, most_h: u32 = 1, most_v: u32 = 1, across: u64 = 0, down: u64 = 0
+    planes: Vec<JpegPlane> = [], rough: Vec<Vec<f32>> = [], first: Vec<JpegWords> = [], rest: Vec<JpegWords> = []
+    again: u64 = 0, plain: bool = false
+}
+
+priv fn jpeg_short(b: [u8], at: u64) -> u64 { b[at].to_u64() * 256 + b[at + 1].to_u64() }
+
+pub fn Image.jpeg(b: [u8]) -> Image fails { BadFile } {
+    if b.len() < 4 || b[0] != 0xffu8 || b[1] != 0xd8u8 { fail BadFile { why: "not a JPEG file" } }
+    let s = JpegState { rough: [[], [], [], []], first: [JpegWords {}, JpegWords {}, JpegWords {}, JpegWords {}], rest: [JpegWords {}, JpegWords {}, JpegWords {}, JpegWords {}] }
+    let at: u64 = 2
+    let walks: u64 = 0
+    loop {
+        while at < b.len() && b[at] != 0xffu8 { at += 1 }
+        while at < b.len() && b[at] == 0xffu8 { at += 1 }
+        if at >= b.len() { if walks == 0 { fail BadFile { why: JPEG_CUT } }; break }
+        let kind = b[at]
+        at += 1
+        if kind == 0xd9u8 { break }
+        if kind == 0u8 || kind == 1u8 || (kind >= 0xd0u8 && kind <= 0xd8u8) { continue }
+        if b.len() - at < 2 { fail BadFile { why: JPEG_CUT } }
+        let size = jpeg_short(b, at)
+        if size < 2 || size > b.len() - at { fail BadFile { why: JPEG_CUT } }
+        let body = b[at + 2..at + size]
+        at += size
+        match kind {
+            0xc0u8 | 0xc1u8 | 0xc2u8 => jpeg_head(mut s, body, kind == 0xc2u8, b.len())?
+            0xc3u8 | 0xc5u8 | 0xc6u8 | 0xc7u8 | 0xc9u8 | 0xcau8 | 0xcbu8 | 0xcdu8 | 0xceu8 | 0xcfu8 => { fail BadFile { why: "a rare kind of JPEG that is not read here" } }
+            0xc4u8 => jpeg_words(mut s, body)?
+            0xdbu8 => jpeg_rough(mut s, body)?
+            0xddu8 => { if body.len() < 2 { fail BadFile { why: JPEG_CUT } }; s.again = jpeg_short(body, 0) }
+            // Adobe says here whether three colours are red, green and blue as they are.
+            0xeeu8 => { if body.len() >= 12 && body[0] == 65u8 && body[1] == 100u8 { s.plain = body[11] == 0u8 } }
+            0xdau8 => {
+                walks += 1
+                if walks > 200 { fail BadFile { why: JPEG_CUT } }
+                at = jpeg_walk(mut s, b, body, at)?
+            }
+            _ => {}
+        }
+    }
+    if walks == 0 { fail BadFile { why: JPEG_CUT } }
+    for n in 0..s.planes.len() { jpeg_dots(mut s, n)? }
+    jpeg_colours(s)
+}
+
+priv fn jpeg_head(mut s: JpegState, b: [u8], steps: bool, file: u64) fails { BadFile } {
+    if s.planes.len() > 0 || b.len() < 6 { fail BadFile { why: JPEG_CUT } }
+    if b[0] != 8u8 { fail BadFile { why: "a JPEG with more than 8 bits for each colour" } }
+    let count = b[5].to_u64()
+    if b.len() < 6 + count * 3 { fail BadFile { why: JPEG_CUT } }
+    if count != 1 && count != 3 { fail BadFile { why: "a JPEG with $count colours, for printing; save it as RGB" } }
+    s.h = jpeg_short(b, 1).to_u32()
+    s.w = jpeg_short(b, 3).to_u32()
+    s.steps = steps
+    if s.w == 0u32 || s.h == 0u32 { fail BadFile { why: JPEG_CUT } }
+    let dots = s.w.to_u64() * s.h.to_u64()
+    if s.w > 16384u32 || s.h > 16384u32 || dots > 67108864 { fail BadFile { why: "the JPEG picture is too large" } }
+    // Each square needs at least one bit, so a short file cannot claim a huge picture.
+    if dots > (file + 64) * 512 { fail BadFile { why: JPEG_CUT } }
+    for i in 0..count {
+        let (id, fine, table) = (b[6 + i * 3].to_u32(), b[7 + i * 3].to_u32(), b[8 + i * 3].to_u64())
+        // One colour alone is always stored square by square.
+        let (h, v) = if count == 1 { (1u32, 1u32) } else { (fine >> 4u32, fine & 15u32) }
+        if h == 0u32 || h > 4u32 || v == 0u32 || v > 4u32 || table > 3 { fail BadFile { why: JPEG_CUT } }
+        if h > s.most_h { s.most_h = h }
+        if v > s.most_v { s.most_v = v }
+        s.planes.push(JpegPlane { id, h, v, table })
+    }
+    let (mw, mh) = ((s.most_h * 8u32).to_u64(), (s.most_v * 8u32).to_u64())
+    s.across = (s.w.to_u64() + mw - 1) / mw
+    s.down = (s.h.to_u64() + mh - 1) / mh
+    for i in 0..count {
+        let (wide, high) = (s.across * s.planes[i].h.to_u64(), s.down * s.planes[i].v.to_u64())
+        s.planes[i].wide = wide
+        s.planes[i].high = high
+        s.planes[i].numbers = Vec.filled(wide * high * 64, 0i16)
+    }
+}
+
+/// How roughly each of the 64 numbers was kept.
+priv fn jpeg_rough(mut s: JpegState, b: [u8]) fails { BadFile } {
+    let at: u64 = 0
+    while at < b.len() {
+        let (wide, n) = ((b[at] >> 4u8).to_u64(), (b[at] & 15u8).to_u64())
+        at += 1
+        if wide > 1 || n > 3 || b.len() - at < 64 * (wide + 1) { fail BadFile { why: JPEG_CUT } }
+        let all: Vec<f32> = Vec.filled(64, 0.0f32)
+        for k in 0u64..64 { all[JPEG_ZIG[k].to_u64()] = if wide == 1 { jpeg_short(b, at + k * 2).to_f32() } else { b[at + k].to_f32() } }
+        at += 64 * (wide + 1)
+        s.rough[n] = all
+    }
+}
+
+priv fn jpeg_words(mut s: JpegState, b: [u8]) fails { BadFile } {
+    let at: u64 = 0
+    while at < b.len() {
+        if b.len() - at < 17 { fail BadFile { why: JPEG_CUT } }
+        let (rest, n) = ((b[at] >> 4u8).to_u64(), (b[at] & 15u8).to_u64())
+        if rest > 1 || n > 3 { fail BadFile { why: JPEG_CUT } }
+        let look: Vec<u16> = Vec.filled(65536, 0u16)
+        let from = at + 17
+        let (word, to): (u64, u64) = (from, 0)
+        for long in 1u64..17 {
+            for _ in 0u64..b[at + long].to_u64() {
+                let span = 1u64 << (16 - long)
+                if word >= b.len() || to + span > 65536 { fail BadFile { why: JPEG_CUT } }
+                let means = (long * 256 + b[word].to_u64()).to_u16()
+                for i in to..to + span { look[i] = means }
+                to += span
+                word += 1
+            }
+        }
+        at = word
+        if rest == 1 { s.rest[n].look = look } else { s.first[n].look = look }
+    }
+}
+
+/// More bits. Behind the end, or at the mark of the next part, come noughts.
+priv fn jpeg_fill(b: [u8], mut r: JpegBits) {
+    while r.have <= 48u32 {
+        let byte_: u64 = 0
+        if r.at < b.len() && b[r.at] != 0xffu8 { byte_ = b[r.at].to_u64(); r.at += 1 }
+        else if r.at + 1 < b.len() && b[r.at + 1] == 0u8 { byte_ = 255; r.at += 2 }
+        else { r.made += 8u32 }
+        r.hold = (r.hold << 8u64) | byte_
+        r.have += 8u32
+    }
+}
+
+priv fn jpeg_bits(b: [u8], mut r: JpegBits, n: u32) -> i32 {
+    if n == 0u32 { return 0i32 }
+    if r.have < n { jpeg_fill(b, mut r) }
+    r.have -= n
+    ((r.hold >> r.have.to_u64()) & ((1u64 << n.to_u64()) - 1)).to_i32()
+}
+
+priv fn jpeg_word(b: [u8], mut r: JpegBits, look: [u16]) -> u32 {
+    if r.have < 16u32 { jpeg_fill(b, mut r) }
+    let e = look[(r.hold >> (r.have - 16u32).to_u64()) & 0xffff].to_u32()
+    if e == 0u32 { r.bad = true; return 0u32 }
+    r.have -= e >> 8u32
+    e & 255u32
+}
+
+/// A number of `n` bits. The lower half of them stands for those below nought.
+priv fn jpeg_number(b: [u8], mut r: JpegBits, n: u32) -> i32 {
+    if n == 0u32 { return 0i32 }
+    let v = jpeg_bits(b, mut r, n)
+    if v < (1i32 << (n - 1u32).to_i32()) { v - (1i32 << n.to_i32()) + 1i32 } else { v }
+}
+
+/// Behind the bits lies the next mark. This is where it begins.
+priv fn jpeg_mark(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at + 1 < b.len() && !(b[at] == 0xffu8 && b[at + 1] != 0u8 && b[at + 1] != 0xffu8) { at += 1 }
+    if at + 1 < b.len() { at } else { b.len() }
+}
+
+/// One walk through the picture. Gives back where the next part of the file begins.
+priv fn jpeg_walk(mut s: JpegState, b: [u8], head: [u8], from: u64) -> u64 fails { BadFile } {
+    if s.planes.len() == 0 || head.len() < 1 { fail BadFile { why: JPEG_CUT } }
+    let count = head[0].to_u64()
+    if count == 0 || count > s.planes.len() || head.len() < 4 + count * 2 { fail BadFile { why: JPEG_CUT } }
+    let bits = head[3 + count * 2].to_u32()
+    let walk = if s.steps { JpegWalk { from: head[1 + count * 2].to_u64(), to: head[2 + count * 2].to_u64(), before: bits >> 4u32, bit: bits & 15u32 } } else { JpegWalk { from: 0, to: 63, before: 0u32, bit: 0u32 } }
+    if walk.from > walk.to || walk.to > 63 || walk.bit > 13u32 || (s.steps && walk.from == 0 && walk.to > 0) || (walk.from > 0 && count > 1) { fail BadFile { why: JPEG_CUT } }
+    let part: Vec<u64> = []
+    for i in 0..count {
+        let id = head[1 + i * 2].to_u32()
+        let tables = head[2 + i * 2].to_u64()
+        let n: u64 = 0
+        while n < s.planes.len() && s.planes[n].id != id { n += 1 }
+        if n == s.planes.len() || part.contains(n) || tables >> 4u64 > 3 || tables & 15 > 3 { fail BadFile { why: JPEG_CUT } }
+        s.planes[n].first = tables >> 4u64
+        s.planes[n].rest = tables & 15
+        s.planes[n].last = 0i32
+        if walk.from == 0 && walk.before == 0u32 && s.first[tables >> 4u64].look.len() == 0 { fail BadFile { why: JPEG_CUT } }
+        if walk.to > 0 && s.rest[tables & 15].look.len() == 0 { fail BadFile { why: JPEG_CUT } }
+        part.push(n)
+    }
+    let r = JpegBits { at: from }
+    let one = count == 1
+    // Alone, a colour has only the squares that show something. Together they come in groups.
+    let (across, down) = if one {
+        let p = s.planes[part[0]]
+        let (tw, th) = ((s.most_h * 8u32).to_u64(), (s.most_v * 8u32).to_u64())
+        ((s.w.to_u64() * p.h.to_u64() + tw - 1) / tw, (s.h.to_u64() * p.v.to_u64() + th - 1) / th)
+    } else { (s.across, s.down) }
+    let left = s.again
+    for y in 0..down {
+        for x in 0..across {
+            if s.again > 0 && left == 0 {
+                let at = jpeg_mark(b, r.at)
+                if at + 1 >= b.len() || b[at + 1] < 0xd0u8 || b[at + 1] > 0xd7u8 { fail BadFile { why: JPEG_CUT } }
+                r = JpegBits { at: at + 2 }
+                for n in part { s.planes[n].last = 0i32 }
+                left = s.again
+            }
+            left = if left > 0 { left - 1 } else { 0 }
+            for n in part {
+                let (h, v) = if one { (1u64, 1u64) } else { (s.planes[n].h.to_u64(), s.planes[n].v.to_u64()) }
+                let (first, rest) = (s.planes[n].first, s.planes[n].rest)
+                for j in 0..v { for i in 0..h {
+                    let square = ((y * v + j) * s.planes[n].wide + x * h + i) * 64
+                    jpeg_square(mut s.planes[n], b, mut r, s.first[first].look.view_of(), s.rest[rest].look.view_of(), walk, square, s.steps)
+                } }
+            }
+            // More was read than there is.
+            if r.bad || r.have < r.made { fail BadFile { why: JPEG_CUT } }
+        }
+    }
+    jpeg_mark(b, r.at)
+}
+
+/// Numbers of a damaged file may run over, which does no harm.
+@overflow(wrap)
+priv fn jpeg_square(mut p: JpegPlane, b: [u8], mut r: JpegBits, first: [u16], rest: [u16], walk: JpegWalk, at: u64, steps: bool) {
+    let up = walk.bit.to_i32()
+    let k = walk.from
+    if k == 0 {
+        if walk.before > 0u32 {
+            if jpeg_bits(b, mut r, 1u32) == 1i32 { p.numbers[at] = (p.numbers[at].to_i32() | (1i32 << up)).to_i16() }
+        } else {
+            let long = jpeg_word(b, mut r, first) & 15u32
+            p.last += jpeg_number(b, mut r, long)
+            p.numbers[at] = (p.last << up).to_i16()
+        }
+        if steps { return }
+        k = 1
+    }
+    if walk.before > 0u32 { jpeg_better(mut p, b, mut r, rest, walk, at); return }
+    if r.run > 0u32 { r.run -= 1u32; return }
+    while k <= walk.to {
+        let word = jpeg_word(b, mut r, rest)
+        let (skip, n) = (word >> 4u32, word & 15u32)
+        if n == 0u32 {
+            if skip < 15u32 {
+                // Nothing more here, nor in the next squares.
+                if steps { r.run = (1u32 << skip) - 1u32 + jpeg_bits(b, mut r, skip).to_u32() }
+                return
+            }
+            k += 16
+            continue
+        }
+        k += skip.to_u64()
+        if k > 63 { r.bad = true; return }
+        p.numbers[at + JPEG_ZIG[k].to_u64()] = (jpeg_number(b, mut r, n) << up).to_i16()
+        k += 1
+    }
+}
+
+/// One more bit for numbers that are there already, and new ones in between.
+@overflow(wrap)
+priv fn jpeg_better(mut p: JpegPlane, b: [u8], mut r: JpegBits, rest: [u16], walk: JpegWalk, at: u64) {
+    let one = 1i32 << walk.bit.to_i32()
+    let k = walk.from
+    if r.run == 0u32 {
+        while k <= walk.to {
+            let word = jpeg_word(b, mut r, rest)
+            if r.bad { return }
+            let (skip, n) = (word >> 4u32, word & 15u32)
+            let new = 0i32
+            if n > 0u32 { new = if jpeg_bits(b, mut r, 1u32) == 1i32 { one } else { -one } }
+            else if skip < 15u32 { r.run = (1u32 << skip) + jpeg_bits(b, mut r, skip).to_u32(); break }
+            while k <= walk.to {
+                let to = at + JPEG_ZIG[k].to_u64()
+                k += 1
+                if p.numbers[to] != 0i16 { jpeg_bit(mut p, b, mut r, to, one) }
+                else if skip == 0u32 { if new != 0i32 { p.numbers[to] = new.to_i16() }; break }
+                else { skip -= 1u32 }
+            }
+        }
+    }
+    if r.run > 0u32 {
+        while k <= walk.to {
+            let to = at + JPEG_ZIG[k].to_u64()
+            if p.numbers[to] != 0i16 { jpeg_bit(mut p, b, mut r, to, one) }
+            k += 1
+        }
+        r.run -= 1u32
+    }
+}
+
+@overflow(wrap)
+priv fn jpeg_bit(mut p: JpegPlane, b: [u8], mut r: JpegBits, to: u64, one: i32) {
+    if jpeg_bits(b, mut r, 1u32) == 0i32 { return }
+    let v = p.numbers[to].to_i32()
+    if v & one == 0i32 { p.numbers[to] = (if v > 0i32 { v + one } else { v - one }).to_i16() }
+}
+
+/// Eight numbers become eight heights of a curve. They lie `step` apart.
+priv fn jpeg_curve(mut a: Vec<f32>, at: u64, step: u64) {
+    let (a0, a1, a2, a3) = (a[at], a[at + step], a[at + step * 2], a[at + step * 3])
+    let (a4, a5, a6, a7) = (a[at + step * 4], a[at + step * 5], a[at + step * 6], a[at + step * 7])
+    let e = (a2 + a6) * 0.5411961f32
+    let (e2, e3) = (e - a6 * 1.847759f32, e + a2 * 0.76536685f32)
+    let (x0, x3, x1, x2) = (a0 + a4 + e3, a0 + a4 - e3, a0 - a4 + e2, a0 - a4 - e2)
+    let all = (a7 + a3 + a5 + a1) * 1.1758756f32
+    let (p1, p2) = (all - (a7 + a1) * 0.8999762f32, all - (a5 + a3) * 2.5629154f32)
+    let (p3, p4) = ((a7 + a3) * -1.9615706f32, (a5 + a1) * -0.39018065f32)
+    let (y0, y1) = (a1 * 1.5013211f32 + p1 + p4, a3 * 3.072711f32 + p2 + p3)
+    let (y2, y3) = (a5 * 2.0531199f32 + p2 + p4, a7 * 0.29863134f32 + p1 + p3)
+    a[at] = x0 + y0
+    a[at + step * 7] = x0 - y0
+    a[at + step] = x1 + y1
+    a[at + step * 6] = x1 - y1
+    a[at + step * 2] = x2 + y2
+    a[at + step * 5] = x2 - y2
+    a[at + step * 3] = x3 + y3
+    a[at + step * 4] = x3 - y3
+}
+
+priv fn jpeg_dots(mut s: JpegState, n: u64) fails { BadFile } {
+    let rough = s.rough[s.planes[n].table].clone()
+    if rough.len() != 64 { fail BadFile { why: JPEG_CUT } }
+    let (wide, high) = (s.planes[n].wide, s.planes[n].high)
+    let dots: Vec<u8> = Vec.filled(wide * high * 64, 0u8)
+    let a: Vec<f32> = Vec.filled(64, 0.0f32)
+    for y in 0..high { for x in 0..wide {
+        let at = (y * wide + x) * 64
+        for k in 0u64..64 { a[k] = s.planes[n].numbers[at + k].to_f32() * rough[k] }
+        for k in 0u64..8 { jpeg_curve(mut a, k, 8) }
+        for k in 0u64..8 { jpeg_curve(mut a, k * 8, 1) }
+        for j in 0u64..8 {
+            let to = (y * 8 + j) * wide * 8 + x * 8
+            // Too small becomes 0 and too large 255 by itself.
+            for i in 0u64..8 { dots[to + i] = jpeg_byte(a[j * 8 + i] / 8.0f32 + 128.0f32) }
+        }
+    } }
+    s.planes[n].dots = dots
+    s.planes[n].numbers = []
+}
+
+priv fn jpeg_byte(v: f32) -> u8 { if v >= 254.5f32 { 255u8 } else if v > 0.0f32 { (v + 0.5f32).to_u8() } else { 0u8 } }
+
+/// Where a dot of the picture lies in a colour that is stored more coarsely: the dot before it, the one after, and how far between.
+priv fn jpeg_between(size: u32, fine: u32, most: u32) -> Vec<(u64, u64, f32)> {
+    let all: Vec<(u64, u64, f32)> = []
+    let last = ((size * fine + most - 1u32) / most - 1u32).to_u64()
+    for i in 0u32..size {
+        let at = (i.to_f32() + 0.5f32) * fine.to_f32() / most.to_f32() - 0.5f32
+        let low = if at > 0.0f32 { at.to_u64() } else { 0 }
+        if low >= last { all.push((last, last, 0.0f32)) } else { all.push((low, low + 1, if at > 0.0f32 { at - low.to_f32() } else { 0.0f32 })) }
+    }
+    all
+}
+
+priv fn jpeg_colours(s: JpegState) -> Image {
+    let out = Image.empty(s.w, s.h)
+    let w = s.w.to_u64()
+    if s.planes.len() == 1 {
+        let p = s.planes[0]
+        for y in 0..s.h.to_u64() { for x in 0..w { out.dots[y * w + x] = p.dots[y * p.wide * 8 + x].to_u32() * 0x10101u32 | 0xff000000u32 } }
+        return out
+    }
+    // One row of each colour after the other, brought to the full width.
+    let rows: Vec<f32> = Vec.filled(w * 3, 0.0f32)
+    let across: Vec<Vec<(u64, u64, f32)>> = []
+    let down: Vec<Vec<(u64, u64, f32)>> = []
+    for p in s.planes { across.push(jpeg_between(s.w, p.h, s.most_h)); down.push(jpeg_between(s.h, p.v, s.most_v)) }
+    for y in 0..s.h.to_u64() {
+        for n in 0u64..3 {
+            let p = s.planes[n]
+            let (one, two, part) = down[n][y]
+            let (a, b) = (one * p.wide * 8, two * p.wide * 8)
+            if p.h == s.most_h && p.v == s.most_v { for x in 0..w { rows[n * w + x] = p.dots[a + x].to_f32() } }
+            else {
+                for x in 0..w {
+                    let (l, r, k) = across[n][x]
+                    let top = p.dots[a + l].to_f32() * (1.0f32 - k) + p.dots[a + r].to_f32() * k
+                    let low = p.dots[b + l].to_f32() * (1.0f32 - k) + p.dots[b + r].to_f32() * k
+                    rows[n * w + x] = top * (1.0f32 - part) + low * part
+                }
+            }
+        }
+        for x in 0..w {
+            let (c0, c1, c2) = (rows[x], rows[w + x], rows[w * 2 + x])
+            let (r, g, b) = if s.plain { (c0, c1, c2) } else {
+                (c0 + 1.402f32 * (c2 - 128.0f32), c0 - 0.344136f32 * (c1 - 128.0f32) - 0.714136f32 * (c2 - 128.0f32), c0 + 1.772f32 * (c1 - 128.0f32))
+            }
+            out.dots[y * w + x] = jpeg_byte(r).to_u32() | (jpeg_byte(g).to_u32() << 8u32) | (jpeg_byte(b).to_u32() << 16u32) | 0xff000000u32
+        }
+    }
+    out
+}

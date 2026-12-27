@@ -1,0 +1,148 @@
+/// Models from files, in the short way:
+///
+///     let crate = g.load_model("crate.gltf")
+///     let fox = g.load_model("fox.glb")
+///     let run = g.motion(fox, "Run")
+///     let m = games.Mover.new()
+///     while g.next() {
+///         g.show_model(crate, games.v3(2.0, 0.0, 0.0))
+///         m.play(run, 0.3)
+///         m.step(g.step)
+///         g.show_moving(fox, m, games.v3(0.0, 0.0, 0.0), games.Spin {}, games.v3(0.02, 0.02, 0.02))
+///         g.show()
+///     }
+///
+/// Files are looked for as by `Game.image`. A thousand of the same model cost one order to the card for each of its materials.
+namespace games
+
+/// A model that was loaded. Only a number, so it can be put into anything.
+@derive(Copy, Eq, Show)
+pub struct Figure { n: u32 }
+
+/// `shape` is one of `SkinCard.shapes` when bones move it, otherwise the number of a `Model`.
+@derive(Copy)
+struct FigurePart { shape: u64, tint: u32, kind: u32 }
+
+/// Everything about a loaded model, and who has it in this picture.
+struct Figured { name: str, file: Bones, parts: Vec<FigurePart>, moving: bool, low: V3, high: V3, cast: Vec<SkinOne> = [] }
+
+priv fn figure_clear(mut s: Space) { for i in 0..s.figures.len() { s.figures[i].cast.clear() } }
+
+/// Two tints, one through the other.
+priv fn figure_tint(a: u32, b: u32) -> u32 {
+    if a == WHITE { return b }
+    if b == WHITE { return a }
+    let out = 0u32
+    for part in [0u32, 8u32, 16u32, 24u32] { out |= ((((a >> part) & 255u32) * ((b >> part) & 255u32) + 127u32) / 255u32) << part }
+    out
+}
+
+/// A `.glb` file, or a `.gltf` file with what lies beside it. One that is missing or broken becomes a pink box, and the reason is written out.
+pub fn Game.load_model(mut g: Game, name: str) -> Figure needs { Machine } {
+    let read: Option<ModelFile> = .None
+    if start_file(name) is .Some(file) {
+        read = try {
+            let folder: u64 = 0
+            let at: u64 = 0
+            for b in std.bytes.of_str(name) { at += 1; if b == 47u8 || b == 92u8 { folder = at } }
+            let beside: Vec<ModelBeside> = []
+            for want in ModelFile.wants(file.view_of())? { if start_file("${name[0..folder]}$want") is .Some(bytes) { beside.push(ModelBeside { name: want.clone(), bytes }) } }
+            .Some(ModelFile.read(file.view_of(), beside)?)
+        } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
+    } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
+    if read is .Some(m) { return g.add_model(m, name) }
+    let box = ModelFile { low: v3(-0.5, 0.0, -0.5), high: v3(0.5, 1.0, 0.5) }
+    box.pictures.push(ModelPicture { image: surface_pink() })
+    box.paints.push(ModelPaint { rough: 0.8, metal: 0.0, picture: .Some(0) })
+    let mesh = Mesh.box(1.0, 1.0, 1.0)
+    for i in 0..mesh.corners.len() { mesh.corners[i].y += 0.5f32 }
+    box.parts.push(ModelPart { mesh })
+    g.add_model(box, name)
+}
+
+/// The same for a model that is in memory already, read or made up.
+pub fn Game.add_model(mut g: Game, m: ModelFile, name: str = "model") -> Figure needs { Card, std.Unsafe } {
+    let sheets: Vec<Sheet> = []
+    for p in m.pictures { sheets.push(g.painter.add_surface(p.image, p.wrap)) }
+    let parts: Vec<FigurePart> = []
+    for p in m.parts {
+        let paint = m.paints[p.paint]
+        let sheet: Option<Sheet> = .None
+        if paint.picture is .Some(i) { sheet = .Some(sheets[i]) }
+        let shape: u64 = 0
+        if m.moving {
+            if g.space.plain is .None { g.space.plain = .Some(g.painter.add_sheet([0xffffffffu32], 1u32, 1u32)) }
+            let on = if sheet is .Some(_) { sheet } else { g.space.plain }
+            shape = skin_shape(mut g.painter, p, if on is .Some(s) { s.n } else { 0u32 })
+        } else { shape = g.model(p.mesh, sheet).n.to_u64() }
+        parts.push(FigurePart { shape, tint: paint.tint, kind: made(paint.rough, paint.metal, paint.glow) })
+    }
+    g.space.figures.push(Figured { name: name.clone(), file: m.bones.clone(), parts, moving: m.moving, low: m.low, high: m.high })
+    Figure { n: (g.space.figures.len() - 1).to_u32() }
+}
+
+/// Shows a model in the picture that is being made. One with bones stands at rest: `show_moving` lets it move.
+pub fn Game.show_model(mut g: Game, figure: Figure, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, tint: u32 = WHITE) {
+    g.show_moving(figure, Mover.new(), place, spin, size, tint)
+}
+
+/// Shows a model in the pose that its `Mover` has.
+pub fn Game.show_moving(mut g: Game, figure: Figure, mover: Mover, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, tint: u32 = WHITE) {
+    let n = figure.n.to_u64()
+    let thing = Solid { place, spin, size, tint }
+    if g.space.figures[n].moving { g.space.figures[n].cast.push(SkinOne { mover, thing }); return }
+    for i in 0..g.space.figures[n].parts.len() {
+        let part = g.space.figures[n].parts[i]
+        g.space.things[part.shape].push(Solid { tint: figure_tint(tint, part.tint), kind: part.kind, ..thing })
+    }
+}
+
+/// The box around a model at rest: its lowest corner and its highest.
+pub fn Game.model_box(g: Game, figure: Figure) -> (V3, V3) { let f = g.space.figures[figure.n.to_u64()]; (f.low, f.high) }
+
+/// The names of all animations of a model.
+pub fn Game.motions(g: Game, figure: Figure) -> Vec<str> {
+    let all: Vec<str> = []
+    for m in g.space.figures[figure.n.to_u64()].file.motions { all.push(m.name.clone()) }
+    all
+}
+
+/// The names of all bones, and of all else in the tree of the file.
+pub fn Game.bones(g: Game, figure: Figure) -> Vec<str> { g.space.figures[figure.n.to_u64()].file.names.clone() }
+
+/// An animation by its name. When there is none like that, it stands at rest, and that is written out.
+pub fn Game.motion(g: Game, figure: Figure, name: str) -> Motion needs { std.sys.Stdio } {
+    let f = g.space.figures[figure.n.to_u64()]
+    for i in 0..f.file.motions.len() { if f.file.motions[i].name == name { return Motion { n: i.to_u32(), long: f.file.motions[i].long } } }
+    std.sys.Stdio.eprintln("${f.name}: no animation \"$name\"")
+    AT_REST
+}
+
+/// An animation by its number, in the order of `motions`.
+pub fn Game.motion_at(g: Game, figure: Figure, n: u64) -> Motion {
+    let f = g.space.figures[figure.n.to_u64()]
+    if n < f.file.motions.len() { Motion { n: n.to_u32(), long: f.file.motions[n].long } } else { AT_REST }
+}
+
+/// A bone by its name, for `bone_at`. When there is none like that, that is written out, and the place of the model itself is meant.
+pub fn Game.bone(g: Game, figure: Figure, name: str) -> u32 needs { std.sys.Stdio } {
+    let f = g.space.figures[figure.n.to_u64()]
+    for i in 0..f.file.names.len() { if f.file.names[i] == name { return i.to_u32() } }
+    std.sys.Stdio.eprintln("${f.name}: no bone \"$name\"")
+    NO_BONE
+}
+
+/// A thing that stands where a bone is and turns with it, to put a sword into a hand: `g.solid(sword, g.bone_at(fox, m, hand, place, spin, size))`.
+/// It has its own size and not that of the figure. `aside` moves it away from the bone, in the bone's own directions and in metres.
+pub fn Game.bone_at(mut g: Game, figure: Figure, mover: Mover, bone: u32, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, aside: V3 = V3 {}) -> Solid {
+    let n = figure.n.to_u64()
+    let whole = SkinMatrix.of(place, spin, size)
+    if bone.to_u64() < g.space.figures[n].file.knots.len() {
+        let room = skin_room(g.space.figures[n].file)
+        while g.space.skin.one.len() < room { g.space.skin.one.push(SkinMatrix {}) }
+        skin_pose(g.space.figures[n].file, mover, mut g.space.skin.one[0..room])
+        whole = whole.after(g.space.skin.one[bone.to_u64()])
+    }
+    let turn = whole.spin()
+    Solid { place: whole.place().plus(turn.turn(aside)), spin: turn }
+}
