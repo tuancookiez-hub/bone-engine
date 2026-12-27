@@ -1,0 +1,137 @@
+/// How bodies that touch push each other. Not for use in games: `games.Bodies.step` calls it.
+///
+/// Each step is cut into small ones. In each of them gravity comes in, every join pushes its two bodies apart like a stiff spring that does not swing, all move a little, and
+/// every join looks once more so that the push itself leaves no speed behind. The method is the one Erin Catto describes as "soft step" for Box2D 3, here without turning.
+namespace games
+
+const BODY_NONE: u32 = 0xffffffff
+
+@derive(Copy)
+priv struct BodyMove { dx: f32, dy: f32, ox: f32 = 0.0, oy: f32 = 0.0, inverse: f32 }
+
+@derive(Copy)
+priv struct BodyJoin {
+    a: u32
+    b: u32
+    /// From `a` to `b`, and how far apart at the start of the step.
+    dx: f32
+    dy: f32
+    far: f32
+    inverse: f32 = 0.0
+    rough: f32 = 0.0
+    bounce: f32 = 0.0
+    /// Speed away from each other before the step.
+    speed: f32 = 0.0
+    /// How hard they press, and rub along each other.
+    press: f32 = 0.0
+    rub: f32 = 0.0
+    most: f32 = 0.0
+    fixed: bool = false
+    hollow: bool = false
+    touched: bool = false
+}
+
+@derive(Copy)
+priv struct BodyOld { low: Entity, high: Entity, next: u32, press: f32, rub: f32, dx: f32, dy: f32, touched: bool }
+
+/// Which side of two bodies counts. None when they do not come together in this step.
+priv fn body_choose(a: Shape, b: Shape, g: Gap, dx: f32, dy: f32, step: f32, slack: f32) -> Option<Gap> {
+    let skim = slack * 2.0f32
+    if !(a.round && b.round) && a.sin == 0.0f32 && b.sin == 0.0f32 {
+        // A floor made of many tiles must be as smooth as one piece: what only skims a tile's edge does not bump against its side.
+        let (fx, fy) = ((b.x - a.x).abs() - a.hw - b.hw, (b.y - a.y).abs() - a.hh - b.hh)
+        let (thin_x, thin_y) = (fx <= 0.0f32 && fx >= -skim, fy <= 0.0f32 && fy >= -skim)
+        if g.far > 0.0f32 && (thin_x || thin_y) { return .None }
+        if g.far <= 0.0f32 && (thin_x || thin_y) {
+            // When both are thin, they slide along the one across which they hardly move.
+            let across = if thin_x && thin_y { dx.abs() < dy.abs() } else { thin_x }
+            let round = a.round || b.round
+            if thin_x && thin_y || round {
+                return .Some(if across { Gap { dx: if b.x < a.x { -1.0f32 } else { 1.0f32 }, dy: 0.0, far: fx } } else { Gap { dx: 0.0, dy: if b.y < a.y { -1.0f32 } else { 1.0f32 }, far: fy } })
+            }
+        }
+    }
+    if g.far <= slack { return .Some(g) }
+    // Apart: only when they get to each other within the step.
+    let .Some(s) = sweep(a, b, dx * step, dy * step) else { return .None }
+    .Some(Gap { dx: s.dx, dy: s.dy, far: std.num.max(-(dx * s.dx + dy * s.dy) * step * s.far, 0.0f32) })
+}
+
+@inline
+priv fn body_push(mut moves: Vec<BodyMove>, j: BodyJoin, x: f32, y: f32) {
+    let (a, b) = (j.a.to_u64(), j.b.to_u64())
+    let (ia, ib) = (moves[a].inverse, moves[b].inverse)
+    moves[a].dx -= x * ia
+    moves[a].dy -= y * ia
+    moves[b].dx += x * ib
+    moves[b].dy += y * ib
+}
+
+/// How stiff a join is: `bias` for the way back, `mass` and `give` for the push.
+@derive(Copy)
+priv struct BodySoft { bias: f32, mass: f32, give: f32 }
+priv fn body_soft(each_second: f32, h: f32) -> BodySoft {
+    let speed = std.f32.TAU * each_second
+    let a = 20.0f32 + h * speed
+    let b = h * speed * a
+    let c = 1.0f32 / (1.0f32 + b)
+    BodySoft { bias: speed / a, mass: b * c, give: c }
+}
+
+priv fn body_solve(mut moves: Vec<BodyMove>, mut joins: Vec<BodyJoin>, bodies: [Body], gx: f32, gy: f32, step: f32, parts: u32, slack: f32) {
+    let parts = std.num.max(parts, 1u32)
+    let h = step / parts.to_f32()
+    let each = 0.25f32 / h
+    let (loose, stiff) = (body_soft(std.num.min(each, 0.5f32 / step), h), body_soft(std.num.min(each * 2.0f32, 1.0f32 / step), h))
+    for _ in 0u32..parts {
+        for i in 0..moves.len() {
+            if moves[i].inverse == 0.0f32 { continue }
+            let b = bodies[i]
+            let keep = 1.0f32 / (1.0f32 + h * b.drag)
+            moves[i].dx = (moves[i].dx + gx * b.pull * h) * keep
+            moves[i].dy = (moves[i].dy + gy * b.pull * h) * keep
+        }
+        for j in joins { if !j.hollow { body_push(mut moves, j, j.dx * j.press - j.dy * j.rub, j.dy * j.press + j.dx * j.rub) } }
+        body_round(mut moves, mut joins, h, loose, stiff, slack, true)
+        for i in 0..moves.len() { moves[i].ox += moves[i].dx * h; moves[i].oy += moves[i].dy * h }
+        body_round(mut moves, mut joins, h, loose, stiff, slack, false)
+    }
+    for k in 0..joins.len() {
+        let j = joins[k]
+        if j.bounce <= 0.0f32 || j.most <= 0.0f32 { continue }
+        let (a, b) = (moves[j.a.to_u64()], moves[j.b.to_u64()])
+        let speed = (b.dx - a.dx) * j.dx + (b.dy - a.dy) * j.dy
+        let press = std.num.max(j.press - (speed + j.bounce * j.speed) / j.inverse, 0.0f32)
+        body_push(mut moves, j, j.dx * (press - j.press), j.dy * (press - j.press))
+        joins[k].press = press
+    }
+}
+
+priv fn body_round(mut moves: Vec<BodyMove>, mut joins: Vec<BodyJoin>, h: f32, loose: BodySoft, stiff: BodySoft, slack: f32, back: bool) {
+    for k in 0..joins.len() {
+        let j = joins[k]
+        if j.hollow { continue }
+        let (a, b) = (moves[j.a.to_u64()], moves[j.b.to_u64()])
+        let far = j.far + (b.ox - a.ox) * j.dx + (b.oy - a.oy) * j.dy
+        let (dx, dy) = (b.dx - a.dx, b.dy - a.dy)
+        let (bias, mass, give): (f32, f32, f32) = (0.0, 1.0, 0.0)
+        // Still apart: they may come together, but no further than that.
+        if far > 0.0f32 { bias = far / h } else if back {
+            let soft = if j.fixed { stiff } else { loose }
+            bias = std.num.clamp((far + slack) * soft.bias, -slack * 400.0f32, 0.0f32)
+            mass = soft.mass
+            give = soft.give
+        }
+        let press = std.num.max(j.press - (dx * j.dx + dy * j.dy + bias) * mass / j.inverse - give * j.press, 0.0f32)
+        let more = press - j.press
+        // Along each other, by at most as much as they press.
+        let most = j.rough * press
+        let along = (dy * j.dx - dx * j.dy) / j.inverse
+        let rub = std.num.clamp(j.rub - along, -most, most)
+        let side = rub - j.rub
+        joins[k].press = press
+        joins[k].rub = rub
+        joins[k].most = std.num.max(j.most, press)
+        body_push(mut moves, j, j.dx * more - j.dy * side, j.dy * more + j.dx * side)
+    }
+}

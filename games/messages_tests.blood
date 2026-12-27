@@ -1,0 +1,47 @@
+namespace games
+
+test "a message stays until everybody has read it, and nobody reads it twice" {
+    let m: Messages<u64> = Messages.new()
+    let (quick, slow) = (m.listen(), m.listen())
+    let (sum, late): (u64, u64) = (0, 0)
+    for i in 1u64..=30 {
+        m.send(i)
+        let (from, to) = m.read(quick)
+        for k in from..to { sum += m.items[k] }
+        if i % 7 == 0 { let (from, to) = m.read(slow); for k in from..to { late += m.items[k] } }
+        m.sweep()
+        assert m.items.len() == i % 7
+    }
+    assert sum == 465 && late == 406 && m.waiting(slow) == 2 && m.waiting(quick) == 0 && m.missed == 0
+}
+
+test "sending takes no memory once warm" {
+    let m: Messages<u64> = Messages.new()
+    let e = m.listen()
+    for i in 0u64..100 { m.send(i) }
+    let _ = m.read(e)
+    m.sweep()
+    let room = m.items.cap()
+    for _ in 0..1000 {
+        for i in 0u64..100 { m.send(i) }
+        let (from, to) = m.read(e)
+        assert to - from == 100
+        m.sweep()
+    }
+    assert m.items.cap() == room
+}
+
+test "who stopped reading does not fill the memory, and who left keeps nothing" {
+    let m: Messages<u64> = Messages.new(50)
+    let e = m.listen()
+    for i in 0u64..500 { m.send(i); m.sweep() }
+    assert m.items.len() == 50 && m.missed == 450 && m.items[0] == 450
+    m.leave(e)
+    m.sweep()
+    assert m.items.len() == 0
+    let other = m.listen()
+    m.send(1)
+    // The old listener is not mistaken for the new one in its place.
+    let (from, to) = m.read(e)
+    assert from == to && m.waiting(other) == 1
+}

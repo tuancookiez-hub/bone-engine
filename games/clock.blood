@@ -1,0 +1,96 @@
+/// Time for the rules: steps that are always equally long, and timers.
+///
+/// The screen shows 60, 144 or 40 pictures a second; the rules always go 60 times a second, so the game plays the same everywhere:
+///
+///     let clock = games.Clock.new()
+///     while g.next() {
+///         clock.add(g.step)
+///         while clock.due() { w.live(clock.size) }
+///         draw(w, clock.rest())
+///     }
+///
+/// `rest` tells how far the picture is between the last step and the next, from 0 to 1. For smooth pictures remember where a thing was before its last step and
+/// draw it at `std.f32.lerp(before, now, clock.rest())`, a turned one at `games.lerp_turn(before, now, clock.rest())`.
+namespace games
+
+pub struct Clock {
+    /// Seconds in one step.
+    pub size: f32
+    /// How many steps one picture may ask for. After a slow picture the rest is let go: the game slows down for a moment, instead of taking ever longer to catch up.
+    pub most: u32 = 5
+    /// 0.5 for slow motion, 2 for double speed, 0 to stand still.
+    pub pace: f32 = 1.0
+    /// How many steps there were, and how many seconds were let go.
+    pub steps: u64 = 0
+    pub lost: f64 = 0.0
+    priv left: f64 = 0.0
+}
+
+pub fn Clock.new(each_second: f32 = 60.0) -> Clock { Clock { size: 1.0f32 / each_second } }
+
+/// Adds the time since the last picture.
+pub fn Clock.add(mut c: Clock, step: f32) {
+    if step > 0.0f32 && c.pace > 0.0f32 { c.left += step.to_f64() * c.pace.to_f64() }
+    let size = c.size.to_f64()
+    let most = size * c.most.to_f64()
+    // Whole steps are let go, so that `rest` stays where it was.
+    if c.left >= most + size {
+        let over = std.f64.floor((c.left - most) / size + 0.00001) * size
+        c.left -= over
+        c.lost += over
+    }
+}
+
+/// Whether another step is to be done now. Takes it off the time that is left.
+pub fn Clock.due(mut c: Clock) -> bool {
+    // 144 pictures of a 144th are not quite a second in numbers, hence the tiny allowance.
+    let size = c.size.to_f64()
+    if c.left < size * 0.99999 { return false }
+    c.left = std.num.max(c.left - size, 0.0f64)
+    c.steps += 1
+    true
+}
+
+/// How far the picture is between the last step and the next one, from 0 to 1.
+pub fn Clock.rest(c: Clock) -> f32 { std.num.clamp((c.left / c.size.to_f64()).to_f32(), 0.0f32, 1.0f32) }
+
+/// Between two directions, the short way round.
+pub fn lerp_turn(a: f32, b: f32, t: f32) -> f32 {
+    let way = std.f32.rem_euclid(b - a + std.f32.PI, std.f32.TAU) - std.f32.PI
+    a + way * t
+}
+
+/// Rings after a time, once or again and again:
+///
+///     let reload = games.Timer.every(0.5)
+///     for _ in 0u32..reload.tick(step) { w.shoot() }
+@derive(Copy)
+pub struct Timer {
+    pub secs: f32
+    /// Seconds since the start, or since it last rang.
+    pub gone: f32 = 0.0
+    pub again: bool = false
+    pub still: bool = false
+}
+
+pub fn Timer.once(secs: f32) -> Timer { Timer { secs } }
+pub fn Timer.every(secs: f32) -> Timer { Timer { secs, again: true } }
+
+/// Goes on by `step` and tells how often it rang: 0 or 1, and more when a repeating one is shorter than the step.
+pub fn Timer.tick(mut t: Timer, step: f32) -> u32 {
+    if t.still || (!t.again && t.gone >= t.secs) { return 0u32 }
+    t.gone += step
+    if t.gone < t.secs { return 0u32 }
+    if !t.again { t.gone = t.secs; return 1u32 }
+    // One without a length would ring for ever.
+    if t.secs <= 0.0f32 { t.gone = 0.0; return 1u32 }
+    let times = std.f32.floor(t.gone / t.secs)
+    t.gone = std.num.max(t.gone - times * t.secs, 0.0f32)
+    times.to_u32()
+}
+
+/// Whether one that rings once has rung.
+pub fn Timer.done(t: Timer) -> bool { !t.again && t.gone >= t.secs }
+/// How much of the time is over, from 0 to 1.
+pub fn Timer.part(t: Timer) -> f32 { if t.secs <= 0.0f32 { 1.0f32 } else { std.num.clamp(t.gone / t.secs, 0.0f32, 1.0f32) } }
+pub fn Timer.restart(mut t: Timer) { t.gone = 0.0; t.still = false }

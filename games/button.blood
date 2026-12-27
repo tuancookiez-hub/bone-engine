@@ -1,0 +1,120 @@
+/// Buttons and panels in the game, drawn as plain pictures.
+///
+///     let menu = games.Buttons.new()
+///     let _ = menu.add(games.Button { panel: true, ..games.Button.new(640.0, 360.0, 400.0, 300.0) })
+///     let play = menu.add(games.Button.new(640.0, 320.0, 240.0, 64.0))
+///     let quit = menu.add(games.Button.new(640.0, 400.0, 240.0, 64.0))
+///
+///     let pressed = menu.update(g.touch)                       // once for each picture
+///     if pressed == .Some(play) { scene.go(.Play) }
+///     if !menu.busy { shoot_at(g.touch) }                      // the finger is not on a button or panel
+///     menu.draw(mut g.pictures, white_from, white_to)          // a white part of the sheet
+///
+/// A button counts as pressed when the finger or mouse went down on it and is let go on it; who slides off before that has changed their mind. What was added later lies on top.
+/// Words and symbols go over it: `menu.list[play]` tells where it is, and `menu.sunk(play)` how far it is pressed in.
+namespace games
+
+@derive(Copy)
+pub struct Button {
+    /// Its middle and size on the page.
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    /// Usual, with the mouse on it, and pressed.
+    pub tint: u32 = 0xff5a4638
+    pub tint_over: u32 = 0xff786050
+    pub tint_down: u32 = 0xff40302a
+    /// A rim around it, drawn inside its size. 0: none.
+    pub rim: f32 = 2.0
+    pub tint_rim: u32 = 0xff9a8470
+    /// Only a surface: it cannot be pressed, but what is under it cannot be reached either.
+    pub panel: bool = false
+    /// Shown paler, and cannot be pressed.
+    pub off: bool = false
+    pub hidden: bool = false
+    /// Larger for the finger than for the eye, by so much on each side.
+    pub reach: f32 = 0.0
+}
+
+pub fn Button.new(x: f32, y: f32, w: f32, h: f32) -> Button { Button { x, y, w, h } }
+pub fn Button.holds(b: Button, x: f32, y: f32) -> bool { !b.hidden && (x - b.x).abs() <= b.w / 2.0f32 + b.reach && (y - b.y).abs() <= b.h / 2.0f32 + b.reach }
+
+pub struct Buttons {
+    /// Change them at any time; the numbers are those that `add` gave.
+    pub list: Vec<Button> = []
+    /// Whether the finger or mouse belongs to a button or panel now, and not to the game behind.
+    pub busy: bool = false
+    /// On a phone nothing lies under the finger after it is lifted. With `true`, buttons only light up while they are touched.
+    pub finger: bool = false
+    /// The one under the mouse, and the one that is held.
+    pub over: Option<u64> = .None
+    pub held: Option<u64> = .None
+    /// Went down on the game itself, which keeps it until it is let go.
+    priv outside: bool = false
+}
+
+pub fn Buttons.new(finger: bool = false) -> Buttons { Buttons { finger } }
+pub fn Buttons.add(mut m: Buttons, b: Button) -> u64 { m.list.push(b); m.list.len() - 1 }
+
+/// Forgets what is held, for example when the menu is left while a finger is down. The buttons stay.
+pub fn Buttons.rest(mut m: Buttons) { m.held = .None; m.over = .None; m.busy = false; m.outside = false }
+
+/// What lies on top at a place.
+pub fn Buttons.at(m: Buttons, x: f32, y: f32) -> Option<u64> {
+    let i = m.list.len()
+    while i > 0 { i -= 1; if m.list[i].holds(x, y) { return .Some(i) } }
+    .None
+}
+
+priv fn button_works(m: Buttons, i: u64) -> bool { i < m.list.len() && !m.list[i].panel && !m.list[i].off && !m.list[i].hidden }
+
+/// Gives the button that was pressed.
+pub fn Buttons.update(mut m: Buttons, t: Touch) -> Option<u64> {
+    let top = m.at(t.x, t.y)
+    let pressed: Option<u64> = .None
+    // Both in one picture: a quick tap when it is up now, otherwise the end of one press and the start of the next.
+    if t.ended && t.began && t.down { pressed = button_release(mut m, top) }
+    if t.began { m.outside = top is .None; m.held = top }
+    if t.ended && !(t.began && t.down) { pressed = button_release(mut m, top) }
+    if !t.down && !t.ended { m.held = .None; m.outside = false }
+    // While one is held no other lights up.
+    let here: Option<u64> = if m.held is .Some(_) { if top == m.held { top } else { .None } } else if m.outside || m.finger { .None } else { top }
+    m.over = .None
+    if here is .Some(i) { if button_works(m, i) { m.over = .Some(i) } }
+    m.busy = m.held is .Some(_) || pressed is .Some(_) || top is .Some(_) && !m.outside
+    pressed
+}
+
+priv fn button_release(mut m: Buttons, top: Option<u64>) -> Option<u64> {
+    let held = m.held
+    m.held = .None
+    m.outside = false
+    let .Some(i) = held else { return .None }
+    if top == held && button_works(m, i) { held } else { .None }
+}
+
+/// 1 while it is pressed and the finger is on it, otherwise 0.
+pub fn Buttons.sunk(m: Buttons, i: u64) -> f32 { if m.held == .Some(i) && m.over == .Some(i) { 1.0f32 } else { 0.0f32 } }
+
+/// `from`, `to`: a white part of the sheet, or a picture of a button that is tinted.
+pub fn Buttons.draw(m: Buttons, mut out: Vec<Picture>, from: u32, to: u32) {
+    for i in 0..m.list.len() {
+        let b = m.list[i]
+        if b.hidden { continue }
+        let fill = if m.sunk(i) > 0.0f32 { b.tint_down } else if m.over == .Some(i) { b.tint_over } else { b.tint }
+        let rim = std.num.clamp(b.rim, 0.0f32, std.num.min(b.w, b.h) / 2.0f32)
+        if rim > 0.0f32 {
+            // Four strips and not one behind the other, or a see-through button would show its rim all over.
+            let tint = button_pale(b.tint_rim, b.off)
+            for side in [-1.0f32, 1.0] {
+                out.push(Picture { x: b.x, y: b.y + side * (b.h - rim) / 2.0f32, w: b.w, h: rim, turn: 0.0, tint, from, to })
+                out.push(Picture { x: b.x + side * (b.w - rim) / 2.0f32, y: b.y, w: rim, h: b.h - rim * 2.0f32, turn: 0.0, tint, from, to })
+            }
+        }
+        out.push(Picture { x: b.x, y: b.y, w: b.w - rim * 2.0f32, h: b.h - rim * 2.0f32, turn: 0.0, tint: button_pale(fill, b.off), from, to })
+    }
+}
+
+/// Half as strong in all four, colours being multiplied by how solid they are.
+priv fn button_pale(tint: u32, off: bool) -> u32 { if off { (tint >> 1u32) & 0x7f7f7f7fu32 } else { tint } }

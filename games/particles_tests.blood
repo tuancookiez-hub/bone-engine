@@ -1,0 +1,58 @@
+namespace games
+
+priv fn particle_plain(life: f32) -> Look { Look { from: 0u32, to: 0u32, life, life_most: life } }
+
+test "an emitter gives its rate however the time is cut" {
+    for shown in [20.0f32, 60.0, 333.0] {
+        let p = Particles.new()
+        let e = Emitter { look: p.look(particle_plain(100.0)), rate: 250.0 }
+        for _ in 0u64..(shown * 2.0f32).to_u64() { p.pour(mut e, 1.0f32 / shown); p.live(1.0f32 / shown) }
+        assert p.len() >= 498 && p.len() <= 501
+        e.on = false
+        p.pour(mut e, 1.0)
+        assert p.len() <= 501
+    }
+}
+
+test "they fly within their spread, live as long as they should, and change on the way" {
+    let p = Particles.new()
+    let look = p.look(Look { turn: std.f32.HALF_PI, spread: 0.2, speed: 100.0, speed_most: 100.0, size: 10.0, size_last: 20.0, vary: 0.0,
+        first: Shade { r: 1.0, g: 0.0, b: 0.0 }, last: Shade { r: 0.0, g: 0.0, b: 1.0 }, ..particle_plain(1.0) })
+    assert p.burst(look, 50.0, 0.0, 100) == 100
+    let out: Vec<Picture> = []
+    p.draw(mut out)
+    assert out[0].w == 10.0f32 && out[0].tint == 0xff0000ffu32
+    for _ in 0..9 { p.live(0.1) }
+    out.clear()
+    p.draw(mut out)
+    for s in out {
+        assert s.y > 87.0f32 && s.y < 90.5f32 && (s.x - 50.0f32).abs() < 18.5f32
+        assert s.w > 18.0f32 && (s.tint & 0xffu32) < 40u32 && ((s.tint >> 16u32) & 0xffu32) > 215u32
+    }
+    p.live(0.2)
+    assert p.len() == 0
+}
+
+test "what glows covers nothing but keeps its colour" {
+    let p = Particles.new()
+    let look = p.look(Look { glow: 1.0, ..particle_plain(1.0) })
+    let _ = p.burst(look, 0.0, 0.0, 1)
+    let out: Vec<Picture> = []
+    p.draw(mut out)
+    assert out[0].tint == 0x00ffffffu32
+}
+
+test "the limit holds, falls when pictures are slow, and comes back" {
+    let p = Particles.new(1000)
+    let look = p.look(particle_plain(3.0))
+    assert p.burst(look, 0.0, 0.0, 5000) == 1000 && p.skipped == 4000
+    for _ in 0..10 { p.spare(0.03) }
+    assert p.limit() >= 499 && p.limit() <= 501
+    // Those above it go sooner than their three seconds.
+    for _ in 0..70 { p.live(0.016) }
+    assert p.len() == 0 && p.burst(look, 0.0, 0.0, 5000) == p.limit()
+    for _ in 0..100 { p.spare(0.03) }
+    assert p.limit() >= 49
+    for _ in 0..100 { p.spare(0.0167) }
+    assert p.limit() == 1000
+}
