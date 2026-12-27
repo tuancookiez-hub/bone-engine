@@ -10,6 +10,7 @@ for name, file, *on in (
     ("LINE_CORNERS", "line.vert"), ("LINE_DOTS", "line.frag"),
     ("FULL_CORNERS", "full.vert"), ("FAR_DOTS", "far.frag"), ("CORNER_DOTS", "corner.frag"), ("CORNER_SOFT_DOTS", "corner_soft.frag"),
     ("GLOW_DOWN_DOTS", "glow_down.frag"), ("GLOW_UP_DOTS", "glow_up.frag"), ("FINISH_DOTS", "finish.frag"),
+    ("FLECK_CORNERS", "fleck.vert"), ("FLECK_DOTS", "fleck.frag"),
     ("SKY_DOTS", "sky.frag"), ("SKY_GLOBE_DOTS", "sky.frag", "GLOBE"), ("SKY_SOFT_DOTS", "sky_soft.frag"),
 ):
     code = subprocess.run(["glslc", "-O", "--target-env=vulkan1.0", *("-D" + w for w in on), str(here / file), "-o", "-"], check=True, stdout=subprocess.PIPE).stdout

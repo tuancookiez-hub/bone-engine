@@ -38,7 +38,7 @@ pub fn sun_at(hour: f32, lean: f32 = 0.6) -> V3 {
 
 /// The light that falls straight on things: from the sun, or at night from the moon.
 @derive(Copy)
-struct SkyLight { way: V3, colour: V3, sun_colour: V3, moon: V3, night: f32 }
+struct SkyLight { way: V3, colour: V3, sun_colour: V3, moon: V3, night: f32, wide_eyes: f32 = 1.0 }
 
 /// The same formula as `slant` in sky.glsl, for a place on the ground.
 priv fn sky_slant(x: f32, c: f32) -> f32 {
@@ -65,14 +65,17 @@ priv fn sky_now(s: Space) -> SkyLight {
     let full = s.sun_colour.times(s.sun_power)
     if s.air.kind is .Day {} else { return SkyLight { way: sun, colour: full, sun_colour: full, moon: sun.times(-1.0), night: 0.0 } }
     let (now, best) = (sky_left(sun.y, s.air.dust), sky_left(1.0, s.air.dust))
-    let sun_colour = v3(full.x * now.x / best.x, full.y * now.y / best.y, full.z * now.z / best.z)
+    // Eyes and cameras open wider in the evening, and more once the sun is gone.
+    let wide_eyes = 1.0f32 + 0.7f32 * sky_ease(0.5, 0.0, sun.y) + 10.0f32 * sky_ease(0.03, -0.14, sun.y)
+    let evening = 1.0f32 + 0.7f32 * sky_ease(0.5, 0.0, sun.y)
+    let sun_colour = v3(full.x * now.x / best.x, full.y * now.y / best.y, full.z * now.z / best.z).times(evening)
     let day = sky_ease(-0.03, 0.05, sun.y)
-    let night = sky_ease(0.02, -0.22, sun.y)
+    let night = sky_ease(0.05, -0.2, sun.y)
     // Opposite of the sun, but never flat over the ground while it is needed.
     let moon = v3(-sun.x, 0.35f32 - sun.y * 0.75f32, -sun.z + 0.25f32).unit()
-    let moon_light = v3(0.55, 0.72, 1.0).times(s.sun_power * 0.06f32 * s.air.night * sky_ease(-0.05, -0.2, sun.y))
-    if day > 0.0f32 { return SkyLight { way: sun, colour: sun_colour.times(day), sun_colour, moon, night } }
-    SkyLight { way: moon, colour: moon_light, sun_colour: V3 {}, moon, night }
+    let moon_light = v3(0.55, 0.72, 1.0).times(s.sun_power * 0.09f32 * s.air.night * sky_ease(-0.05, -0.2, sun.y))
+    if day > 0.0f32 { return SkyLight { way: sun, colour: sun_colour.times(day), sun_colour, moon, night, wide_eyes } }
+    SkyLight { way: moon, colour: moon_light, sun_colour: V3 {}, moon, night, wide_eyes }
 }
 
 /// Whether the sky looks so different from the last time that the light from all around has to be worked out again.

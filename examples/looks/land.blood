@@ -1,0 +1,119 @@
+/// The shapes of the scene: the land with its pond, rocks, pines and a tree.
+namespace example_looks
+
+const POND_X: f32 = 2.5
+const POND_Z: f32 = 0.5
+
+fn ease(from: f32, to: f32, x: f32) -> f32 { std.f32.smoothstep(from, to, x) }
+
+/// How high the land is.
+pub fn land(x: f32, z: f32) -> f32 {
+    let far = std.f32.sqrt(x * x + z * z)
+    let hills = ease(24.0, 95.0, far) * (3.0f32 + 22.0f32 * spots(x / 38.0f32 + 50.0f32, z / 38.0f32 + 50.0f32, 100i32, 11u32))
+    let waves = (spots(x / 7.0f32 + 50.0f32, z / 7.0f32 + 50.0f32, 100i32, 12u32) - 0.4f32) * 0.7f32
+    let (dx, dz) = (x - POND_X, (z - POND_Z) * 1.15f32)
+    let pond = std.f32.sqrt(dx * dx + dz * dz) + (spots(x / 3.0f32 + 50.0f32, z / 3.0f32 + 50.0f32, 100i32, 13u32) - 0.5f32) * 2.0f32
+    // Flat under the house.
+    let (hx, hz) = (x + 7.5f32, z + 3.5f32)
+    let flat_ = ease(4.0, 7.0, std.f32.sqrt(hx * hx + hz * hz))
+    hills + waves * flat_ + 0.35f32 - 2.0f32 * ease(6.8, 3.4, pond) - 0.25f32 * ease(9.5, 6.5, pond)
+}
+
+/// A square piece of land. `half` metres to each side of the middle, `count` steps across.
+fn ground(half: f32, count: u32) -> games.Mesh {
+    let m = games.Mesh {}
+    let row = count + 1u32
+    for j in 0u32..row { for i in 0u32..row {
+        // Finer in the middle.
+        let (a, b) = (i.to_f32() / count.to_f32() * 2.0f32 - 1.0f32, j.to_f32() / count.to_f32() * 2.0f32 - 1.0f32)
+        let (x, z) = (a * (0.2f32 + 0.8f32 * a * a) * half, b * (0.2f32 + 0.8f32 * b * b) * half)
+        let e = 0.15f32
+        let n = games.v3(land(x - e, z) - land(x + e, z), 2.0f32 * e, land(x, z - e) - land(x, z + e)).unit()
+        m.corners.push(games.Corner { x, y: land(x, z), z, nx: n.x, ny: n.y, nz: n.z, u: x / 3.0f32, v: z / 3.0f32 })
+    } }
+    for j in 0u32..count { for i in 0u32..count {
+        let a = j * row + i
+        for k in [a, a + row, a + 1u32, a + 1u32, a + row, a + row + 1u32] { m.order.push(k) }
+    } }
+    m
+}
+
+/// A ball with dents.
+fn rock(seed: u32) -> games.Mesh {
+    let m = games.Mesh.ball(1.0, 14u32)
+    for i in 0..m.corners.len() {
+        let c = m.corners[i]
+        let k = 0.7f32 + 0.65f32 * spots(c.nx * 1.4f32 + 9.0f32 + c.ny * 0.6f32, c.nz * 1.4f32 + 9.0f32 - c.ny * 0.7f32, 100i32, seed)
+        m.corners[i] = games.Corner { x: c.x * k, y: c.y * k * 0.75f32, z: c.z * k, u: c.u * 3.0f32, v: c.v * 2.0f32, ..c }
+    }
+    smooth(mut m)
+    m
+}
+/// Lets every corner look where the triangles around it look.
+fn smooth(mut m: games.Mesh) {
+    let sums: Vec<games.V3> = []
+    for _ in m.corners { sums.push(games.v3(0.0, 0.0, 0.0)) }
+    let i: u64 = 0
+    while i + 2 < m.order.len() {
+        let (a, b, c) = (m.order[i].to_u64(), m.order[i + 1].to_u64(), m.order[i + 2].to_u64())
+        let (p, q, r) = (spot(m.corners[a]), spot(m.corners[b]), spot(m.corners[c]))
+        let n = q.minus(p).cross(r.minus(p))
+        for k in [a, b, c] { sums[k] = sums[k].plus(n) }
+        i += 3
+    }
+    for i in 0..m.corners.len() {
+        // The seam has every corner twice.
+        let n = sums[i].unit()
+        let c = m.corners[i]
+        if c.u == 0.0f32 || c.u == 3.0f32 { let away = spot(c).unit(); n = n.plus(away).unit() }
+        m.corners[i] = games.Corner { nx: n.x, ny: n.y, nz: n.z, ..c }
+    }
+}
+fn spot(c: games.Corner) -> games.V3 { games.v3(c.x, c.y, c.z) }
+
+/// A round thing from rings: how wide and how high each is.
+fn turned(line: [(f32, f32)], round: u32) -> games.Mesh {
+    let m = games.Mesh {}
+    for i in 0..line.len() { for j in 0u32..round + 1u32 {
+        let (s, c) = std.f32.sin_cos(std.f32.TAU * j.to_f32() / round.to_f32())
+        let (p, q) = (line[if i > 0 { i - 1 } else { 0 }], line[if i + 1 < line.len() { i + 1 } else { i }])
+        let n = games.v3((q.1 - p.1) * c, p.0 - q.0, (q.1 - p.1) * s).unit()
+        m.corners.push(games.Corner { x: line[i].0 * c, y: line[i].1, z: line[i].0 * s, nx: n.x, ny: n.y, nz: n.z, u: j.to_f32() / round.to_f32() * 2.0f32, v: line[i].1 })
+    } }
+    let row = round + 1u32
+    for i in 0u32..(line.len() - 1).to_u32() { for j in 0u32..round {
+        let a = i * row + j
+        for k in [a, a + row, a + 1u32, a + 1u32, a + row, a + row + 1u32] { m.order.push(k) }
+    } }
+    m
+}
+
+/// Cards with a picture, scattered in a ball. They all look outwards, so that light falls on them as on one round crown.
+fn crown(count: u32, size: f32, seed: u32) -> games.Mesh {
+    let m = games.Mesh {}
+    for n in 0i32..count.to_i32() {
+        let (a, b, c, d) = (dice(n, 1i32, seed), dice(n, 2i32, seed), dice(n, 3i32, seed), dice(n, 4i32, seed))
+        let y = a * 2.0f32 - 1.0f32
+        let r = std.f32.sqrt(1.0f32 - y * y)
+        let (s, k) = std.f32.sin_cos(b * std.f32.TAU)
+        let out = games.v3(r * k, y, r * s)
+        let at = out.times(0.62f32 + 0.38f32 * c)
+        let spin = games.Spin.around(out, d * std.f32.TAU).then(games.Spin.around(games.v3(s, 0.3, -k), (c - 0.5f32) * 1.6f32))
+        let side = out.cross(if y.abs() > 0.9f32 { games.v3(1.0, 0.0, 0.0) } else { games.v3(0.0, 1.0, 0.0) }).unit()
+        let first = m.corners.len()
+        m.piece(at, spin.turn(side).times(size), spin.turn(out.cross(side)).times(size))
+        for i in first..m.corners.len() { let q = m.corners[i]; let w = spot(q).times(0.5).plus(out).unit(); m.corners[i] = games.Corner { nx: w.x, ny: w.y, nz: w.z, ..q } }
+    }
+    m
+}
+
+/// Three cards that cross, all lit as the ground is.
+fn tuft() -> games.Mesh {
+    let m = games.Mesh {}
+    for i in 0u32..3u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 1.0471976f32)
+        m.piece(games.v3(0.0, 0.5, 0.0), games.v3(c * 0.6f32, 0.0, s * 0.6f32), games.v3(0.0, 0.5, 0.0))
+    }
+    for i in 0..m.corners.len() { let c = m.corners[i]; m.corners[i] = games.Corner { nx: 0.0, ny: 1.0, nz: 0.0, ..c } }
+    m
+}

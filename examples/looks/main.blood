@@ -1,19 +1,227 @@
-/// Looks. Any game takes a picture of itself: `shot FILE.bmp [SECONDS]`.
+/// A pond in the hills, for one day and one night: sky, sun, glass and water, leaves, bumps, lamps with shadows, fire, smoke and mist.
+/// A minute is a whole day. `example_looks shot FILE.bmp SECONDS HOUR` takes a picture of an hour.
 namespace example_looks
+
+/// All shapes.
+@derive(Copy)
+struct Kinds {
+    land: games.Model, water: games.Model, bed: games.Model, tuft: games.Model, bark: games.Model, crown: games.Model, pine: games.Model, rock: games.Model
+    stone: games.Model, wood: games.Model, ball: games.Model, pane: games.Model, screen: games.Model
+}
+/// One lamp on the water, or one firefly.
+@derive(Copy)
+struct Light { place: games.V3, colour: games.V3, beat: f32 }
+
+struct Scene { grass: Vec<games.Solid>, trees: Vec<(games.V3, f32)>, pines: Vec<games.Solid>, rocks: Vec<games.Solid>, floats: Vec<Light>, flies: Vec<Light> }
+
+fn kinds(mut g: games.Game) -> Kinds needs { games.Machine } {
+    let w = PAPER.to_u32()
+    let soil = paper_spots(8.0, 1u32)
+    let grass: Vec<u32> = []
+    for i in 0..soil.len() { let k = 0.70f32 + 0.30f32 * soil[i]; grass.push(games.tint(k, k, k * 0.92f32)) }
+    let grass_sheet = g.painter.add_sheet(grass, w, w)
+    let soil_bumps = g.painter.add_sheet(bumps(soil, PAPER, 5.0), w, w)
+    let ripples = g.painter.add_sheet(bumps(paper_spots(6.0, 2u32), PAPER, 7.0), w, w)
+    let (stone_high, stone_dots) = stones()
+    let (wood_high, wood_dots) = boards()
+    let (stone, stone_bumps) = (g.painter.add_sheet(stone_dots, w, w), g.painter.add_sheet(bumps(stone_high, PAPER, 4.0), w, w))
+    let (wood, wood_bumps) = (g.painter.add_sheet(wood_dots, w, w), g.painter.add_sheet(bumps(wood_high, PAPER, 3.0), w, w))
+    let leaf = g.painter.add_sheet(leaves(false), 128u32, 128u32)
+    let blade = g.painter.add_sheet(leaves(true), 128u32, 128u32)
+    let box = games.Mesh.box(1.0, 1.0, 1.0)
+    let pine: Vec<(f32, f32)> = []
+    for i in 0u32..5u32 { let y = i.to_f32(); pine.push((1.55f32 - y * 0.3f32, 0.9f32 + y * 0.95f32)); pine.push((0.75f32 - y * 0.16f32, 1.75f32 + y * 0.95f32)) }
+    pine.push((0.0, 6.4))
+    Kinds {
+        land: g.model_in(ground(150.0, 220u32), games.Paint { sheet: .Some(grass_sheet), bumps: .Some(soil_bumps), bump: 0.5 })
+        water: g.model_in(games.Mesh.floor(18.0, 18.0), games.Paint { bumps: .Some(ripples), bump: 0.10, cover: .Through, times: 5.0 })
+        bed: g.model_in(box, games.Paint { sheet: .Some(stone), bumps: .Some(stone_bumps), times: 0.5 })
+        tuft: g.model_in(tuft(), games.Paint { sheet: .Some(blade), cover: .Cut, both_sides: true, throws_shadows: false })
+        bark: g.model_in(turned([(0.42, -0.4), (0.27, 0.4), (0.2, 1.6), (0.17, 3.0), (0.05, 4.2)], 12u32), games.Paint { sheet: .Some(wood), bumps: .Some(wood_bumps) })
+        crown: g.model_in(crown(260u32, 0.34, 21u32), games.Paint { sheet: .Some(leaf), cover: .Cut, both_sides: true })
+        pine: g.model(turned(pine, 9u32))
+        rock: g.model_in(rock(31u32), games.Paint { bumps: .Some(soil_bumps), bump: 0.8 })
+        stone: g.model_in(box, games.Paint { sheet: .Some(stone), bumps: .Some(stone_bumps), times: 1.6 })
+        wood: g.model_in(box, games.Paint { sheet: .Some(wood), bumps: .Some(wood_bumps) })
+        ball: g.model(games.Mesh.ball(1.0, 24u32))
+        pane: g.model_in(box, games.Paint { cover: .Through })
+        screen: g.model_in(box, games.Paint { lit: false })
+    }
+}
+
+fn scene() -> Scene {
+    let s = Scene { grass: [], trees: [], pines: [], rocks: [], floats: [], flies: [] }
+    let up = games.v3(0.0, 1.0, 0.0)
+    for n in 0i32..9000i32 {
+        let (a, b, c, d) = (dice(n, 1i32, 41u32), dice(n, 2i32, 41u32), dice(n, 3i32, 41u32), dice(n, 4i32, 41u32))
+        let (x, z) = ((a - 0.5f32) * 52.0f32, (b - 0.5f32) * 52.0f32)
+        let y = land(x, z)
+        // Not in the water, not in the house and not in the fire.
+        if y < 0.06f32 || (x > -10.6f32 && x < -4.2f32 && z > -6.4f32 && z < -0.6f32) || (x - 6.4f32).abs() < 1.1f32 && (z + 6.6f32).abs() < 1.1f32 { continue }
+        let k = 0.28f32 + 0.34f32 * c
+        s.grass.push(games.Solid { place: games.v3(x, y - 0.03f32, z), size: games.v3(k * 1.5f32, k, k * 1.5f32), spin: games.Spin.around(up, d * 6.0f32), tint: games.tint(0.40f32 + 0.18f32 * d, 0.55f32 + 0.10f32 * c, 0.24), kind: games.made(0.8) })
+    }
+    for t in [(-3.6f32, 7.4f32, 1.0f32), (-13.5f32, 4.6f32, 1.25f32), (-15.0f32, -9.5f32, 1.1f32), (3.4f32, -10.8f32, 0.9f32)] { s.trees.push((games.v3(t.0, land(t.0, t.1), t.1), t.2)) }
+    for n in 0i32..1500i32 {
+        let (a, b, c, d) = (dice(n, 1i32, 51u32), dice(n, 2i32, 51u32), dice(n, 3i32, 51u32), dice(n, 4i32, 51u32))
+        let (x, z) = ((a - 0.5f32) * 280.0f32, (b - 0.5f32) * 280.0f32)
+        let far = std.f32.sqrt(x * x + z * z)
+        if far < 27.0f32 || spots(x / 22.0f32 + 50.0f32, z / 22.0f32 + 50.0f32, 100i32, 52u32) < 0.44f32 { continue }
+        let k = 0.8f32 + 0.9f32 * c
+        s.pines.push(games.Solid { place: games.v3(x, land(x, z) - 0.6f32, z), size: games.v3(k, k * (0.9f32 + 0.3f32 * d), k), spin: games.Spin.around(up, d * 6.0f32), tint: games.tint(0.16f32 + 0.08f32 * d, 0.30f32 + 0.08f32 * c, 0.17), kind: games.made(0.9) })
+    }
+    for n in 0i32..46i32 {
+        let (a, b, c) = (dice(n, 1i32, 61u32), dice(n, 2i32, 61u32), dice(n, 3i32, 61u32))
+        let far = if n < 30i32 { 5.6f32 + a * 1.8f32 } else { 9.0f32 + a * 14.0f32 }
+        let (sin, cos) = std.f32.sin_cos(b * std.f32.TAU)
+        let (x, z) = (POND_X + cos * far, POND_Z + sin * far)
+        if x > -10.6f32 && x < -3.0f32 && z > -6.4f32 && z < 1.0f32 { continue }
+        let k = 0.18f32 + 0.5f32 * c * c
+        s.rocks.push(games.Solid { place: games.v3(x, land(x, z) + k * 0.1f32, z), size: games.v3(k, k, k), spin: games.Spin.around(games.v3(a - 0.5f32, 1.0, b - 0.5f32), b * 9.0f32), tint: games.tint(0.46, 0.45, 0.43), kind: games.made(0.75) })
+    }
+    let tones = [games.v3(1.0, 0.52, 0.18), games.v3(0.25, 0.75, 1.0), games.v3(1.0, 0.3, 0.35), games.v3(0.45, 1.0, 0.5), games.v3(1.0, 0.75, 0.25)]
+    for n in 0i32..7i32 {
+        let (sin, cos) = std.f32.sin_cos(n.to_f32() * 0.93f32 + 0.4f32)
+        let far = 1.6f32 + 2.2f32 * dice(n, 3i32, 71u32)
+        s.floats.push(Light { place: games.v3(POND_X + 0.6f32 + cos * far, 0.1, POND_Z + sin * far), colour: tones[n.to_u64() % 5], beat: n.to_f32() * 1.7f32 })
+    }
+    for n in 0i32..90i32 {
+        let (x, z) = ((dice(n, 1i32, 81u32) - 0.5f32) * 26.0f32, (dice(n, 2i32, 81u32) - 0.5f32) * 26.0f32)
+        s.flies.push(Light { place: games.v3(x, std.num.max(land(x, z), 0.0f32) + 0.4f32 + dice(n, 3i32, 81u32) * 1.4f32, z), colour: games.v3(0.75, 1.0, 0.3), beat: dice(n, 4i32, 81u32) * 40.0f32 })
+    }
+    s
+}
+
+/// The house: four walls with a door and two windows, a roof, and a lamp inside whose light falls out over the grass.
+fn house(mut g: games.Game, k: Kinds, night: f32) {
+    let grey = games.tint(0.95, 0.92, 0.86)
+    let (x, z, y) = (-7.5f32, -3.5f32, land(-7.5, -3.5))
+    for w in [
+        // Middle and size of each piece of wall, from the middle of the floor.
+        (0.0f32, 1.2f32, -2.0f32, 5.0f32, 2.6f32, 0.25f32), (-2.4f32, 1.2f32, 0.0f32, 0.25f32, 2.6f32, 4.0f32),
+        (2.4f32, 1.2f32, -1.45f32, 0.25f32, 2.6f32, 1.1f32), (2.4f32, 2.3f32, 0.0f32, 0.25f32, 0.4f32, 4.0f32), (2.4f32, 1.2f32, 0.55f32, 0.25f32, 2.6f32, 0.9f32), (2.4f32, 0.35f32, 1.4f32, 0.25f32, 0.9f32, 1.2f32), (2.4f32, 1.2f32, 1.95f32, 0.25f32, 2.6f32, 0.2f32),
+        (-1.7f32, 1.2f32, 2.0f32, 1.6f32, 2.6f32, 0.25f32), (1.7f32, 1.2f32, 2.0f32, 1.6f32, 2.6f32, 0.25f32), (0.0f32, 0.35f32, 2.0f32, 1.8f32, 0.9f32, 0.25f32), (0.0f32, 2.3f32, 2.0f32, 1.8f32, 0.4f32, 0.25f32),
+    ] { g.solid(k.stone, games.Solid { place: games.v3(x + w.0, y + w.1, z + w.2), size: games.v3(w.3, w.4, w.5), tint: grey, kind: games.made(0.85) }) }
+    for side in [-1.0f32, 1.0f32] {
+        g.solid(k.wood, games.Solid { place: games.v3(x, y + 3.15f32, z + side * 1.25f32), size: games.v3(5.9, 0.14, 3.2), spin: games.Spin.around(games.v3(1.0, 0.0, 0.0), side * 0.56f32), tint: games.tint(0.62, 0.42, 0.36), kind: games.made(0.8) })
+        // The gables, step by step.
+        for i in 0u32..5u32 { g.solid(k.stone, games.Solid { place: games.v3(x + side * 2.4f32, y + 2.62f32 + i.to_f32() * 0.25f32, z), size: games.v3(0.25, 0.26, 3.5f32 - i.to_f32() * 0.78f32), tint: grey, kind: games.made(0.85) }) }
+    }
+    // Panes, and the floor.
+    let glass = games.tint(0.75, 0.9, 1.0, 0.18)
+    g.solid(k.pane, games.Solid { place: games.v3(x + 2.4f32, y + 1.45f32, z + 1.4f32), size: games.v3(0.04, 1.3, 1.0), tint: glass, kind: games.made(0.05) })
+    g.solid(k.pane, games.Solid { place: games.v3(x, y + 1.45f32, z + 2.0f32), size: games.v3(1.8, 1.3, 0.04), tint: glass, kind: games.made(0.05) })
+    g.solid(k.wood, games.Solid { place: games.v3(x, y - 0.02f32, z), size: games.v3(4.8, 0.1, 4.0), kind: games.made(0.7) })
+    if night > 0.02f32 {
+        let at = games.v3(x + 0.4f32, y + 1.95f32, z - 0.3f32)
+        g.space.lamps.push(games.Lamp { place: at, colour: games.v3(1.0, 0.62, 0.28), power: 26.0f32 * night, reach: 14.0, shadows: true })
+        g.solid(k.ball, games.Solid { place: at.plus(games.v3(0.0, 0.2, 0.0)), size: games.v3(0.12, 0.12, 0.12), tint: games.tint(1.0, 0.7, 0.35), kind: games.made(1.0, 0.0, night) })
+    }
+}
+
+/// The landing stage with its lamp on a post.
+fn stage(mut g: games.Game, k: Kinds, night: f32) {
+    let grey = games.tint(0.82, 0.76, 0.7)
+    for i in 0u32..11u32 { g.solid(k.wood, games.Solid { place: games.v3(-4.0f32 + i.to_f32() * 0.44f32, 0.34, -1.9), size: games.v3(0.4, 0.06, 1.3), tint: grey, kind: games.made(0.75), spin: games.Spin.around(games.v3(0.0, 1.0, 0.0), (dice(i.to_i32(), 1i32, 5u32) - 0.5f32) * 0.05f32) }) }
+    for x in [-3.6f32, -1.8f32, 0.1f32] { for z in [-2.5f32, -1.3f32] { g.solid(k.wood, games.Solid { place: games.v3(x, 0.0, z), size: games.v3(0.14, 1.3, 0.14), tint: games.tint(0.55, 0.5, 0.45) }) } }
+    let post = games.v3(0.1, 0.0, -2.62)
+    g.solid(k.wood, games.Solid { place: post.plus(games.v3(0.0, 1.35, 0.0)), size: games.v3(0.1, 2.9, 0.1), tint: games.tint(0.4, 0.36, 0.33) })
+    g.solid(k.wood, games.Solid { place: post.plus(games.v3(0.0, 2.75, 0.3)), size: games.v3(0.07, 0.07, 0.75), tint: games.tint(0.4, 0.36, 0.33) })
+    let lamp = post.plus(games.v3(0.0, 2.6, 0.62))
+    g.solid(k.stone, games.Solid { place: lamp.plus(games.v3(0.0, 0.07, 0.0)), size: games.v3(0.26, 0.1, 0.26), tint: games.tint(0.2, 0.2, 0.22), kind: games.made(0.4, 1.0) })
+    g.solid(k.ball, games.Solid { place: lamp, size: games.v3(0.08, 0.07, 0.08), tint: games.tint(1.0, 0.85, 0.6), kind: games.made(1.0, 0.0, night) })
+    if night > 0.02f32 { g.space.lamps.push(games.Lamp { place: lamp, colour: games.v3(1.0, 0.8, 0.52), power: 34.0f32 * night, reach: 12.0, way: games.v3(-0.15, -1.0, 0.1), wide: 1.7, soft: 0.5, shadows: true }) }
+}
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let g = games.Game.start("Looks")
-        let floor = g.model(games.Mesh.floor(100.0, 100.0))
-        let crate = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+        let words = std.os.args()
+        let start: f32 = 15.5
+        let still = false
+        if g.posing() && words.len() > 3 { start = (std.num.parse_f64(words[3]) ?? 15.5).to_f32(); still = true }
+        let k = kinds(mut g)
+        let s = scene()
+        let fine = games.Particles3.new(3000)
+        let fire = fine.look(games.Look3 { first: games.Shade { r: 1.0, g: 0.62, b: 0.2, solid: 0.7 }, middle: .Some(games.Shade { r: 1.0, g: 0.32, b: 0.06, solid: 0.5 }), last: games.Shade { r: 0.8, g: 0.1, b: 0.02, solid: 0.0 }, glow: 1.0, bright: 2.2, puff: true, size: 0.42, size_last: 0.1, life: 0.35, life_most: 0.85, speed: 0.7, speed_most: 1.5, spread: 0.25, spin: 2.0, soft: 0.15 })
+        let spark = fine.look(games.Look3 { first: games.Shade { r: 1.0, g: 0.7, b: 0.3 }, last: games.Shade { r: 1.0, g: 0.2, b: 0.05, solid: 0.0 }, glow: 1.0, bright: 6.0, size: 0.022, size_last: 0.012, life: 0.8, life_most: 2.2, speed: 0.8, speed_most: 2.4, spread: 0.4, pull: games.v3(0.0, 0.3, 0.0), stir: 1.6, stretch: 0.03, soft: 0.0 })
+        let smoke = fine.look(games.Look3 { first: games.Shade { r: 0.55, g: 0.53, b: 0.52, solid: 0.0 }, middle: .Some(games.Shade { r: 0.66, g: 0.65, b: 0.65, solid: 0.16 }), last: games.Shade { r: 0.75, g: 0.75, b: 0.76, solid: 0.0 }, light: 1.0, puff: true, size: 0.35, size_last: 2.3, life: 3.0, life_most: 5.5, speed: 0.7, speed_most: 1.1, spread: 0.15, spin: 0.4, pull: games.v3(-0.10, 0.02, 0.05), stir: 0.12, soft: 0.6 })
+        let mist = fine.look(games.Look3 { first: games.Shade { r: 0.9, g: 0.93, b: 0.96, solid: 0.0 }, middle: .Some(games.Shade { r: 0.9, g: 0.93, b: 0.96, solid: 0.09 }), last: games.Shade { r: 0.9, g: 0.93, b: 0.96, solid: 0.0 }, light: 1.0, puff: true, size: 3.0, size_last: 5.0, life: 5.0, life_most: 9.0, speed: 0.02, speed_most: 0.12, spread: 3.2, spin: 0.08, soft: 1.2 })
+        let hearth = games.v3(6.4, land(6.4, -6.6), -6.6)
+        let flames = games.Emitter3 { look: fire, place: hearth.plus(games.v3(0.0, 0.16, 0.0)), size: games.v3(0.34, 0.05, 0.34), rate: 70.0 }
+        let sparks = games.Emitter3 { look: spark, place: hearth.plus(games.v3(0.0, 0.3, 0.0)), size: games.v3(0.3, 0.1, 0.3), rate: 16.0 }
+        let fumes = games.Emitter3 { look: smoke, place: hearth.plus(games.v3(0.0, 0.95, 0.0)), size: games.v3(0.2, 0.1, 0.2), rate: 7.0 }
+        let damp = games.Emitter3 { look: mist, place: games.v3(POND_X, 0.45, POND_Z), size: games.v3(11.0, 0.3, 10.0), rate: 9.0 }
+        let up = games.v3(0.0, 1.0, 0.0)
         while g.next() {
-            g.space.eye = games.Eye.at(games.v3(4.0, 3.0, 6.0), games.v3(0.0, 0.6, 0.0))
-            g.solid(floor, games.Solid { place: games.v3(0.0, 0.0, 0.0), tint: games.tint(0.45, 0.55, 0.42) })
-            g.solid(crate, games.Solid { place: games.v3(0.0, 0.5, 0.0) })
-            g.box3(games.v3(0.0, 0.5, 0.0), games.v3(1.05, 1.05, 1.05))
-            g.line3(games.v3(-20.0, 0.1, 20.0), games.v3(2.0, 1.0, -9.0), games.tint(1.0, 0.3, 0.3), 3.0)
-            g.ring3(games.v3(0.0, 0.05, 0.0), games.v3(0.0, 1.0, 0.0), 2.0)
-            if g.on_page(games.v3(0.5, 1.0, 0.5)) is .Some(p) { g.write("corner", p.x, p.y); let r = g.ray(p.x, p.y); if r.floor(0.0) is .Some(q) { g.ring3(q, games.v3(0.0, 1.0, 0.0), 0.2, games.tint(0.2, 1.0, 0.3)) } }
+            let t = g.time.to_f32()
+            let hour = std.f32.rem_euclid(start + (if still { 0.0f32 } else { t * 0.4f32 }), 24.0)
+            g.space.sun = games.sun_at(hour, 0.75)
+            let night = ease(0.16, -0.02, g.space.sun.y)
+            // In the morning mist lies in the hollow.
+            let morning = ease(4.0, 6.0, hour) * ease(9.5, 7.0, hour)
+            g.space.fog = 0.0028f32 + morning * 0.02f32
+            g.space.fog_high = 14.0
+            g.space.air.clouds = 0.5
+            g.space.finish.rim = 0.15
+
+            let turn = std.f32.sin(t * 0.08f32) * 0.28f32
+            let (sin, cos) = std.f32.sin_cos(turn)
+            g.space.eye = games.Eye.at(games.v3(-1.0f32 + cos * 14.5f32, 2.7, -0.6f32 + sin * 14.5f32), games.v3(-2.2, 1.55, -0.8))
+            g.space.eye.wide = 0.86
+
+            g.space.lamps.clear()
+            g.solid(k.land, games.Solid { place: games.v3(0.0, 0.0, 0.0), tint: games.tint(0.42, 0.50, 0.26), kind: games.made(0.95) })
+            g.solid(k.water, games.Solid { place: games.v3(POND_X, 0.0, POND_Z), tint: games.tint(0.10, 0.24, 0.25, 0.72), kind: games.made(0.04), spin: games.Spin.around(up, 0.3) })
+            for i in s.grass { g.solid(k.tuft, i) }
+            for i in s.pines { g.solid(k.pine, i) }
+            for i in s.rocks { g.solid(k.rock, i) }
+            for tree in s.trees {
+                let (at, z) = tree
+                g.solid(k.bark, games.Solid { place: at, size: games.v3(z, z, z), tint: games.tint(0.6, 0.55, 0.5), kind: games.made(0.9) })
+                for b in [(0.0f32, 4.3f32, 0.0f32, 1.55f32), (1.05f32, 3.6f32, 0.35f32, 1.15f32), (-0.95f32, 3.75f32, 0.55f32, 1.2f32), (0.15f32, 3.5f32, -1.05f32, 1.15f32)] {
+                    let sway = std.f32.sin(t * 0.9f32 + b.0 + at.x) * 0.025f32
+                    g.solid(k.crown, games.Solid { place: at.plus(games.v3(b.0 + sway * 2.0f32, b.1, b.2).times(z)), size: games.v3(b.3 * z, b.3 * z * 0.85f32, b.3 * z), spin: games.Spin.around(games.v3(b.2, 4.0, b.0), b.3 * 7.0f32 + sway), tint: games.tint(0.42, 0.60, 0.24), kind: games.made(0.75) })
+                }
+            }
+            house(mut g, k, night)
+            stage(mut g, k, night)
+
+            // Balls of glass on the water, with a light in each.
+            for f in s.floats {
+                let at = f.place.plus(games.v3(std.f32.sin(t * 0.21f32 + f.beat) * 0.3f32, 0.02f32 * std.f32.sin(t * 1.3f32 + f.beat), std.f32.cos(t * 0.17f32 + f.beat) * 0.3f32))
+                let c = f.colour
+                g.solid(k.ball, games.Solid { place: at, size: games.v3(0.27, 0.27, 0.27), tint: games.tint(c.x, c.y, c.z, 0.35), kind: games.made(0.04) })
+                g.solid(k.ball, games.Solid { place: at, size: games.v3(0.09, 0.09, 0.09), tint: games.tint(c.x, c.y, c.z), kind: games.made(0.6, 0.0, night) })
+                if night > 0.02f32 { g.space.lamps.push(games.Lamp { place: at.plus(games.v3(0.0, 0.12, 0.0)), colour: c, power: 1.6f32 * night, reach: 4.0 }) }
+            }
+            // Fireflies: small lamps, many of them.
+            if night > 0.5f32 { for f in s.flies {
+                let lit = ease(0.2, 0.9, std.f32.sin(t * 1.1f32 + f.beat))
+                if lit < 0.02f32 { continue }
+                let at = f.place.plus(games.v3(std.f32.sin(t * 0.5f32 + f.beat) * 0.6f32, std.f32.sin(t * 0.8f32 + f.beat * 2.0f32) * 0.25f32, std.f32.cos(t * 0.43f32 + f.beat) * 0.6f32))
+                g.space.lamps.push(games.Lamp { place: at, colour: f.colour, power: 0.10f32 * lit, reach: 1.6 })
+                g.solid(k.ball, games.Solid { place: at, size: games.v3(0.018, 0.018, 0.018), tint: games.tint(0.8, 1.0, 0.35), kind: games.made(1.0, 0.0, lit) })
+            } }
+            // A ball of polished steel on a stone, which mirrors it all.
+            g.solid(k.bed, games.Solid { place: games.v3(5.9, land(5.9, 5.2) + 0.2f32, 5.2), size: games.v3(0.8, 0.7, 0.8), tint: games.tint(0.8, 0.78, 0.74), kind: games.made(0.85) })
+            g.solid(k.ball, games.Solid { place: games.v3(5.9, land(5.9, 5.2) + 1.0f32, 5.2), size: games.v3(0.46, 0.46, 0.46), tint: games.tint(0.95, 0.95, 0.96), kind: games.made(0.03, 1.0) })
+
+            // The fire.
+            for i in 0i32..9i32 { let (a, b) = std.f32.sin_cos(i.to_f32() * 0.698f32); g.solid(k.rock, games.Solid { place: hearth.plus(games.v3(a * 0.55f32, 0.03, b * 0.55f32)), size: games.v3(0.17, 0.17, 0.17), spin: games.Spin.around(up, i.to_f32() * 2.0f32), tint: games.tint(0.36, 0.35, 0.34), kind: games.made(0.9) }) }
+            for i in 0i32..4i32 { g.solid(k.wood, games.Solid { place: hearth.plus(games.v3(0.0, 0.14, 0.0)), size: games.v3(0.8, 0.09, 0.1), spin: games.Spin.around(games.v3(0.0, 0.0, 1.0), 0.3).then(games.Spin.around(up, i.to_f32() * 1.57f32 + 0.4f32)), tint: games.tint(0.3, 0.24, 0.2) }) }
+            let flicker = 1.0f32 + 0.12f32 * std.f32.sin(t * 17.0f32) + 0.09f32 * std.f32.sin(t * 29.0f32 + 1.0f32)
+            g.space.lamps.push(games.Lamp { place: hearth.plus(games.v3(0.0, 0.6, 0.0)), colour: games.v3(1.0, 0.45, 0.13), power: 11.0f32 * flicker, reach: 11.0, shadows: true })
+            fine.pour(mut flames, g.step)
+            fine.pour(mut sparks, g.step)
+            fine.pour(mut fumes, g.step)
+            damp.on = morning > 0.05f32
+            fine.pour(mut damp, g.step)
+            fine.live(g.step)
+            g.particles3(fine)
+
+            let minute = ((hour - hour.floor()) * 60.0f32).to_u32()
+            if !g.posing() { g.write("${hour.to_u32()}:${if minute < 10u32 { "0" } else { "" }}$minute", 40.0, 30.0) }
             g.show()
         }
     } }

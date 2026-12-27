@@ -1,0 +1,299 @@
+/// Fire, smoke, rain and dust in 3D: small pictures that face the camera. They are used as `Particles` are, with places in metres.
+///
+///     let sparks = games.Particles3.new(5000)
+///     let smoke = sparks.look(games.Look3 { puff: true, light: 1.0, first: games.Shade { solid: 0.4 }, last: games.Shade { solid: 0.0 }, size: 0.4, size_last: 2.0, life: 3.0, life_most: 5.0 })
+///     let chimney = games.Emitter3 { look: smoke, place: games.v3(0.0, 4.0, 0.0), rate: 12.0 }
+///
+///     sparks.pour(mut chimney, g.step)                  // a steady stream
+///     let _ = sparks.burst(fire, place, 40)             // all at once
+///     sparks.live(g.step)
+///     g.particles3(sparks)                              // between `next` and `show`
+///
+/// They fade softly where they go into a wall or the ground, and may take the light of the sky, the sun and the lamps.
+namespace games
+
+@derive(Copy)
+pub struct Look3 {
+    /// A part of a sheet. Without one it is a soft dot, or a puff of smoke.
+    pub cut: Option<Cut> = .None
+    pub puff: bool = false
+    /// The colours at the start, in the middle and at the end.
+    pub first: Shade = PARTICLE_WHITE
+    pub middle: Option<Shade> = .None
+    pub last: Shade = PARTICLE_WHITE
+    /// 1: adds light to what is behind it, 0: covers it.
+    pub glow: f32 = 0.0
+    /// How bright it shines. From about 2 on it glows.
+    pub bright: f32 = 1.0
+    /// 0: shines by itself, as fire does. 1: is lit from around, as smoke is.
+    pub light: f32 = 0.0
+    /// It fades over this many metres before what it goes into. 0: a hard edge.
+    pub soft: f32 = 0.3
+    /// Metres.
+    pub size: f32 = 0.1
+    pub size_last: f32 = 0.0
+    /// Each one is larger or smaller by up to this part.
+    pub vary: f32 = 0.3
+    /// Seconds, somewhere between the two.
+    pub life: f32 = 0.5
+    pub life_most: f32 = 1.0
+    /// Metres a second, somewhere between the two.
+    pub speed: f32 = 0.5
+    pub speed_most: f32 = 1.5
+    /// Where they fly, and how far to all sides of it, in radians. Half a turn: all around.
+    pub way: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub spread: f32 = 0.4
+    pub spin: f32 = 0.0
+    /// What pulls at them, in metres a second for each second, and how much of their speed the air takes in a second, about.
+    pub pull: V3 = V3 {}
+    pub drag: f32 = 0.0
+    /// How strongly the air stirs them about.
+    pub stir: f32 = 0.0
+    /// Drawn out along their way by what they fly in so many seconds: rain, sparks.
+    pub stretch: f32 = 0.0
+    /// They bounce off a flat floor at this height and keep that part of their speed.
+    pub floor: Option<f32> = .None
+    pub bounce: f32 = 0.4
+}
+
+/// A place where they come out all the time.
+@derive(Copy)
+pub struct Emitter3 {
+    pub look: u32
+    pub place: V3 = V3 {}
+    /// How many in a second.
+    pub rate: f32 = 50.0
+    /// They come out anywhere in a box of this size.
+    pub size: V3 = V3 {}
+    /// Turns the look's direction, for a rocket that turns.
+    pub spin: Spin = Spin {}
+    pub on: bool = true
+    /// The part of the next one that is due.
+    pub owed: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Speck3 { place: V3, way: V3, age: f32, pace: f32, turn: f32, spin: f32, size: f32, look: u32 }
+
+pub struct Particles3 {
+    /// The most there may ever be.
+    pub most: u64
+    /// Which part of `most` there is time for now, from 0.05 to 1.
+    pub plenty: f32 = 1.0
+    priv time: f32 = 0.0
+    priv specks: Vec<Speck3> = []
+    priv looks: Vec<Look3> = []
+    priv tones: Vec<SpeckTone> = []
+    priv dice: u32 = 7
+}
+
+/// What the card reads for each: 64 bytes. The sheet is in the last four, only for us.
+@repr(C)
+@derive(Copy)
+struct Fleck { place: V3, size: f32, way: V3, turn: f32, tint: u32, from: u32, to: u32, bright: f32, light: f32, soft: f32, glow: f32, sheet: u32 }
+
+const FLECK_DOT: u32 = 0xfffffffe
+const FLECK_PUFF: u32 = 0xffffffff
+
+pub fn Particles3.new(most: u64) -> Particles3 { Particles3 { most } }
+pub fn Particles3.len(p: Particles3) -> u64 { p.specks.len() }
+pub fn Particles3.limit(p: Particles3) -> u64 { (p.most.to_f32() * p.plenty).to_u64() }
+pub fn Particles3.clear(mut p: Particles3) { p.specks.clear() }
+
+/// Makes a look known. Once at the start for each; the number is for `burst` and `Emitter3.look`.
+pub fn Particles3.look(mut p: Particles3, l: Look3) -> u32 {
+    p.looks.push(l)
+    for i in 0..PARTICLE_STEPS {
+        let t = i.to_f32() / (PARTICLE_STEPS - 1).to_f32()
+        let c = if l.middle is .Some(m) { if t < 0.5f32 { particle_mix(l.first, m, t * 2.0f32) } else { particle_mix(m, l.last, t * 2.0f32 - 1.0f32) } } else { particle_mix(l.first, l.last, t) }
+        p.tones.push(SpeckTone { size: std.f32.lerp(l.size, l.size_last, t), tint: byte(c.r) | (byte(c.g) << 8u32) | (byte(c.b) << 16u32) | (byte(c.solid) << 24u32) })
+    }
+    (p.looks.len() - 1).to_u32()
+}
+
+priv fn fleck_add(mut p: Particles3, look: u32, place: V3, spin: Spin, gone: f32) -> bool {
+    if p.specks.len() >= p.limit() { return false }
+    let l = p.looks[look.to_u64()]
+    // Evenly over the part of a ball around the way.
+    let (x, y, b) = space_ways(spin.turn(l.way.unit()))
+    let c = particle_roll(mut p.dice, std.f32.cos(if l.spread < std.f32.PI { l.spread } else { std.f32.PI }), 1.0)
+    let s = std.f32.sqrt(if c * c < 1.0f32 { 1.0f32 - c * c } else { 0.0f32 })
+    let (sin, cos) = std.f32.sin_cos(particle_roll(mut p.dice, 0.0, std.f32.TAU))
+    let way = b.times(c).plus(x.times(cos * s)).plus(y.times(sin * s)).times(particle_roll(mut p.dice, l.speed, l.speed_most))
+    let pace = 1.0f32 / std.num.max(particle_roll(mut p.dice, l.life, l.life_most), 0.001f32)
+    let turn = if l.stretch > 0.0f32 { 0.0f32 } else { particle_roll(mut p.dice, 0.0, std.f32.TAU) }
+    p.specks.push(Speck3 { place: place.plus(way.times(gone)), way, age: gone * pace, pace, turn, spin: particle_roll(mut p.dice, -l.spin, l.spin), size: particle_roll(mut p.dice, 1.0f32 - l.vary, 1.0f32 + l.vary), look })
+    true
+}
+
+/// Many at once from one place. How many there was room for.
+pub fn Particles3.burst(mut p: Particles3, look: u32, place: V3, count: u64, spin: Spin = Spin {}) -> u64 {
+    for i in 0..count { if !fleck_add(mut p, look, place, spin, 0.0) { return i } }
+    count
+}
+
+/// What comes out of an emitter during `step`, evenly spread over that time.
+pub fn Particles3.pour(mut p: Particles3, mut e: Emitter3, step: f32) {
+    if !e.on || e.rate <= 0.0f32 || step <= 0.0f32 { return }
+    e.owed += e.rate * step
+    let count = std.num.min(e.owed, p.most.to_f32()).to_u64()
+    e.owed -= std.f32.floor(e.owed)
+    for i in 0..count {
+        let at = v3(particle_roll(mut p.dice, -0.5, 0.5) * e.size.x, particle_roll(mut p.dice, -0.5, 0.5) * e.size.y, particle_roll(mut p.dice, -0.5, 0.5) * e.size.z)
+        if !fleck_add(mut p, e.look, e.place.plus(e.spin.turn(at)), e.spin, step * i.to_f32() / count.to_f32()) { return }
+    }
+}
+
+/// All of them a moment later. Those above a limit that was just lowered fade three times as quickly.
+pub fn Particles3.live(mut p: Particles3, step: f32) {
+    let hurry = if p.specks.len() > p.limit() { step * 3.0f32 } else { step }
+    p.time += step
+    let kept: u64 = 0
+    for i in 0..p.specks.len() {
+        let s = p.specks[i]
+        s.age += s.pace * hurry
+        if s.age >= 1.0f32 { continue }
+        let l = p.looks[s.look.to_u64()]
+        let way = s.way.plus(l.pull.times(step))
+        if l.stir > 0.0f32 {
+            // Slow whirls: waves of the place and the time, each across another direction.
+            let (a, b) = (p.time * 0.9f32, 1.7f32)
+            let whirl = v3(std.f32.sin(s.place.y * b + a) + std.f32.sin(s.place.z * 2.3f32 - a * 1.3f32), std.f32.sin(s.place.z * b + a * 1.1f32) * 0.6f32, std.f32.sin(s.place.x * b - a * 0.8f32) + std.f32.sin(s.place.y * 2.1f32 + a * 1.4f32))
+            way = way.plus(whirl.times(l.stir * step))
+        }
+        s.way = way.times(1.0f32 / (1.0f32 + l.drag * step))
+        s.place = s.place.plus(s.way.times(step))
+        s.turn += s.spin * step
+        if l.floor is .Some(low) { if s.place.y < low && s.way.y < 0.0f32 { s.place.y = low; s.way = v3(s.way.x * 0.7f32, -s.way.y * l.bounce, s.way.z * 0.7f32) } }
+        p.specks[kept] = s
+        kept += 1
+    }
+    p.specks.truncate(kept)
+}
+
+/// Lowers the limit when the last picture took too long, and raises it slowly again. `each_second`: how many pictures the game wants to keep.
+pub fn Particles3.spare(mut p: Particles3, step: f32, each_second: f32 = 60.0) {
+    p.plenty = std.num.clamp(p.plenty + if step * each_second > 1.11f32 { -0.05f32 } else { 0.01f32 }, 0.05f32, 1.0f32)
+}
+
+/// Shows them in the picture that is being made. All that are shown in one picture are drawn from the farthest to the nearest, after glass and water.
+pub fn Game.particles3(mut g: Game, p: Particles3) {
+    for s in p.specks {
+        let l = p.looks[s.look.to_u64()]
+        let tone = p.tones[s.look.to_u64() * PARTICLE_STEPS + (s.age * (PARTICLE_STEPS - 1).to_f32()).to_u64()]
+        let (from, to, sheet): (u32, u32, u32) = (0, 0xffffffff, if l.puff { FLECK_PUFF } else { FLECK_DOT })
+        if l.cut is .Some(c) { from = c.from; to = c.to; sheet = c.sheet.n }
+        g.space.flecks.push(Fleck { place: s.place, size: tone.size * s.size, way: s.way.times(l.stretch), turn: s.turn, tint: tone.tint, from, to, bright: l.bright, light: l.light, soft: l.soft, glow: l.glow, sheet })
+    }
+}
+
+/// The card's side of it.
+struct FleckCard {
+    program: u64 = 0
+    dot_: Dress = Dress {}
+    puff: Dress = Dress {}
+    /// The dress of each other sheet that was used.
+    others: Vec<Dress> = []
+    order: Vec<u64> = []
+    /// Sheet, and how many.
+    runs: Vec<(u32, u32)> = []
+}
+
+priv fn fleck_begin(mut p: Painter) needs { Card, std.Unsafe } {
+    let (pass, layout) = (p.solids.pass, p.solids.layout)
+    p.solids.flecks.program = solid_program(mut p, FLECK_CORNERS, FLECK_DOTS, [0u32, 64u32, 1u32],
+        [0u32, 0u32, 109u32, 0u32, 1u32, 0u32, 109u32, 16u32, 2u32, 0u32, 37u32, 32u32, 3u32, 0u32, 91u32, 36u32, 4u32, 0u32, 109u32, 44u32],
+        SolidPlan { pass, layout, samples: 4, strip: true, mix: 1, far_test: 6 })
+    let (dot_, puff): (Vec<u32>, Vec<u32>) = ([], [])
+    for y in 0u32..64u32 { for x in 0u32..64u32 {
+        let (dx, dy) = ((x.to_f32() - 31.5f32) / 31.5f32, (y.to_f32() - 31.5f32) / 31.5f32)
+        let k = 1.0f32 - std.num.min(dx * dx + dy * dy, 1.0f32)
+        dot_.push(tint(1.0, 1.0, 1.0, k * k))
+    } }
+    for y in 0u32..128u32 { for x in 0u32..128u32 {
+        let (dx, dy) = ((x.to_f32() - 63.5f32) / 63.5f32, (y.to_f32() - 63.5f32) / 63.5f32)
+        let far = std.f32.sqrt(dx * dx + dy * dy)
+        let (n, m) = (fleck_noise(x.to_f32() / 18.0f32, y.to_f32() / 18.0f32), fleck_noise(x.to_f32() / 26.0f32 + 40.0f32, y.to_f32() / 26.0f32))
+        let k = std.num.clamp((1.0f32 - far + (n - 0.5f32) * 0.9f32 * far) * 1.5f32, 0.0f32, 1.0f32) * std.num.clamp((1.0f32 - far) * 6.0f32, 0.0f32, 1.0f32)
+        let bright = 0.72f32 + 0.28f32 * m
+        puff.push(tint(bright, bright, bright, k * k * (3.0f32 - 2.0f32 * k) * (0.55f32 + 0.45f32 * n)))
+    } }
+    let n = p.solids.plain.n
+    let a = p.add_sheet(dot_, 64u32, 64u32)
+    p.solids.flecks.dot_ = solid_dress(mut p, [a.n, n, n, n])
+    let b = p.add_sheet(puff, 128u32, 128u32)
+    p.solids.flecks.puff = solid_dress(mut p, [b.n, n, n, n])
+}
+@overflow(wrap)
+priv fn fleck_dice(x: i32, y: i32) -> f32 {
+    let h = x.to_u32() * 374761393u32 + y.to_u32() * 668265263u32
+    h = (h ^ (h >> 13u32)) * 1274126177u32
+    ((h ^ (h >> 16u32)) & 0xffffu32).to_f32() / 65535.0f32
+}
+/// Soft spots from 0 to 1, in four sizes.
+priv fn fleck_noise(x: f32, y: f32) -> f32 {
+    let (sum, k, px, py): (f32, f32, f32, f32) = (0.0, 0.5333333, x, y)
+    for _ in 0..4 {
+        let (ix, iy) = (px.floor(), py.floor())
+        let (fx, fy) = (px - ix, py - iy)
+        let (ux, uy) = (fx * fx * (3.0f32 - 2.0f32 * fx), fy * fy * (3.0f32 - 2.0f32 * fy))
+        let (cx, cy) = (ix.to_i32(), iy.to_i32())
+        sum += k * std.f32.lerp(std.f32.lerp(fleck_dice(cx, cy), fleck_dice(cx + 1i32, cy), ux), std.f32.lerp(fleck_dice(cx, cy + 1i32), fleck_dice(cx + 1i32, cy + 1i32), ux), uy)
+        k = k * 0.5f32
+        px = px * 2.0f32 + 3.7f32
+        py = py * 2.0f32 + 1.3f32
+    }
+    sum
+}
+
+/// Sorts them and hands them to the card.
+priv fn fleck_ready(mut p: Painter, s: Space, to: u64) needs { Card, std.Unsafe } {
+    p.solids.flecks.order.clear()
+    p.solids.flecks.runs.clear()
+    for i in 0..s.flecks.len() {
+        let d = s.flecks[i].place.minus(s.eye.place)
+        p.solids.flecks.order.push((std.f32.to_bits(d.dot(d)).to_u64() << 32) | i)
+    }
+    if s.flecks.len() > 1 { p.solids.flecks.order.sort_unstable() }
+    let k = s.flecks.len()
+    let at = to
+    while k > 0 {
+        k -= 1
+        let f = s.flecks[p.solids.flecks.order[k] & 0xffffffff]
+        std.ffi.MutPtr.from_raw<Fleck>(at).write(f)
+        at += 64
+        let last = p.solids.flecks.runs.len()
+        if last > 0 && p.solids.flecks.runs[last - 1].0 == f.sheet { p.solids.flecks.runs[last - 1].1 += 1u32 } else { p.solids.flecks.runs.push((f.sheet, 1u32)) }
+    }
+    for r in p.solids.flecks.runs { if r.0 < FLECK_DOT { fleck_known(mut p, r.0) } }
+}
+/// Sees to it that a sheet has a dress.
+priv fn fleck_known(mut p: Painter, sheet: u32) needs { Card, std.Unsafe } {
+    for i in 0..p.solids.flecks.others.len() {
+        let d = p.solids.flecks.others[i]
+        if d.sheets[0] == sheet { p.solids.flecks.others[i] = solid_dress_again(mut p, d); return }
+    }
+    let n = p.solids.plain.n
+    let d = solid_dress(mut p, [sheet, n, n, n])
+    p.solids.flecks.others.push(d)
+}
+
+/// Draws them, within the pass that draws everything with its light.
+priv fn fleck_orders(mut p: Painter, orders: u64, room: Room) needs { Card, std.Unsafe } {
+    if p.solids.flecks.runs.len() == 0 { return }
+    let _ = Card.c3(p.v.bind, orders, 0, p.solids.flecks.program)
+    let buffer = p.desk.long(room.buffer)
+    let from = p.desk.long(0)
+    let _ = Card.c5(p.v.bind_corners, orders, 0, 1, buffer, from)
+    let used = p.desk.used
+    let first: u32 = 0
+    for i in 0..p.solids.flecks.runs.len() {
+        p.desk.used = used
+        let (sheet, count) = p.solids.flecks.runs[i]
+        let set = if sheet == FLECK_PUFF { p.solids.flecks.puff.set } else { p.solids.flecks.dot_.set }
+        if sheet < FLECK_DOT { for d in p.solids.flecks.others { if d.sheets[0] == sheet { set = d.set } } }
+        solid_bind(mut p, orders, 0, set)
+        let _ = Card.c5(p.v.draw, orders, 4, count.to_u64(), 0, first.to_u64())
+        first += count
+    }
+}

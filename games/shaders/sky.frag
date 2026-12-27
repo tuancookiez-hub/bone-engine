@@ -43,10 +43,10 @@ void main() {
             vec3 p = d * grid, cell = floor(p), h = hash3(cell);
             vec3 there = normalize(cell + 0.25 + h * 0.5);
             float size = 1.3 * 2.0 * length(scene.up.xyz) / scene.up.w, near = length(d - there);
-            float shines = pow(fract(h.x * 71.7 + h.z * 13.1), 7.0) * 2.4 + 0.05;
-            float is = step(0.72, fract(h.y * 37.3 + h.x));
+            float shines = pow(fract(h.x * 71.7 + h.z * 13.1), 9.0) * 3.0 + 0.06;
+            float is = step(0.86, fract(h.y * 37.3 + h.x));
             vec3 tone = mix(vec3(1.0, 0.8, 0.62), vec3(0.7, 0.82, 1.0), fract(h.z * 91.0));
-            c += tone * shines * is * smoothstep(size, size * 0.25, near) * scene.night.w * scene.cloud.y * clear * smoothstep(0.0, 0.25, d.y);
+            c += tone * shines * is * smoothstep(size, size * 0.25, near) * scene.night.w * scene.night.w * scene.cloud.y * clear * smoothstep(0.0, 0.25, d.y);
         }
     }
     dot_ = vec4(c, 1.0);

@@ -52,7 +52,7 @@ float cloud_at(vec2 p) {
 vec3 sky_light(vec3 d) {
     vec3 air = air_light(d);
     // The last light of the night: a little from everywhere, more near the ground.
-    air += vec3(0.010, 0.017, 0.040) * scene.extra.w * scene.night.w * (1.0 + 1.5 * pow(1.0 - clamp(d.y, 0.0, 1.0), 4.0)) * scene.air.rgb;
+    air += vec3(0.016, 0.026, 0.055) * scene.extra.w * scene.night.w * (1.0 + 1.5 * pow(1.0 - clamp(d.y, 0.0, 1.0), 4.0)) * scene.air.rgb;
     float moon = max(dot(d, scene.night.xyz), 0.0);
     air += vec3(0.16, 0.20, 0.30) * scene.extra.w * scene.night.w * (pow(moon, 700.0) * 0.5 + pow(moon, 30.0) * 0.06);
     if (scene.cloud.x > 0.0 && d.y > 0.0) {
@@ -73,7 +73,7 @@ vec3 sky_light(vec3 d) {
     }
     // Under the horizon lies the ground, matt and in the same light.
     if (d.y < 0.0) {
-        vec3 light = scene.day_tint.rgb * max(scene.day.y, 0.0) / 3.14159 + air_light(vec3(0.3, 0.7, 0.3)) + vec3(0.010, 0.017, 0.040) * scene.extra.w * scene.night.w;
+        vec3 light = scene.day_tint.rgb * max(scene.day.y, 0.0) / 3.14159 + air_light(vec3(0.3, 0.7, 0.3)) + vec3(0.016, 0.026, 0.055) * scene.extra.w * scene.night.w;
         air = mix(air, light * scene.below.rgb * 4.0, smoothstep(0.0, 0.25, -d.y));
     }
     return air;

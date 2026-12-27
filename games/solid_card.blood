@@ -28,7 +28,7 @@ struct CardImage { image: u64 = 0, memory: u64 = 0, view: u64 = 0 }
 
 /// What belongs to one of the two pictures that are made in turns.
 @derive(Copy)
-struct SpaceTurn { scene: Room, lamps: Room, set: u64, things: Room = Room {}, lines: Room = Room {} }
+struct SpaceTurn { scene: Room, lamps: Room, set: u64, things: Room = Room {}, lines: Room = Room {}, flecks: Room = Room {} }
 
 /// Everything for 3D. Made with the first model, so games without one pay nothing.
 struct SpaceCard {
@@ -75,6 +75,7 @@ struct SpaceCard {
 
     seen: SolidSeen = SolidSeen {}
     light_plan: SolidShade = SolidShade {}
+    flecks: FleckCard = FleckCard {}
     bind_order: u64 = 0, draw: u64 = 0
 }
 
@@ -160,6 +161,7 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     let n = p.solids.plain.n
     p.solids.plain_dress = solid_dress(mut p, [n, n, n, n])
     p.solids.sky_dress = solid_dress(mut p, [n, n, n, n])
+    fleck_begin(mut p)
     p.solids.sky_sharp = solid_image(mut p, LIGHT_FORMAT, 0x14u32, 1u32, 1u32, 512u32, 256u32)
     p.solids.sky_soft = solid_image(mut p, LIGHT_FORMAT, 0x14u32, 1u32, 1u32, 128u32, 384u32)
     p.desk.used = 0

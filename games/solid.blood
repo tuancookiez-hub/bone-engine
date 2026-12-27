@@ -108,6 +108,8 @@ pub struct Space {
     priv things: Vec<Vec<Solid>> = []
     /// From `line3` and its like, for this picture only.
     priv lines: Vec<Line3> = []
+    /// From `particles3`.
+    priv flecks: Vec<Fleck> = []
 }
 
 /// Makes 3D ready without a model of its own, for games that only draw lines.
@@ -131,4 +133,5 @@ priv fn space_clear(mut s: Space, time: f64) {
     s.time = time.to_f32()
     for i in 0..s.things.len() { s.things[i].clear() }
     s.lines.clear()
+    s.flecks.clear()
 }
