@@ -19,14 +19,13 @@ One small test for something that is easy to get wrong (a parser, a formula) is 
 
 | Part | Word | Owns |
 |---|---|---|
-| models | `gltf_`, `skin_` | `gltf*`, `skin*`, `mesh.blood`, `space.blood`, `sprite_sheet.blood`, `examples/models` |
-| physics | `hull_`, `body_` | `hull*` (3D), `body*` (2D), `examples/physics`, `examples/rules` |
-| looks | `solid_`, `glow_`, `sky_` | `solid*`, `shaders/solid*`, `shaders/shade*`, `glow*`, `sky*`, `particles3*`, `shaders/build.py`, `examples/looks`, `examples/solid` |
-| sound | `sound_`, `text_`, `font_` | `sound*`, `text*`, `font*`, `examples/sound`, `examples/text` |
-| editor | `scene_`, `edit_` | `scene*` in `games/` (scene files a game can load), `editor/` |
-| phone | `phone_`, `os_` | `game.blood`, `vulkan.blood`, `sprite_show.blood`, `start.blood`, `keys.blood`, `pads.blood`, `b.ps1`, new folder `phone/` |
+| editor2 | `scene_`, `edit_` | `scene*`, `editor/` |
+| rest | `path_`, `net_`, and the words of the files | `gltf*`, `skin*` (not `skin_card`), `mesh`, `hull*`, `body*`, new `path*` and `net*`, `examples/models`, `examples/physics`, `examples/rules`, new examples |
+| phone | `phone_`, `os_`, `metal_` | `os`, `windows`, `android*`, `iphone*`, `metal*`, `vulkan*`, `sprite_show`, `phone*`, `shaders/*metal*`, `phone/`, `b.ps1` |
 
-`games/shaders.blood` is written by `shaders/build.py`: never settle it by hand. New shaders go into the list in `build.py`, one line each. New symbols of Windows go into `games/package.blood` on a line of your own.
+Everything else belongs to the lead: add only the lines that call your code, and name them on your board. The parts of the wave before are described in `F:/bone-games-swarm/board/wave3/`.
+
+`games/shaders.blood` is written by `shaders/build.py`: never settle it by hand. The engine is built with Blood 0.0.25 (`E:/blood-tools/blood-0.0.25/x/bin`). New shaders go into the list in `build.py`, one line each. New symbols of Windows go into `games/package.blood` on a line of your own.
 
 **Traps already paid for:** no `as`; number suffixes `1u32`; `mut` again at the call; `let` can change, parameters cannot (`let f = before`); `move` stands before the parameter's name; generic parts need
 `T: std.Copy` and `.clone()` to push; settings by name at a call need a struct of defaults as the last parameter or a public function; a `$` in a string is `$$`; two fields of one struct can be lent side by side but

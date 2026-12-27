@@ -5,12 +5,12 @@
 ## Decided
 - All in Blood, straight to the graphics card. Natively on the PC first, phones later, no simulators for now (owner).
 - **The engine is the product: "dont make game .. make bevy lol bone native bevy edition" (owner, 28 December).** Games here are only examples and measurements.
-- 2D only. An add-on on top of Bone Native, which never needs it.
+- 2D and 3D (owner, 28 December). On top of Bone Native, which never needs it. No more races and no test rounds: build features (owner, 28 December).
 - Rivals: Bevy and Godot. No Unity (owner).
 - The measure for speed: a survivors game "with infinite scaling that doesnt lag when crazy things happen on screen" (owner).
   Target: 50,000 enemies that chase, push each other apart and are hit, at 60 pictures a second on the owner's PC (RTX 3070, 12 threads).
   Beyond the limit, sparks are left out before the speed drops.
-- After each part the bead race (`bench/race.py`) runs again, so that a lost lead is seen at once.
+- The name is Bone Engine (owner).
 
 ## Wave 1: the horde
 - [x] Window, touch and mouse, pictures in one go (`games/`)
@@ -40,13 +40,13 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Parents and children, transforms (`family.blood`)
 - [x] Sprites: PNG files, sheets, flipping, order in depth, several sheets at once
 - [x] Camera: follow, zoom, turn, shake
-- [~] Text with real fonts: works. Missing: closer pairs from GPOS, right to left, joined scripts, .otf
-- [~] Sound: effects and music from WAV. Nobody has heard it yet. Missing: Ogg or MP3, a thread of its own (it stops while the window is dragged)
+- [x] Text: .ttf, .otf, .ttc, pairs and ligatures, right to left, joined scripts, emoji, fallback fonts, fields to type into. IME not tried
+- [~] Sound: WAV, Ogg, MP3, its own thread, places, rooms and echo. Nobody has heard it yet
 - [~] Input: keys, mouse, game pads. No pad and no key tried by hand
 - [x] States: menu, play, pause
 - [x] Animation from frames, easing, timers
 - [x] Shapes and lines, tile maps. Missing: polygons, files of the Tiled editor
-- [~] Collisions, simple physics. Missing: things that tip and roll, joints, more than one core
+- [x] Physics in 2D: also tips, rolls, sleeps, hinges, ropes and springs. One core
 - [x] Particles with a limit that protects the speed
 - [~] Buttons and panels in the game; saved progress. Not clicked by hand yet
 - [x] The horde written with the engine's own entities (`survivors/parts.blood`), raced against Bevy (`out/horde-28dec.txt`), 28 December, 3 rounds in turns, median pictures a second:
@@ -58,11 +58,11 @@ Each part: written, tested, one small example of its own, and the horde race aga
 ## Wave 3: 3D (the owner needs it, before phones)
 - [x] Camera, turns, shapes (box, ball, floor), many things for each model, depth, 4 samples for each dot, sun with soft shadows, 16 lamps, metal and paint, haze, 2D over it
   (`space`, `mesh`, `solid`, `solid_card`, `examples/solid`)
-- [ ] Race: Bevy's `many_cubes` against the same scene here
-- [ ] Models from glTF files, with their pictures; pictures that repeat and get smaller far away
-- [ ] Figures with bones that move
+- [-] Race: Bevy's `many_cubes` against the same scene here: no more numbers (owner)
+- [x] Models from glTF files, with their pictures; pictures that repeat and get smaller far away. Missing: morph targets, colours of corners, packed shapes
+- [x] Figures with bones that move, on all cores, one animation going over into the next. Missing: legs and arms apart
 - [x] Leaving out what the camera, the sun and lamps do not see (`solid_see`)
-- [ ] Physics, rays and a character that walks, in 3D
+- [x] Physics, rays, joints and a character that walks, in 3D. Missing: bodies of several shapes, more than one core. Not played by hand
 - [x] Sky for every hour or from a picture, light and mirroring from it, glow, grading, see-through and cut-out things, bumps, 1024 lamps with cones and shadows, sun shadows in four steps,
   shade in corners, haze near the ground, particles in 3D, lines and rays (`sky`, `glow`, `solid*`, `particles3`, `examples/looks`). Seen in pictures it took of itself.
   Missing: mirrors of nearby things, light that bounces off things, decals, shafts of light, shadows of glass, sorting glass against particles
@@ -74,5 +74,5 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Trying programs with made-up clicks (`scene_act`)
 
 ## Wave 4
-- [ ] Phones, inside a Bone Native screen
+- [~] Phones, also inside a Bone Native screen: compiles for both, never run. Metal lacks the new looks and bones
 - [-] Upgrades, menus and sounds for the survivors game, match three as a finished game: the engine comes first (owner)
