@@ -9,6 +9,7 @@ pub shareable extern service Card {
     priv fn copy_pictures(to: u64, @ptr from: [Picture], bytes: u64) -> u64 = "memcpy";
     priv fn copy_solids(to: u64, @ptr from: [Solid], bytes: u64) -> u64 = "memcpy";
     priv fn copy_corners(to: u64, @ptr from: [Corner], bytes: u64) -> u64 = "memcpy";
+    priv fn copy_bones(to: u64, @ptr from: [SkinMatrix], bytes: u64) -> u64 = "memcpy";
     priv fn copy_dots(to: u64, @ptr from: [u32], bytes: u64) -> u64 = "memcpy";
     @indirect priv fn find(f: u64, instance: u64, name: std.ffi.CStr) -> u64;
     @indirect priv fn c1(f: u64, a: u64) -> i32;
@@ -101,6 +102,8 @@ pub struct Painter {
     priv smooth: u64
     priv crisp: u64
     priv sheets: Vec<OnCard> = []
+    /// For sheets that repeat: `games/sheet_surface.blood`.
+    priv surfaces: SurfaceCard = SurfaceCard {}
     priv changes: Vec<Change> = []
     /// The dots of all `changes` one after the other.
     priv staged: Vec<u32> = []
@@ -233,6 +236,7 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     let chain = d.long(c"VK_KHR_swapchain".as_ptr())
     put(device + 48, 1u32)
     put_long(device + 56, chain)
+    let sharp = surface_wish(mut d, v, physical, device)
     good(Card.c4(vk(v, c"vkCreateDevice"), physical, device, 0, out))
     v.device = get_long(out)
     let _ = Card.c4(vk(v, c"vkGetDeviceQueue"), v.device, family.to_u64(), 0, out)
@@ -273,7 +277,7 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
     d.used = 0
     let p = Painter {
         v, desk: d, physical, queue, family, surface, kinds, format, space, pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 0, smooth: 0, crisp: 0, pool: 0
-        turns: [], pages: Pages {}, waits, name, most
+        turns: [], pages: Pages {}, waits, name, most, surfaces: SurfaceCard { sharp }
     }
     p.pass = p.make_pass(false)
     p.pass_over = p.make_pass(true)

@@ -54,6 +54,9 @@ pub struct Space {
     /// For each model, the things that have it. Emptied by `Game.next`.
     priv things: Vec<Vec<Solid>> = []
     priv plain: Option<Sheet> = .None
+    /// Models from files, and their bones: `games/gltf_show.blood`, `games/skin_card.blood`.
+    priv figures: Vec<Figured> = []
+    priv skin: SkinWork = SkinWork {}
 }
 
 /// Brings a shape to the card. Without a sheet it is plain, and `Solid.tint` gives its colour.
@@ -71,4 +74,4 @@ pub fn Game.model(mut g: Game, mesh: Mesh, sheet: Option<Sheet> = .None) -> Mode
 /// Shows a thing in the picture that is being made.
 pub fn Game.solid(mut g: Game, model: Model, thing: Solid) { g.space.things[model.n.to_u64()].push(thing) }
 
-priv fn space_clear(mut s: Space) { for i in 0..s.things.len() { s.things[i].clear() } }
+priv fn space_clear(mut s: Space) { for i in 0..s.things.len() { s.things[i].clear() }; figure_clear(mut s) }

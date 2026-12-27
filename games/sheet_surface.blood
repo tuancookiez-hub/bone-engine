@@ -1,0 +1,152 @@
+/// Surfaces: pictures for things in 3D. They repeat as often as wanted, have smaller steps for far away so that they do not flicker, and stay
+/// sharp when looked at from the side. Sheets for 2D are not touched by this.
+///
+///     let brick = g.surface("brick.jpg")
+///     let wall = g.model(games.Mesh.box(4.0, 2.0, 0.2).tiled(4.0, 2.0), .Some(brick))
+namespace games
+
+/// What comes behind the edge of a picture: the picture again, its last dots, or the picture mirrored.
+@derive(Copy, Eq, Show)
+pub enum Edge { Again, Stay, Mirror }
+
+/// How a surface goes on. Without `soft`, its dots stay hard when they are seen from near, for pixel art.
+@derive(Copy)
+pub struct Wrap { pub across: Edge = .Again, pub down: Edge = .Again, pub soft: bool = true }
+
+/// `sharp`: whether the card can look finer along the slope of a surface. `reads`: the ways to read that were made already.
+struct SurfaceCard { sharp: bool = false, reads: Vec<(u32, u64)> = [] }
+
+/// A PNG or JPEG file as a surface. What is missing is shown in pink.
+pub fn Game.surface(mut g: Game, name: str, wrap: Wrap = Wrap {}) -> Sheet needs { Machine } {
+    let read: Option<Image> = .None
+    if start_file(name) is .Some(file) {
+        read = try { .Some(surface_whole(Image.any(file.view_of())?)) } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
+    } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
+    g.painter.add_surface(if read is .Some(i) { i } else { surface_pink() }, wrap)
+}
+
+/// Colours multiplied by how solid they are, as sheets have them.
+priv fn surface_whole(move i: Image) -> Image {
+    for k in 0..i.dots.len() { let d = i.dots[k]; if d < 0xff000000u32 { i.dots[k] = solid_dot(d & 255u32, (d >> 8u32) & 255u32, (d >> 16u32) & 255u32, d >> 24u32) } }
+    i
+}
+
+priv fn surface_pink() -> Image {
+    let i = Image.empty(64u32, 64u32)
+    for y in 0u32..64u32 { for x in 0u32..64u32 { i.set(x, y, if (x / 16u32 + y / 16u32) % 2u32 == 0u32 { 0xffff00ffu32 } else { 0xff202020u32 }) } }
+    i
+}
+
+/// Half as wide and high, each dot the middle of four.
+priv fn surface_half(i: Image) -> Image {
+    let out = Image.empty(std.num.max(i.w / 2u32, 1u32), std.num.max(i.h / 2u32, 1u32))
+    for y in 0u32..out.h { for x in 0u32..out.w {
+        let (right, low) = (std.num.min(x * 2u32 + 1u32, i.w - 1u32), std.num.min(y * 2u32 + 1u32, i.h - 1u32))
+        let dot = 0u32
+        for part in [0u32, 8u32, 16u32, 24u32] {
+            let sum = 2u32
+            for d in [i.at(x * 2u32, y * 2u32), i.at(right, y * 2u32), i.at(x * 2u32, low), i.at(right, low)] { sum += (d >> part) & 255u32 }
+            dot |= (sum / 4u32) << part
+        }
+        out.set(x, y, dot)
+    } }
+    out
+}
+
+/// An image as a surface. One that is larger than the card can take is made smaller.
+pub fn Painter.add_surface(mut p: Painter, image: Image, wrap: Wrap = Wrap {}) -> Sheet needs { Card, std.Unsafe } {
+    if image.w > p.most || image.h > p.most { return p.add_surface(surface_half(image), wrap) }
+    let steps: u32 = 1
+    while (std.num.max(image.w, image.h) >> steps) > 0u32 { steps += 1u32 }
+    let reads = surface_reads(mut p, wrap)
+    let n = sheet_free(mut p)
+    sheet_put(mut p, n, image.dots.view_of(), image.w, image.h, reads, steps)
+    Sheet { n, w: image.w, h: image.h }
+}
+
+priv fn surface_edge(e: Edge) -> u32 { match e { .Again => 0u32, .Mirror => 1u32, .Stay => 2u32 } }
+
+priv fn surface_reads(mut p: Painter, wrap: Wrap) -> u64 needs { Card, std.Unsafe } {
+    let key = surface_edge(wrap.across) | (surface_edge(wrap.down) << 2u32) | (if wrap.soft { 16u32 } else { 0u32 })
+    for r in p.surfaces.reads { if r.0 == key { return r.1 } }
+    p.desk.used = 0
+    let order = p.desk.block(80, 31u32)
+    put(order + 20, if wrap.soft { 1u32 } else { 0u32 })
+    put(order + 24, 1u32)
+    put(order + 28, 1u32)
+    put(order + 32, surface_edge(wrap.across))
+    put(order + 36, surface_edge(wrap.down))
+    if p.surfaces.sharp && wrap.soft { put(order + 48, 1u32); put_float(order + 52, 8.0) }
+    // No last step: as many as the picture has.
+    put_float(order + 68, 1000.0)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateSampler"), p.v.device, order, 0, out))
+    let reads = get_long(out)
+    p.surfaces.reads.push((key, reads))
+    reads
+}
+
+/// Asks for the sharper look from the side, if the card has it. Comes before the card is opened.
+priv fn surface_wish(mut d: Desk, v: Vk, physical: u64, device: u64) -> bool needs { Card, std.Unsafe } {
+    let can = d.block(224, 0u32)
+    let _ = Card.c2(vk(v, c"vkGetPhysicalDeviceFeatures"), physical, can)
+    let sharp = get(can + 76) == 1u32
+    let wish = d.block(224, 0u32)
+    if sharp { put(wish + 76, 1u32) }
+    put_long(device + 64, wish)
+    sharp
+}
+
+priv fn surface_view(mut p: Painter, image: u64, steps: u32) -> u64 needs { Card, std.Unsafe } {
+    let order = p.desk.block(80, 15u32)
+    put_long(order + 24, image)
+    put(order + 32, 1u32)
+    put(order + 36, 37u32)
+    put(order + 56, 1u32)
+    put(order + 64, steps)
+    put(order + 72, 1u32)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateImageView"), p.v.device, order, 0, out))
+    get_long(out)
+}
+
+/// `count` steps from `first` on go over from one use to another.
+priv fn surface_turn(mut p: Painter, orders: u64, image: u64, from: (u32, u32, u32), to: (u32, u32, u32), first: u32, count: u32) needs { Card, std.Unsafe } {
+    let b = p.desk.block(72, 45u32)
+    put(b + 16, from.1)
+    put(b + 20, to.1)
+    put(b + 24, from.0)
+    put(b + 28, to.0)
+    put(b + 32, 0xffffffffu32)
+    put(b + 36, 0xffffffffu32)
+    put_long(b + 40, image)
+    put(b + 48, 1u32)
+    put(b + 52, first)
+    put(b + 56, count)
+    put(b + 64, 1u32)
+    let _ = Card.c10(p.v.barrier, orders, from.2.to_u64(), to.2.to_u64(), 0, 0, 0, 0, 0, 1, b)
+}
+
+/// The card makes each step from the one before, half as wide and high. The first has its new dots already, and all wait to be written.
+priv fn surface_steps(mut p: Painter, orders: u64, s: OnCard) needs { Card, std.Unsafe } {
+    let blit = vk(p.v, c"vkCmdBlitImage")
+    let (write, read, seen) = ((7u32, 0x1000u32, 0x1000u32), (6u32, 0x800u32, 0x1000u32), (5u32, 0x20u32, 0x80u32))
+    for i in 1u32..s.steps {
+        surface_turn(mut p, orders, s.image, write, read, i - 1u32, 1u32)
+        let part = p.desk.block(80, 1u32)
+        put(part + 4, i - 1u32)
+        put(part + 12, 1u32)
+        put(part + 28, std.num.max(s.w >> (i - 1u32), 1u32))
+        put(part + 32, std.num.max(s.h >> (i - 1u32), 1u32))
+        put(part + 36, 1u32)
+        put(part + 40, 1u32)
+        put(part + 44, i)
+        put(part + 52, 1u32)
+        put(part + 68, std.num.max(s.w >> i, 1u32))
+        put(part + 72, std.num.max(s.h >> i, 1u32))
+        put(part + 76, 1u32)
+        let _ = Card.c8(blit, orders, s.image, 6, s.image, 7, 1, part, 1)
+        surface_turn(mut p, orders, s.image, read, seen, i - 1u32, 1u32)
+    }
+    surface_turn(mut p, orders, s.image, write, seen, s.steps - 1u32, 1u32)
+}

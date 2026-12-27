@@ -36,6 +36,8 @@ struct SpaceCard {
     frames: Vec<u64> = []
     bind_order: u64 = 0
     draw: u64 = 0
+    /// Figures with bones: `games/skin_card.blood`.
+    skins: SkinCard = SkinCard {}
 }
 
 priv fn solid_model(mut p: Painter, mesh: Mesh, sheet: u32) needs { Card, std.Unsafe } {
@@ -354,6 +356,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
         put_v3(to + 224 + i * 32, l.place, 1.0, l.reach)
         put_v3(to + 240 + i * 32, l.colour, l.power, 0.0)
     }
+    skin_ready(mut p, s)
 }
 
 /// Writes the orders of both passes. `page` is the image of the window.
@@ -407,6 +410,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
                 let _ = Card.c6(p.solids.draw, orders, m.count.to_u64(), count, 0, 0, first)
                 first += count
             }
+            skin_orders(mut p, s, orders, shade)
         }
         let _ = Card.c1(v.pass_end, orders)
     }

@@ -23,7 +23,7 @@
 namespace games
 
 /// What a function of a game needs when it calls `next`, `show`, `image`, `sound` or `font`: `needs { games.Machine }`.
-pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe }
+pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe, std.tasks.Tasks }
 
 /// The font of the words, as long as the game brings none.
 const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"
@@ -161,6 +161,7 @@ priv fn start_before_show(mut g: Game) needs { Machine } {
         g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
         g.kit.texts[0].handed_over()
     }
+    skin_work(mut g.space)
     if g.kit.speakers.len() > 0 { g.kit.speakers[0].feed() }
 }
 

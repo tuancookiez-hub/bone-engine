@@ -1,0 +1,262 @@
+/// Figures with bones on the card. All cores work out where the bones are, once for each picture; the card moves the corners.
+/// All figures of one kind are drawn in one go for each of their parts, however different their poses are.
+namespace games
+
+/// One figure in this picture.
+@derive(Copy)
+struct SkinOne { mover: Mover, thing: Solid }
+
+/// The figures of one kind lie from `from` on in `SkinWork.work`, `room` matrices for each, the last `pulls` of them for the card.
+@derive(Copy)
+struct SkinRow { from: u64, room: u64, pulls: u64, count: u64 }
+
+/// One part of all figures of a kind: which shape, and which things.
+@derive(Copy)
+struct SkinDraw { shape: u64, first: u64, count: u64 }
+
+/// What is worked out for a picture before the card is asked for anything.
+struct SkinWork {
+    work: Vec<SkinMatrix> = []
+    rows: Vec<SkinRow> = []
+    things: Vec<Solid> = []
+    /// For each thing, where its matrices begin on the card.
+    firsts: Vec<u32> = []
+    draws: Vec<SkinDraw> = []
+    /// For `Game.bone_at`.
+    one: Vec<SkinMatrix> = []
+}
+
+/// Works out all bones, on all cores.
+priv fn skin_work(mut s: Space) needs { std.tasks.Tasks } {
+    s.skin.rows.clear()
+    s.skin.things.clear()
+    s.skin.firsts.clear()
+    s.skin.draws.clear()
+    let (at, bones): (u64, u64) = (0, 0)
+    for n in 0..s.figures.len() {
+        let count = s.figures[n].cast.len()
+        if count == 0 { continue }
+        let (room, pulls) = (skin_room(s.figures[n].file), s.figures[n].file.pulls.len())
+        while s.skin.work.len() < at + count * room { s.skin.work.push(SkinMatrix {}) }
+        skin_all(mut s.skin.work[at..at + count * room], room, s.figures[n].file, s.figures[n].cast.view_of())
+        s.skin.rows.push(SkinRow { from: at, room, pulls, count })
+        for part in s.figures[n].parts {
+            s.skin.draws.push(SkinDraw { shape: part.shape, first: s.skin.things.len(), count })
+            for i in 0..count {
+                let t = s.figures[n].cast[i].thing
+                s.skin.things.push(Solid { tint: figure_tint(t.tint, part.tint), kind: part.kind, ..t })
+                s.skin.firsts.push((bones + i * pulls).to_u32())
+            }
+        }
+        at += count * room
+        bones += count * pulls
+    }
+}
+
+priv fn skin_all(mut work: [SkinMatrix], room: u64, b: Bones, cast: [SkinOne]) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut work, room * 8) { part, mut some =>
+        for i in 0..some.len() / room { skin_pose(b, cast[part * 8 + i].mover, mut some[i * room..(i + 1) * room]) }
+    }
+}
+
+/// A part of a figure on the card. `holds` says which bones pull each corner.
+@derive(Copy)
+struct SkinShape { corners: Room, order: Room, holds: Room, count: u32, sheet: u32 }
+
+@derive(Copy)
+struct SkinTurn { set: u64, bones: Room = Room {}, things: Room = Room {}, firsts: Room = Room {} }
+
+/// Made with the first figure that has bones.
+struct SkinCard { ready: bool = false, bones_layout: u64 = 0, layout: u64 = 0, pipeline: u64 = 0, shade_pipeline: u64 = 0, turns: Vec<SkinTurn> = [], shapes: Vec<SkinShape> = [] }
+
+/// Brings a part to the card and gives its number.
+priv fn skin_shape(mut p: Painter, part: ModelPart, sheet: u32) -> u64 needs { Card, std.Unsafe } {
+    if !p.solids.ready { solid_begin(mut p) }
+    if !p.solids.skins.ready { skin_begin(mut p) }
+    let corners = card_room(mut p, Room {}, part.mesh.corners.len() * 32, 0x80u32)
+    let order = card_room(mut p, Room {}, part.mesh.order.len() * 4, 0x40u32)
+    let holds = card_room(mut p, Room {}, part.holds.len() * 4, 0x80u32)
+    let _ = Card.copy_corners(corners.at, part.mesh.corners.view_of(), part.mesh.corners.len() * 32)
+    let _ = Card.copy_dots(order.at, part.mesh.order.view_of(), part.mesh.order.len() * 4)
+    let _ = Card.copy_dots(holds.at, part.holds.view_of(), part.holds.len() * 4)
+    p.solids.skins.shapes.push(SkinShape { corners, order, holds, count: part.mesh.order.len().to_u32(), sheet })
+    p.solids.skins.shapes.len() - 1
+}
+
+priv fn skin_begin(mut p: Painter) needs { Card, std.Unsafe } {
+    let v = p.v
+    p.desk.used = 0
+    let out = p.desk.block(8, 0u32)
+    // One long list of matrices for the corners' program.
+    let parts = p.desk.numbers([0u32, 7u32, 1u32, 1u32, 0u32, 0u32])
+    let sets = p.desk.block(32, 32u32)
+    put(sets + 20, 1u32)
+    put_long(sets + 24, parts)
+    good(Card.c4(vk(v, c"vkCreateDescriptorSetLayout"), v.device, sets, 0, out))
+    p.solids.skins.bones_layout = get_long(out)
+    let all = p.desk.block(24, 0u32)
+    put_long(all, p.set_layout)
+    put_long(all + 8, p.solids.scene_layout)
+    put_long(all + 16, p.solids.skins.bones_layout)
+    let layout = p.desk.block(48, 30u32)
+    put(layout + 20, 3u32)
+    put_long(layout + 24, all)
+    good(Card.c4(vk(v, c"vkCreatePipelineLayout"), v.device, layout, 0, out))
+    p.solids.skins.layout = get_long(out)
+    p.solids.skins.pipeline = skin_pipeline(mut p, false)
+    p.solids.skins.shade_pipeline = skin_pipeline(mut p, true)
+
+    p.desk.used = 0
+    let out = p.desk.block(8, 0u32)
+    let sizes = p.desk.numbers([7u32, 2u32])
+    let pool_order = p.desk.block(40, 33u32)
+    put(pool_order + 20, 2u32)
+    put(pool_order + 24, 1u32)
+    put_long(pool_order + 32, sizes)
+    good(Card.c4(vk(v, c"vkCreateDescriptorPool"), v.device, pool_order, 0, out))
+    let pool = get_long(out)
+    for _ in 0..2 {
+        let layouts = p.desk.long(p.solids.skins.bones_layout)
+        let set_order = p.desk.block(40, 34u32)
+        put_long(set_order + 16, pool)
+        put(set_order + 24, 1u32)
+        put_long(set_order + 32, layouts)
+        good(Card.c3(vk(v, c"vkAllocateDescriptorSets"), v.device, set_order, out))
+        p.solids.skins.turns.push(SkinTurn { set: get_long(out) })
+    }
+    p.solids.skins.ready = true
+}
+
+/// As `solid_pipeline`, with two more rows of numbers: the bones of each corner, and where the matrices of each thing begin.
+priv fn skin_pipeline(mut p: Painter, shade: bool) -> u64 needs { Card, std.Unsafe } {
+    let v = p.v
+    p.desk.used = 0
+    let stages = p.desk.block(96, 18u32)
+    let corners = if shade { p.shader(SKIN_SHADE_CORNERS) } else { p.shader(SKIN_CORNERS) }
+    put(stages + 20, 1u32)
+    put_long(stages + 24, corners)
+    put_long(stages + 32, c"main".as_ptr())
+    if !shade {
+        let dots = p.shader(SOLID_DOTS)
+        put(stages + 48, 18u32)
+        put(stages + 68, 16u32)
+        put_long(stages + 72, dots)
+        put_long(stages + 80, c"main".as_ptr())
+    }
+    let bindings = p.desk.numbers([0u32, 32u32, 0u32, 1u32, 48u32, 1u32, 2u32, 16u32, 0u32, 3u32, 4u32, 1u32])
+    let fields = p.desk.numbers([
+        0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 106u32, 12u32, 2u32, 0u32, 103u32, 24u32, 3u32, 1u32, 106u32, 0u32,
+        4u32, 1u32, 37u32, 12u32, 5u32, 1u32, 109u32, 16u32, 6u32, 1u32, 106u32, 32u32, 7u32, 1u32, 37u32, 44u32,
+        8u32, 2u32, 95u32, 0u32, 9u32, 2u32, 91u32, 8u32, 10u32, 3u32, 98u32, 0u32,
+    ])
+    let input = p.desk.block(48, 19u32)
+    put(input + 20, 4u32)
+    put_long(input + 24, bindings)
+    put(input + 32, 11u32)
+    put_long(input + 40, fields)
+    let shape = p.desk.block(32, 20u32)
+    put(shape + 20, 3u32)
+    let view = p.desk.block(48, 22u32)
+    put(view + 20, 1u32)
+    put(view + 32, 1u32)
+    let fill = p.desk.block(64, 23u32)
+    if shade {
+        put(fill + 40, 1u32)
+        put_float(fill + 44, 1.0)
+        put_float(fill + 52, 1.5)
+    } else { put(fill + 32, 2u32) }
+    put_float(fill + 56, 1.0)
+    let samples = p.desk.block(48, 24u32)
+    put(samples + 20, if shade { 1u32 } else { 4u32 })
+    let fars = p.desk.block(104, 25u32)
+    put(fars + 20, 1u32)
+    put(fars + 24, 1u32)
+    put(fars + 28, if shade { 3u32 } else { 4u32 })
+    let mix = p.desk.numbers([0u32, 1u32, 0u32, 0u32, 1u32, 0u32, 0u32, 15u32])
+    let blend = p.desk.block(56, 26u32)
+    put(blend + 28, if shade { 0u32 } else { 1u32 })
+    put_long(blend + 32, mix)
+    let later = p.desk.numbers([0u32, 1u32])
+    let dynamic = p.desk.block(32, 27u32)
+    put(dynamic + 20, 2u32)
+    put_long(dynamic + 24, later)
+    let order = p.desk.block(144, 28u32)
+    put(order + 20, if shade { 1u32 } else { 2u32 })
+    put_long(order + 24, stages)
+    put_long(order + 32, input)
+    put_long(order + 40, shape)
+    put_long(order + 56, view)
+    put_long(order + 64, fill)
+    put_long(order + 72, samples)
+    put_long(order + 80, fars)
+    put_long(order + 88, blend)
+    put_long(order + 96, dynamic)
+    put_long(order + 104, p.solids.skins.layout)
+    put_long(order + 112, if shade { p.solids.shade_pass } else { p.solids.pass })
+    let out = p.desk.block(8, 0u32)
+    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
+    get_long(out)
+}
+
+/// Brings bones and things of this picture to the card. Uses the desk from the front.
+priv fn skin_ready(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
+    if s.skin.draws.len() == 0 { return }
+    let t = p.solids.skins.turns[p.turn]
+    let bones: u64 = 0
+    for r in s.skin.rows { bones += r.count * r.pulls }
+    t.bones = card_room(mut p, t.bones, bones * 48, 0x20u32)
+    t.things = card_room(mut p, t.things, s.skin.things.len() * 48, 0x80u32)
+    t.firsts = card_room(mut p, t.firsts, s.skin.firsts.len() * 4, 0x80u32)
+    p.solids.skins.turns[p.turn] = t
+    let _ = Card.copy_solids(t.things.at, s.skin.things.view_of(), s.skin.things.len() * 48)
+    let _ = Card.copy_dots(t.firsts.at, s.skin.firsts.view_of(), s.skin.firsts.len() * 4)
+    let at = t.bones.at
+    let work = s.skin.work.view_of()
+    for r in s.skin.rows {
+        for i in 0..r.count {
+            let end = r.from + (i + 1) * r.room
+            let _ = Card.copy_bones(at, work[end - r.pulls..end], r.pulls * 48)
+            at += r.pulls * 48
+        }
+    }
+    p.desk.used = 0
+    let block = p.desk.block(24, 0u32)
+    put_long(block, t.bones.buffer)
+    put_long(block + 16, 0xffffffffffffffffu64)
+    let write = p.desk.block(64, 35u32)
+    put_long(write + 16, t.set)
+    put(write + 32, 1u32)
+    put(write + 36, 7u32)
+    put_long(write + 48, block)
+    let _ = Card.c5(vk(p.v, c"vkUpdateDescriptorSets"), p.v.device, 1, write, 0, 0)
+}
+
+/// Draws all figures with bones, as the sun sees them (`shade`) or as the camera does. Comes inside the pass.
+priv fn skin_orders(mut p: Painter, s: Space, orders: u64, shade: bool) needs { Card, std.Unsafe } {
+    if s.skin.draws.len() == 0 { return }
+    let v = p.v
+    let t = p.solids.skins.turns[p.turn]
+    let layout = p.solids.skins.layout
+    let _ = Card.c3(v.bind, orders, 0, if shade { p.solids.skins.shade_pipeline } else { p.solids.skins.pipeline })
+    let sets = p.desk.block(16, 0u32)
+    put_long(sets, p.solids.turns[p.turn].set)
+    put_long(sets + 8, t.set)
+    let _ = Card.c8(v.bind_set, orders, 0, layout, 1, 2, sets, 0, 0)
+    let sheet = p.desk.block(8, 0u32)
+    let buffers = p.desk.block(32, 0u32)
+    let offsets = p.desk.block(32, 0u32)
+    for d in s.skin.draws {
+        let m = p.solids.skins.shapes[d.shape]
+        if !shade {
+            put_long(sheet, p.sheets[m.sheet.to_u64()].set)
+            let _ = Card.c8(v.bind_set, orders, 0, layout, 0, 1, sheet, 0, 0)
+        }
+        put_long(buffers, m.corners.buffer)
+        put_long(buffers + 8, t.things.buffer)
+        put_long(buffers + 16, m.holds.buffer)
+        put_long(buffers + 24, t.firsts.buffer)
+        let _ = Card.c5(v.bind_corners, orders, 0, 4, buffers, offsets)
+        let _ = Card.c4(p.solids.bind_order, orders, m.order.buffer, 0, 1)
+        let _ = Card.c6(p.solids.draw, orders, m.count.to_u64(), d.count, 0, 0, d.first)
+    }
+}

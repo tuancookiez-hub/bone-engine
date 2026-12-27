@@ -2,6 +2,9 @@
 ///
 ///     let crate = games.Mesh.box(1.0, 1.0, 1.0)
 ///     let ball = games.Mesh.ball(0.5)
+///     let tree = games.Mesh.cone(0.6, 1.8)
+///     let hills = games.Mesh.heights(100.0, 100.0, 65u32, heights)       // 65 numbers for each row, from far to near
+///     let road = games.Mesh.floor(4.0, 40.0).tiled(1.0, 10.0)            // its picture ten times along
 namespace games
 
 /// One corner. The card reads these 32 bytes as they are.
@@ -73,6 +76,124 @@ pub fn Mesh.ball(radius: f32, rings: u32 = 16) -> Mesh {
         if i + 1u32 < rings { for k in [b, a + 1u32, b + 1u32] { m.order.push(k) } }
     } }
     m
+}
+
+/// Its picture that many times across and down, for a sheet from `Game.surface`.
+pub fn Mesh.tiled(m: Mesh, across: f32, down: f32) -> Mesh {
+    let out = Mesh { corners: Vec.with_capacity(m.corners.len()), order: m.order.clone() }
+    for i in 0..m.corners.len() { let c = m.corners[i]; out.corners.push(Corner { u: c.u * across, v: c.v * down, ..c }) }
+    out
+}
+
+/// A line of points (how far from the middle, how high, and where it looks: out and up) goes round once. From top to bottom.
+priv fn mesh_round(mut m: Mesh, line: [(f32, f32, f32, f32)], round: u32) {
+    let first = m.corners.len().to_u32()
+    let last = (line.len() - 1).to_u32()
+    for i in 0..line.len() {
+        let (out, high, look, up) = line[i]
+        for j in 0u32..round + 1u32 {
+            let (s, c) = std.f32.sin_cos(6.2831855f32 * j.to_f32() / round.to_f32())
+            m.corners.push(mesh_corner(v3(out * c, high, out * s), v3(look * c, up, look * s), 1.0f32 - j.to_f32() / round.to_f32(), i.to_f32() / last.to_f32()))
+        }
+    }
+    for i in 0u32..last { for j in 0u32..round {
+        let a = first + i * (round + 1u32) + j
+        let b = a + round + 1u32
+        // A ring without a size makes only one triangle of the two.
+        if line[i.to_u64()].0 > 0.0f32 { for k in [a, a + 1u32, b] { m.order.push(k) } }
+        if line[i.to_u64() + 1].0 > 0.0f32 { for k in [b, a + 1u32, b + 1u32] { m.order.push(k) } }
+    } }
+}
+
+/// A round lid at a height, looking up or down.
+priv fn mesh_lid(mut m: Mesh, radius: f32, high: f32, round: u32, up: bool) {
+    let first = m.corners.len().to_u32()
+    let n = v3(0.0, if up { 1.0 } else { -1.0 }, 0.0)
+    m.corners.push(mesh_corner(v3(0.0, high, 0.0), n, 0.5, 0.5))
+    for j in 0u32..round + 1u32 {
+        let (s, c) = std.f32.sin_cos(6.2831855f32 * j.to_f32() / round.to_f32())
+        m.corners.push(mesh_corner(v3(radius * c, high, radius * s), n, 0.5f32 + c / 2.0f32, 0.5f32 + (if up { s } else { -s }) / 2.0f32))
+    }
+    for j in 1u32..round + 1u32 { for k in if up { [0u32, j + 1u32, j] } else { [0u32, j, j + 1u32] } { m.order.push(first + k) } }
+}
+
+/// Stands upright, its middle at the middle.
+pub fn Mesh.cylinder(radius: f32, high: f32, round: u32 = 32) -> Mesh {
+    let m = Mesh {}
+    mesh_round(mut m, [(radius, high / 2.0f32, 1.0, 0.0), (radius, -high / 2.0f32, 1.0, 0.0)], round)
+    mesh_lid(mut m, radius, high / 2.0f32, round, true)
+    mesh_lid(mut m, radius, -high / 2.0f32, round, false)
+    m
+}
+
+/// Its tip looks up, its middle is at half its height.
+pub fn Mesh.cone(radius: f32, high: f32, round: u32 = 32) -> Mesh {
+    let m = Mesh {}
+    let slope = std.f32.sqrt(radius * radius + high * high)
+    let (look, up) = (high / slope, radius / slope)
+    mesh_round(mut m, [(0.0, high / 2.0f32, look, up), (radius, -high / 2.0f32, look, up)], round)
+    mesh_lid(mut m, radius, -high / 2.0f32, round, false)
+    m
+}
+
+/// A cylinder with half a ball at each end. `high` is the whole of it, both balls included.
+pub fn Mesh.capsule(radius: f32, high: f32, rings: u32 = 8) -> Mesh {
+    let m = Mesh {}
+    let straight = if high > radius * 2.0f32 { high / 2.0f32 - radius } else { 0.0f32 }
+    let line: Vec<(f32, f32, f32, f32)> = []
+    for half in [1.0f32, -1.0f32] {
+        for i in 0u32..rings + 1u32 {
+            let part = 1.5707964f32 * i.to_f32() / rings.to_f32()
+            let (s, c) = std.f32.sin_cos(if half > 0.0f32 { part } else { 1.5707964f32 + part })
+            // Exactly nought at the poles, or a tiny hole would stay there.
+            let out = if (half > 0.0f32 && i == 0u32) || (half < 0.0f32 && i == rings) { 0.0f32 } else { s }
+            line.push((out * radius, c * radius + half * straight, out, c))
+        }
+    }
+    mesh_round(mut m, line.view_of(), rings * 4u32)
+    m
+}
+
+/// A ring that lies flat. `radius` goes to the middle of its band, `thick` is the radius of the band.
+pub fn Mesh.torus(radius: f32, thick: f32, round: u32 = 48, band: u32 = 16) -> Mesh {
+    let m = Mesh {}
+    let line: Vec<(f32, f32, f32, f32)> = []
+    for i in 0u32..band + 1u32 {
+        let (s, c) = std.f32.sin_cos(6.2831855f32 * i.to_f32() / band.to_f32())
+        line.push((radius + thick * s, thick * c, s, c))
+    }
+    mesh_round(mut m, line.view_of(), round)
+    m
+}
+
+/// Ground with hills, `w` by `d` metres. `heights` has `across` numbers for each row, the first row farthest away.
+pub fn Mesh.heights(w: f32, d: f32, across: u32, heights: [f32]) -> Mesh {
+    let down = (heights.len() / across.to_u64()).to_u32()
+    assert across > 1u32 && down > 1u32 && heights.len() == across.to_u64() * down.to_u64()
+    let m = Mesh {}
+    let (dx, dz) = (w / (across - 1u32).to_f32(), d / (down - 1u32).to_f32())
+    for j in 0u32..down { for i in 0u32..across {
+        let (left, right) = (if i > 0u32 { i - 1u32 } else { i }, if i + 1u32 < across { i + 1u32 } else { i })
+        let (far, near) = (if j > 0u32 { j - 1u32 } else { j }, if j + 1u32 < down { j + 1u32 } else { j })
+        let at = (j * across).to_u64()
+        let slope_x = (heights[at + right.to_u64()] - heights[at + left.to_u64()]) / ((right - left).to_f32() * dx)
+        let slope_z = (heights[(near * across + i).to_u64()] - heights[(far * across + i).to_u64()]) / ((near - far).to_f32() * dz)
+        let p = v3(i.to_f32() * dx - w / 2.0f32, heights[at + i.to_u64()], j.to_f32() * dz - d / 2.0f32)
+        m.corners.push(mesh_corner(p, v3(-slope_x, 1.0, -slope_z).unit(), i.to_f32() / (across - 1u32).to_f32(), j.to_f32() / (down - 1u32).to_f32()))
+    } }
+    for j in 0u32..down - 1u32 { for i in 0u32..across - 1u32 {
+        let a = j * across + i
+        let b = a + across
+        for k in [a, b, a + 1u32, a + 1u32, b, b + 1u32] { m.order.push(k) }
+    } }
+    m
+}
+
+/// The heights in a picture, for `Mesh.heights(w, d, image.w, ...)`: black is 0, white is `high`.
+pub fn Image.heights(i: Image, high: f32) -> Vec<f32> {
+    let all: Vec<f32> = Vec.with_capacity(i.dots.len())
+    for d in i.dots { all.push(((d & 255u32) + ((d >> 8u32) & 255u32) + ((d >> 16u32) & 255u32)).to_f32() / 765.0f32 * high) }
+    all
 }
 
 /// How much it holds. Less than 0 means inside out, and a hole gives a wrong number: good for tests.
