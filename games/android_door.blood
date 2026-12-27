@@ -20,9 +20,12 @@ pub fn android_run(box: u64, play: u64) -> bool needs { OsAndroid, std.Unsafe } 
 
 /// The page of the whole app opens. `activity` is what `ANativeActivity_onCreate` was given.
 pub fn android_begin(activity: u64, play: u64) needs { Os, std.Unsafe } {
+    // The cores of the game may still be at work when Android closes the page: the code has to stay.
+    let _ = OsAndroid.library(c"libapp.so", 0x1002i32)
     let box = phone_box_new(true)
     let b = phone_take(box)
     b.files = get_long(activity + 64)
+    b.page = activity
     phone_put(box, move b)
     put_long(activity + 56, box)
     let _ = OsAndroid.set_setting(PHONE_HOME_NAME, phone_text(phone_words(get_long(activity + 32))).view_of(), 1i32)

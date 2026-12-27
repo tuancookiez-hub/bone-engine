@@ -1,31 +1,34 @@
-/// The smallest whole game: catch the coins. Walk with the arrows, WASD or a game pad.
+/// The smallest whole game: catch the coins. Walk with the arrows, WASD, a game pad or a finger.
 /// `example_hello shot FILE.bmp` takes a picture of itself, as every game can.
 namespace example_hello
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-        let g = games.Game.start("Hello")
-        let hero = g.image("hero.png", false)
-        let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
-        let (x, y): (f32, f32) = (640.0, 400.0)
-        let (coin_x, coin_y): (f32, f32) = (900.0, 300.0)
-        let score: u64 = 0
-        while g.next() {
-            let (dx, dy) = g.steer()
-            x += dx * 320.0f32 * g.step
-            y += dy * 320.0f32 * g.step
-            if (x - coin_x).abs() < 50.0f32 && (y - coin_y).abs() < 60.0f32 {
-                score += 1
-                let _ = g.play(ding)
-                coin_x = 100.0f32 + (score * 367 % 1080).to_f32()
-                coin_y = 160.0f32 + (score * 211 % 480).to_f32()
-            }
-            g.circle(coin_x, coin_y, 18.0, games.tint(1.0, 0.78, 0.25))
-            g.draw(games.Sprite { cut: hero, x, y, w: 80.0, h: 100.0 })
-            g.write("Coins: $score", 40.0, 30.0)
-            g.write("Walk with the arrows", 640.0, 660.0, size: 22.0, side: .Middle, tint: games.tint(0.6, 0.65, 0.7))
-            g.show()
-        }
-    } }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
     0u8
+}
+
+/// The game itself. Phones begin here.
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Hello")
+    let hero = g.image("hero.png", false)
+    let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
+    let (x, y): (f32, f32) = (640.0, 400.0)
+    let (coin_x, coin_y): (f32, f32) = (900.0, 300.0)
+    let score: u64 = 0
+    while g.next() {
+        let (dx, dy) = g.steer()
+        x += dx * 320.0f32 * g.step
+        y += dy * 320.0f32 * g.step
+        if (x - coin_x).abs() < 50.0f32 && (y - coin_y).abs() < 60.0f32 {
+            score += 1
+            let _ = g.play(ding)
+            coin_x = 100.0f32 + (score * 367 % 1080).to_f32()
+            coin_y = 160.0f32 + (score * 211 % 480).to_f32()
+        }
+        g.circle(coin_x, coin_y, 18.0, games.tint(1.0, 0.78, 0.25))
+        g.draw(games.Sprite { cut: hero, x, y, w: 80.0, h: 100.0 })
+        g.write("Coins: $score", 40.0, 30.0)
+        g.write("Walk with the arrows", 640.0, 660.0, size: 22.0, side: .Middle, tint: games.tint(0.6, 0.65, 0.7))
+        g.show()
+    }
 }

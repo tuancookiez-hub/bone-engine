@@ -68,6 +68,7 @@ pub fn Speaker.connected(s: Speaker) -> bool { s.line != 0 }
 priv fn sound_head(room: u64, n: u64) -> u64 { room + SOUND_HEADS + n * 48 }
 
 priv fn Speaker.connect(mut s: Speaker, now: u64) needs { Audio, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
     s.ask = now + 2000000000
     if s.room == 0 { s.room = Audio.sound_room(1, SOUND_DOTS + SOUND_BUFFERS * SOUND_BUFFER * 4) }
     let r = s.room
@@ -100,6 +101,7 @@ priv fn Speaker.lose(mut s: Speaker, now: u64) needs { Audio } {
 }
 
 priv fn Speaker.hang_up(mut s: Speaker) needs { Audio } {
+    if !(std.os.target() is .Windows) { return }
     if s.line == 0 { return }
     let _ = Audio.sound_reset(s.line)
     let good = true
@@ -111,6 +113,7 @@ priv fn Speaker.hang_up(mut s: Speaker) needs { Audio } {
 
 /// Once for each picture: sends what is due. Takes no memory, and hardly any time.
 pub fn Speaker.feed(mut s: Speaker) needs { Audio, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
     let now = std.perf.now_ns()
     if s.line == 0 && s.to != .Nowhere && now >= s.ask { s.connect(now) }
     if s.line == 0 { s.pass(now); return }

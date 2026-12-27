@@ -42,6 +42,8 @@ pub struct PhoneBox {
     pub to_app: Vec<str> = []
     /// Android: where the files of the game are.
     pub files: u64 = 0
+    /// Android: the page of the whole app, to close it when the game ends by itself.
+    pub page: u64 = 0
     /// The function of C that runs the game.
     pub play: u64 = 0
 }
@@ -109,7 +111,15 @@ pub fn phone_end(box: u64) -> bool needs { Os } {
 }
 
 /// The last thing that a game's thread does.
-pub fn phone_ended(box: u64) needs { Os } { let b = phone_take(box); b.ended = true; b.holds = 0; phone_put(box, move b) }
+pub fn phone_ended(box: u64) needs { Os } {
+    let b = phone_take(box)
+    let page = if b.quit { 0 } else { b.page }
+    // Before the box is given back, because it may be gone right after that.
+    if page != 0 { if std.os.target() is .Linux { android_page_end(page) } }
+    b.ended = true
+    b.holds = 0
+    phone_put(box, move b)
+}
 
 /// A text as C wants it, with a zero at its end, and one from C.
 priv fn phone_text(s: str) -> Vec<u8> {

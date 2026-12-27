@@ -27,6 +27,7 @@ pub shareable extern service OsAndroid {
     priv fn window_wide(window: u64) -> i32 = "ANativeWindow_getWidth";
     priv fn window_high(window: u64) -> i32 = "ANativeWindow_getHeight";
 
+    priv fn page_end(activity: u64) = "ANativeActivity_finish";
     priv fn my_looper() -> u64 = "ALooper_forThread";
     priv fn queue_join(queue: u64, looper: u64, id: i32, call: u64, with: u64) = "AInputQueue_attachLooper";
     priv fn queue_leave(queue: u64) = "AInputQueue_detachLooper";
@@ -73,6 +74,7 @@ pub shareable extern service OsAndroid {
 
 priv fn android_pause(ms: u32) needs { OsAndroid } { let _ = OsAndroid.nap(ms * 1000u32) }
 priv fn android_setting(name: std.ffi.CStr) -> u64 needs { OsAndroid } { OsAndroid.setting(name) }
+priv fn android_page_end(activity: u64) needs { OsAndroid } { OsAndroid.page_end(activity) }
 priv fn android_leave() needs { OsAndroid } { OsAndroid.thread_end(0) }
 
 priv fn android_file(name: str) -> Option<Vec<u8>> needs { Os, std.Unsafe } {
