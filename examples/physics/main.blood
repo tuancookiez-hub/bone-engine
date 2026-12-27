@@ -1,0 +1,13 @@
+/// Physics in 3D. Any game takes a picture of itself: `shot FILE.bmp [SECONDS]`.
+namespace example_physics
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let g = games.Game.start("Physics in 3D")
+        while g.next() {
+            g.write("Physics in 3D", 40.0, 30.0)
+            g.show()
+        }
+    } }
+    0u8
+}

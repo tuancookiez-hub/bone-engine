@@ -1,0 +1,13 @@
+/// Looks. Any game takes a picture of itself: `shot FILE.bmp [SECONDS]`.
+namespace example_looks
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let g = games.Game.start("Looks")
+        while g.next() {
+            g.write("Looks", 40.0, 30.0)
+            g.show()
+        }
+    } }
+    0u8
+}
