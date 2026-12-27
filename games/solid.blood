@@ -43,6 +43,7 @@ pub struct Lamp {
     /// How much of the cone is taken by its soft edge.
     pub soft: f32 = 0.3
     /// Throws shadows. There is room for 16 cones; a lamp to all sides takes the room of six. The first ones that are seen get it.
+    /// A bulb that is drawn around the lamp must not throw any itself: `Paint { throws_shadows: false }`.
     pub shadows: bool = false
 }
 
@@ -73,6 +74,8 @@ pub struct Paint {
     pub throws_shadows: bool = true
     /// How often the pictures repeat from 0 to 1 of the mesh.
     pub times: f32 = 1.0
+    /// For water with `.Through`: it is clear at the shore and has all of its colour where it is so many metres to the ground. 0: the same everywhere.
+    pub deep: f32 = 0.0
 }
 
 /// The camera, the light and everything that stands in the world.

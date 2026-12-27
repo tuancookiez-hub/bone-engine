@@ -33,6 +33,8 @@ struct SpaceTurn { scene: Room, lamps: Room, set: u64, things: Room = Room {}, l
 /// Everything for 3D. Made with the first model, so games without one pay nothing.
 struct SpaceCard {
     ready: bool = false
+    /// Some water asks how deep it is.
+    deep: bool = false
     /// The names and numbers programs are given, and rooms for them.
     scene_names: u64 = 0, dress_names: u64 = 0
     layout: u64 = 0, glow_layout: u64 = 0
@@ -119,8 +121,9 @@ priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.
     let (cut, through) = (paint.cover is .Cut, paint.cover is .Through)
     p.solids.models.push(ModelRoom {
         corners, order, count: mesh.order.len().to_u32(), dress, middle, radius, cut, through, both_sides: paint.both_sides, shades: paint.throws_shadows
-        paint: [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, 0.0, 0.0, 0.0]
+        paint: [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, paint.deep, 0.0, 0.0]
     })
+    if paint.deep > 0.0f32 { p.solids.deep = true }
 }
 /// A ball around all corners.
 priv fn solid_ball(mesh: Mesh) -> (V3, f32) {

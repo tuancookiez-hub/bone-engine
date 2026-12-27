@@ -9,7 +9,8 @@ layout(set = 0, binding = 1) uniform sampler2D bumps;
 layout(set = 0, binding = 2) uniform sampler2D parts;
 layout(set = 0, binding = 3) uniform sampler2D glows;
 layout(set = 1, binding = 5) uniform sampler2D corners;
-layout(push_constant) uniform Paint { layout(offset = 64) vec4 paint; vec4 more; };  // cut at, what there is, bumps, glow; how often the picture repeats
+layout(set = 1, binding = 6) uniform sampler2D fars;
+layout(push_constant) uniform Paint { layout(offset = 64) vec4 paint; vec4 more; };  // cut at, what there is, bumps, glow; how often the picture repeats, how deep water has to be for its colour
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 at;
@@ -44,7 +45,18 @@ void main() {
     vec3 base = pow(cover.rgb / max(cover.a, 0.004), vec3(2.2));
     float solid = (has & 16) != 0 ? cover.a : 1.0;
     vec4 air = haze_to(world);
-    if ((has & 8) != 0) { dot_ = vec4((base * (1.0 + made.z * 4.0) * air.a + air.rgb * (1.0 - air.a)) * solid, solid); return; }
+    if ((has & 8) != 0) {
+        // Its own colour is what the screen shows in the end, so the last step is taken back beforehand. It glows only when it was told to.
+        vec3 own = base;
+        if (made.z > 0.0) own *= 1.0 + made.z * 4.0;
+        else if (scene.haze.w > 0.0) {
+            vec3 a = 2.43 * base - 2.51, b = 0.59 * base - 0.03, c = 0.14 * base;
+            own = (-b - sqrt(b * b - 4.0 * a * c)) / (2.0 * a);
+        }
+        own /= abs(scene.haze.w);
+        dot_ = vec4((own * air.a + air.rgb * (1.0 - air.a)) * solid, (has & 16) == 0 && made.z == 0.0 ? 0.0 : solid);
+        return;
+    }
 
     vec3 n = normalize(normal), v = normalize(scene.eye.xyz - world);
     if (!gl_FrontFacing) n = -n;
@@ -94,10 +106,15 @@ void main() {
     vec2 ab = vec2(-1.04, 1.04) * w + q.zw;
     under += around * matt_base * open;
     // A surface cannot mirror what lies behind its own flat side.
-    over += mirrored * (mix(vec3(0.04), base, metal) * ab.x + ab.y) * clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0) * clamp(1.0 + dot(r, flat_), 0.0, 1.0);
+    over += mirrored * (mix(vec3(0.04), base, metal) * ab.x + ab.y * clamp(1.2 - rough, 0.15, 1.0)) * clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0) * clamp(1.0 + dot(r, flat_), 0.0, 1.0);
 
     vec3 own = base * made.z * 4.0;
     if ((has & 4) != 0) own += pow(texture(glows, uv).rgb, vec3(2.2)) * paint.w;
+    if (more.y > 0.0 && scene.extra.y > 0.0) {
+        float deep = max(texelFetch(fars, ivec2(gl_FragCoord.xy), 0).r - far, 0.0);
+        solid *= 1.0 - exp(-3.0 * deep / more.y);
+        over *= clamp(deep * 12.0, 0.0, 1.0);
+    }
     // What shines on glass is as bright as on anything else, however little there is of the glass.
     vec3 light = (under + own) * solid + over;
     dot_ = vec4(light * air.a + air.rgb * (1.0 - air.a) * solid, solid);

@@ -12,7 +12,8 @@ vec3 lit(float rough, vec3 f0, vec3 n, vec3 v, vec3 l, out vec3 shine) {
     float a = rough * rough, a2 = a * a;
     float d = nh * nh * (a2 - 1.0) + 1.0;
     float hide = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
-    vec3 f = f0 + (1.0 - f0) * pow(max(1.0 - vh, 0.0), 5.0);
+    // Rough things such as grass do not mirror at a low angle as smooth ones do.
+    vec3 f = f0 + (max(vec3(clamp(1.2 - rough, 0.15, 1.0)), f0) - f0) * pow(max(1.0 - vh, 0.0), 5.0);
     shine = a2 / (3.14159265 * d * d) * hide * f * nl;
     return (1.0 - f) / 3.14159265 * nl;
 }

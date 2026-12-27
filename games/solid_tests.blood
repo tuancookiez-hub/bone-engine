@@ -1,0 +1,55 @@
+namespace games
+
+test "what lies in the picture is seen, and what lies beside it is not" {
+    let e = Eye.at(v3(3.0, 4.0, 9.0), v3(0.5, 0.0, -1.0))
+    let shape: f32 = 1.6
+    let (r, u, b) = e.ways()
+    let ky = std.f32.tan(e.wide / 2.0f32)
+    let camera = solid_cone(e.place, r.times(ky * shape), u.times(ky), b.times(-1.0), 0.0)
+    let n: u32 = 7
+    let (seen, hidden): (u64, u64) = (0, 0)
+    for _ in 0..2000 {
+        let p = v3(particle_roll(mut n, -30.0, 30.0), particle_roll(mut n, -10.0, 20.0), particle_roll(mut n, -30.0, 30.0))
+        let there = if e.spot(p, shape) is .Some(s) { s.x.abs() < 0.999f32 && s.y.abs() < 0.999f32 } else { false }
+        if there { assert solid_inside(camera, p, 0.0); seen += 1 }
+        let beside = if e.spot(p, shape) is .Some(s) { s.x.abs() > 1.001f32 || s.y.abs() > 1.001f32 } else { false }
+        if beside { assert !solid_inside(camera, p, 0.0); hidden += 1 }
+    }
+    assert seen > 50 && hidden > 50
+}
+
+test "every place a lamp reaches has the lamp in its part of the picture" {
+    let e = Eye.at(v3(0.0, 2.0, 5.0), v3(0.0, 1.0, 0.0))
+    let (r, u, b) = e.ways()
+    let ky = std.f32.tan(e.wide / 2.0f32)
+    let kx = ky * 1.7f32
+    let (k, plus) = shade_depth()
+    let n: u32 = 3
+    for _ in 0..400 {
+        let (at, reach) = (v3(particle_roll(mut n, -12.0, 12.0), particle_roll(mut n, -3.0, 6.0), particle_roll(mut n, -30.0, 6.0)), particle_roll(mut n, 0.5, 5.0))
+        let way = v3(particle_roll(mut n, -1.0, 1.0), particle_roll(mut n, -1.0, 1.0), particle_roll(mut n, -1.0, 1.0)).unit()
+        let p = at.plus(way.times(reach * particle_roll(mut n, 0.0, 0.99)))
+        let .Some(s) = e.spot(p, 1.7) else { continue }
+        if s.x.abs() >= 1.0f32 || s.y.abs() >= 1.0f32 { continue }
+        let z = shade_slice(s.far, k, plus)
+        let d = at.minus(e.place)
+        let far = -d.dot(b)
+        assert z >= shade_slice(far - reach, k, plus) && z <= shade_slice(far + reach, k, plus)
+        let from = if z == 0 { e.near } else { std.f32.exp((z.to_f32() - plus) / k) }
+        let until = if z == 23 { 1000000.0f32 } else { std.f32.exp(((z + 1).to_f32() - plus) / k) }
+        let (x0, x1) = shade_span(d.dot(r), reach, from, until, kx, 16.0)
+        let (y0, y1) = shade_span(-d.dot(u), reach, from, until, ky, 9.0)
+        let (cx, cy) = (((s.x * 0.5f32 + 0.5f32) * 16.0f32).to_u64(), ((s.y * 0.5f32 + 0.5f32) * 9.0f32).to_u64())
+        assert cx >= x0 && cx < x1 && cy >= y0 && cy < y1
+    }
+}
+
+test "a colour of the page is the same after the last step" {
+    for f in [Finish {}, Finish { film: false, brightness: 1.5 }] {
+        for y in [0.0f32, 0.05f32, 0.5f32, 0.9f32] {
+            let c = glow_unfilm(y, f) * f.brightness
+            if f.film { c = c * (2.51f32 * c + 0.03f32) / (c * (2.43f32 * c + 0.59f32) + 0.14f32) }
+            assert (std.f32.pow(c, 1.0f32 / 2.2f32) - y).abs() < 0.002f32
+        }
+    }
+}

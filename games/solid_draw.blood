@@ -11,7 +11,7 @@ priv fn put_v3(at: u64, a: V3, k: f32, last: f32) needs { std.Unsafe } {
 priv fn put_four(at: u64, a: f32, b: f32, c: f32, d: f32) needs { std.Unsafe } { put_v3(at, v3(a, b, c), 1.0, d) }
 
 /// Whether distances are drawn before everything else.
-priv fn solid_wants_far(s: Space) -> bool { s.finish.occlusion > 0.0f32 || s.lines.len() > 0 || s.flecks.len() > 0 }
+priv fn solid_wants_far(p: Painter, s: Space) -> bool { p.solids.deep || s.finish.occlusion > 0.0f32 || s.lines.len() > 0 || s.flecks.len() > 0 }
 
 /// Brings the scene and all things that are seen to the card. Comes before any order of this picture is written, because it uses the desk from the front.
 priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Card, std.Unsafe, std.tasks.Tasks } {
@@ -53,6 +53,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     let (k, plus) = shade_depth()
     let plain = if s.air.kind is .Plain { true } else { false }
     let a = s.air
+    let bright = if s.finish.brightness > 0.0001f32 { s.finish.brightness } else { 0.0001f32 }
     put_v3(to + 320, s.eye.place, 1.0, p.solids.light_plan.lamps.len().to_f32())
     put_v3(to + 336, right, kx, w)
     put_v3(to + 352, up, ky, h)
@@ -65,7 +66,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     put_v3(to + 448, s.sky, 1.0, if plain { 0.0 } else { 1.0 })
     put_v3(to + 464, s.ground, 1.0, 0.0)
     put_v3(to + 480, solid_back(back, s.finish), 1.0, s.fog)
-    put_four(to + 496, s.fog_from, if s.fog_high > 0.0f32 { 1.0f32 / s.fog_high } else { 0.0 }, s.time, 0.0)
+    put_four(to + 496, s.fog_from, if s.fog_high > 0.0f32 { 1.0f32 / s.fog_high } else { 0.0 }, s.time, if s.finish.film { bright } else { -bright })
     put_four(to + 512, 16.0, 9.0, k, plus)
     // As strong as the sun, a little more for light that was scattered more than twice.
     put_v3(to + 528, s.sun.unit(), 1.0, s.sun_power * 1.9f32 * a.power * now.wide_eyes)
@@ -73,7 +74,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     put_v3(to + 560, a.tint, if sky_picture(s) { a.power } else { 1.0 }, a.dust)
     put_four(to + 576, a.clouds, a.stars, s.time * 0.006f32 * a.wind, s.time * 0.0035f32 * a.wind)
     put_v3(to + 592, now.moon, 1.0, now.night)
-    put_four(to + 608, s.finish.occlusion, if solid_wants_far(s) { 1.0 } else { 0.0 }, a.turn, a.night)
+    put_four(to + 608, s.finish.occlusion, if solid_wants_far(p, s) { 1.0 } else { 0.0 }, a.turn, a.night)
 }
 /// The colour of the page as light, so that it comes out of the last step as it was given.
 priv fn solid_back(back: (f32, f32, f32), f: Finish) -> V3 { v3(glow_unfilm(back.0, f), glow_unfilm(back.1, f), glow_unfilm(back.2, f)) }
@@ -154,7 +155,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
     let _ = Card.c1(p.v.pass_end, orders)
 
     // How far everything is, and what that says about corners.
-    let far = solid_wants_far(s)
+    let far = solid_wants_far(p, s)
     if far {
         p.desk.used = used
         let clear = p.desk.block(16, 0u32)

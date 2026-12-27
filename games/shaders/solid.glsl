@@ -19,7 +19,7 @@ layout(set = 1, binding = 0) uniform Scene {
     vec4 above;      // light from above, 1 with a sky
     vec4 below;
     vec4 fog;        // colour, how thick for each metre
-    vec4 haze;       // from which height it gets thinner, by how much for each metre, seconds
+    vec4 haze;       // from which height it gets thinner, by how much for each metre, seconds, brightness of the last step (less than 0 without film)
     vec4 cells;      // how the picture is divided for the lamps: across, down, and two numbers for the depth
     vec4 day;        // the way to the real sun, strength
     vec4 day_tint;   // its colour down here, 1 when the sky is a picture
