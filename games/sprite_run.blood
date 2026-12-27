@@ -36,6 +36,9 @@ pub fn Game.clear(mut g: Game) {
     g.seen = run_page(g)
 }
 
+/// The sheet that pictures belong to now, to go back to it later with `on`.
+pub fn Game.sheet_now(g: Game) -> Sheet { Sheet { n: run_sheet(g), w: 1u32, h: 1u32 } }
+
 priv fn run_view(g: Game) -> u32 { g.runs[g.runs.len() - 1].view }
 priv fn run_sheet(g: Game) -> u32 { g.runs[g.runs.len() - 1].sheet }
 

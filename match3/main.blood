@@ -171,7 +171,7 @@ pub fn main() -> u8 {
         let a = std.os.args()
         let demo = a.len() > 1 && a[0] == "demo"
         let until = if demo { (a[1].parse_u64() ?? 5).to_f64() } else { 0.0 }
-        provide { std.Unsafe } { provide { games.Os, games.Card } {
+        provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
             let g = games.Game.open("Bone Games: match three", 720u32, 900u32)
             g.back = (0.055, 0.045, 0.075)
             g.painter.sheet(sheet().view_of(), SHEET, CELL)

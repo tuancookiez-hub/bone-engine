@@ -74,10 +74,10 @@ pub fn main() -> u8 {
             return 0u8
         }
         if a.len() > 2 && a[0] == "parts" {
-            provide { std.Unsafe } { provide { games.Os, games.Card } { trial_parts(a[1].parse_u64() ?? 1000, a[2].parse_u64() ?? 300, if a.len() > 3 { a[3].clone() } else { "" }) } }
+            provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } { trial_parts(a[1].parse_u64() ?? 1000, a[2].parse_u64() ?? 300, if a.len() > 3 { a[3].clone() } else { "" }) } }
             return 0u8
         }
-        provide { std.Unsafe } { provide { games.Os, games.Card } {
+        provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
             let g = games.Game.open("Bone Games: survivors", 1280u32, 720u32, !trial)
             g.back = (0.065, 0.08, 0.085)
             g.eager = trial

@@ -76,6 +76,8 @@ pub struct Game {
     pub seen: Sight = Sight {}
     pub back: (f32, f32, f32)
     pub painter: Painter
+    /// Words, sound and pictures of the game itself: `games/start.blood`.
+    pub kit: Kit = Kit {}
     /// Go before other programs also while another window has the keyboard, for measuring.
     pub eager: bool = false
     priv ahead: bool = false
@@ -120,6 +122,7 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
 
 /// Reads what happened, and starts the next picture. False once the window is closed.
 pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
+    if g.kit.done { return false }
     g.touch.began = false
     g.touch.ended = false
     g.key = 0u32
@@ -162,6 +165,8 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
     g.step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.time = (now - g.began).to_f64() / 1000000000.0
     g.last = now
+    // For a picture of itself, the game runs the same each time.
+    if g.posing() { g.step = 1.0f32 / 60.0f32; g.kit.posed += 1; g.time = g.kit.posed.to_f64() / 60.0 }
     // Pads speak to every program at once: only the one that is played listens.
     if listens { pads_read(mut g.pads, g.pads_ask, m + 768, g.time, mut g.pads_next) } else { for n in 0u64..4 { g.pads[n] = pad_silent(g.pads[n]) } }
     g.clear()
@@ -169,7 +174,9 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
 }
 
 /// Shows everything that was drawn since `next`.
-pub fn Game.show(mut g: Game) needs { Os, Card, std.Unsafe } {
+pub fn Game.show(mut g: Game) needs { Machine } {
+    start_before_show(mut g)
+    if start_pose(mut g) { return }
     if g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.wide, g.high, g.back, false) is .None { Os.pause(5u32) }
 }
 

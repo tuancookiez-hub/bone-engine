@@ -1,0 +1,173 @@
+/// The short way to begin. One `Game` has pictures, words and sound, and the loop is the game's own:
+///
+///     pub fn main() -> u8 {
+///         provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+///             let g = games.Game.start("Hello")
+///             let hero = g.image("hero.png")
+///             let x: f32 = 640.0
+///             while g.next() {
+///                 x += g.steer().0 * 300.0f32 * g.step
+///                 g.draw(hero.at(x, 360.0))
+///                 g.write("Walk with the arrows", 40.0, 40.0)
+///                 g.show()
+///             }
+///         } }
+///         0u8
+///     }
+///
+/// Files are looked for as they are named, then in `assets` beside where the game was started, then in `assets` beside the program. One that is
+/// missing does not end the game: a pink picture or silence takes its place, and the reason is written out.
+///
+/// Every game that begins with `start` can take a picture of itself: `mygame shot FILE.bmp [SECONDS]`. It then runs without sound and without taking the
+/// keyboard, in steps of exactly a sixtieth of a second, so that the same picture comes each time.
+namespace games
+
+/// What a function of a game needs when it calls `next`, `show`, `image`, `sound` or `font`: `needs { games.Machine }`.
+pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe }
+
+/// The font of the words, as long as the game brings none.
+const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"
+const START_PAGE: u32 = 1024
+
+/// Everything beyond the pictures, made when it is first asked for.
+pub struct Kit {
+    /// The letters. Empty until the first word.
+    priv texts: Vec<Text> = []
+    priv sheet: Sheet = Sheet { n: 0u32, w: 0u32, h: 0u32 }
+    priv style: Option<TextStyle> = .None
+    priv no_font: bool = false
+    priv speakers: Vec<Speaker> = []
+    /// Where a picture of the game itself goes, and after how many seconds.
+    priv shot_to: str = ""
+    priv shot_after: f64 = 1.0
+    priv done: bool = false
+    priv posed: u64 = 0
+}
+
+/// Opens the window of a game, on a page of `w` by `h`.
+pub fn Game.start(title: str, w: u32 = 1280, h: u32 = 720) -> Game needs { Machine } {
+    let a = std.os.args()
+    let shot = a.len() > 1 && a[0] == "shot"
+    let g = Game.open(title, w, h, !shot)
+    if shot {
+        g.kit.shot_to = a[1].clone()
+        if a.len() > 2 { g.kit.shot_after = std.num.parse_f64(a[2]) ?? 1.0 }
+    }
+    g
+}
+
+/// Whether the game runs only to take a picture of itself. Nobody is there to press anything then.
+pub fn Game.posing(g: Game) -> bool { g.kit.shot_to != "" }
+
+/// The first place where a file lies.
+priv fn start_file(name: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env } {
+    let places: Vec<str> = [name.clone(), "assets/$name"]
+    if std.os.argv0_bytes() is .Some(own) {
+        let path = own.to_str() ?? ""
+        let end: u64 = 0
+        let at: u64 = 0
+        for b in std.bytes.of_str(path) { at += 1; if b == 47u8 || b == 92u8 { end = at } }
+        if end > 0 { places.push("${path[0..end]}assets/$name") }
+    }
+    for p in places {
+        let file: Option<Vec<u8>> = try std.sys.Fs.read(p)
+        if file is .Some(_) { return file }
+    }
+    .None
+}
+
+/// A PNG file as a sheet of its own. `soft: false` as the second word keeps the dots of pixel art hard. Cut it with `cell` or `cut`, or draw all of it: `g.draw(hero.at(x, y))`.
+pub fn Game.image(mut g: Game, name: str, soft: bool = true) -> Cut needs { Machine } {
+    let image = Image.empty(1u32, 1u32)
+    let good = false
+    if start_file(name) is .Some(file) {
+        image = Image.png(file.view_of()) catch { e => { std.sys.Stdio.eprintln("$name: $e"); Image.empty(1u32, 1u32) } }
+        good = image.w > 1u32 || image.h > 1u32 || image.dots[0] != 0u32
+    } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
+    if !good {
+        image = Image.empty(64u32, 64u32)
+        for y in 0u32..64u32 { for x in 0u32..64u32 { image.set(x, y, if (x / 16u32 + y / 16u32) % 2u32 == 0u32 { 0xffff00ffu32 } else { 0xff202020u32 }) } }
+    }
+    g.painter.add_image(image, soft).whole()
+}
+
+/// A WAV file, for `play` and `music`.
+pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } {
+    if start_file(name) is .Some(file) {
+        let read: Option<Sound> = try { .Some(Sound.read(file.view_of())?) } catch { BadSound { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
+        if read is .Some(s) { return g.add_sound(s.clone()) }
+    } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
+    g.add_sound(Sound.make(0.0, 0.05, Making { volume: 0.0 }))
+}
+
+/// A sound that was worked out with `Sound.make`.
+pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
+    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() { .Nowhere } else { .Loudspeakers })) }
+    g.kit.speakers[0].mixer.add(sound)
+}
+
+/// Plays a sound: `g.play(hit)`, `g.play(hit, volume: 0.5, side: -0.3, pitch: 1.1)`. What comes back is for `g.mixer`.
+pub fn Game.play(mut g: Game, sound: u32, how: Play = Play {}) -> Playing {
+    if g.kit.speakers.len() == 0 { return NOT_PLAYING }
+    g.kit.speakers[0].mixer.play(sound, how)
+}
+
+/// Plays on and on. Another one later crosses over within `fade` seconds.
+pub fn Game.music(mut g: Game, sound: u32, fade: f32 = 1.0, volume: f32 = 1.0) {
+    if g.kit.speakers.len() > 0 { let _ = g.kit.speakers[0].mixer.music(sound, fade, volume) }
+}
+pub fn Game.music_end(mut g: Game, fade: f32 = 1.0) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].mixer.music_end(fade) } }
+pub fn Game.stop(mut g: Game, p: Playing, fade: f32 = 0.0) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].mixer.stop(p, fade) } }
+
+/// How loud everything is, from 0 to 1.
+pub fn Game.volume(mut g: Game, to: f32) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].mixer.volume = if to > 1.0f32 { 1.0f32 } else if to > 0.0f32 { to } else { 0.0f32 } } }
+
+/// A font file in a size, for `write_in`. The first one is also what `write` uses from then on. With `rim`, every letter has a dark border that wide.
+pub fn Game.font(mut g: Game, name: str, size: f32, rim: f32 = 0.0) -> Option<TextStyle> needs { Machine } {
+    let .Some(file) = start_file(name) else { std.sys.Stdio.eprintln("$name: not found, also not in assets"); return .None }
+    let font: Option<Font> = try { .Some(Font.read(file)?) } catch { e => { std.sys.Stdio.eprintln("$name: $e"); .None } }
+    let .Some(font) = font else { return .None }
+    if g.kit.texts.len() == 0 {
+        g.kit.texts.push(Text.new(START_PAGE, START_PAGE, 1.0))
+        let empty = Image.empty(START_PAGE, START_PAGE)
+        g.kit.sheet = g.painter.add_image(empty, true)
+    }
+    let n = g.kit.texts[0].add(font)
+    let style = g.kit.texts[0].style(n, size, rim)
+    if g.kit.style is .None { g.kit.style = .Some(style) }
+    .Some(style)
+}
+
+/// Writes words with the first font, or with one of Windows when the game brought none.
+/// `g.write("Score", 40.0, 40.0)`, `g.write("Over", 640.0, 300.0, size: 60.0, side: .Middle, tint: games.tint(1.0, 0.4, 0.4))`.
+pub fn Game.write(mut g: Game, words: str, x: f32, y: f32, look: TextLook = TextLook {}) needs { Machine } {
+    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
+    if g.kit.style is .Some(style) { g.write_in(style, words, x, y, look) }
+}
+
+/// The same in a style from `font`.
+pub fn Game.write_in(mut g: Game, style: TextStyle, words: str, x: f32, y: f32, look: TextLook = TextLook {}) {
+    let was = g.sheet_now()
+    g.on(g.kit.sheet)
+    g.kit.texts[0].write(mut g.pictures, style, words, x, y, look)
+    g.on(was)
+}
+
+/// New letters go to the card, and the sound goes on.
+priv fn start_before_show(mut g: Game) needs { Machine } {
+    if g.kit.texts.len() > 0 && g.kit.texts[0].changed {
+        let (from, to, w) = (g.kit.texts[0].fresh_from, g.kit.texts[0].fresh_to, g.kit.texts[0].w)
+        let all = g.kit.texts[0].dots.view_of()
+        g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
+        g.kit.texts[0].handed_over()
+    }
+    if g.kit.speakers.len() > 0 { g.kit.speakers[0].feed() }
+}
+
+/// True when this picture was the one to keep. The game ends with the next `next`.
+priv fn start_pose(mut g: Game) -> bool needs { Machine } {
+    if g.kit.shot_to == "" || g.time < g.kit.shot_after { return false }
+    if g.shot() is .Some(s) { std.sys.Fs.write(g.kit.shot_to, s.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
+    g.kit.done = true
+    true
+}

@@ -25,7 +25,7 @@ fn land() -> games.Tiles {
     map
 }
 
-fn show_trial(mut g: games.Game, cuts: [games.Cut], other: games.Sheet, count: u64) needs { games.Os, games.Card, std.Unsafe, std.sys.Stdio } {
+fn show_trial(mut g: games.Game, cuts: [games.Cut], other: games.Sheet, count: u64) needs { games.Machine } {
     let layers = games.Layers.new()
     for both in [false, true] {
         let (frames, sort, show): (u64, u64, u64) = (0, 0, 0)
@@ -63,7 +63,7 @@ pub fn main() -> u8 {
         let a = std.os.args()
         let shot = a.len() > 1 && a[0] == "shot"
         let trial = a.len() > 1 && a[0] == "trial"
-        provide { std.Unsafe } { provide { games.Os, games.Card } {
+        provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
             let g = games.Game.open("Bone Games: sprites", 1280u32, 720u32, !shot && !trial)
             // All on one sheet with hard edges: 0 to 3 the hero, 4 to 9 the coin, 10 a tree, 11 a panel, then the ground.
             let images: Vec<games.Image> = []
