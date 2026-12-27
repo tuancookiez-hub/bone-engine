@@ -1,0 +1,199 @@
+/// Turns the shape of a letter into dots. How much of each dot lies inside is worked out exactly, so that edges are smooth.
+namespace games
+
+@derive(Copy)
+struct FontLine { x0: f32, y0: f32, x1: f32, y1: f32 }
+
+/// Memory for drawing, used again for each letter, and the last one drawn: `cover` tells for each dot how much of it is letter, `rim` how much is
+/// letter or rim. The upper left corner lies at `left`, `top` from where the letter stands on the line.
+struct FontDrawing {
+    points: Vec<FontPoint> = []
+    lines: Vec<FontLine> = []
+    cover: Vec<f32> = []
+    rim: Vec<f32> = []
+    left: f32 = 0.0
+    top: f32 = 0.0
+    w: u32 = 0
+    h: u32 = 0
+}
+
+/// Draws one shape. `scale`: dots for each unit of the font. `shift`: moved to the right by a part of a dot. `rim`: how wide the rim is, in dots.
+/// Nothing larger than `most` dots.
+priv fn font_draw(f: Font, shape: u32, scale: f32, shift: f32, rim: f32, most: u32, mut d: FontDrawing) fails { FontError } {
+    d.points.clear()
+    d.lines.clear()
+    d.w = 0u32
+    d.h = 0u32
+    let parts: u32 = 0
+    font_points(f, shape, mut d.points, 0u32, mut parts)?
+    // From here on in dots, and downwards.
+    for i in 0..d.points.len() { let p = d.points[i]; d.points[i].x = p.x * scale + shift; d.points[i].y = -p.y * scale }
+    font_rings(d.points.view_of(), mut d.lines)
+    if d.lines.len() == 0 { return }
+    let (left, top, right, low): (f32, f32, f32, f32) = (1000000.0, 1000000.0, -1000000.0, -1000000.0)
+    for l in d.lines {
+        left = std.f32.min(left, std.f32.min(l.x0, l.x1))
+        right = std.f32.max(right, std.f32.max(l.x0, l.x1))
+        top = std.f32.min(top, std.f32.min(l.y0, l.y1))
+        low = std.f32.max(low, std.f32.max(l.y0, l.y1))
+    }
+    let far = most.to_f32()
+    if left < -far * 8.0f32 || top < -far * 8.0f32 || right - left > far || low - top > far { fail .TooLarge }
+    // One empty dot all around, so that a turned letter has smooth edges too.
+    let room = std.f32.ceil(rim) + 1.0f32
+    d.left = std.f32.floor(left) - room
+    d.top = std.f32.floor(top) - room
+    let (w, h) = ((std.f32.ceil(right) + room - d.left).to_u32(), (std.f32.ceil(low) + room - d.top).to_u32())
+    if w > most || h > most { fail .TooLarge }
+    for i in 0..d.lines.len() {
+        let l = d.lines[i]
+        d.lines[i] = FontLine { x0: l.x0 - d.left, y0: l.y0 - d.top, x1: l.x1 - d.left, y1: l.y1 - d.top }
+    }
+    d.w = w
+    d.h = h
+    font_fill(d.lines.view_of(), w.to_u64(), h.to_u64(), mut d.cover)
+    if rim > 0.0f32 { font_rim(d.lines.view_of(), w.to_u64(), h.to_u64(), rim, d.cover.view_of(), mut d.rim)? }
+}
+
+/// The rings of a shape as straight lines. Between two points beside the line there is always one on it, in the middle.
+priv fn font_rings(points: [FontPoint], mut out: Vec<FontLine>) {
+    let first: u64 = 0
+    for last in 0..points.len {
+        if !points[last].last { continue }
+        let (a, count) = (first, last + 1 - first)
+        first = last + 1
+        if count < 2 { continue }
+        // Where to begin, and from which to which of the others.
+        let (p, q) = (points[a], points[last])
+        let (from, to) = if p.on { (a + 1, last + 1) } else if q.on { (a, last) } else { (a, last + 1) }
+        let (sx, sy) = if p.on { (p.x, p.y) } else if q.on { (q.x, q.y) } else { ((p.x + q.x) / 2.0f32, (p.y + q.y) / 2.0f32) }
+        let (x, y, pulled, cx, cy): (f32, f32, bool, f32, f32) = (sx, sy, false, 0.0, 0.0)
+        for i in from..to {
+            let n = points[i]
+            if n.on {
+                if pulled { font_bow(x, y, cx, cy, n.x, n.y, mut out) } else { font_line(x, y, n.x, n.y, mut out) }
+                x = n.x
+                y = n.y
+                pulled = false
+                continue
+            }
+            if pulled {
+                let (mx, my) = ((cx + n.x) / 2.0f32, (cy + n.y) / 2.0f32)
+                font_bow(x, y, cx, cy, mx, my, mut out)
+                x = mx
+                y = my
+            }
+            cx = n.x
+            cy = n.y
+            pulled = true
+        }
+        if pulled { font_bow(x, y, cx, cy, sx, sy, mut out) } else { font_line(x, y, sx, sy, mut out) }
+    }
+}
+priv fn font_line(x0: f32, y0: f32, x1: f32, y1: f32, mut out: Vec<FontLine>) { if x0 != x1 || y0 != y1 { out.push(FontLine { x0, y0, x1, y1 }) } }
+
+/// A bow in as many pieces as it takes to be less than a tenth of a dot off.
+priv fn font_bow(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, mut out: Vec<FontLine>) {
+    let bend = std.f32.hypot(x0 - 2.0f32 * cx + x1, y0 - 2.0f32 * cy + y1)
+    let n = std.f32.clamp(std.f32.ceil(std.f32.sqrt(bend * 2.5f32)), 1.0f32, 32.0f32)
+    let (x, y) = (x0, y0)
+    for i in 1u32..=n.to_u32() {
+        let t = i.to_f32() / n
+        let s = 1.0f32 - t
+        let (nx, ny) = if i.to_f32() == n { (x1, y1) } else { (s * s * x0 + 2.0f32 * s * t * cx + t * t * x1, s * s * y0 + 2.0f32 * s * t * cy + t * t * y1) }
+        font_line(x, y, nx, ny, mut out)
+        x = nx
+        y = ny
+    }
+}
+
+/// Every line leaves behind, in each row it passes, how much it changes what lies to its right. Added up along the row that is how much of each dot
+/// is inside. What one ring covers and another one, running the other way, takes out again, is a hole.
+priv fn font_fill(lines: [FontLine], w: u64, h: u64, mut out: Vec<f32>) {
+    out.clear()
+    for _ in 0..w * h { out.push(0.0f32) }
+    let (most_x, most_y) = (w.to_f32() - 1.0f32, h.to_f32() - 1.0f32)
+    for l in lines {
+        if l.y0 == l.y1 { continue }
+        let (way, a) = if l.y0 < l.y1 { (1.0f32, l) } else { (-1.0f32, FontLine { x0: l.x1, y0: l.y1, x1: l.x0, y1: l.y0 }) }
+        let slope = (a.x1 - a.x0) / (a.y1 - a.y0)
+        let last = std.f32.min(a.y1, most_y)
+        let row = std.f32.floor(std.f32.max(a.y0, 0.0f32))
+        while row < last {
+            let (y0, y1) = (std.f32.max(row, a.y0), std.f32.min(row + 1.0f32, last))
+            // Reckoned from the start each time, so that nothing adds up. The bounds only catch the last rounding.
+            let p = std.f32.clamp(a.x0 + (y0 - a.y0) * slope, 0.0f32, most_x)
+            let q = std.f32.clamp(a.x0 + (y1 - a.y0) * slope, 0.0f32, most_x)
+            font_step(row.to_u64() * w, std.f32.min(p, q), std.f32.max(p, q), (y1 - y0) * way, mut out)
+            row += 1.0f32
+        }
+    }
+    for y in 0..h {
+        let sum: f32 = 0.0
+        for i in y * w..(y + 1) * w {
+            sum += out[i]
+            out[i] = std.f32.min(sum.abs(), 1.0f32)
+        }
+    }
+}
+
+/// One line in one row, from `x0` to `x1`, going down by `d`.
+priv fn font_step(row: u64, x0: f32, x1: f32, d: f32, mut out: Vec<f32>) {
+    let first = std.f32.floor(x0)
+    let i = row + first.to_u64()
+    if x1 <= first + 1.0f32 {
+        let right = d * ((x0 + x1) * 0.5f32 - first)
+        out[i] += d - right
+        out[i + 1] += right
+        return
+    }
+    // Over several dots: the area to its right in each of them, less what those before have told already.
+    let per = d / (x1 - x0)
+    let (told, x, at): (f32, f32, u64) = (0.0, first, i)
+    // What the line has gone down before the dot.
+    let gone: f32 = 0.0
+    while x < x1 {
+        let (from, to) = (std.f32.max(x, x0), std.f32.min(x + 1.0f32, x1))
+        let down = (to - from) * per
+        // All it went down before counts for the whole dot, what it goes down in here only for the part to its right.
+        let area = gone + down * (x + 1.0f32 - (from + to) * 0.5f32)
+        out[at] += area - told
+        told = area
+        gone += down
+        x += 1.0f32
+        at += 1
+    }
+    out[at] += d - told
+}
+
+/// The letter made fatter by `rim` all around: every dot that close to one of its lines. Corners become round.
+priv fn font_rim(lines: [FontLine], w: u64, h: u64, rim: f32, cover: [f32], mut out: Vec<f32>) fails { FontError } {
+    out.clear()
+    let reach = rim + 0.5f32
+    // First how far away the nearest line is, squared.
+    for _ in 0..w * h { out.push(reach * reach) }
+    let (wide, high) = (w.to_f32() - 1.0f32, h.to_f32() - 1.0f32)
+    let work: u64 = 0
+    for l in lines {
+        let x0 = std.f32.clamp(std.f32.floor(std.f32.min(l.x0, l.x1) - reach), 0.0f32, wide).to_u64()
+        let x1 = std.f32.clamp(std.f32.ceil(std.f32.max(l.x0, l.x1) + reach), 0.0f32, wide).to_u64()
+        let y0 = std.f32.clamp(std.f32.floor(std.f32.min(l.y0, l.y1) - reach), 0.0f32, high).to_u64()
+        let y1 = std.f32.clamp(std.f32.ceil(std.f32.max(l.y0, l.y1) + reach), 0.0f32, high).to_u64()
+        // Thousands of long lines are no letter, but would take minutes.
+        work += (x1 + 1 - x0) * (y1 + 1 - y0)
+        if work > 200000000 { fail .TooLarge }
+        let (dx, dy) = (l.x1 - l.x0, l.y1 - l.y0)
+        let long = std.f32.max(dx * dx + dy * dy, 0.000001f32)
+        for y in y0..=y1 {
+            let py = y.to_f32() + 0.5f32 - l.y0
+            for x in x0..=x1 {
+                let px = x.to_f32() + 0.5f32 - l.x0
+                let t = std.f32.clamp((px * dx + py * dy) / long, 0.0f32, 1.0f32)
+                let (ex, ey) = (px - dx * t, py - dy * t)
+                let far = ex * ex + ey * ey
+                if far < out[y * w + x] { out[y * w + x] = far }
+            }
+        }
+    }
+    for i in 0..w * h { out[i] = std.f32.max(cover[i], std.f32.clamp(reach - std.f32.sqrt(out[i]), 0.0f32, 1.0f32)) }
+}

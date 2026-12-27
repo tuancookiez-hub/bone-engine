@@ -1,0 +1,332 @@
+/// A font file (.ttf), read by hand: which letter has which shape, how wide it is, and the shape itself as points.
+/// Most games only need `games/text.blood`. A game brings its own font file; Bone Games has none.
+///
+///     let font = games.Font.read(std.sys.Fs.read("my-font.ttf")?)?
+///
+/// A file can be broken or made to do harm, so every number in it is looked at before it is used. What is wrong comes back as a `FontError`.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum FontError {
+    /// Not a TrueType file at all.
+    NotAFont
+    /// It ends before it should, or points behind its own end.
+    Cut
+    /// One of the tables every letter needs is not there.
+    Missing
+    /// Its shapes are written in the way of PostScript (.otf), which is not read.
+    PostScript
+    /// A number in it cannot be right.
+    Broken
+    /// One letter is larger than the sheet.
+    TooLarge
+    /// No room left on the sheet.
+    Full
+}
+
+/// Where a table lies in the file.
+@derive(Copy)
+struct FontTable { at: u64 = 0, len: u64 = 0 }
+
+pub struct Font {
+    priv file: Vec<u8>
+    priv shapes: FontTable
+    priv places: FontTable
+    priv long_places: bool
+    priv widths: FontTable
+    priv width_count: u32
+    priv codes: u64
+    priv codes_long: bool
+    priv pairs: u64
+    priv pair_count: u64
+    /// How many shapes it has.
+    pub count: u32
+    /// All lengths are in these units: so many for the size of the font.
+    pub units: f32
+    /// From the line the letters stand on: up, down, and the room between two lines.
+    pub up: f32
+    pub down: f32
+    pub gap: f32
+}
+
+priv fn font_u8(b: [u8], at: u64) -> u32 fails { FontError } {
+    if at >= b.len { fail .Cut }
+    b[at].to_u32()
+}
+priv fn font_u16(b: [u8], at: u64) -> u32 fails { FontError } {
+    if at + 2 > b.len { fail .Cut }
+    (b[at].to_u32() << 8u32) | b[at + 1].to_u32()
+}
+priv fn font_u32(b: [u8], at: u64) -> u32 fails { FontError } { (font_u16(b, at)? << 16u32) | font_u16(b, at + 2)? }
+priv fn font_i16(b: [u8], at: u64) -> i32 fails { FontError } {
+    let n = font_u16(b, at)?.to_i32()
+    if n >= 32768i32 { n - 65536i32 } else { n }
+}
+
+/// Finds a table by its name of four letters, written as a number.
+priv fn font_table(b: [u8], start: u64, name: u32) -> Option<FontTable> fails { FontError } {
+    for i in 0u64..font_u16(b, start + 4)?.to_u64() {
+        let at = start + 12 + i * 16
+        if font_u32(b, at)? != name { continue }
+        let t = FontTable { at: font_u32(b, at + 8)?.to_u64(), len: font_u32(b, at + 12)?.to_u64() }
+        if t.at + t.len > b.len { fail .Cut }
+        return .Some(t)
+    }
+    .None
+}
+priv fn font_must(b: [u8], start: u64, name: u32, least: u64) -> FontTable fails { FontError } {
+    let found = font_table(b, start, name)?
+    let .Some(t) = found else { fail .Missing }
+    if t.len < least { fail .Cut }
+    t
+}
+
+/// Reads a font from the bytes of its file. From a collection (.ttc) it takes the first one.
+pub fn Font.read(move file: Vec<u8>) -> Font fails { FontError } {
+    let b = file.view_of()
+    if b.len < 12 { fail .NotAFont }
+    let start: u64 = 0
+    if font_u32(b, 0)? == 0x74746366u32 { start = font_u32(b, 12)?.to_u64() }
+    let kind = font_u32(b, start)?
+    if kind == 0x4F54544Fu32 { fail .PostScript }
+    if kind != 0x10000u32 && kind != 0x74727565u32 { fail .NotAFont }
+
+    let head = font_must(b, start, 0x68656164u32, 54)?
+    let units = font_u16(b, head.at + 18)?
+    if units < 16u32 || units > 16384u32 { fail .Broken }
+    let form = font_u16(b, head.at + 50)?
+    if form > 1u32 { fail .Broken }
+    let long_places = form == 1u32
+    let count = font_u16(b, font_must(b, start, 0x6D617870u32, 6)?.at + 4)?
+    if count == 0u32 { fail .Broken }
+    let line = font_must(b, start, 0x68686561u32, 36)?
+    let width_count = font_u16(b, line.at + 34)?
+    if width_count == 0u32 || width_count > count { fail .Broken }
+    let widths = font_must(b, start, 0x686D7478u32, width_count.to_u64() * 4)?
+    let places = font_must(b, start, 0x6C6F6361u32, (count.to_u64() + 1) * if long_places { 4u64 } else { 2u64 })?
+    let shapes = font_must(b, start, 0x676C7966u32, 0)?
+    let (codes, codes_long) = font_codes(b, font_must(b, start, 0x636D6170u32, 4)?)?
+    let (pairs, pair_count) = font_pairs(b, font_table(b, start, 0x6B65726Eu32)?)?
+    let (up, down, gap) = (font_i16(b, line.at + 4)?.to_f32(), -font_i16(b, line.at + 6)?.to_f32(), font_i16(b, line.at + 8)?.to_f32())
+    Font { file, shapes, places, long_places, widths, width_count, codes, codes_long, pairs, pair_count, count, units: units.to_f32(), up, down, gap }
+}
+
+/// The list that tells which character has which shape: one with all of Unicode before one with its first 65,536.
+priv fn font_codes(b: [u8], t: FontTable) -> (u64, bool) fails { FontError } {
+    let short: u64 = 0
+    for i in 0u64..font_u16(b, t.at + 2)?.to_u64() {
+        let (system, part) = (font_u16(b, t.at + 4 + i * 8)?, font_u16(b, t.at + 6 + i * 8)?)
+        if system != 0u32 && (system != 3u32 || (part > 1u32 && part != 10u32)) { continue }
+        let at = t.at + font_u32(b, t.at + 8 + i * 8)?.to_u64()
+        let kind = font_u16(b, at)?
+        if kind == 12u32 {
+            if at + 16 + font_u32(b, at + 12)?.to_u64() * 12 > b.len { fail .Cut }
+            return (at, true)
+        }
+        if kind == 4u32 {
+            if at + 16 + (font_u16(b, at + 6)? / 2u32).to_u64() * 8 > b.len { fail .Cut }
+            short = at
+        }
+    }
+    if short == 0 { fail .Missing }
+    (short, false)
+}
+
+/// Pairs that stand closer together, from the old and simple table `kern`. Many newer fonts keep theirs in `GPOS` only, which is not read.
+priv fn font_pairs(b: [u8], table: Option<FontTable>) -> (u64, u64) fails { FontError } {
+    let .Some(t) = table else { return (0, 0) }
+    if font_u16(b, t.at)? != 0u32 { return (0, 0) }
+    let at = t.at + 4
+    for _ in 0u64..font_u16(b, t.at + 2)?.to_u64() {
+        let (len, kind) = (font_u16(b, at + 2)?, font_u16(b, at + 4)?)
+        // Along the line, plain distances, a list of pairs.
+        if kind & 0xff07u32 == 1u32 {
+            let n = font_u16(b, at + 6)?.to_u64()
+            if at + 14 + n * 6 > b.len { fail .Cut }
+            return (at + 14, n)
+        }
+        if len < 6u32 { fail .Broken }
+        at += len.to_u64()
+    }
+    (0, 0)
+}
+
+/// The number of the shape for a character. 0 when it has none: then it is an empty box.
+pub fn Font.shape(f: Font, code: u32) -> u32 {
+    let n = if f.codes_long { font_long(f.file.view_of(), f.codes, code) catch { _ => 0u32 } } else { font_short(f.file.view_of(), f.codes, code) catch { _ => 0u32 } }
+    if n < f.count { n } else { 0u32 }
+}
+
+priv fn font_long(b: [u8], at: u64, code: u32) -> u32 fails { FontError } {
+    let (low, high): (u64, u64) = (0, font_u32(b, at + 12)?.to_u64())
+    while low < high {
+        let mid = (low + high) / 2
+        let g = at + 16 + mid * 12
+        let first = font_u32(b, g)?
+        if code < first { high = mid } else if code > font_u32(b, g + 4)? { low = mid + 1 } else {
+            let n = font_u32(b, g + 8)?.to_u64() + (code - first).to_u64()
+            return if n > 65535 { 0u32 } else { n.to_u32() }
+        }
+    }
+    0u32
+}
+
+priv fn font_short(b: [u8], at: u64, code: u32) -> u32 fails { FontError } {
+    if code > 65535u32 { return 0u32 }
+    let n = (font_u16(b, at + 6)? / 2u32).to_u64()
+    // The first piece that does not end before it.
+    let (low, high): (u64, u64) = (0, n)
+    while low < high {
+        let mid = (low + high) / 2
+        if font_u16(b, at + 14 + mid * 2)? < code { low = mid + 1 } else { high = mid }
+    }
+    if low == n { return 0u32 }
+    let first = font_u16(b, at + 16 + n * 2 + low * 2)?
+    if first > code { return 0u32 }
+    let more = font_u16(b, at + 16 + n * 4 + low * 2)?
+    let list = at + 16 + n * 6 + low * 2
+    let from = font_u16(b, list)?
+    if from == 0u32 { return (code + more) & 0xffffu32 }
+    let found = font_u16(b, list + from.to_u64() + (code - first).to_u64() * 2)?
+    if found == 0u32 { 0u32 } else { (found + more) & 0xffffu32 }
+}
+
+/// How far the next letter stands from the start of this one.
+pub fn Font.wide(f: Font, shape: u32) -> f32 {
+    let n = std.num.min(shape, f.width_count - 1u32)
+    let w = font_u16(f.file.view_of(), f.widths.at + n.to_u64() * 4) catch { _ => 0u32 }
+    w.to_f32()
+}
+
+/// How much further apart, or closer when below 0, two shapes stand that follow each other.
+pub fn Font.pair(f: Font, left: u32, right: u32) -> f32 {
+    if f.pair_count == 0 { return 0.0 }
+    (font_pair(f.file.view_of(), f.pairs, f.pair_count, (left << 16u32) | right) catch { _ => 0i32 }).to_f32()
+}
+priv fn font_pair(b: [u8], at: u64, count: u64, wanted: u32) -> i32 fails { FontError } {
+    let (low, high): (u64, u64) = (0, count)
+    while low < high {
+        let mid = (low + high) / 2
+        let got = font_u32(b, at + mid * 6)?
+        if got == wanted { return font_i16(b, at + mid * 6 + 4)? }
+        if got < wanted { low = mid + 1 } else { high = mid }
+    }
+    0i32
+}
+
+/// One point of a shape: `on` the line, or beside it, pulling it over. `last` closes a ring.
+@derive(Copy)
+struct FontPoint { x: f32, y: f32, on: bool, last: bool }
+
+const FONT_POINTS: u64 = 10000
+
+/// Adds the points of a shape to `out`. Shapes can be made of others: `deep` counts how far down, `parts` how many in all, so that a file whose
+/// shapes contain themselves comes to an end.
+priv fn font_points(f: Font, shape: u32, mut out: Vec<FontPoint>, deep: u32, mut parts: u32) fails { FontError } {
+    parts += 1u32
+    if deep > 6u32 || parts > 100u32 || shape >= f.count { fail .Broken }
+    let b = f.file.view_of()
+    let n = shape.to_u64()
+    let (from, to) = if f.long_places { (font_u32(b, f.places.at + n * 4)?.to_u64(), font_u32(b, f.places.at + n * 4 + 4)?.to_u64()) }
+        else { (font_u16(b, f.places.at + n * 2)?.to_u64() * 2, font_u16(b, f.places.at + n * 2 + 2)?.to_u64() * 2) }
+    if from == to { return }
+    if from > to || to > f.shapes.len { fail .Cut }
+    // Nothing behind the end of this shape can be read.
+    let g = b[f.shapes.at + from..f.shapes.at + to]
+    let rings = font_i16(g, 0)?
+    if rings < 0i32 { font_joined(f, g, mut out, deep, mut parts)? } else { font_simple(g, rings.to_u64(), mut out)? }
+}
+
+priv fn font_simple(g: [u8], rings: u64, mut out: Vec<FontPoint>) fails { FontError } {
+    if rings == 0 { return }
+    let start = out.len()
+    let count = font_u16(g, 8 + rings * 2)?.to_u64() + 1
+    if start + count > FONT_POINTS { fail .Broken }
+    let at = 10 + rings * 2
+    at += 2 + font_u16(g, at)?.to_u64()
+    // First what kind each point is, then all x, then all y.
+    let kinds = at
+    let done: u64 = 0
+    while done < count {
+        let kind = font_u8(g, at)?
+        at += 1
+        let again: u64 = 1
+        if kind & 8u32 != 0u32 { again += font_u8(g, at)?.to_u64(); at += 1 }
+        for _ in 0..again {
+            if done == count { break }
+            out.push(FontPoint { x: 0.0, y: 0.0, on: kind & 1u32 != 0u32, last: false })
+            done += 1
+        }
+    }
+    let before: i64 = -1
+    for r in 0..rings {
+        let end = font_u16(g, 10 + r * 2)?.to_i64()
+        if end <= before || end >= count.to_i64() { fail .Broken }
+        out[start + end.to_u64()].last = true
+        before = end
+    }
+    at = font_along(g, kinds, at, start, false, mut out)?
+    let _ = font_along(g, kinds, at, start, true, mut out)?
+}
+
+/// Reads the x or the y of all points from `start` on: each is told as the step from the one before. Gives the place behind them.
+priv fn font_along(g: [u8], kinds: u64, from: u64, start: u64, upright: bool, mut out: Vec<FontPoint>) -> u64 fails { FontError } {
+    let (small, same) = if upright { (4u32, 32u32) } else { (2u32, 16u32) }
+    let (at, k, i, sum): (u64, u64, u64, i32) = (from, kinds, start, 0)
+    while i < out.len() {
+        let kind = font_u8(g, k)?
+        k += 1
+        let again: u64 = 1
+        if kind & 8u32 != 0u32 { again += font_u8(g, k)?.to_u64(); k += 1 }
+        for _ in 0..again {
+            if i == out.len() { break }
+            if kind & small != 0u32 {
+                let step = font_u8(g, at)?.to_i32()
+                at += 1
+                sum += if kind & same != 0u32 { step } else { -step }
+            } else if kind & same == 0u32 { sum += font_i16(g, at)?; at += 2 }
+            if upright { out[i].y = sum.to_f32() } else { out[i].x = sum.to_f32() }
+            i += 1
+        }
+    }
+    at
+}
+
+/// A shape made of others, each moved, and perhaps made larger or turned.
+priv fn font_joined(f: Font, g: [u8], mut out: Vec<FontPoint>, deep: u32, mut parts: u32) fails { FontError } {
+    let whole = out.len()
+    let at: u64 = 10
+    while true {
+        let (kind, shape) = (font_u16(g, at)?, font_u16(g, at + 2)?)
+        at += 4
+        let (p, q): (i32, i32) = (0, 0)
+        let by_place = kind & 2u32 != 0u32
+        if kind & 1u32 != 0u32 { p = font_i16(g, at)?; q = font_i16(g, at + 2)?; at += 4 } else {
+            p = font_u8(g, at)?.to_i32()
+            q = font_u8(g, at + 1)?.to_i32()
+            if by_place { if p > 127i32 { p -= 256i32 }; if q > 127i32 { q -= 256i32 } }
+            at += 2
+        }
+        let (xx, xy, yx, yy): (f32, f32, f32, f32) = (1.0, 0.0, 0.0, 1.0)
+        if kind & 8u32 != 0u32 { xx = font_part(g, at)?; yy = xx; at += 2 }
+        else if kind & 0x40u32 != 0u32 { xx = font_part(g, at)?; yy = font_part(g, at + 2)?; at += 4 }
+        else if kind & 0x80u32 != 0u32 { xx = font_part(g, at)?; xy = font_part(g, at + 2)?; yx = font_part(g, at + 4)?; yy = font_part(g, at + 6)?; at += 8 }
+
+        let mine = out.len()
+        font_points(f, shape, mut out, deep + 1u32, mut parts)?
+        for i in mine..out.len() { let o = out[i]; out[i].x = o.x * xx + o.y * yx; out[i].y = o.x * xy + o.y * yy }
+        let (dx, dy) = (p.to_f32(), q.to_f32())
+        if !by_place {
+            // Not a place but two points that have to meet: one of those before, one of the new ones.
+            if p < 0i32 || q < 0i32 { fail .Broken }
+            let (a, c) = (whole + p.to_u64(), mine + q.to_u64())
+            if a >= mine || c >= out.len() { fail .Broken }
+            dx = out[a].x - out[c].x
+            dy = out[a].y - out[c].y
+        }
+        for i in mine..out.len() { out[i].x += dx; out[i].y += dy }
+        if kind & 0x20u32 == 0u32 { break }
+    }
+}
+/// A number between -2 and 2.
+priv fn font_part(g: [u8], at: u64) -> f32 fails { FontError } { font_i16(g, at)?.to_f32() / 16384.0f32 }

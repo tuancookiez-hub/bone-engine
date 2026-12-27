@@ -1,0 +1,234 @@
+/// Text with real fonts. Each letter is drawn once onto a sheet of dots of its own; from then on writing only pushes pictures.
+///
+///     let t = games.Text.new(1024u32, 1024u32)
+///     let font = t.add(games.Font.read(std.sys.Fs.read("my-font.ttf")?)?)
+///     let plain = t.style(font, 28.0)
+///     let hits = t.style(font, 40.0, 3.0)                      // with a dark rim of 3
+///     t.prepare(plain, games.TEXT_LETTERS)?
+///     t.prepare(hits, "0123456789")?
+///     g.painter.sheet(t.dots.view_of(), t.w, t.h)              // once, after all letters were asked for
+///     t.handed_over()
+///
+///     t.write(mut g.pictures, plain, "Hello", 40.0, 30.0, games.TextLook {})
+///     t.write(mut g.pictures, plain, long, 640.0, 200.0, games.TextLook { side: .Middle, wrap: 500.0, tint: games.tint(1.0, 0.9, 0.6) })
+///     t.number(mut g.pictures, hits, damage, x, y, games.TextLook { side: .Middle, stand: .Middle, still: false })
+///
+/// A letter nobody prepared is drawn when it is first written. `changed` is true then, and the sheet has to go to the card again.
+/// How text is laid out is in `games/text_write.blood`.
+namespace games
+
+/// All letters, digits and signs of English.
+pub const TEXT_LETTERS: str = " !\"#$$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+/// A font in a size, from `Text.style`.
+@derive(Copy)
+pub struct TextStyle { priv n: u64 }
+
+@derive(Copy)
+struct TextFace {
+    font: u64
+    /// On the page, and in dots on the sheet.
+    size: f32
+    dots: f32
+    rim: f32
+    rim_tint: u32
+    /// Dots for each unit of the font.
+    scale: f32
+    /// Small letters are drawn four times, each a quarter of a dot further right. Otherwise they are blurred or stand unevenly.
+    steps: u32
+    /// In dots: from the top of a line to where the letters stand, and from one line to the next.
+    up: f32
+    line: f32
+}
+
+/// One letter on the sheet, in dots. `x`, `y`: its middle from where it stands on the line. Without a picture when `w` is 0, such as a space.
+@derive(Copy)
+struct TextLetter { shape: u32, wide: f32, x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, from: u32 = 0, to: u32 = 0 }
+
+/// A strip of the sheet with letters side by side.
+@derive(Copy)
+struct TextShelf { y: u32, h: u32, x: u32 }
+
+pub struct Text {
+    /// The sheet: red in the lowest byte, colours multiplied by how solid they are, as the card wants it.
+    pub dots: Vec<u32>
+    pub w: u32
+    pub h: u32
+    /// New letters came since `handed_over`, all in the rows from `fresh_from` to before `fresh_to`.
+    pub changed: bool = false
+    pub fresh_from: u32 = 0
+    pub fresh_to: u32 = 0
+    /// How many letters could not be drawn, because the sheet is full or the font is broken there, and why the last one. They leave a gap.
+    pub failed: u64 = 0
+    pub trouble: Option<FontError> = .None
+    /// Dots for each unit of the page.
+    priv dense: f32
+    /// Where this sheet lies when it is part of a larger one.
+    priv sheet_x: u32 = 0
+    priv sheet_y: u32 = 0
+    priv sheet_w: u32
+    priv sheet_h: u32
+    priv fonts: Vec<Font> = []
+    priv faces: Vec<TextFace> = []
+    priv letters: Vec<TextLetter> = []
+    /// Where in `letters`: the first 128 characters of each style straight away, four steps each; all others by a table.
+    priv quick: Vec<u32> = []
+    priv others: Map<u64, u32>
+    priv shelves: Vec<TextShelf> = []
+    priv drawing: FontDrawing = FontDrawing {}
+}
+
+const TEXT_NONE: u32 = 0xffffffff
+
+/// An empty sheet of `w` by `h` dots. 1024 by 1024 holds some ten styles of English. `dense` is how many dots of the screen one unit of the page has,
+/// such as 2.0 for a page of 640 by 360 in a window of 1280 by 720: letters are drawn that much larger, so that they stay sharp.
+pub fn Text.new(w: u32, h: u32, dense: f32 = 1.0) -> Text {
+    assert w > 0u32 && h > 0u32 && dense > 0.0f32
+    Text { dots: Vec.filled(w.to_u64() * h.to_u64(), 0u32), w, h, dense, sheet_w: w, sheet_h: h, others: Map.new() }
+}
+
+/// For a game with one sheet for everything: the letters will lie at `x`, `y` of a sheet of `w` by `h`. Before the first letter. Then `copy_into`.
+pub fn Text.part_of(mut t: Text, x: u32, y: u32, w: u32, h: u32) {
+    assert t.letters.len() == 0 && x + t.w <= w && y + t.h <= h
+    t.sheet_x = x
+    t.sheet_y = y
+    t.sheet_w = w
+    t.sheet_h = h
+}
+
+/// Copies the letters to their place on the larger sheet.
+pub fn Text.copy_into(t: Text, mut sheet: Vec<u32>) {
+    assert sheet.len() == t.sheet_w.to_u64() * t.sheet_h.to_u64()
+    for y in 0u64..t.h.to_u64() {
+        let (from, to) = (y * t.w.to_u64(), (y + t.sheet_y.to_u64()) * t.sheet_w.to_u64() + t.sheet_x.to_u64())
+        for x in 0u64..t.w.to_u64() { sheet[to + x] = t.dots[from + x] }
+    }
+}
+
+/// Call it after the sheet was given to the card.
+pub fn Text.handed_over(mut t: Text) {
+    t.changed = false
+    t.fresh_from = 0u32
+    t.fresh_to = 0u32
+}
+
+/// Takes a font in and gives its number, for `style`.
+pub fn Text.add(mut t: Text, move font: Font) -> u64 {
+    t.fonts.push(font)
+    t.fonts.len() - 1
+}
+
+/// A font in a size, from 4 to 512. With `rim` every letter gets a border that wide outside. `rim_tint` is multiplied by the tint of the text, so a dark rim stays
+/// dark in any colour. Text can also be written in another size than its style's, but is a little softer then.
+pub fn Text.style(mut t: Text, font: u64, size: f32, rim: f32 = 0.0, rim_tint: u32 = 0xff000000u32) -> TextStyle {
+    let size = std.f32.clamp(size, 4.0f32, 512.0f32)
+    let dots = size * t.dense
+    let f = t.fonts[font]
+    let scale = dots / f.units
+    let (up, line) = (f.up * scale, (f.up + f.down + f.gap) * scale)
+    let rim = std.f32.clamp(rim * t.dense, 0.0f32, 64.0f32)
+    t.faces.push(TextFace { font, size, dots, rim, rim_tint, scale, steps: if dots <= 24.0f32 && rim == 0.0f32 { 4u32 } else { 1u32 }, up, line })
+    for _ in 0u64..512 { t.quick.push(TEXT_NONE) }
+    TextStyle { n: t.faces.len() - 1 }
+}
+
+/// Draws letters before they are needed. Fails when one of them cannot be drawn. A letter that the font does not have is an empty box and no failure.
+pub fn Text.prepare(mut t: Text, style: TextStyle, letters: str) fails { FontError } {
+    let before = t.failed
+    let at: u64 = 0
+    while at < letters.len() {
+        let c = std.text.decode_char(letters, at)
+        let code: u32 = c.c
+        at += c.len
+        for step in 0u32..t.faces[style.n].steps { let _ = text_find(mut t, style.n, code, step) }
+    }
+    if t.failed > before { if t.trouble is .Some(why) { fail why } }
+}
+
+/// Whether the font of a style has a letter.
+pub fn Text.has(t: Text, style: TextStyle, code: u32) -> bool { t.fonts[t.faces[style.n].font].shape(code) != 0u32 }
+
+/// Where in `letters` a character lies. Draws it when it is new.
+priv fn text_find(mut t: Text, face: u64, code: u32, step: u32) -> u64 {
+    if code < 128u32 {
+        let k = face * 512 + (code * 4u32 + step).to_u64()
+        let n = t.quick[k]
+        if n != TEXT_NONE { return n.to_u64() }
+        let made = text_make(mut t, face, code, step)
+        t.quick[k] = made.to_u32()
+        return made
+    }
+    let k = (face << 32u64) | (code * 4u32 + step).to_u64()
+    if t.others.lookup(k) is .Some(n) { return n.to_u64() }
+    let made = text_make(mut t, face, code, step)
+    t.others.insert(k, made.to_u32())
+    made
+}
+
+priv fn text_make(mut t: Text, face: u64, code: u32, step: u32) -> u64 {
+    let a = t.faces[face]
+    // A tab is four spaces wide. Other signs that are only for machines have no room at all.
+    let shape = t.fonts[a.font].shape(if code < 32u32 { 32u32 } else { code })
+    let times: f32 = if code == 9u32 { 4.0 } else if code < 32u32 { 0.0 } else { 1.0 }
+    let letter = TextLetter { shape, wide: t.fonts[a.font].wide(shape) * a.scale * times }
+    if code > 32u32 {
+        try {
+            font_draw(t.fonts[a.font], shape, a.scale, step.to_f32() / 4.0f32, a.rim, std.num.min(t.w, t.h), mut t.drawing)?
+            if t.drawing.w > 0u32 {
+                let (x, y) = text_room(mut t, t.drawing.w, t.drawing.h)?
+                text_copy(mut t, a, x, y)
+                let (w, h) = (t.drawing.w, t.drawing.h)
+                let (from, to) = part(t.sheet_x + x, t.sheet_y + y, w, h, t.sheet_w, t.sheet_h)
+                letter.w = w.to_f32()
+                letter.h = h.to_f32()
+                letter.x = t.drawing.left + letter.w / 2.0f32
+                letter.y = t.drawing.top + letter.h / 2.0f32
+                letter.from = from
+                letter.to = to
+            }
+        } catch { e => { t.failed += 1; t.trouble = .Some(e) } }
+    }
+    t.letters.push(letter)
+    t.letters.len() - 1
+}
+
+/// Room for `w` by `h` dots: on the strip that fits best, or on a new one.
+priv fn text_room(mut t: Text, w: u32, h: u32) -> (u32, u32) fails { FontError } {
+    let (best, waste, low): (Option<u64>, u32, u32) = (.None, 0xffffffff, 0)
+    for i in 0..t.shelves.len() {
+        let s = t.shelves[i]
+        low = s.y + s.h
+        if s.h >= h && s.x + w <= t.w && s.h - h < waste { best = .Some(i); waste = s.h - h }
+    }
+    let fresh = low + h <= t.h
+    if best is .Some(i) {
+        // Not a low letter on a high strip while there is room for one of its own.
+        if waste <= h / 4u32 + 2u32 || !fresh {
+            let s = t.shelves[i]
+            t.shelves[i].x = s.x + w
+            return (s.x, s.y)
+        }
+    }
+    if !fresh || w > t.w { fail .Full }
+    t.shelves.push(TextShelf { y: low, h, x: w })
+    (0u32, low)
+}
+
+/// The letter white, the rim behind it.
+priv fn text_copy(mut t: Text, a: TextFace, x: u32, y: u32) {
+    let (w, h) = (t.drawing.w.to_u64(), t.drawing.h.to_u64())
+    let (r, g, b, solid) = ((a.rim_tint & 255u32).to_f32(), ((a.rim_tint >> 8u32) & 255u32).to_f32(), ((a.rim_tint >> 16u32) & 255u32).to_f32(), (a.rim_tint >> 24u32).to_f32())
+    for row in 0..h {
+        let to = (y.to_u64() + row) * t.w.to_u64() + x.to_u64()
+        for i in 0..w {
+            let c = t.drawing.cover[row * w + i]
+            let under = if a.rim > 0.0f32 { t.drawing.rim[row * w + i] * (1.0f32 - c) } else { 0.0f32 }
+            let white = c * 255.0f32 + 0.5f32
+            t.dots[to + i] = (white + r * under).to_u32() | ((white + g * under).to_u32() << 8u32) | ((white + b * under).to_u32() << 16u32) | ((white + solid * under).to_u32() << 24u32)
+        }
+    }
+    if !t.changed { t.fresh_from = y; t.fresh_to = y }
+    t.changed = true
+    t.fresh_from = std.num.min(t.fresh_from, y)
+    t.fresh_to = std.num.max(t.fresh_to, y + t.drawing.h)
+}
