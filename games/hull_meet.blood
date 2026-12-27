@@ -1,0 +1,225 @@
+/// Where two shapes in 3D touch: up to four places, enough for a box to stand on another. Not for use in games: `Hulls` calls it.
+namespace games
+
+/// One place: on the first body, on the second, and how far apart these are along the way between them.
+@derive(Copy)
+priv struct HullSpot { a: V3, b: V3, far: f32, way: V3 }
+
+/// Room to work in, kept so that no step asks for new memory.
+priv struct HullDesk {
+    one: Vec<V3> = []
+    two: Vec<V3> = []
+    cut: Vec<V3> = []
+    spots: Vec<HullSpot> = []
+    /// Those that stay.
+    best: Vec<HullSpot> = []
+    near: Vec<u32> = []
+    todo: Vec<u32> = []
+    threes: Vec<u32> = []
+}
+
+/// The side of a shape that looks most in a direction: its corners, and where it looks. A pill has only two ends, a ball one place.
+priv fn hull_face(c: HullCore, shapes: [HullShape], way: V3, mut out: Vec<V3>) -> V3 {
+    out.clear()
+    match c.form {
+        .Ball => { out.push(c.at.plus(way.times(c.r))); way }
+        .Pill => {
+            let (end, skin) = (c.y.times(c.half.y), c.at.plus(way.times(c.r)))
+            out.push(skin.minus(end))
+            out.push(skin.plus(end))
+            way
+        }
+        .Ground => {
+            for p in [c.x, c.y, c.z] { out.push(c.at.plus(p)) }
+            c.half
+        }
+        .Box => {
+            let (x, y, z) = (c.x.dot(way), c.y.dot(way), c.z.dot(way))
+            let (n, u, v) = if x.abs() >= y.abs() && x.abs() >= z.abs() { (c.x.times(if x < 0.0f32 { -c.half.x } else { c.half.x }), c.y.times(c.half.y), c.z.times(c.half.z)) }
+                else if y.abs() >= z.abs() { (c.y.times(if y < 0.0f32 { -c.half.y } else { c.half.y }), c.z.times(c.half.z), c.x.times(c.half.x)) }
+                else { (c.z.times(if z < 0.0f32 { -c.half.z } else { c.half.z }), c.x.times(c.half.x), c.y.times(c.half.y)) }
+            let m = c.at.plus(n)
+            out.push(m.minus(u).minus(v))
+            out.push(m.plus(u).minus(v))
+            out.push(m.plus(u).plus(v))
+            out.push(m.minus(u).plus(v))
+            n.unit()
+        }
+        .Points => {
+            let to = hull_in(c.x, c.y, c.z, way)
+            let s = shapes[c.shape.to_u64()]
+            let (best, at): (f32, u64) = (-2.0, 0)
+            for i in 0..s.sides.len() { let d = s.sides[i].way.dot(to); if d > best { best = d; at = i } }
+            let side = s.sides[at]
+            for i in side.from..side.from + side.count { out.push(c.at.plus(hull_out(c.x, c.y, c.z, s.points[s.rim[i.to_u64()].to_u64()]))) }
+            hull_out(c.x, c.y, c.z, side.way)
+        }
+    }
+}
+
+/// Cuts away what lies beside `rim`, as seen along `way`. A closed row of corners, or a line of two.
+priv fn hull_cut(mut what: Vec<V3>, rim: Vec<V3>, way: V3, mut spare: Vec<V3>) {
+    let mid = V3 {}
+    for p in rim { mid = mid.plus(p) }
+    mid = mid.times(1.0f32 / rim.len().to_f32())
+    for i in 0..rim.len() {
+        let (p, q) = (rim[i], rim[(i + 1) % rim.len()])
+        let out = q.minus(p).cross(way)
+        if out.dot(out) < 0.0000000001f32 { continue }
+        out = out.unit()
+        if out.dot(mid.minus(p)) > 0.0f32 { out = out.times(-1.0) }
+        let far = out.dot(p) + 0.00001f32
+        spare.clear()
+        let n = what.len()
+        if n == 0 { return }
+        if n == 2 {
+            let (a, b) = (what[0], what[1])
+            let (da, db) = (out.dot(a) - far, out.dot(b) - far)
+            if da > 0.0f32 && db > 0.0f32 { what.clear(); return }
+            if da > 0.0f32 { a = a.plus(b.minus(a).times(da / (da - db))) } else if db > 0.0f32 { b = a.plus(b.minus(a).times(da / (da - db))) }
+            what[0] = a
+            what[1] = b
+            continue
+        }
+        for k in 0..n {
+            let (a, b) = (what[k], what[(k + 1) % n])
+            let (da, db) = (out.dot(a) - far, out.dot(b) - far)
+            if da <= 0.0f32 { spare.push(a) }
+            if (da <= 0.0f32) != (db <= 0.0f32) { spare.push(a.plus(b.minus(a).times(da / (da - db)))) }
+        }
+        what.clear()
+        for p in spare { what.push(p) }
+        // Two that are left of a closed row are not a line of two; as good as nothing.
+        if what.len() < 3 { what.clear(); return }
+    }
+}
+
+/// Adds the places where they touch to `d.spots`.
+priv fn hull_spots(a: HullCore, b: HullCore, shapes: [HullShape], g: HullGap, mut d: HullDesk) {
+    let way = g.way
+    if b.form == .Ball {
+        let p = b.at.minus(way.times(b.r))
+        d.spots.push(HullSpot { a: p.minus(way.times(g.far)), b: p, far: g.far, way })
+        return
+    }
+    if a.form == .Ball {
+        let p = a.at.plus(way.times(a.r))
+        d.spots.push(HullSpot { a: p, b: p.plus(way.times(g.far)), far: g.far, way })
+        return
+    }
+    let most = (if g.far > 0.0f32 { g.far } else { 0.0f32 }) + 0.02f32
+    if a.form == .Pill && b.form == .Pill { hull_spots_pills(a, b, g, most, mut d); return }
+    let before = d.spots.len()
+    let na = hull_face(a, shapes, way, mut d.one)
+    let nb = hull_face(b, shapes, way.times(-1.0), mut d.two)
+    // The one that looks more squarely at the other is the ground, and the other is cut to it.
+    let a_is_ground = d.two.len() == 2 || (d.one.len() > 2 && na.dot(way) >= -nb.dot(way))
+    if a_is_ground {
+        let at = d.one[0]
+        let k = na.dot(way)
+        if k > 0.1f32 {
+            hull_cut(mut d.two, d.one, way, mut d.cut)
+            for p in d.two { let far = p.minus(at).dot(na) / k; if far <= most { d.spots.push(HullSpot { a: p.minus(way.times(far)), b: p, far, way }) } }
+        }
+    } else {
+        let at = d.two[0]
+        let k = nb.dot(way)
+        if k < -0.1f32 {
+            hull_cut(mut d.one, d.two, way, mut d.cut)
+            for p in d.one { let far = at.minus(p).dot(nb) / k; if far <= most { d.spots.push(HullSpot { a: p, b: p.plus(way.times(far)), far, way }) } }
+        }
+    }
+    // Beside each other as seen along the way: a triangle leaves that to its neighbours, others touch with a corner.
+    if d.spots.len() == before && a.form != .Ground {
+        let p = b.at.plus(hull_far(b, shapes, way.times(-1.0))).minus(way.times(b.r))
+        d.spots.push(HullSpot { a: p.minus(way.times(g.far)), b: p, far: g.far, way })
+    }
+}
+
+priv fn hull_spots_pills(a: HullCore, b: HullCore, g: HullGap, most: f32, mut d: HullDesk) {
+    let way = g.way
+    let (between, c) = (b.at.minus(a.at), a.y.dot(b.y))
+    let bent = 1.0f32 - c * c
+    if bent < 0.02f32 {
+        // Side by side: both ends of the part they share.
+        let (s, h) = (between.dot(a.y), b.half.y * c.abs())
+        let (from, to) = (std.num.max(s - h, -a.half.y), std.num.min(s + h, a.half.y))
+        if from < to {
+            for t in [from, to] {
+                let p = a.at.plus(a.y.times(t))
+                let q = b.at.plus(b.y.times(hull_limit(p.minus(b.at).dot(b.y), -b.half.y, b.half.y)))
+                let far = q.minus(p).dot(way) - a.r - b.r
+                if far <= most { let e = q.minus(way.times(b.r)); d.spots.push(HullSpot { a: e.minus(way.times(far)), b: e, far, way }) }
+            }
+            return
+        }
+    }
+    let (u, v) = (between.dot(a.y), between.dot(b.y))
+    let s = if bent < 0.0001f32 { 0.0f32 } else { hull_limit((u - c * v) / bent, -a.half.y, a.half.y) }
+    let t = hull_limit(s * c - v, -b.half.y, b.half.y)
+    let p = b.at.plus(b.y.times(t)).minus(way.times(b.r))
+    d.spots.push(HullSpot { a: p.minus(way.times(g.far)), b: p, far: g.far, way })
+}
+
+/// Of the places with about the same way as `d.spots[first]`, moves the deepest and up to three that stand widest around it to `d.best`. Those that were looked at get the way 0.
+priv fn hull_choose(mut d: HullDesk, first: u64) {
+    let way = d.spots[first].way
+    d.best.clear()
+    let deep = first
+    for i in first..d.spots.len() { if d.spots[i].way.dot(way) > 0.99f32 && d.spots[i].far < d.spots[deep].far { deep = i } }
+    let one = d.spots[deep]
+    d.best.push(one)
+    let (at, most): (u64, f32) = (0, 0.000004)
+    for i in first..d.spots.len() { let s = d.spots[i]; if s.way.dot(way) > 0.99f32 { let v = s.b.minus(one.b); let far = v.dot(v); if far > most { most = far; at = i + 1 } } }
+    if at > 0 {
+        let two = d.spots[at - 1]
+        d.best.push(two)
+        let side = two.b.minus(one.b).cross(one.way)
+        let (low, high, low_at, high_at): (f32, f32, u64, u64) = (0.0, 0.0, 0, 0)
+        // Compared with a length: a millimetre beside the line does not count.
+        let least = side.long() * 0.002f32
+        for i in first..d.spots.len() {
+            let s = d.spots[i]
+            if s.way.dot(way) <= 0.99f32 { continue }
+            let far = s.b.minus(one.b).dot(side)
+            if far < low - least { low = far; low_at = i + 1 }
+            if far > high + least { high = far; high_at = i + 1 }
+        }
+        if low_at > 0 { d.best.push(d.spots[low_at - 1]) }
+        if high_at > 0 { d.best.push(d.spots[high_at - 1]) }
+    }
+    for i in first..d.spots.len() { if d.spots[i].way.dot(way) > 0.99f32 { d.spots[i].way = V3 {} } }
+}
+
+/// The way to push something away from a triangle of ground. Where its neighbour goes on flat, an edge is no edge and pushes like the flat side.
+priv fn hull_smooth(three: HullCore, sharp: u32, b: HullCore, shapes: [HullShape], g: HullGap) -> HullGap {
+    let n = three.half
+    if g.way.dot(n) > 0.9999f32 { return g }
+    let bit: u32 = 1
+    for e in [three.y.minus(three.x), three.z.minus(three.y), three.x.minus(three.z)] {
+        if sharp & bit == 0u32 && g.way.dot(e.cross(n)) > 0.01f32 * e.long() {
+            return HullGap { way: n, far: b.at.minus(three.at).dot(n) - hull_reach(three, shapes, n) - hull_reach(b, shapes, n.times(-1.0)) - b.r }
+        }
+        bit = bit << 1u32
+    }
+    g
+}
+
+/// Whether two really overlap, for bodies that only tell.
+priv fn hull_overlap(a: HullCore, b: HullCore, shapes: [HullShape], mut d: HullDesk) -> bool {
+    if a.form != .Ground { return hull_gap(a, b, shapes, 0.0) is .Some(_) }
+    hull_near_threes(a, b, V3 {}, shapes, mut d)
+    let s = shapes[a.shape.to_u64()]
+    for i in d.near { if hull_gap(hull_three(a, s.threes[i.to_u64()]), b, shapes, 0.0) is .Some(_) { return true } }
+    false
+}
+
+/// The triangles near `b` while it goes `way`, into `d.near`.
+priv fn hull_near_threes(ground: HullCore, b: HullCore, way: V3, shapes: [HullShape], mut d: HullDesk) {
+    let (at, half) = hull_around(b, shapes)
+    // As the ground sees it, which may be turned.
+    let (mid, more) = (hull_in(ground.x, ground.y, ground.z, at.plus(way.times(0.5)).minus(ground.at)), half.plus(hull_sizes(way).times(0.5)).plus(v3(0.02, 0.02, 0.02)))
+    let size = hull_in(hull_sizes(ground.x), hull_sizes(ground.y), hull_sizes(ground.z), more)
+    d.near.clear()
+    hull_ground_near(shapes[ground.shape.to_u64()], mid.minus(size), mid.plus(size), mut d.todo, mut d.near)
+}

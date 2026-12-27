@@ -1,0 +1,171 @@
+/// Ground that never moves: any mesh, or hills from a row of heights.
+///
+///     let land = games.hills(heights.view_of(), 65, 2.0)              // 65 heights in each row, 2 metres apart
+///     let model = g.model(land)                                       // what is seen
+///     let shape = hulls.ground(land)                                  // is also what is stood on
+///     hulls.list.put(ground, games.Hull.of(shape, games.v3(0.0, 0.0, 0.0), 0.0))
+///
+/// It is solid from the side its triangles look to. Between two triangles that lie flat to each other nothing bumps, so a floor of many pieces is as smooth as one.
+namespace games
+
+/// A triangle. An edge that has bit 1, 2 or 4 in `sharp` sticks out; at the others the neighbour goes on flat or rises.
+@derive(Copy)
+priv struct HullThree { a: V3, b: V3, c: V3, way: V3, sharp: u32 }
+
+/// A box around some triangles: with `count` 0 there are two more boxes at `from` and `from + 1`, otherwise so many triangles from `from` on.
+@derive(Copy)
+priv struct HullNode { low: V3, high: V3, from: u32, count: u32 }
+
+/// A mesh of hills. `heights` go row by row, from the back to the front (`z` grows), `wide` in each row and `step` metres apart. Its middle is at 0, 0.
+pub fn hills(heights: [f32], wide: u64, step: f32) -> Mesh {
+    let m = Mesh {}
+    if wide < 2 { return m }
+    let deep = heights.len() / wide
+    if deep < 2 { return m }
+    let (left, back) = (-(wide - 1).to_f32() * step / 2.0f32, -(deep - 1).to_f32() * step / 2.0f32)
+    for z in 0..deep { for x in 0..wide {
+        let (l, r) = (if x > 0 { x - 1 } else { x }, if x + 1 < wide { x + 1 } else { x })
+        let (b, f) = (if z > 0 { z - 1 } else { z }, if z + 1 < deep { z + 1 } else { z })
+        let dx = (heights[z * wide + r] - heights[z * wide + l]) / ((r - l).to_f32() * step)
+        let dz = (heights[f * wide + x] - heights[b * wide + x]) / ((f - b).to_f32() * step)
+        let n = v3(-dx, 1.0, -dz).unit()
+        m.corners.push(Corner { x: left + x.to_f32() * step, y: heights[z * wide + x], z: back + z.to_f32() * step, nx: n.x, ny: n.y, nz: n.z, u: x.to_f32(), v: z.to_f32() })
+    } }
+    for z in 0..deep - 1 { for x in 0..wide - 1 {
+        let a = (z * wide + x).to_u32()
+        let c = a + wide.to_u32()
+        for k in [a, c, a + 1u32, a + 1u32, c, c + 1u32] { m.order.push(k) }
+    } }
+    m
+}
+
+/// Makes ground of a mesh, and gives back its number for `Hull.of`.
+pub fn Hulls.ground(mut w: Hulls, mesh: Mesh) -> u32 {
+    let s = HullShape {}
+    let i: u64 = 0
+    while i + 2 < mesh.order.len() {
+        let (a, b, c) = (hull_corner(mesh, i), hull_corner(mesh, i + 1), hull_corner(mesh, i + 2))
+        i += 3
+        let across = b.minus(a).cross(c.minus(a))
+        // One without a size holds nothing.
+        if across.long() > 0.0000001f32 { s.threes.push(HullThree { a, b, c, way: across.unit(), sharp: 7u32 }) }
+    }
+    hull_find_sharp(mut s.threes)
+    if s.threes.len() > 0 { hull_nodes(mut s) }
+    w.shapes.push(s)
+    (w.shapes.len() - 1).to_u32()
+}
+
+priv fn hull_corner(m: Mesh, i: u64) -> V3 { let c = m.corners[m.order[i].to_u64()]; v3(c.x, c.y, c.z) }
+
+@derive(Copy)
+priv struct HullRim { p: V3, q: V3, three: u32, edge: u32 }
+
+priv fn hull_before(a: V3, b: V3) -> bool { if a.x != b.x { a.x < b.x } else if a.y != b.y { a.y < b.y } else { a.z < b.z } }
+priv fn hull_same(a: V3, b: V3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+
+/// Finds for each edge the triangle on its other side.
+priv fn hull_find_sharp(mut threes: Vec<HullThree>) {
+    let rims: Vec<HullRim> = []
+    for i in 0..threes.len() {
+        let t = threes[i]
+        let n: u32 = 0
+        for (p, q) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+            rims.push(if hull_before(p, q) { HullRim { p, q, three: i.to_u32(), edge: n } } else { HullRim { p: q, q: p, three: i.to_u32(), edge: n } })
+            n += 1u32
+        }
+    }
+    rims.sort_unstable_by { (a: HullRim, b: HullRim) -> std.Ordering =>
+        if hull_before(a.p, b.p) { .Less } else if hull_before(b.p, a.p) { .Greater } else if hull_before(a.q, b.q) { .Less } else if hull_before(b.q, a.q) { .Greater } else { a.three.cmp(b.three) }
+    }
+    let k: u64 = 0
+    while k + 1 < rims.len() {
+        let (r, s) = (rims[k], rims[k + 1])
+        k += 1
+        if !hull_same(r.p, s.p) || !hull_same(r.q, s.q) { continue }
+        let (t, u) = (threes[r.three.to_u64()], threes[s.three.to_u64()])
+        // The other one's middle against the plane of this one: below it, the edge sticks out.
+        let mid = u.a.plus(u.b).plus(u.c).times(1.0f32 / 3.0f32)
+        let below = t.way.dot(mid.minus(r.p)) < 0.0f32
+        if below && t.way.dot(u.way) < 0.999f32 { continue }
+        threes[r.three.to_u64()].sharp &= 7u32 ^ (1u32 << r.edge)
+        threes[s.three.to_u64()].sharp &= 7u32 ^ (1u32 << s.edge)
+    }
+}
+
+/// Halves the triangles again and again, always across the longest way.
+priv fn hull_nodes(mut s: HullShape) {
+    s.nodes.push(HullNode { low: V3 {}, high: V3 {}, from: 0u32, count: s.threes.len().to_u32() })
+    let at: u64 = 0
+    let spare: Vec<HullThree> = []
+    while at < s.nodes.len() {
+        let n = s.nodes[at]
+        let (from, to) = (n.from.to_u64(), (n.from + n.count).to_u64())
+        let (low, high) = (s.threes[from].a, s.threes[from].a)
+        for i in from..to { let t = s.threes[i]; low = hull_least(hull_least(low, t.a), hull_least(t.b, t.c)); high = hull_largest(hull_largest(high, t.a), hull_largest(t.b, t.c)) }
+        n.low = low
+        n.high = high
+        if n.count > 4u32 {
+            let size = high.minus(low)
+            let mid = low.plus(high)
+            let way = if size.x >= size.y && size.x >= size.z { v3(1.0, 0.0, 0.0) } else if size.z >= size.y { v3(0.0, 0.0, 1.0) } else { v3(0.0, 1.0, 0.0) }
+            let half = way.dot(mid) * 1.5f32
+            spare.clear()
+            let put = from
+            for i in from..to { let t = s.threes[i]; if way.dot(t.a) + way.dot(t.b) + way.dot(t.c) < half { s.threes[put] = t; put += 1 } else { spare.push(t) } }
+            for i in 0..spare.len() { s.threes[put + i] = spare[i] }
+            // All on one side: then simply in the middle.
+            if put == from || put == to { put = (from + to) / 2 }
+            n.from = s.nodes.len().to_u32()
+            n.count = 0u32
+            s.nodes.push(HullNode { low, high, from: from.to_u32(), count: (put - from).to_u32() })
+            s.nodes.push(HullNode { low, high, from: put.to_u32(), count: (to - put).to_u32() })
+        }
+        s.nodes[at] = n
+        at += 1
+    }
+    s.box_at = s.nodes[0].low.plus(s.nodes[0].high).times(0.5)
+    s.box_half = s.nodes[0].high.minus(s.nodes[0].low).times(0.5)
+}
+
+/// The triangles whose box touches this one, added to `out`. `todo` is only a place to note things.
+priv fn hull_ground_near(s: HullShape, low: V3, high: V3, mut todo: Vec<u32>, mut out: Vec<u32>) {
+    if s.nodes.len() == 0 { return }
+    todo.clear()
+    todo.push(0u32)
+    while todo.len() > 0 {
+        let n = s.nodes[todo[todo.len() - 1].to_u64()]
+        todo.truncate(todo.len() - 1)
+        if n.low.x > high.x || n.high.x < low.x || n.low.y > high.y || n.high.y < low.y || n.low.z > high.z || n.high.z < low.z { continue }
+        if n.count == 0u32 { todo.push(n.from + 1u32); todo.push(n.from); continue }
+        for i in n.from..n.from + n.count { out.push(i) }
+    }
+}
+
+/// The same for a way: every box that a ray grown by `grow` passes.
+priv fn hull_ground_way(s: HullShape, from: V3, way: V3, grow: V3, mut todo: Vec<u32>, mut out: Vec<u32>) {
+    if s.nodes.len() == 0 { return }
+    todo.clear()
+    todo.push(0u32)
+    while todo.len() > 0 {
+        let n = s.nodes[todo[todo.len() - 1].to_u64()]
+        todo.truncate(todo.len() - 1)
+        if !hull_way_box(from, way, n.low.minus(grow), n.high.plus(grow)) { continue }
+        if n.count == 0u32 { todo.push(n.from + 1u32); todo.push(n.from); continue }
+        for i in n.from..n.from + n.count { out.push(i) }
+    }
+}
+
+/// Whether a way comes through an upright box.
+priv fn hull_way_box(from: V3, way: V3, low: V3, high: V3) -> bool {
+    let (a, b): (f32, f32) = (0.0, 1.0)
+    for (p, d, l, h) in [(from.x, way.x, low.x, high.x), (from.y, way.y, low.y, high.y), (from.z, way.z, low.z, high.z)] {
+        if d.abs() < 0.0000001f32 { if p < l || p > h { return false }; continue }
+        let (s, e) = ((l - p) / d, (h - p) / d)
+        if s > e { let t = s; s = e; e = t }
+        if s > a { a = s }
+        if e < b { b = e }
+        if a > b { return false }
+    }
+    true
+}

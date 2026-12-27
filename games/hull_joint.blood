@@ -1,0 +1,372 @@
+/// Joints in 3D: a chain, a door, a lift, a car, a rag doll.
+///
+///     hulls.join(link, games.HullJoint.ball(last_link, place))                                   // hangs `link` on `last_link` at this place in the world
+///     hulls.join(lamp, games.HullJoint.ball(games.NOBODY, place))                                // on the world itself
+///     hulls.join(door, games.HullJoint.hinge(frame, place, games.v3(0.0, 1.0, 0.0), -1.6, 1.6))  // turns around an axis, that far to each side
+///     hulls.join(wheel, games.HullJoint.wheel(car, place, games.v3(1.0, 0.0, 0.0)))              // turns, and sits on a spring
+///
+/// The joint belongs to the entity that is named first; put both bodies in their places before. For a second joint on the same body spawn an entity for it and use `join_as`.
+/// Two that are joined do not touch each other, unless `meets` is set.
+///
+/// Motors are fields that may change at any time, in `hulls.joints`:
+///
+///     if hulls.joints.find(wheel) is .Some(i) { hulls.joints.items[i].drive = 20.0; hulls.joints.items[i].force = 300.0; hulls.joints.items[i].steer = 0.4 }
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum HullJointKind {
+    /// Turns every way around a place. `high` limits how far it bends, `twist` how far it turns around its own `axis`.
+    Ball,
+    /// Turns around `axis` only, from `low` to `high` radians.
+    Hinge,
+    /// Slides along `axis` only, from `low` to `high` metres.
+    Slider,
+    Fixed,
+    /// Holds two places `long` metres apart: with `stiff` 0 like a rod, else like a spring that swings `stiff` times a second. With `rope` it only pulls.
+    Spring,
+    /// Turns around `axis`, and goes up and down along `up` on a spring, by `high` metres at most. `steer` turns the axis around `up`.
+    Wheel,
+}
+
+@derive(Copy)
+pub struct HullJoint {
+    pub kind: HullJointKind
+    /// The other body, or `NOBODY` for the world.
+    pub to: Entity = NOBODY
+    /// The body that hangs on it. `join` fills it in.
+    pub who: Entity = NOBODY
+    /// Where the joint is, in the world, at the moment of joining. For a spring: where it is tied to `who`, and to the other.
+    pub at: V3 = V3 {}
+    pub at_other: V3 = V3 {}
+    pub axis: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub up: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub low: f32 = -1000000.0
+    pub high: f32 = 1000000.0
+    pub twist: f32 = 1000000.0
+    /// The motor of a hinge or wheel (radians a second) or slider (metres a second), and how strong it is. With `drive` 0 it is a brake. On a ball `force` is stiffness, like that of a neck.
+    pub drive: f32 = 0.0
+    pub force: f32 = 0.0
+    pub steer: f32 = 0.0
+    /// How often a spring swings in a second, and how quickly it calms down: 0 never, 1 at once.
+    pub stiff: f32 = 0.0
+    pub damp: f32 = 0.5
+    pub long: f32 = 0.0
+    pub rope: bool = false
+    /// It breaks when it is pulled harder than so many newtons. 0: never.
+    pub snap: f32 = 0.0
+    /// The two also touch each other.
+    pub meets: bool = false
+    /// What the engine keeps: how both sit on the joint, and how hard it pulled.
+    pub set: HullSet = HullSet {}
+    pub kept: HullKept = HullKept {}
+}
+
+/// The joint as each body sees it: a place and two directions, for `to` and for `who`, and how they were turned to each other.
+@derive(Copy)
+pub struct HullSet { pub a: V3 = V3 {}, pub b: V3 = V3 {}, pub axis_a: V3 = V3 {}, pub axis_b: V3 = V3 {}, pub side_a: V3 = V3 {}, pub side_b: V3 = V3 {}, pub up: V3 = V3 {}, pub base: Spin = Spin {} }
+@derive(Copy)
+pub struct HullKept { pub line: V3 = V3 {}, pub turn: V3 = V3 {}, pub soft: V3 = V3 {}, pub low: f32 = 0.0, pub high: f32 = 0.0, pub twist_low: f32 = 0.0, pub twist_high: f32 = 0.0, pub drive: f32 = 0.0, pub spring: f32 = 0.0 }
+
+/// `bend`: how far it may lean from where it is now, `twist`: how far it may turn around `axis`, the direction in which the limb goes.
+pub fn HullJoint.ball(to: Entity, at: V3, axis: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }, bend: f32 = 1000000.0, twist: f32 = 1000000.0) -> HullJoint { HullJoint { kind: .Ball, to, at, axis, high: bend, twist } }
+pub fn HullJoint.hinge(to: Entity, at: V3, axis: V3, low: f32 = -1000000.0, high: f32 = 1000000.0) -> HullJoint { HullJoint { kind: .Hinge, to, at, axis, low, high } }
+pub fn HullJoint.slider(to: Entity, at: V3, axis: V3, low: f32 = -1000000.0, high: f32 = 1000000.0) -> HullJoint { HullJoint { kind: .Slider, to, at, axis, low, high } }
+pub fn HullJoint.fixed(to: Entity, at: V3) -> HullJoint { HullJoint { kind: .Fixed, to, at } }
+/// From a place on the body itself to one on the other. As long as it is now.
+pub fn HullJoint.spring(to: Entity, at: V3, at_other: V3, stiff: f32 = 2.0, damp: f32 = 0.3) -> HullJoint { HullJoint { kind: .Spring, to, at, at_other, stiff, damp, long: at.minus(at_other).long() } }
+pub fn HullJoint.rod(to: Entity, at: V3, at_other: V3) -> HullJoint { HullJoint.spring(to, at, at_other, 0.0, 0.0) }
+pub fn HullJoint.rope(to: Entity, at: V3, at_other: V3) -> HullJoint { HullJoint { rope: true, ..HullJoint.spring(to, at, at_other, 0.0, 0.0) } }
+pub fn HullJoint.wheel(car: Entity, at: V3, axis: V3, travel: f32 = 0.2) -> HullJoint { HullJoint { kind: .Wheel, to: car, at, axis, low: -travel, high: travel, stiff: 4.0, damp: 0.7 } }
+
+/// Hangs a body on another one, or on the world. One that had a joint gets this one instead.
+pub fn Hulls.join(mut w: Hulls, who: Entity, joint: HullJoint) { w.join_as(who, who, joint) }
+
+/// The same, with the joint in the hands of an entity of its own.
+pub fn Hulls.join_as(mut w: Hulls, owner: Entity, who: Entity, joint: HullJoint) {
+    let .Some(ib) = w.list.find(who) else { return }
+    let (pb, qb) = hull_do_joint_body(w, ib)
+    let (pa, qa) = (V3 {}, Spin {})
+    if w.list.find(joint.to) is .Some(ia) { let (p, q) = hull_do_joint_body(w, ia); pa = p; qa = q }
+    let j = joint
+    j.who = who
+    j.axis = j.axis.unit()
+    let (ra, rb) = (hull_back(qa), hull_back(qb))
+    let other = if j.kind == .Spring { j.at_other } else { j.at }
+    let side = hull_sides(j.axis).0
+    j.set = HullSet {
+        a: ra.turn(other.minus(pa)), b: rb.turn(j.at.minus(pb)), axis_a: ra.turn(j.axis), axis_b: rb.turn(j.axis), side_a: ra.turn(side), side_b: rb.turn(side),
+        up: ra.turn(j.up.unit()), base: hull_spin_unit(qb.then(ra)),
+    }
+    j.kept = HullKept {}
+    w.joints.put(owner, j)
+    w.wake(who)
+    w.wake(j.to)
+}
+
+/// Takes the joint of an entity away.
+pub fn Hulls.unjoin(mut w: Hulls, owner: Entity) {
+    let .Some(j) = w.joints.get(owner) else { return }
+    let _ = w.joints.take(owner)
+    w.wake(j.who)
+    w.wake(j.to)
+}
+
+/// How far a hinge or a wheel has turned since it was joined, or how far a slider has gone.
+pub fn Hulls.turned(w: Hulls, owner: Entity) -> f32 {
+    let .Some(j) = w.joints.get(owner) else { return 0.0 }
+    let .Some(ib) = w.list.find(j.who) else { return 0.0 }
+    let (pb, qb) = hull_do_joint_body(w, ib)
+    let (pa, qa) = (V3 {}, Spin {})
+    if w.list.find(j.to) is .Some(ia) { let (p, q) = hull_do_joint_body(w, ia); pa = p; qa = q }
+    if j.kind == .Slider { return pb.plus(qb.turn(j.set.b)).minus(pa.plus(qa.turn(j.set.a))).dot(qa.turn(j.set.axis_a)) }
+    hull_angle(qa.turn(j.set.axis_a), qa.turn(j.set.side_a), qb.turn(j.set.side_b))
+}
+
+/// The middle of a body's weight, and how it is turned.
+priv fn hull_do_joint_body(w: Hulls, i: u64) -> (V3, Spin) {
+    let h = w.list.items[i]
+    (hull_core(h, w.shapes.view_of()).at, h.spin)
+}
+
+/// From one direction to another, seen along an axis.
+priv fn hull_angle(axis: V3, from: V3, to: V3) -> f32 { std.f32.atan2(from.cross(to).dot(axis), from.dot(to)) }
+
+@derive(Copy)
+priv struct HullLink { a: u32, b: u32, n: u32, next: u32, between: V3 }
+
+/// What to do with the joints: push again as hard as last time, bring them together, or only take away wrong speeds.
+@derive(Copy, Eq)
+priv enum HullTurn { Again, Back, Calm }
+
+/// Finds the bodies of all joints for this step.
+priv fn hull_do_link_up(mut w: Hulls) {
+    w.links.clear()
+    w.snapped.clear()
+    if w.joints.len() == 0 { return }
+    let n = w.list.items.len()
+    w.tied.clear()
+    for _ in 0..n { w.tied.push(BODY_NONE) }
+    let i: u64 = 0
+    while i < w.joints.len() {
+        let j = w.joints.items[i]
+        let (ib, ia) = (w.list.find(j.who), w.list.find(j.to))
+        // Without one of the two there is nothing to hold.
+        if ib is .None || (ia is .None && j.to != NOBODY) {
+            if ib is .Some(k) { w.wake(w.list.owners[k]) }
+            if ia is .Some(k) { w.wake(w.list.owners[k]) }
+            let _ = w.joints.take(w.joints.owners[i])
+            continue
+        }
+        i += 1
+        let (b, a) = (ib ?? 0, ia ?? n)
+        if (j.force > 0.0f32 && j.drive != 0.0f32) && w.list.items[b].asleep { hull_do_wake_pile(mut w, w.list.items[b].pile); w.lights[b] = hull_light(w.list.items[b], w.cores[b], w.shapes.view_of()) }
+        w.links.push(HullLink { a: a.to_u32(), b: b.to_u32(), n: (i - 1).to_u32(), next: w.tied[b], between: w.cores[b].at.minus(if a < n { w.cores[a].at } else { V3 {} }) })
+        w.tied[b] = (w.links.len() - 1).to_u32()
+    }
+}
+
+/// Whether a joint holds these two that does not want them to touch.
+priv fn hull_do_is_tied(w: Hulls, a: u64, b: u64) -> bool {
+    if w.links.len() == 0 { return false }
+    for (x, y) in [(a, b), (b, a)] {
+        let at = w.tied[x]
+        while at != BODY_NONE {
+            let l = w.links[at.to_u64()]
+            if l.a.to_u64() == y && !w.joints.items[l.n.to_u64()].meets { return true }
+            at = l.next
+        }
+    }
+    false
+}
+
+priv fn hull_do_pull_links(mut w: Hulls, h: f32, turn: HullTurn) {
+    for k in 0..w.links.len() {
+        let l = w.links[k]
+        let (ia, ib) = (l.a.to_u64(), l.b.to_u64())
+        let (la, lb) = (w.lights[ia], w.lights[ib])
+        if la.inverse + lb.inverse == 0.0f32 { continue }
+        let p = HullPull { a: w.moves[ia], b: w.moves[ib], la, lb, h, turn, soft: hull_soft(std.num.min(0.25f32 / h, 60.0f32), 2.0, h) }
+        hull_link(mut p, mut w.joints.items[l.n.to_u64()], l.between)
+        w.moves[ia] = p.a
+        w.moves[ib] = p.b
+    }
+}
+
+priv fn hull_do_snap_links(mut w: Hulls, h: f32) {
+    let any = false
+    for l in w.links {
+        let j = w.joints.items[l.n.to_u64()]
+        let pull = j.kept.line.long() + j.kept.low.abs() + j.kept.high.abs() + j.kept.spring.abs()
+        if j.snap > 0.0f32 && pull > j.snap * h { w.snapped.push(w.joints.owners[l.n.to_u64()]); any = true }
+    }
+    if any { for i in 0..w.snapped.len() { let _ = w.joints.take(w.snapped[i]) } }
+}
+
+/// The method of `body_soft`, with any damping.
+priv fn hull_soft(each_second: f32, damp: f32, h: f32) -> BodySoft {
+    let speed = std.f32.TAU * each_second
+    let a = 2.0f32 * damp + h * speed
+    let b = h * speed * a
+    if b <= 0.0f32 { return BodySoft { bias: 0.0, mass: 0.0, give: 1.0 } }
+    let c = 1.0f32 / (1.0f32 + b)
+    BodySoft { bias: speed / a, mass: b * c, give: c }
+}
+
+/// The two bodies of a joint while it works on them.
+@derive(Copy)
+priv struct HullPull { a: HullMove, b: HullMove, la: HullLight, lb: HullLight, h: f32, turn: HullTurn, soft: BodySoft }
+
+/// One thing a joint wants: that a speed along `way`, or a turning around `a` and `b`, becomes `-bias`, pushing from `low` to `high`.
+@derive(Copy)
+priv struct HullWish { way: V3 = V3 {}, a: V3 = V3 {}, b: V3 = V3 {}, bias: f32 = 0.0, mass: f32 = 1.0, give: f32 = 0.0, low: f32 = -1000000000000.0, high: f32 = 1000000000000.0 }
+
+/// Gives back how hard it pushes now.
+priv fn hull_wish(mut p: HullPull, r: HullWish, before: f32) -> f32 {
+    let push = before
+    let now = before
+    if p.turn != .Again {
+        let k = r.way.dot(r.way) * (p.la.inverse + p.lb.inverse) + r.a.dot(hull_times(p.la.mass, r.a)) + r.b.dot(hull_times(p.lb.mass, r.b))
+        if k <= 0.0f32 { return 0.0 }
+        let speed = r.way.dot(p.b.speed.minus(p.a.speed)) + r.b.dot(p.b.roll) - r.a.dot(p.a.roll)
+        now = hull_limit(before - (speed + r.bias) * r.mass / k - r.give * before, r.low, r.high)
+        push = now - before
+    }
+    p.a.speed = p.a.speed.minus(r.way.times(push * p.la.inverse))
+    p.b.speed = p.b.speed.plus(r.way.times(push * p.lb.inverse))
+    p.a.roll = p.a.roll.minus(hull_times(p.la.mass, r.a.times(push)))
+    p.b.roll = p.b.roll.plus(hull_times(p.lb.mass, r.b.times(push)))
+    now
+}
+
+/// `r` with what it takes to bring `off` to 0.
+priv fn hull_even(p: HullPull, r: HullWish, off: f32) -> HullWish {
+    if p.turn == .Back { HullWish { bias: off * p.soft.bias, mass: p.soft.mass, give: p.soft.give, ..r } } else { r }
+}
+/// `r` with what it takes to keep `room` at 0 or more.
+priv fn hull_at_least(p: HullPull, r: HullWish, room: f32) -> HullWish {
+    if room > 0.0f32 { return HullWish { bias: room / p.h, low: 0.0, ..r } }
+    HullWish { low: 0.0, ..hull_even(p, r, room) }
+}
+priv fn hull_turning(axis: V3) -> HullWish { HullWish { a: axis, b: axis } }
+priv fn hull_back_wish(r: HullWish) -> HullWish { HullWish { way: r.way.times(-1.0), a: r.a.times(-1.0), b: r.b.times(-1.0), ..r } }
+
+/// Keeps `value` between `low` and `high`.
+priv fn hull_between(mut p: HullPull, r: HullWish, value: f32, low: f32, high: f32, mut kept_low: f32, mut kept_high: f32) {
+    if low > -999999.0f32 { kept_low = hull_wish(mut p, hull_at_least(p, r, value - low), kept_low) }
+    if high < 999999.0f32 { kept_high = hull_wish(mut p, hull_at_least(p, hull_back_wish(r), high - value), kept_high) }
+}
+
+/// Holds two places together.
+priv fn hull_hold(mut p: HullPull, ra: V3, rb: V3, off: V3, before: V3) -> V3 {
+    let push = before
+    let now = before
+    if p.turn != .Again {
+        let i = p.la.inverse + p.lb.inverse
+        let k = hull_mass_plus(HullMass { xx: i, yy: i, zz: i }, hull_mass_plus(hull_mass_at(p.la.mass, ra), hull_mass_at(p.lb.mass, rb)))
+        let speed = hull_speed_at(p.b, rb).minus(hull_speed_at(p.a, ra))
+        let (bias, mass, give) = if p.turn == .Back { (p.soft.bias, p.soft.mass, p.soft.give) } else { (0.0f32, 1.0f32, 0.0f32) }
+        push = hull_times(hull_undone(k), speed.plus(off.times(bias))).times(-mass).minus(before.times(give))
+        now = before.plus(push)
+    }
+    hull_push(mut p.a, p.la, ra, push.times(-1.0))
+    hull_push(mut p.b, p.lb, rb, push)
+    now
+}
+
+/// Holds two directions together: `off` is how far `b` is turned too much. With `most` it is only a brake that strong.
+priv fn hull_hold_turn(mut p: HullPull, off: V3, before: V3, most: f32 = -1.0) -> V3 {
+    let push = before
+    let now = before
+    if p.turn != .Again {
+        let k = hull_mass_plus(p.la.mass, p.lb.mass)
+        let (bias, mass, give) = if p.turn == .Back && most < 0.0f32 { (p.soft.bias, p.soft.mass, p.soft.give) } else { (0.0f32, 1.0f32, 0.0f32) }
+        now = before.plus(hull_times(hull_undone(k), p.b.roll.minus(p.a.roll).plus(off.times(bias))).times(-mass)).minus(before.times(give))
+        if most >= 0.0f32 && now.long() > most { now = now.unit().times(most) }
+        push = now.minus(before)
+    }
+    p.a.roll = p.a.roll.minus(hull_times(p.la.mass, push))
+    p.b.roll = p.b.roll.plus(hull_times(p.lb.mass, push))
+    now
+}
+
+priv fn hull_link(mut p: HullPull, mut j: HullJoint, between: V3) {
+    let (qa, qb, s, k) = (p.a.spin, p.b.spin, j.set, j.kept)
+    let (ra, rb) = (qa.turn(s.a), qb.turn(s.b))
+    // From the joint's place on `a` to that on `b`.
+    let off = between.plus(p.b.gone).minus(p.a.gone).plus(rb).minus(ra)
+    let axis = qa.turn(s.axis_a)
+    match j.kind {
+        .Ball => {
+            let own = qb.turn(s.axis_b)
+            if j.force > 0.0f32 { k.soft = hull_hold_turn(mut p, V3 {}, k.soft, j.force * p.h) }
+            if j.high < 999999.0f32 {
+                let across = axis.cross(own)
+                let long = across.long()
+                if long > 0.0001f32 { k.high = hull_wish(mut p, hull_at_least(p, hull_turning(across.times(-1.0f32 / long)), j.high - std.f32.atan2(long, axis.dot(own))), k.high) }
+            }
+            if j.twist < 999999.0f32 && axis.dot(own) > -0.9f32 {
+                // The other's side, without what comes from leaning.
+                let (side, across) = (qb.turn(s.side_b), own.cross(axis))
+                let lean = Spin { x: across.x, y: across.y, z: across.z, w: 1.0f32 + own.dot(axis) }
+                let twist = hull_angle(axis, qa.turn(s.side_a), hull_spin_unit(lean).turn(side))
+                hull_between(mut p, hull_turning(axis.plus(own).unit()), twist, -j.twist, j.twist, mut k.twist_low, mut k.twist_high)
+            }
+            k.line = hull_hold(mut p, ra, rb, off, k.line)
+        }
+        .Hinge => {
+            let turn = hull_turning(axis)
+            if j.force > 0.0f32 { k.drive = hull_wish(mut p, HullWish { bias: -j.drive, low: -j.force * p.h, high: j.force * p.h, ..turn }, k.drive) }
+            let angle = hull_angle(axis, qa.turn(s.side_a), qb.turn(s.side_b))
+            if j.stiff > 0.0f32 { let f = hull_soft(j.stiff, j.damp, p.h); k.spring = hull_wish(mut p, HullWish { bias: angle * f.bias, mass: f.mass, give: f.give, ..turn }, k.spring) }
+            hull_between(mut p, turn, angle, j.low, j.high, mut k.low, mut k.high)
+            hull_keep_axis(mut p, mut k, axis, qb.turn(s.axis_b), qa.turn(s.side_a))
+            k.line = hull_hold(mut p, ra, rb, off, k.line)
+        }
+        .Fixed => {
+            k.turn = hull_hold_turn(mut p, hull_spin_way(hull_back(s.base.then(qa)).then(qb)), k.turn)
+            k.line = hull_hold(mut p, ra, rb, off, k.line)
+        }
+        .Slider => {
+            let arm = ra.plus(off)
+            let along = HullWish { way: axis, a: arm.cross(axis), b: rb.cross(axis) }
+            if j.force > 0.0f32 { k.drive = hull_wish(mut p, HullWish { bias: -j.drive, low: -j.force * p.h, high: j.force * p.h, ..along }, k.drive) }
+            if j.stiff > 0.0f32 { let f = hull_soft(j.stiff, j.damp, p.h); k.spring = hull_wish(mut p, HullWish { bias: off.dot(axis) * f.bias, mass: f.mass, give: f.give, ..along }, k.spring) }
+            hull_between(mut p, along, off.dot(axis), j.low, j.high, mut k.low, mut k.high)
+            k.turn = hull_hold_turn(mut p, hull_spin_way(hull_back(s.base.then(qa)).then(qb)), k.turn)
+            let (u, v) = (qa.turn(s.side_a), axis.cross(qa.turn(s.side_a)))
+            k.line.x = hull_wish(mut p, hull_even(p, HullWish { way: u, a: arm.cross(u), b: rb.cross(u) }, off.dot(u)), k.line.x)
+            k.line.y = hull_wish(mut p, hull_even(p, HullWish { way: v, a: arm.cross(v), b: rb.cross(v) }, off.dot(v)), k.line.y)
+        }
+        .Wheel => {
+            let up = qa.turn(s.up)
+            let axle = if j.steer == 0.0f32 { axis } else { Spin.around(up, j.steer).turn(axis) }
+            let ahead = up.cross(axle).unit()
+            let arm = ra.plus(off)
+            if j.force > 0.0f32 { k.drive = hull_wish(mut p, HullWish { bias: -j.drive, low: -j.force * p.h, high: j.force * p.h, ..hull_turning(axle) }, k.drive) }
+            let along = HullWish { way: up, a: arm.cross(up), b: rb.cross(up) }
+            let f = hull_soft(j.stiff, j.damp, p.h)
+            k.spring = hull_wish(mut p, HullWish { bias: off.dot(up) * f.bias, mass: f.mass, give: f.give, ..along }, k.spring)
+            hull_between(mut p, along, off.dot(up), j.low, j.high, mut k.low, mut k.high)
+            hull_keep_axis(mut p, mut k, axle, qb.turn(s.axis_b), up)
+            k.line.x = hull_wish(mut p, hull_even(p, HullWish { way: ahead, a: arm.cross(ahead), b: rb.cross(ahead) }, off.dot(ahead)), k.line.x)
+            k.line.y = hull_wish(mut p, hull_even(p, HullWish { way: axle, a: arm.cross(axle), b: rb.cross(axle) }, off.dot(axle)), k.line.y)
+        }
+        .Spring => {
+            let far = off.long()
+            let way = if far > 0.0001f32 { off.times(1.0f32 / far) } else { v3(0.0, 1.0, 0.0) }
+            let along = HullWish { way, a: ra.cross(way), b: rb.cross(way) }
+            if j.stiff > 0.0f32 {
+                let f = hull_soft(j.stiff, j.damp, p.h)
+                if !j.rope || far > j.long { k.spring = hull_wish(mut p, HullWish { bias: (far - j.long) * f.bias, mass: f.mass, give: f.give, high: if j.rope { 0.0f32 } else { 1000000000000.0f32 }, ..along }, k.spring) } else { k.spring = 0.0 }
+            } else if j.rope { k.spring = hull_wish(mut p, hull_at_least(p, hull_back_wish(along), j.long - far), k.spring) } else { k.spring = hull_wish(mut p, hull_even(p, along, far - j.long), k.spring) }
+        }
+    }
+    j.kept = k
+}
+
+/// Keeps the axis of `b` on that of `a`; `side` stands upright on it and moves with `a`.
+priv fn hull_keep_axis(mut p: HullPull, mut k: HullKept, axis: V3, own: V3, side: V3) {
+    let (u, v, off) = (side, axis.cross(side), axis.cross(own))
+    k.turn.x = hull_wish(mut p, hull_even(p, hull_turning(u), off.dot(u)), k.turn.x)
+    k.turn.y = hull_wish(mut p, hull_even(p, hull_turning(v), off.dot(v)), k.turn.y)
+}

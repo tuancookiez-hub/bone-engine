@@ -1,0 +1,305 @@
+/// How two shapes in 3D lie to each other. Not for use in games: `Hulls` calls it.
+///
+/// Every form is a core of points with a skin around it: a ball is one point with a thick skin, a pill is two, a box is eight without a skin. While the cores are apart, the way between
+/// them is found by walking towards the nearest place (the method of Gilbert, Johnson and Keerthi). When they overlap, all directions in which they could be parted are tried.
+namespace games
+
+/// A shape at its place in the world. For a triangle `x`, `y`, `z` are its corners seen from `at`, and `half` is where it looks.
+@derive(Copy)
+priv struct HullCore { form: HullForm, at: V3, x: V3, y: V3, z: V3, half: V3, r: f32, shape: u32 }
+
+priv fn hull_core(h: Hull, shapes: [HullShape]) -> HullCore {
+    let (x, y, z) = hull_ways(h.spin)
+    match h.form {
+        .Box => HullCore { form: .Box, at: h.place, x, y, z, half: h.size.times(0.5), r: 0.0, shape: 0u32 }
+        .Ball => HullCore { form: .Ball, at: h.place, x, y, z, half: V3 {}, r: h.size.x * 0.5f32, shape: 0u32 }
+        .Pill => {
+            let r = h.size.x * 0.5f32
+            HullCore { form: .Pill, at: h.place, x, y, z, half: v3(0.0, std.num.max(h.size.y * 0.5f32 - r, 0.0f32), 0.0), r, shape: 0u32 }
+        }
+        _ => HullCore { form: h.form, at: h.place.plus(hull_out(x, y, z, shapes[h.shape.to_u64()].middle)), x, y, z, half: V3 {}, r: 0.0, shape: h.shape }
+    }
+}
+
+/// Where right, up and towards you point for a turned thing.
+@inline
+priv fn hull_ways(q: Spin) -> (V3, V3, V3) {
+    let (xx, yy, zz) = (q.x * q.x * 2.0f32, q.y * q.y * 2.0f32, q.z * q.z * 2.0f32)
+    let (xy, xz, yz) = (q.x * q.y * 2.0f32, q.x * q.z * 2.0f32, q.y * q.z * 2.0f32)
+    let (wx, wy, wz) = (q.w * q.x * 2.0f32, q.w * q.y * 2.0f32, q.w * q.z * 2.0f32)
+    (v3(1.0f32 - yy - zz, xy + wz, xz - wy), v3(xy - wz, 1.0f32 - xx - zz, yz + wx), v3(xz + wy, yz - wx, 1.0f32 - xx - yy))
+}
+
+/// From a thing's own directions to those of the world, and back.
+@inline
+priv fn hull_out(x: V3, y: V3, z: V3, p: V3) -> V3 { v3(x.x * p.x + y.x * p.y + z.x * p.z, x.y * p.x + y.y * p.y + z.y * p.z, x.z * p.x + y.z * p.y + z.z * p.z) }
+@inline
+priv fn hull_in(x: V3, y: V3, z: V3, p: V3) -> V3 { v3(x.dot(p), y.dot(p), z.dot(p)) }
+
+/// A triangle of some ground, as seen from its own middle.
+priv fn hull_three(g: HullCore, t: HullThree) -> HullCore {
+    let mid = t.a.plus(t.b).plus(t.c).times(1.0f32 / 3.0f32)
+    HullCore {
+        form: .Ground, at: g.at.plus(hull_out(g.x, g.y, g.z, mid)), r: 0.0, shape: g.shape, half: hull_out(g.x, g.y, g.z, t.way),
+        x: hull_out(g.x, g.y, g.z, t.a.minus(mid)), y: hull_out(g.x, g.y, g.z, t.b.minus(mid)), z: hull_out(g.x, g.y, g.z, t.c.minus(mid)),
+    }
+}
+
+/// The upright box around it: its middle and half its size.
+priv fn hull_around(c: HullCore, shapes: [HullShape]) -> (V3, V3) {
+    let (at, half) = (c.at, c.half)
+    if c.form == .Points || c.form == .Ground {
+        let s = shapes[c.shape.to_u64()]
+        at = at.plus(hull_out(c.x, c.y, c.z, s.box_at))
+        half = s.box_half
+    }
+    let (x, y, z) = (hull_sizes(c.x), hull_sizes(c.y), hull_sizes(c.z))
+    (at, hull_out(x, y, z, half).plus(v3(c.r, c.r, c.r)))
+}
+
+/// The point of the core that lies farthest in a direction, seen from `at`.
+priv fn hull_far(c: HullCore, shapes: [HullShape], way: V3) -> V3 {
+    match c.form {
+        .Ball => V3 {}
+        .Box => {
+            let (a, b, d) = (if c.x.dot(way) < 0.0f32 { -c.half.x } else { c.half.x }, if c.y.dot(way) < 0.0f32 { -c.half.y } else { c.half.y }, if c.z.dot(way) < 0.0f32 { -c.half.z } else { c.half.z })
+            hull_out(c.x, c.y, c.z, v3(a, b, d))
+        }
+        .Pill => c.y.times(if c.y.dot(way) < 0.0f32 { -c.half.y } else { c.half.y })
+        .Points => {
+            let to = hull_in(c.x, c.y, c.z, way)
+            let (best, at): (f32, u64) = (-std.f32.MAX, 0)
+            let s = shapes[c.shape.to_u64()]
+            for i in 0..s.points.len() { let d = s.points[i].dot(to); if d > best { best = d; at = i } }
+            hull_out(c.x, c.y, c.z, s.points[at])
+        }
+        .Ground => {
+            let (a, b, d) = (c.x.dot(way), c.y.dot(way), c.z.dot(way))
+            if a >= b && a >= d { c.x } else if b >= d { c.y } else { c.z }
+        }
+    }
+}
+
+/// How far it reaches in a direction of length 1, without its skin.
+@inline
+priv fn hull_reach(c: HullCore, shapes: [HullShape], way: V3) -> f32 {
+    if c.form == .Box { return c.x.dot(way).abs() * c.half.x + c.y.dot(way).abs() * c.half.y + c.z.dot(way).abs() * c.half.z }
+    if c.form == .Pill { return c.y.dot(way).abs() * c.half.y }
+    hull_far(c, shapes, way).dot(way)
+}
+
+/// The way from the first shape to the second (length 1), and how far apart they are along it. Below 0 they overlap.
+@derive(Copy)
+priv struct HullGap { way: V3, far: f32 }
+
+@derive(Copy)
+priv struct HullEnd { p: V3 = V3 {}, a: V3 = V3 {}, b: V3 = V3 {}, k: f32 = 0.0 }
+
+/// Where two cores are nearest to each other, seen from the middle of the first. None when they touch.
+@derive(Copy)
+priv struct HullNearest { way: V3, far: f32, a: V3, b: V3 }
+
+/// The place nearest to 0 on a line, a triangle: how much of each corner.
+priv fn hull_on_line(a: V3, b: V3) -> (f32, f32) {
+    let d = b.minus(a)
+    let long = d.dot(d)
+    if long <= 0.0f32 { return (1.0, 0.0) }
+    let t = hull_limit(-a.dot(d) / long, 0.0, 1.0)
+    (1.0f32 - t, t)
+}
+
+priv fn hull_on_three(a: V3, b: V3, c: V3) -> V3 {
+    let (ab, ac) = (b.minus(a), c.minus(a))
+    let (d1, d2) = (-ab.dot(a), -ac.dot(a))
+    if d1 <= 0.0f32 && d2 <= 0.0f32 { return v3(1.0, 0.0, 0.0) }
+    let (d3, d4) = (-ab.dot(b), -ac.dot(b))
+    if d3 >= 0.0f32 && d4 <= d3 { return v3(0.0, 1.0, 0.0) }
+    let vc = d1 * d4 - d3 * d2
+    if vc <= 0.0f32 && d1 >= 0.0f32 && d3 <= 0.0f32 { let v = d1 / (d1 - d3); return v3(1.0f32 - v, v, 0.0) }
+    let (d5, d6) = (-ab.dot(c), -ac.dot(c))
+    if d6 >= 0.0f32 && d5 <= d6 { return v3(0.0, 0.0, 1.0) }
+    let vb = d5 * d2 - d1 * d6
+    if vb <= 0.0f32 && d2 >= 0.0f32 && d6 <= 0.0f32 { let w = d2 / (d2 - d6); return v3(1.0f32 - w, 0.0, w) }
+    let va = d3 * d6 - d5 * d4
+    if va <= 0.0f32 && d4 - d3 >= 0.0f32 && d5 - d6 >= 0.0f32 { let w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return v3(0.0, 1.0f32 - w, w) }
+    let k = 1.0f32 / (va + vb + vc)
+    v3(va * k, vb * k, vc * k)
+}
+
+priv fn hull_nearest(a: HullCore, b: HullCore, shapes: [HullShape]) -> Option<HullNearest> {
+    let between = b.at.minus(a.at)
+    let e: [HullEnd; 4] = [HullEnd {}, HullEnd {}, HullEnd {}, HullEnd {}]
+    let n: u64 = 0
+    let v = if between.dot(between) > 0.0f32 { between } else { v3(0.0, 1.0, 0.0) }
+    let best = std.f32.MAX
+    let out = HullNearest { way: V3 {}, far: 0.0, a: V3 {}, b: V3 {} }
+    for _ in 0u32..32u32 {
+        // The next corner is the one farthest towards 0.
+        let (pa, pb) = (hull_far(a, shapes, v), between.plus(hull_far(b, shapes, v.times(-1.0))))
+        let p = pb.minus(pa)
+        let long = v.dot(v)
+        if n > 0 {
+            if long - v.dot(p) <= long * 0.00001f32 { break }
+            let again = false
+            for i in 0..n { let d = e[i].p.minus(p); if d.dot(d) <= long * 0.00000001f32 { again = true } }
+            if again { break }
+        }
+        e[n] = HullEnd { p, a: pa, b: pb, k: 1.0 }
+        n += 1
+        if n == 2 {
+            let (s, t) = hull_on_line(e[0].p, e[1].p)
+            e[0].k = s
+            e[1].k = t
+        } else if n == 3 {
+            let k = hull_on_three(e[0].p, e[1].p, e[2].p)
+            e[0].k = k.x
+            e[1].k = k.y
+            e[2].k = k.z
+        } else if n == 4 {
+            // Every side of the wedge that has 0 in front of it.
+            let (least, found, keep): (f32, bool, [HullEnd; 4]) = (std.f32.MAX, false, e)
+            for (i, j, k, o) in [(0u64, 1u64, 2u64, 3u64), (0, 1, 3, 2), (0, 2, 3, 1), (1, 2, 3, 0)] {
+                let (x, y, z) = (e[i].p, e[j].p, e[k].p)
+                let side = y.minus(x).cross(z.minus(x))
+                let (zero, other) = (-side.dot(x), side.dot(e[o].p.minus(x)))
+                if zero * other > 0.0f32 { continue }
+                let m = hull_on_three(x, y, z)
+                let q = x.times(m.x).plus(y.times(m.y)).plus(z.times(m.z))
+                let d = q.dot(q)
+                if d < least {
+                    least = d
+                    found = true
+                    for t in 0..4 { keep[t].k = 0.0 }
+                    keep[i].k = m.x
+                    keep[j].k = m.y
+                    keep[k].k = m.z
+                }
+            }
+            if !found { return .None }
+            e = keep
+        }
+        // What has no share goes.
+        let m: u64 = 0
+        let (q, qa, qb) = (V3 {}, V3 {}, V3 {})
+        for i in 0..n {
+            let c = e[i]
+            if c.k <= 0.0f32 { continue }
+            q = q.plus(c.p.times(c.k))
+            qa = qa.plus(c.a.times(c.k))
+            qb = qb.plus(c.b.times(c.k))
+            e[m] = c
+            m += 1
+        }
+        n = m
+        let d = q.dot(q)
+        if d < 0.00000001f32 { return .None }
+        // No nearer than before: that is as near as these numbers get.
+        if d >= best { break }
+        best = d
+        v = q
+        let far = std.f32.sqrt(d)
+        out = HullNearest { way: q.times(1.0f32 / far), far, a: qa, b: qb }
+    }
+    .Some(out)
+}
+
+priv fn hull_count_sides(c: HullCore, shapes: [HullShape]) -> u64 {
+    match c.form { .Box => 3, .Ground => 1, .Points => shapes[c.shape.to_u64()].sides.len(), _ => 0 }
+}
+priv fn hull_side(c: HullCore, shapes: [HullShape], i: u64) -> V3 {
+    match c.form { .Box => if i == 0 { c.x } else if i == 1 { c.y } else { c.z }, .Points => hull_out(c.x, c.y, c.z, shapes[c.shape.to_u64()].sides[i].way), _ => c.half }
+}
+priv fn hull_count_edges(c: HullCore, shapes: [HullShape]) -> u64 {
+    match c.form { .Box | .Ground => 3, .Pill => 1, .Points => shapes[c.shape.to_u64()].edges.len(), .Ball => 0 }
+}
+priv fn hull_edge(c: HullCore, shapes: [HullShape], i: u64) -> V3 {
+    match c.form {
+        .Box => if i == 0 { c.x } else if i == 1 { c.y } else { c.z }
+        .Pill => c.y
+        .Points => hull_out(c.x, c.y, c.z, shapes[c.shape.to_u64()].edges[i])
+        _ => if i == 0 { c.y.minus(c.x).unit() } else if i == 1 { c.z.minus(c.y).unit() } else { c.x.minus(c.z).unit() }
+    }
+}
+
+@inline
+priv fn hull_try(mut best: HullGap, a: HullCore, b: HullCore, shapes: [HullShape], between: V3, way: V3, handicap: f32) {
+    // A triangle pushes only to the side it looks to.
+    if a.form == .Ground && way.dot(a.half) < 0.0001f32 { return }
+    let far = between.dot(way) - hull_reach(a, shapes, way) - hull_reach(b, shapes, way.times(-1.0)) - a.r - b.r
+    if far > best.far + handicap { best = HullGap { way, far } }
+}
+
+/// The direction in which two shapes have the most room between them, or have to go the least to be apart. None when it is more than `most`.
+/// Directions of flat sides come first and others have to be clearly better, or the answer would jump to and fro between two that are as good.
+priv fn hull_apart(a: HullCore, b: HullCore, shapes: [HullShape], most: f32) -> Option<HullGap> {
+    let between = b.at.minus(a.at)
+    let best = HullGap { way: v3(0.0, 1.0, 0.0), far: -std.f32.MAX }
+    for i in 0..hull_count_sides(a, shapes) {
+        let n = hull_side(a, shapes, i)
+        if a.form == .Box && n.dot(between) < 0.0f32 { n = n.times(-1.0) }
+        hull_try(mut best, a, b, shapes, between, n, 0.0)
+        if best.far > most { return .None }
+    }
+    let clear = if best.far == -std.f32.MAX { 0.0f32 } else { 0.0005f32 }
+    for i in 0..hull_count_sides(b, shapes) {
+        let n = hull_side(b, shapes, i).times(-1.0)
+        if b.form == .Box && n.dot(between) < 0.0f32 { n = n.times(-1.0) }
+        hull_try(mut best, a, b, shapes, between, n, clear)
+        if best.far > most { return .None }
+    }
+    clear = if best.far == -std.f32.MAX { 0.0f32 } else { 0.001f32 }
+    for i in 0..hull_count_edges(a, shapes) {
+        let e = hull_edge(a, shapes, i)
+        for j in 0..hull_count_edges(b, shapes) {
+            let n = e.cross(hull_edge(b, shapes, j))
+            if n.dot(n) < 0.0025f32 { continue }
+            n = n.unit()
+            if n.dot(between) < 0.0f32 { n = n.times(-1.0) }
+            hull_try(mut best, a, b, shapes, between, n, clear)
+            if best.far > most { return .None }
+        }
+    }
+    if best.far == -std.f32.MAX {
+        // Two pills that lie in each other lengthwise, or a ball in a ball.
+        let n = between
+        for c in [a, b] { if c.form == .Pill { n = n.minus(c.y.times(c.y.dot(n))) } }
+        n = if n.dot(n) > 0.00000001f32 { n.unit() } else if a.form == .Pill { hull_sides(a.y).0 } else { v3(0.0, 1.0, 0.0) }
+        hull_try(mut best, a, b, shapes, between, n, 0.0)
+    }
+    .Some(best)
+}
+
+/// None when they are farther apart than `most`.
+priv fn hull_gap(a: HullCore, b: HullCore, shapes: [HullShape], most: f32) -> Option<HullGap> {
+    if a.r > 0.0f32 || b.r > 0.0f32 {
+        if hull_nearest(a, b, shapes) is .Some(n) {
+            let far = n.far - a.r - b.r
+            if far > most { return .None }
+            return .Some(HullGap { way: n.way, far })
+        }
+    }
+    hull_apart(a, b, shapes, most)
+}
+
+/// When `b` moves by `way`: which part of it is done when they touch, and the way from `a` to `b` then. None when they do not meet, or lie in each other from the start.
+priv fn hull_meets_on(a: HullCore, b: HullCore, shapes: [HullShape], way: V3) -> Option<HullGap> {
+    let part: f32 = 0.0
+    let c = b
+    // Steps that can never be too long: the distance divided by how quickly it gets less.
+    for _ in 0u32..40u32 {
+        let .Some(n) = hull_nearest(a, c, shapes) else { return .None }
+        let far = n.far - a.r - b.r
+        let quick = -way.dot(n.way)
+        if far < 0.001f32 {
+            // Already touching: that only counts for one that goes on into it.
+            if quick <= 0.0f32 { return .None }
+            return .Some(HullGap { way: n.way, far: part })
+        }
+        if quick <= 0.0000001f32 { return .None }
+        part += (far - 0.0005f32) / quick
+        if part > 1.0f32 { return .None }
+        c.at = b.at.plus(way.times(part))
+    }
+    // An edge that is only just missed gets here.
+    .None
+}

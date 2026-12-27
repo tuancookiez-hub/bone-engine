@@ -1,0 +1,264 @@
+/// Physics in 3D: things that fall, tip over, roll, stack, slide and come to rest. Metres, kilos and seconds.
+///
+///     let hulls = games.Hulls.new()
+///     hulls.list.put(floor, games.Hull.wall(games.v3(0.0, -0.5, 0.0), games.v3(40.0, 1.0, 40.0)))
+///     hulls.list.put(crate, games.Hull.box(games.v3(0.0, 3.0, 0.0), games.v3(1.0, 1.0, 1.0), 20.0))
+///     hulls.list.put(ball, games.Hull { bounce: 0.6, ..games.Hull.ball(games.v3(0.2, 6.0, 0.0), 0.5, 5.0) })
+///
+///     while clock.due() { hulls.step(clock.size) }                      // always the same step, see games/clock.blood
+///     for h in hulls.list.items { g.solid(cube, games.Solid { place: h.place, spin: h.spin, size: h.size }) }
+///     for t in hulls.touches { if t.fresh && t.hard > 3.0f32 { thud(t.place) } }
+///     hulls.list.sweep(all)                                             // after entities were removed
+///
+/// Convex shapes are in `hull_shape`, ground from a mesh in `hull_ground`, joints in `hull_joint`, a character that walks in `hull_walk`, rays and other questions in `hull_ask`.
+///
+/// What has weight 0 is not pushed by anything; with a speed it is a lift or a moving platform and carries what stands on it. Things that have come to rest sleep until something
+/// comes to them. Changing their speed wakes them; after moving one by hand, or the wall it leans on, call `hulls.wake(e)`.
+namespace games
+
+@derive(Copy)
+pub struct Hull {
+    pub place: V3
+    pub spin: Spin = Spin {}
+    /// Metres a second.
+    pub speed: V3 = V3 {}
+    /// How it is turning: around this direction, as many radians a second as it is long.
+    pub roll: V3 = V3 {}
+    pub form: HullForm = .Box
+    /// The whole size, as told at `HullForm`.
+    pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// The number from `Hulls.points` or `Hulls.ground`.
+    pub shape: u32 = 0
+    /// Kilos. 0: fixed.
+    pub weight: f32 = 1.0
+    /// Friction, from 0 (ice) to 1 and more. Of two that touch, something in between counts.
+    pub rough: f32 = 0.6
+    /// How much of the speed comes back, from 0 to 1. Of two that touch, the larger counts.
+    pub bounce: f32 = 0.0
+    /// How much of the gravity it feels: 0 for a bird, -0.2 for a balloon.
+    pub pull: f32 = 1.0
+    /// How much of its speed, and of its turning, the air takes in a second, about.
+    pub drag: f32 = 0.0
+    pub roll_drag: f32 = 0.3
+    /// Two bodies meet when each one's `meets` has a bit of the other's `layer`.
+    pub layer: u32 = 1
+    pub meets: u32 = 0xffffffff
+    /// Only tells in `touches` what is inside it, and stops nothing: a door, a coin, a pool of lava.
+    pub hollow: bool = false
+    /// Never turns by itself.
+    pub upright: bool = false
+    /// Never sleeps.
+    pub restless: bool = false
+    /// Whether it stood on something after the last step.
+    pub stands: bool = false
+    pub asleep: bool = false
+    /// The heaviest thing it can push, in kilos; to heavier ones it is as nothing. 0: everything, by its weight.
+    pub pushes: f32 = 0.0
+    /// The lower so many metres of a pill go through solid things. `Walker` needs that for its steps.
+    pub legs: f32 = 0.0
+    /// For how long it has hardly moved, and with whom it fell asleep. The engine looks after these.
+    pub calm: f32 = 0.0
+    pub pile: u32 = 0
+}
+
+pub fn Hull.box(place: V3, size: V3, weight: f32 = 1.0) -> Hull { Hull { place, size, weight } }
+pub fn Hull.ball(place: V3, radius: f32, weight: f32 = 1.0) -> Hull { Hull { place, form: .Ball, size: v3(radius * 2.0f32, radius * 2.0f32, radius * 2.0f32), weight } }
+/// Upright, with round ends. `tall` is its whole height.
+pub fn Hull.pill(place: V3, radius: f32, tall: f32, weight: f32 = 1.0) -> Hull { Hull { place, form: .Pill, size: v3(radius * 2.0f32, tall, radius * 2.0f32), weight } }
+/// A box that nothing moves.
+pub fn Hull.wall(place: V3, size: V3, spin: Spin = Spin {}) -> Hull { Hull { place, size, spin, weight: 0.0 } }
+/// A convex shape, or ground, by its number. Ground never moves, whatever its weight.
+pub fn Hull.of(shape: u32, place: V3, weight: f32 = 1.0) -> Hull { Hull { place, form: .Points, shape, weight } }
+
+/// Two that touched in the last step.
+@derive(Copy)
+pub struct HullTouching {
+    pub a: Entity
+    pub b: Entity
+    pub place: V3
+    /// From `a` to `b`, of length 1.
+    pub way: V3
+    /// How quickly they came together, in metres a second.
+    pub hard: f32
+    /// How hard they pressed on each other, in newtons: about 10 for each kilo that rests on something.
+    pub force: f32
+    /// Not in the step before.
+    pub fresh: bool
+}
+
+@derive(Copy)
+pub struct HullParting { pub a: Entity, pub b: Entity }
+
+/// What is known of a touch from one step to the next.
+@derive(Copy)
+priv struct HullOld { a: Entity, b: Entity, next: u32, from: u32, count: u32, way: V3, touched: bool, seen: bool }
+@derive(Copy)
+priv struct HullOldPoint { own: V3, other: V3, press: f32, rub: V3 }
+
+pub struct Hulls {
+    pub list: Parts<Hull> = Parts.new()
+    /// Gravity, in metres a second for each second.
+    pub pull: V3 = V3 { x: 0.0, y: -9.81, z: 0.0 }
+    /// One step is done in so many smaller ones. More of them make high stacks and long chains stiffer, and cost time.
+    pub parts: u32 = 4
+    /// How deep two may overlap without being pushed apart. That keeps stacks calm.
+    pub slack: f32 = 0.004
+    pub touches: Vec<HullTouching> = []
+    /// Those that touched in the step before and no longer do.
+    pub partings: Vec<HullParting> = []
+    pub joints: Parts<HullJoint> = Parts.new()
+    /// Joints that broke in the last step, see `HullJoint.snap`.
+    pub snapped: Vec<Entity> = []
+    pub walkers: Parts<Walker> = Parts.new()
+    priv shapes: Vec<HullShape> = []
+    /// Who is near whom, seen from above; `highs` has the middle and half the height of each.
+    priv near: Near = Near {}
+    priv highs: Vec<(f32, f32)> = []
+    priv cores: Vec<HullCore> = []
+    priv moves: Vec<HullMove> = []
+    priv lights: Vec<HullLight> = []
+    priv met: Vec<HullTouch> = []
+    priv points: Vec<HullPress> = []
+    priv links: Vec<HullLink> = []
+    priv tied: Vec<u32> = []
+    priv desk: HullDesk = HullDesk {}
+    priv old: Vec<HullOld> = []
+    priv old_points: Vec<HullOldPoint> = []
+    priv new_old: Vec<HullOld> = []
+    priv new_points: Vec<HullOldPoint> = []
+    /// For each number of an entity the first of its old touches.
+    priv first: Vec<u32> = []
+    priv roots: Vec<u32> = []
+    priv piles: u32 = 0
+}
+
+pub fn Hulls.new() -> Hulls { Hulls {} }
+
+/// Wakes a sleeping body and everything it fell asleep with.
+pub fn Hulls.wake(mut w: Hulls, e: Entity) {
+    let .Some(i) = w.list.find(e) else { return }
+    w.list.items[i].calm = 0.0
+    if w.list.items[i].asleep { hull_do_wake_pile(mut w, w.list.items[i].pile) }
+}
+
+priv fn hull_do_wake_pile(mut w: Hulls, pile: u32) {
+    for i in 0..w.list.items.len() { if w.list.items[i].asleep && w.list.items[i].pile == pile { w.list.items[i].asleep = false; w.list.items[i].calm = 0.2 } }
+}
+
+/// A sudden push in kilos times metres a second, at a place in the world: a kick, a shot. Beside its middle it also turns the thing.
+pub fn Hulls.push(mut w: Hulls, e: Entity, push: V3, at: V3) {
+    let .Some(i) = w.list.find(e) else { return }
+    if w.list.items[i].asleep { hull_do_wake_pile(mut w, w.list.items[i].pile) }
+    let h = w.list.items[i]
+    if h.weight <= 0.0f32 { return }
+    let c = hull_core(h, w.shapes.view_of())
+    let l = hull_light(h, c, w.shapes.view_of())
+    h.speed = h.speed.plus(push.times(l.inverse))
+    h.roll = h.roll.plus(hull_times(l.mass, at.minus(c.at).cross(push)))
+    w.list.items[i] = h
+}
+
+/// Throws everything around a place outwards, the nearest the hardest: with `speed` metres a second there, and none at `reach`.
+pub fn Hulls.blast(mut w: Hulls, at: V3, reach: f32, speed: f32) {
+    for i in 0..w.list.items.len() {
+        let h = w.list.items[i]
+        let way = h.place.minus(at)
+        let far = way.long()
+        if h.weight <= 0.0f32 || far >= reach { continue }
+        let out = if far > 0.001f32 { way.times(1.0f32 / far) } else { v3(0.0, 1.0, 0.0) }
+        // From a little below the middle, so that things tumble.
+        w.push(w.list.owners[i], out.times(speed * (1.0f32 - far / reach) * h.weight), h.place.minus(v3(0.0, h.size.y * 0.15f32, 0.0)))
+    }
+}
+
+/// One step. Give it the same time each step.
+pub fn Hulls.step(mut w: Hulls, step: f32) {
+    if step <= 0.0f32 { return }
+    hull_do_wake_who_must(mut w)
+    hull_do_sort(mut w, step)
+    if hull_do_wake_near(mut w) { hull_do_sort(mut w, step) }
+    if w.walkers.len() > 0 { hull_do_walk_all(mut w, step) }
+    let shapes = w.shapes.view_of()
+    w.moves.clear()
+    w.lights.clear()
+    for i in 0..w.list.items.len() {
+        let h = w.list.items[i]
+        w.moves.push(HullMove { speed: h.speed, roll: h.roll, spin: h.spin })
+        w.lights.push(if h.asleep || !hull_sane(h) { HULL_NOTHING } else { hull_light(h, w.cores[i], w.shapes.view_of()) })
+    }
+    // The world itself, for joints that hang on it.
+    w.moves.push(HullMove { speed: V3 {}, roll: V3 {}, spin: Spin {} })
+    w.lights.push(HULL_NOTHING)
+    w.met.clear()
+    w.points.clear()
+    hull_do_link_up(mut w)
+    for k in 0..w.near.pairs.len() { let p = w.near.pairs[k]; if hull_do_level(w, p) { hull_do_meet(mut w, p.a.to_u64(), p.b.to_u64(), step) } }
+    hull_do_solve(mut w, step)
+    for i in 0..w.list.items.len() {
+        let (h, m) = (w.list.items[i], w.moves[i])
+        h.stands = false
+        if h.asleep || h.form == .Ground { w.list.items[i] = h; continue }
+        if h.form == .Points {
+            let s = w.shapes[h.shape.to_u64()].middle
+            h.place = w.cores[i].at.plus(m.gone).minus(m.spin.turn(s))
+        } else { h.place = h.place.plus(m.gone) }
+        h.spin = m.spin
+        if h.weight > 0.0f32 { h.speed = m.speed; h.roll = m.roll }
+        w.list.items[i] = h
+    }
+    hull_do_tell(mut w, step)
+    hull_do_walked(mut w)
+    hull_do_rest(mut w, step)
+}
+
+priv fn hull_do_solve(mut w: Hulls, step: f32) {
+    let parts = std.num.max(w.parts, 1u32)
+    let h = step / parts.to_f32()
+    let each = 0.25f32 / h
+    let (loose, stiff) = (body_soft(std.num.min(each, 0.5f32 / step), h), body_soft(std.num.min(each * 2.0f32, 1.0f32 / step), h))
+    for _ in 0u32..parts {
+        for i in 0..w.list.items.len() {
+            if w.lights[i].inverse == 0.0f32 { continue }
+            let b = w.list.items[i]
+            let m = w.moves[i]
+            m.speed = m.speed.plus(w.pull.times(b.pull * h)).times(1.0f32 / (1.0f32 + h * b.drag))
+            m.roll = m.roll.times(1.0f32 / (1.0f32 + h * b.roll_drag))
+            w.moves[i] = m
+        }
+        hull_warm(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), w.points.view_of())
+        hull_do_pull_links(mut w, h, .Again)
+        hull_do_pull_links(mut w, h, .Back)
+        hull_round(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), mut w.points.view_of_mut(), h, loose, stiff, w.slack, true)
+        hull_go_on(mut w.moves.view_of_mut(), h)
+        hull_do_pull_links(mut w, h, .Calm)
+        hull_round(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), mut w.points.view_of_mut(), h, loose, stiff, w.slack, false)
+    }
+    hull_bounce(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), mut w.points.view_of_mut(), w.pull.long() * step * 2.0f32 + 0.1f32)
+    hull_do_snap_links(mut w, h)
+}
+
+/// One that has gone out of all bounds takes no part, or its numbers would spoil those of others.
+priv fn hull_sane(h: Hull) -> bool { hull_sizes(h.place).dot(v3(1.0, 1.0, 1.0)) + hull_sizes(h.speed).dot(v3(1.0, 1.0, 1.0)) + hull_sizes(h.roll).dot(v3(1.0, 1.0, 1.0)) < 1000000.0f32 }
+
+priv fn hull_light(h: Hull, c: HullCore, shapes: [HullShape]) -> HullLight {
+    if h.weight <= 0.0f32 || h.form == .Ground { return HULL_NOTHING }
+    let inverse = 1.0f32 / h.weight
+    if h.upright { return HullLight { inverse, mass: HullMass {} } }
+    let s = h.size
+    let mass = match h.form {
+        .Ball => { let k = 0.1f32 * s.x * s.x; HullMass { xx: k, yy: k, zz: k } }
+        .Pill => {
+            // A drum and two halves of a ball.
+            let (r, long) = (s.x * 0.5f32, std.num.max(s.y - s.x, 0.0f32))
+            let (drum, ball) = (long, r * 4.0f32 / 3.0f32)
+            let (d, b) = (drum / (drum + ball), ball / (drum + ball))
+            let y = d * r * r * 0.5f32 + b * r * r * 0.4f32
+            let x = d * (long * long / 12.0f32 + r * r * 0.25f32) + b * (r * r * 0.4f32 + long * long * 0.25f32 + long * r * 0.375f32)
+            HullMass { xx: x, yy: y, zz: x }
+        }
+        .Points => shapes[h.shape.to_u64()].mass
+        _ => HullMass { xx: (s.y * s.y + s.z * s.z) / 12.0f32, yy: (s.x * s.x + s.z * s.z) / 12.0f32, zz: (s.x * s.x + s.y * s.y) / 12.0f32 }
+    }
+    let undone = hull_undone(mass)
+    HullLight { inverse, mass: hull_mass_turned(HullMass { xx: undone.xx * inverse, yy: undone.yy * inverse, zz: undone.zz * inverse, xy: undone.xy * inverse, xz: undone.xz * inverse, yz: undone.yz * inverse }, c.x, c.y, c.z) }
+}

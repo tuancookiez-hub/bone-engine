@@ -1,0 +1,111 @@
+/// Questions to the bodies in 3D: what does a ray hit first, how far can a shape go, who is inside one.
+///
+///     if hulls.ray(gun, ahead.times(100.0)) is .Some(hit) { hulls.push(hit.who, ahead.times(50.0), hit.place) }
+///     if hulls.cast(games.Hull.ball(from, 0.3), way) is .Some(hit) { ... }                      // a thick ray: any form, also turned ones
+///     near.clear()
+///     hulls.inside(games.Hull.ball(place, 5.0), mut near)                                       // everybody near the explosion
+///
+/// They look where the bodies were sorted at the last `step`. Bodies that were added or carried far away since then are found after the next one.
+namespace games
+
+@derive(Copy)
+pub struct HullSeen {
+    pub who: Entity
+    /// How much of the way is done, from 0 to 1.
+    pub part: f32
+    pub place: V3
+    /// Where the surface looks there.
+    pub way: V3
+}
+
+/// The first body on the way, among those whose `layer` has a bit of `meets`. `skip`: who shoots does not hit himself. Hollow ones stop no ray.
+pub fn Hulls.ray(w: Hulls, from: V3, way: V3, meets: u32 = 0xffffffff, skip: Entity = NOBODY) -> Option<HullSeen> { w.cast(Hull { place: from, form: .Ball, size: V3 {} }, way, meets, skip) }
+
+/// How far a shape can go before it touches something. It does not turn on its way. What it lies in from the start does not hold it.
+pub fn Hulls.cast(w: Hulls, what: Hull, way: V3, meets: u32 = 0xffffffff, skip: Entity = NOBODY) -> Option<HullSeen> {
+    let d = HullDesk {}
+    hull_do_cast(w, mut d, what, way, meets, skip)
+}
+
+priv fn hull_do_cast(w: Hulls, mut d: HullDesk, what: Hull, way: V3, meets: u32, skip: Entity) -> Option<HullSeen> {
+    let c = hull_core(what, w.shapes.view_of())
+    let (at, half) = hull_around(c, w.shapes.view_of())
+    let best: Option<HullSeen> = .None
+    let part: f32 = 1.0
+    // Piece by piece, so that a long ray across a crowd asks only those up to the first hit.
+    let long = std.f32.sqrt(way.x * way.x + way.z * way.z)
+    let pieces = std.num.clamp((long / (w.near.grid.cell * 4.0f32)).to_u64(), 0, 200) + 1
+    for k in 0..pieces {
+        let (from, to) = (k.to_f32() / pieces.to_f32(), (k + 1).to_f32() / pieces.to_f32())
+        if part < from { break }
+        d.near.clear()
+        let (a, b) = (at.plus(way.times(from)), at.plus(way.times(to)))
+        w.near.ask(std.num.min(a.x, b.x) - half.x, std.num.min(a.z, b.z) - half.z, std.num.max(a.x, b.x) + half.x, std.num.max(a.z, b.z) + half.z, mut d.near)
+        for n in d.near {
+            let i = n.to_u64()
+            if i >= w.list.items.len() || w.list.owners[i] == skip { continue }
+            let h = w.list.items[i]
+            if h.hollow || (h.layer & meets) == 0u32 { continue }
+            let o = hull_core(h, w.shapes.view_of())
+            let (mid, size) = hull_around(o, w.shapes.view_of())
+            if !hull_way_box(at, way, mid.minus(size).minus(half), mid.plus(size).plus(half)) { continue }
+            let hit: Option<HullSeen> = .None
+            if o.form == .Ground {
+                let s = w.shapes[o.shape.to_u64()]
+                d.threes.clear()
+                let (start, along) = (hull_in(o.x, o.y, o.z, at.minus(o.at)), hull_in(o.x, o.y, o.z, way))
+                let grow = hull_in(hull_sizes(o.x), hull_sizes(o.y), hull_sizes(o.z), half)
+                hull_ground_way(s, start, along, grow, mut d.todo, mut d.threes)
+                for t in d.threes {
+                    let flat = s.threes[t.to_u64()]
+                    let three = hull_three(o, flat)
+                    // Only from the side it looks to.
+                    if way.dot(three.half) >= 0.0f32 || c.at.minus(three.at).dot(three.half) < 0.0f32 { continue }
+                    let found = if what.size.x == 0.0f32 && what.form == .Ball { hull_ray_three(c.at, way, three) } else { hull_cast_two(three, c, w.shapes.view_of(), way, flat.sharp) }
+                    if found is .Some(f) { if hit is .Some(g) { if f.part < g.part { hit = found } } else { hit = found } }
+                }
+            } else { hit = hull_cast_two(o, c, w.shapes.view_of(), way, 7u32) }
+            if hit is .Some(f) { if f.part < part || best is .None { part = f.part; best = .Some(HullSeen { who: w.list.owners[i], ..f }) } }
+        }
+    }
+    best
+}
+
+priv fn hull_cast_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, sharp: u32) -> Option<HullSeen> {
+    let .Some(m) = hull_meets_on(a, b, shapes, way) else { return .None }
+    let c = b
+    c.at = b.at.plus(way.times(m.far))
+    let n = if a.form == .Ground { hull_smooth(a, sharp, c, shapes, HullGap { way: m.way, far: 0.0 }).way } else { m.way }
+    let place = c.at.plus(hull_far(c, shapes, m.way.times(-1.0))).minus(m.way.times(c.r))
+    // Where two flat sides meet, any corner would do; the nearest place of the two says it better.
+    if b.form != .Ball { if hull_nearest(a, c, shapes) is .Some(q) { place = c.at.minus(a.at).times(0.0).plus(a.at).plus(q.a).plus(m.way.times(a.r)) } }
+    .Some(HullSeen { who: NOBODY, part: m.far, place, way: n })
+}
+
+priv fn hull_ray_three(from: V3, way: V3, t: HullCore) -> Option<HullSeen> {
+    let part = t.at.minus(from).dot(t.half) / way.dot(t.half)
+    if part < 0.0f32 || part > 1.0f32 { return .None }
+    let p = from.plus(way.times(part))
+    let q = p.minus(t.at)
+    for (a, b) in [(t.x, t.y), (t.y, t.z), (t.z, t.x)] { if b.minus(a).cross(q.minus(a)).dot(t.half) < -0.000001f32 { return .None } }
+    .Some(HullSeen { who: NOBODY, part, place: p, way: t.half })
+}
+
+/// Everybody who touches a shape, added to `out`.
+pub fn Hulls.inside(w: Hulls, what: Hull, mut out: Vec<Entity>, meets: u32 = 0xffffffff) {
+    let c = hull_core(what, w.shapes.view_of())
+    let (at, half) = hull_around(c, w.shapes.view_of())
+    let near: Vec<u32> = []
+    w.near.ask(at.x - half.x, at.z - half.z, at.x + half.x, at.z + half.z, mut near)
+    let d = HullDesk {}
+    for n in near {
+        let i = n.to_u64()
+        if i >= w.list.items.len() || (w.list.items[i].layer & meets) == 0u32 { continue }
+        let o = hull_core(w.list.items[i], w.shapes.view_of())
+        let (mid, size) = hull_around(o, w.shapes.view_of())
+        let gap = hull_sizes(mid.minus(at)).minus(size).minus(half)
+        if gap.x > 0.0f32 || gap.y > 0.0f32 || gap.z > 0.0f32 { continue }
+        if c.form == .Ground { if o.form != .Ground && hull_overlap(c, o, w.shapes.view_of(), mut d) { out.push(w.list.owners[i]) }; continue }
+        if hull_overlap(o, c, w.shapes.view_of(), mut d) { out.push(w.list.owners[i]) }
+    }
+}

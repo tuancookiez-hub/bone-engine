@@ -1,0 +1,167 @@
+/// How bodies in 3D that touch push each other. Not for use in games: `Hulls.step` calls it.
+///
+/// As in 2D (`games/body_solve.blood`): the step is cut into small ones, each with a soft push that swings nothing up, and a second look that leaves no speed behind.
+namespace games
+
+/// What changes while solving: speeds, and how far each went and turned since the start of the step.
+@derive(Copy)
+priv struct HullMove { speed: V3, roll: V3, gone: V3 = V3 {}, turned: V3 = V3 {}, spin: Spin }
+
+/// How little it weighs, and how easily it turns, as it lies now.
+@derive(Copy)
+priv struct HullLight { inverse: f32, mass: HullMass }
+
+@derive(Copy)
+priv struct HullTouch {
+    a: u32
+    b: u32
+    way: V3
+    side: V3
+    up: V3
+    rough: f32
+    bounce: f32
+    from: u32
+    count: u32
+    fixed: bool
+    hollow: bool
+    /// Whether each of them feels this push: a walker does not move what is too heavy for it.
+    a_moves: bool
+    b_moves: bool
+}
+
+@derive(Copy)
+priv struct HullPress {
+    /// From the middle of each to the place.
+    a: V3
+    b: V3
+    far: f32
+    mass: f32
+    mass_side: f32
+    mass_up: f32
+    press: f32 = 0.0
+    rub_side: f32 = 0.0
+    rub_up: f32 = 0.0
+    /// All pushes of the step together.
+    sum: f32 = 0.0
+    speed: f32
+    /// The same place as each body sees it itself, to find it again in the next step.
+    own: V3
+    other: V3
+}
+
+@inline
+priv fn hull_push(mut m: HullMove, l: HullLight, at: V3, push: V3) {
+    m.speed = m.speed.plus(push.times(l.inverse))
+    m.roll = m.roll.plus(hull_times(l.mass, at.cross(push)))
+}
+
+@inline
+priv fn hull_speed_at(m: HullMove, at: V3) -> V3 { m.speed.plus(m.roll.cross(at)) }
+
+/// What a push along `way` has to move.
+priv fn hull_weight_at(la: HullLight, lb: HullLight, a: V3, b: V3, way: V3) -> f32 {
+    let (ra, rb) = (a.cross(way), b.cross(way))
+    let k = la.inverse + lb.inverse + ra.dot(hull_times(la.mass, ra)) + rb.dot(hull_times(lb.mass, rb))
+    if k > 0.0f32 { 1.0f32 / k } else { 0.0f32 }
+}
+
+const HULL_NOTHING: HullLight = HullLight { inverse: 0.0, mass: HullMass { xx: 0.0, yy: 0.0, zz: 0.0, xy: 0.0, xz: 0.0, yz: 0.0 } }
+
+priv fn hull_warm(mut moves: [HullMove], lights: [HullLight], touches: [HullTouch], points: [HullPress]) {
+    for t in touches {
+        if t.hollow { continue }
+        let (ia, ib) = (t.a.to_u64(), t.b.to_u64())
+        let (a, b) = (moves[ia], moves[ib])
+        let (la, lb) = (if t.a_moves { lights[ia] } else { HULL_NOTHING }, if t.b_moves { lights[ib] } else { HULL_NOTHING })
+        for k in t.from..t.from + t.count {
+            let p = points[k.to_u64()]
+            let push = t.way.times(p.press).plus(t.side.times(p.rub_side)).plus(t.up.times(p.rub_up))
+            hull_push(mut a, la, p.a, push.times(-1.0))
+            hull_push(mut b, lb, p.b, push)
+        }
+        moves[ia] = a
+        moves[ib] = b
+    }
+}
+
+priv fn hull_round(mut moves: [HullMove], lights: [HullLight], touches: [HullTouch], mut points: [HullPress], h: f32, loose: BodySoft, stiff: BodySoft, slack: f32, back: bool) {
+    for t in touches {
+        if t.hollow { continue }
+        let (ia, ib) = (t.a.to_u64(), t.b.to_u64())
+        let (a, b) = (moves[ia], moves[ib])
+        let (la, lb) = (if t.a_moves { lights[ia] } else { HULL_NOTHING }, if t.b_moves { lights[ib] } else { HULL_NOTHING })
+        let soft = if t.fixed { stiff } else { loose }
+        for k in t.from.to_u64()..(t.from + t.count).to_u64() {
+            let p = points[k]
+            let gone = b.gone.plus(b.turned.cross(p.b)).minus(a.gone).minus(a.turned.cross(p.a))
+            let far = p.far + gone.dot(t.way)
+            let (bias, mass, give): (f32, f32, f32) = (0.0, 1.0, 0.0)
+            // Still apart: they may come together, but no further than that.
+            if far > 0.0f32 { bias = far / h } else if back {
+                bias = hull_limit((far + slack) * soft.bias, -3.0, 0.0)
+                mass = soft.mass
+                give = soft.give
+            }
+            let speed = hull_speed_at(b, p.b).minus(hull_speed_at(a, p.a))
+            let press = p.press - (speed.dot(t.way) + bias) * mass * p.mass - give * p.press
+            if press < 0.0f32 { press = 0.0 }
+            let push = t.way.times(press - p.press)
+            hull_push(mut a, la, p.a, push.times(-1.0))
+            hull_push(mut b, lb, p.b, push)
+            p.press = press
+            // Along each other, by at most as much as they press.
+            speed = hull_speed_at(b, p.b).minus(hull_speed_at(a, p.a))
+            let (rub_side, rub_up) = (p.rub_side - speed.dot(t.side) * p.mass_side, p.rub_up - speed.dot(t.up) * p.mass_up)
+            let (most, long) = (t.rough * press, std.f32.sqrt(rub_side * rub_side + rub_up * rub_up))
+            if long > most { let s = if long > 0.0f32 { most / long } else { 0.0f32 }; rub_side *= s; rub_up *= s }
+            push = t.side.times(rub_side - p.rub_side).plus(t.up.times(rub_up - p.rub_up))
+            hull_push(mut a, la, p.a, push.times(-1.0))
+            hull_push(mut b, lb, p.b, push)
+            p.rub_side = rub_side
+            p.rub_up = rub_up
+            if !back { p.sum += press }
+            points[k] = p
+        }
+        moves[ia] = a
+        moves[ib] = b
+    }
+}
+
+/// What bounces gets its speed back, after everything else is settled.
+priv fn hull_bounce(mut moves: [HullMove], lights: [HullLight], touches: [HullTouch], mut points: [HullPress], rest: f32) {
+    for t in touches {
+        if t.hollow || t.bounce == 0.0f32 { continue }
+        let (ia, ib) = (t.a.to_u64(), t.b.to_u64())
+        let (a, b) = (moves[ia], moves[ib])
+        let (la, lb) = (if t.a_moves { lights[ia] } else { HULL_NOTHING }, if t.b_moves { lights[ib] } else { HULL_NOTHING })
+        for k in t.from.to_u64()..(t.from + t.count).to_u64() {
+            let p = points[k]
+            // Slow ones do not bounce, or nothing would ever come to rest.
+            if p.speed > -rest || p.sum == 0.0f32 { continue }
+            let speed = hull_speed_at(b, p.b).minus(hull_speed_at(a, p.a)).dot(t.way)
+            let press = p.press - (speed + t.bounce * p.speed) * p.mass
+            if press < 0.0f32 { press = 0.0 }
+            let push = t.way.times(press - p.press)
+            hull_push(mut a, la, p.a, push.times(-1.0))
+            hull_push(mut b, lb, p.b, push)
+            p.sum += press - p.press
+            p.press = press
+            points[k] = p
+        }
+        moves[ia] = a
+        moves[ib] = b
+    }
+}
+
+priv fn hull_go_on(mut moves: [HullMove], h: f32) {
+    for i in 0..moves.len() {
+        let m = moves[i]
+        m.gone = m.gone.plus(m.speed.times(h))
+        let turn = m.roll.times(h)
+        if turn.dot(turn) > 0.0f32 {
+            m.turned = m.turned.plus(turn)
+            m.spin = hull_spin_on(m.spin, turn)
+        }
+        moves[i] = m
+    }
+}

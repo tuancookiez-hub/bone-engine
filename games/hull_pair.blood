@@ -1,0 +1,307 @@
+/// Who meets whom in 3D, what is remembered of it, and who may sleep. Not for use in games: `Hulls.step` calls it.
+namespace games
+
+/// Sleeping ones that were given a speed, lost what they lay on, or are driven by a joint.
+priv fn hull_do_wake_who_must(mut w: Hulls) {
+    for i in 0..w.list.items.len() {
+        let h = w.list.items[i]
+        // `Hull.of` does not know which of the two it was given.
+        if h.form == .Points && w.shapes[h.shape.to_u64()].threes.len() > 0 { w.list.items[i].form = .Ground; w.list.items[i].weight = 0.0 }
+        if h.asleep && (h.speed.dot(h.speed) > 0.0f32 || h.roll.dot(h.roll) > 0.0f32) { hull_do_wake_pile(mut w, h.pile) }
+    }
+    for k in 0..w.old.len() {
+        let o = w.old[k]
+        let (a, b) = (w.list.find(o.a), w.list.find(o.b))
+        if a is .None { if b is .Some(i) { if w.list.items[i].asleep { hull_do_wake_pile(mut w, w.list.items[i].pile) } } }
+        if b is .None { if a is .Some(i) { if w.list.items[i].asleep { hull_do_wake_pile(mut w, w.list.items[i].pile) } } }
+    }
+}
+
+/// Finds everybody's surroundings for this step.
+priv fn hull_do_sort(mut w: Hulls, step: f32) {
+    w.near.clear()
+    w.highs.clear()
+    w.cores.clear()
+    for i in 0..w.list.items.len() {
+        let h = w.list.items[i]
+        let sane = hull_sane(h)
+        if !sane { w.cores.push(hull_core(Hull.ball(V3 {}, 0.0), w.shapes.view_of())); w.highs.push((0.0f32, 0.0f32)); w.near.all.push(Reach { x: 0.0, y: 0.0, rx: 0.0, ry: 0.0, layer: 0u32, meets: 0u32, still: true }); continue }
+        let c = hull_core(h, w.shapes.view_of())
+        let (at, half) = hull_around(c, w.shapes.view_of())
+        let turns = h.roll.dot(h.roll) > 0.0f32
+        let more = 0.02f32 + (if turns { half.long() * std.num.min(h.roll.long() * step, 1.0f32) * 0.5f32 } else { 0.0f32 }) + if h.legs > 0.0f32 { 0.15f32 } else { 0.0f32 }
+        // The way of this step is part of the reach, so that nothing quick jumps through a wall.
+        let way = if h.weight > 0.0f32 && !h.asleep { h.speed.plus(w.pull.times(h.pull * step)) } else { h.speed }
+        let r = half.plus(hull_sizes(way).times(step)).plus(v3(more, more, more))
+        w.cores.push(if h.legs > 0.0f32 && h.form == .Pill { hull_core(Hull { place: h.place.plus(v3(0.0, h.legs * 0.5f32, 0.0)), size: v3(h.size.x, h.size.y - h.legs, h.size.z), ..h }, w.shapes.view_of()) } else { c })
+        w.highs.push((at.y, r.y))
+        let still = h.asleep || ((h.weight <= 0.0f32 || h.form == .Ground) && h.speed.dot(h.speed) == 0.0f32 && !turns)
+        w.near.all.push(Reach { x: at.x, y: at.z, rx: r.x, ry: r.z, layer: h.layer, meets: h.meets, still })
+    }
+    w.near.build()
+}
+
+@inline
+priv fn hull_do_level(w: Hulls, p: Pair) -> bool { let ((a, ra), (b, rb)) = (w.highs[p.a.to_u64()], w.highs[p.b.to_u64()]); (a - b).abs() < ra + rb }
+
+/// Wakes those that something moves up to. True when there were any.
+priv fn hull_do_wake_near(mut w: Hulls) -> bool {
+    let any = false
+    for k in 0..w.near.pairs.len() {
+        let p = w.near.pairs[k]
+        let (a, b) = (w.list.items[p.a.to_u64()], w.list.items[p.b.to_u64()])
+        if a.asleep == b.asleep || a.hollow || b.hollow || !hull_do_level(w, p) { continue }
+        let (up, down) = if a.asleep { (b, a) } else { (a, b) }
+        if up.weight > 0.0f32 && (up.calm > 0.1f32 || up.legs > 0.0f32) { continue }
+        hull_do_wake_pile(mut w, down.pile)
+        any = true
+    }
+    any
+}
+
+/// Looks closely at two, and notes where they press on each other.
+priv fn hull_do_meet(mut w: Hulls, one: u64, two: u64, step: f32) {
+    let (ia, ib) = (one, two)
+    // Always the same one first, whatever order they were found in; ground before everything.
+    let (fa, fb) = (w.list.items[ia].form == .Ground, w.list.items[ib].form == .Ground)
+    if fa && fb { return }
+    if fb || (!fa && w.list.owners[ib].n < w.list.owners[ia].n) { ia = two; ib = one }
+    let (ha, hb) = (w.list.items[ia], w.list.items[ib])
+    let (la, lb) = (w.lights[ia].inverse, w.lights[ib].inverse)
+    let blank = V3 {}
+    let t = HullTouch { a: ia.to_u32(), b: ib.to_u32(), way: blank, side: blank, up: blank, rough: 0.0, bounce: 0.0, from: 0u32, count: 0u32, fixed: false, hollow: true, a_moves: true, b_moves: true }
+    if ha.hollow || hb.hollow {
+        let shapes = w.shapes.view_of()
+        let (a, b) = (hull_core(ha, shapes), hull_core(hb, shapes))
+        if hull_overlap(a, b, shapes, mut w.desk) { t.way = b.at.minus(a.at).unit(); t.side = a.at.plus(b.at).times(0.5); w.met.push(t) }
+        return
+    }
+    if la + lb == 0.0f32 || hull_do_is_tied(w, ia, ib) { return }
+    let (a, b) = (w.cores[ia], w.cores[ib])
+    let (va, vb) = (ha.speed, hb.speed)
+    if la > 0.0f32 { va = va.plus(w.pull.times(ha.pull * step)) }
+    if lb > 0.0f32 { vb = vb.plus(w.pull.times(hb.pull * step)) }
+    // As `a` sees it, only `b` moves.
+    let way = vb.minus(va).times(step)
+    let most = w.slack * 2.0f32
+    w.desk.spots.clear()
+    let shapes = w.shapes.view_of()
+    if a.form == .Ground {
+        hull_near_threes(a, b, way, shapes, mut w.desk)
+        for k in 0..w.desk.near.len() {
+            let flat = w.shapes[a.shape.to_u64()].threes[w.desk.near[k].to_u64()]
+            let three = hull_three(a, flat)
+            if b.at.minus(three.at).dot(three.half) < 0.0f32 { continue }
+            hull_meet_two(three, b, w.shapes.view_of(), way, most, flat.sharp, mut w.desk)
+        }
+    } else { hull_meet_two(a, b, shapes, way, most, 7u32, mut w.desk) }
+    if w.desk.spots.len() == 0 { return }
+    t.hollow = false
+    t.rough = std.f32.sqrt(std.num.max(ha.rough * hb.rough, 0.0f32))
+    t.bounce = std.num.max(ha.bounce, hb.bounce)
+    t.a_moves = !(hb.pushes > 0.0f32 && ha.weight > hb.pushes)
+    t.b_moves = !(ha.pushes > 0.0f32 && hb.weight > ha.pushes)
+    // Two that are too heavy for each other push each other all the same.
+    if !t.a_moves && !t.b_moves { t.a_moves = true; t.b_moves = true }
+    t.fixed = la == 0.0f32 || lb == 0.0f32 || !t.a_moves || !t.b_moves
+    for k in 0..w.desk.spots.len() {
+        if w.desk.spots[k].way.dot(w.desk.spots[k].way) < 0.5f32 { continue }
+        hull_choose(mut w.desk, k)
+        hull_do_press(mut w, t, a, b, way)
+    }
+}
+
+/// Fills `d.spots`. What is still apart counts only when it gets there within the step.
+priv fn hull_meet_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, most: f32, sharp: u32, mut d: HullDesk) {
+    if hull_gap(a, b, shapes, most) is .Some(found) {
+        let g = if a.form == .Ground { hull_smooth(a, sharp, b, shapes, found) } else { found }
+        if g.far <= most { hull_spots(a, b, shapes, g, mut d) }
+        return
+    }
+    if way.dot(way) < 0.000001f32 { return }
+    let .Some(m) = hull_meets_on(a, b, shapes, way) else { return }
+    let (n, c, first) = (m.way, b, d.spots.len())
+    c.at = b.at.plus(way.times(m.far))
+    if a.form == .Ground { n = hull_smooth(a, sharp, c, shapes, HullGap { way: n, far: 0.0 }).way }
+    let closing = -way.dot(n) * m.far
+    if closing <= 0.0f32 { return }
+    hull_spots(a, c, shapes, HullGap { way: n, far: 0.0007 }, mut d)
+    // The places as they are now, not as they will be.
+    for i in first..d.spots.len() { d.spots[i].far += closing; d.spots[i].b = d.spots[i].b.minus(way.times(m.far)) }
+}
+
+/// Notes the places in `desk.best` for the solver, with what is known from the last step.
+priv fn hull_do_press(mut w: Hulls, plain: HullTouch, a: HullCore, b: HullCore, way: V3) {
+    let t = plain
+    let (ia, ib) = (t.a.to_u64(), t.b.to_u64())
+    let (na, nb) = (w.list.owners[ia], w.list.owners[ib])
+    t.way = w.desk.best[0].way
+    let (side, up) = hull_sides(t.way)
+    t.side = side
+    t.up = up
+    t.from = w.points.len().to_u32()
+    t.count = w.desk.best.len().to_u32()
+    let (la, lb) = (if t.a_moves { w.lights[ia] } else { HULL_NOTHING }, if t.b_moves { w.lights[ib] } else { HULL_NOTHING })
+    let (ma, mb) = (w.moves[ia], w.moves[ib])
+    let known: Option<HullOld> = .None
+    if na.n.to_u64() < w.first.len() {
+        let at = w.first[na.n.to_u64()]
+        while at != BODY_NONE {
+            let o = w.old[at.to_u64()]
+            if o.a == na && o.b == nb && o.way.dot(t.way) > 0.9f32 && o.count > 0u32 { known = .Some(o); break }
+            at = o.next
+        }
+    }
+    for s in w.desk.best {
+        let mid = s.a.plus(s.b).times(0.5)
+        // For one that is still on its way, `s.b` is where the place on `b` is now.
+        let (ra, rb) = if s.far > 0.02f32 { (s.a.minus(a.at), s.b.minus(b.at)) } else { (mid.minus(a.at), mid.minus(b.at)) }
+        let p = HullPress {
+            a: ra, b: rb, far: s.far, mass: hull_weight_at(la, lb, ra, rb, t.way), mass_side: hull_weight_at(la, lb, ra, rb, side), mass_up: hull_weight_at(la, lb, ra, rb, up),
+            speed: hull_speed_at(mb, rb).minus(hull_speed_at(ma, ra)).dot(t.way), own: hull_in(a.x, a.y, a.z, ra), other: hull_in(b.x, b.y, b.z, rb),
+        }
+        if known is .Some(o) {
+            let (best, least): (Option<HullOldPoint>, f32) = (.None, if o.count == 1u32 && t.count == 1u32 { 1.0f32 } else { 0.0009f32 })
+            for k in o.from..o.from + o.count {
+                let q = w.old_points[k.to_u64()]
+                let (da, db) = (q.own.minus(p.own), q.other.minus(p.other))
+                let d = std.num.min(da.dot(da), db.dot(db))
+                if d < least { least = d; best = .Some(q) }
+            }
+            if best is .Some(q) { p.press = q.press; p.rub_side = q.rub.dot(side); p.rub_up = q.rub.dot(up) }
+        }
+        w.points.push(p)
+    }
+    w.met.push(t)
+}
+
+/// Fills `touches` and `partings`, and keeps what the next step wants to know.
+priv fn hull_do_tell(mut w: Hulls, step: f32) {
+    w.touches.clear()
+    w.partings.clear()
+    w.new_old.clear()
+    w.new_points.clear()
+    let pull = w.pull.long() * 0.5f32
+    let k: u64 = 0
+    while k < w.met.len() {
+        let t = w.met[k]
+        let (ia, ib) = (t.a.to_u64(), t.b.to_u64())
+        let (na, nb) = (w.list.owners[ia], w.list.owners[ib])
+        // One pair can press in several directions: its touches follow each other. They become one piece of news, about the strongest.
+        let (force, hard, best, place, way, touched): (f32, f32, f32, V3, V3, bool) = (0.0, 0.0, -1.0, t.side, t.way, t.hollow)
+        while k < w.met.len() && w.met[k].a == t.a && w.met[k].b == t.b {
+            let m = w.met[k]
+            k += 1
+            let from = w.new_points.len().to_u32()
+            let (sum, mid) = (0.0f32, V3 {})
+            for i in m.from..m.from + m.count {
+                let p = w.points[i.to_u64()]
+                sum += p.sum
+                mid = mid.plus(w.cores[ia].at.plus(p.a).times(p.sum))
+                if p.sum > 0.0f32 && -p.speed > hard { hard = -p.speed }
+                w.new_points.push(HullOldPoint { own: p.own, other: p.other, press: p.press, rub: m.side.times(p.rub_side).plus(m.up.times(p.rub_up)) })
+            }
+            if sum > 0.0f32 {
+                touched = true
+                force += sum / step
+                if sum > best { best = sum; place = mid.times(1.0f32 / sum); way = m.way }
+                let down = m.way.dot(w.pull)
+                if down > pull { w.list.items[ia].stands = true }
+                if down < -pull { w.list.items[ib].stands = true }
+            }
+            w.new_old.push(HullOld { a: na, b: nb, next: BODY_NONE, from, count: m.count, way: m.way, touched: sum > 0.0f32 || m.hollow, seen: false })
+        }
+        let before = false
+        if na.n.to_u64() < w.first.len() {
+            let at = w.first[na.n.to_u64()]
+            while at != BODY_NONE {
+                let o = w.old[at.to_u64()]
+                if o.a == na && o.b == nb && o.touched { before = true; if touched { w.old[at.to_u64()].seen = true } }
+                at = o.next
+            }
+        }
+        if touched { w.touches.push(HullTouching { a: na, b: nb, place, way, hard, force, fresh: !before }) }
+    }
+    // Two that sleep, or one that sleeps on a floor, were not looked at. What is known of them stays.
+    for i in 0..w.old.len() {
+        let o = w.old[i]
+        if o.seen { continue }
+        let (a, b) = (w.list.find(o.a), w.list.find(o.b))
+        if a is .Some(x) { if b is .Some(y) {
+            if w.near.all[x].still && w.near.all[y].still && (w.list.items[x].asleep || w.list.items[y].asleep) {
+                let from = w.new_points.len().to_u32()
+                for j in o.from..o.from + o.count { w.new_points.push(w.old_points[j.to_u64()]) }
+                o.from = from
+                w.new_old.push(o)
+                continue
+            }
+        } }
+        if !o.touched { continue }
+        let last = w.partings.len()
+        if last == 0 || w.partings[last - 1].a != o.a || w.partings[last - 1].b != o.b { w.partings.push(HullParting { a: o.a, b: o.b }) }
+    }
+    std.mem.swap(mut w.old, mut w.new_old)
+    std.mem.swap(mut w.old_points, mut w.new_points)
+    for i in 0..w.first.len() { w.first[i] = BODY_NONE }
+    for i in 0..w.old.len() {
+        let n = w.old[i].a.n.to_u64()
+        while w.first.len() <= n { w.first.push(BODY_NONE) }
+        w.old[i].next = w.first[n]
+        w.old[i].seen = false
+        w.first[n] = i.to_u32()
+    }
+}
+
+priv fn hull_root(mut roots: Vec<u32>, i: u32) -> u32 {
+    let at = i
+    while roots[at.to_u64()] != at { roots[at.to_u64()] = roots[roots[at.to_u64()].to_u64()]; at = roots[at.to_u64()] }
+    at
+}
+
+/// Those that touch or hang together fall asleep together, once all of them have been calm for half a second.
+priv fn hull_do_rest(mut w: Hulls, step: f32) {
+    let n = w.list.items.len()
+    w.roots.clear()
+    for i in 0..n {
+        w.roots.push(i.to_u32())
+        let h = w.list.items[i]
+        if h.weight <= 0.0f32 || h.asleep { continue }
+        let slow = !h.restless && h.speed.dot(h.speed) < 0.0025f32 && h.roll.dot(h.roll) < 0.01f32
+        w.list.items[i].calm = if slow { h.calm + step } else { 0.0f32 }
+    }
+    for t in w.met {
+        if t.hollow { continue }
+        let (a, b) = (w.list.items[t.a.to_u64()], w.list.items[t.b.to_u64()])
+        if a.weight <= 0.0f32 && !w.near.all[t.a.to_u64()].still { w.list.items[t.b.to_u64()].calm = 0.0 }
+        if b.weight <= 0.0f32 && !w.near.all[t.b.to_u64()].still { w.list.items[t.a.to_u64()].calm = 0.0 }
+        // A walker does not keep the things around it awake.
+        if a.weight <= 0.0f32 || b.weight <= 0.0f32 || a.asleep || b.asleep || a.legs > 0.0f32 || b.legs > 0.0f32 { continue }
+        let (x, y) = (hull_root(mut w.roots, t.a), hull_root(mut w.roots, t.b))
+        if x != y { w.roots[y.to_u64()] = x }
+    }
+    for l in w.links {
+        if l.a.to_u64() >= n { continue }
+        let (a, b) = (w.list.items[l.a.to_u64()], w.list.items[l.b.to_u64()])
+        if a.weight <= 0.0f32 || b.weight <= 0.0f32 || a.asleep || b.asleep { continue }
+        let (x, y) = (hull_root(mut w.roots, l.a), hull_root(mut w.roots, l.b))
+        if x != y { w.roots[y.to_u64()] = x }
+    }
+    // The least calm one counts for all: it is noted at the root.
+    for i in 0..n {
+        let r = hull_root(mut w.roots, i.to_u32()).to_u64()
+        if w.list.items[i].calm < w.list.items[r].calm { w.list.items[r].calm = w.list.items[i].calm }
+    }
+    let base = w.piles
+    for i in 0..n {
+        let h = w.list.items[i]
+        if h.weight <= 0.0f32 || h.asleep { continue }
+        let r = hull_root(mut w.roots, i.to_u32())
+        if w.list.items[r.to_u64()].calm < 0.5f32 { continue }
+        h.pile = base + r + 1u32
+        w.list.items[i] = h
+    }
+    for i in 0..n {
+        let h = w.list.items[i]
+        if h.weight > 0.0f32 && !h.asleep && h.pile > base { h.asleep = true; h.speed = V3 {}; h.roll = V3 {}; w.list.items[i] = h; w.piles = base + n.to_u32() }
+    }
+}

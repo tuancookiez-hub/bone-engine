@@ -1,0 +1,92 @@
+/// A little more mathematics for bodies in 3D: turning mass, and turns undone. For places and turns themselves see `games/space.blood`.
+namespace games
+
+/// Nobody: no entity has this number.
+pub const NOBODY: Entity = Entity { n: 0xffffffffu32, life: 0u32 }
+
+/// Nine numbers of which three stand twice: how hard something is to turn around each direction, or the other way round.
+@derive(Copy)
+priv struct HullMass { xx: f32 = 0.0, yy: f32 = 0.0, zz: f32 = 0.0, xy: f32 = 0.0, xz: f32 = 0.0, yz: f32 = 0.0 }
+
+@inline
+priv fn hull_times(m: HullMass, v: V3) -> V3 {
+    V3 { x: m.xx * v.x + m.xy * v.y + m.xz * v.z, y: m.xy * v.x + m.yy * v.y + m.yz * v.z, z: m.xz * v.x + m.yz * v.y + m.zz * v.z }
+}
+
+priv fn hull_mass_plus(a: HullMass, b: HullMass) -> HullMass {
+    HullMass { xx: a.xx + b.xx, yy: a.yy + b.yy, zz: a.zz + b.zz, xy: a.xy + b.xy, xz: a.xz + b.xz, yz: a.yz + b.yz }
+}
+
+/// What undoes it. All 0 when nothing can.
+priv fn hull_undone(m: HullMass) -> HullMass {
+    let (a, b, c) = (m.yy * m.zz - m.yz * m.yz, m.xz * m.yz - m.xy * m.zz, m.xy * m.yz - m.xz * m.yy)
+    let whole = m.xx * a + m.xy * b + m.xz * c
+    if whole.abs() < 0.000000000000000000000000000001f32 { return HullMass {} }
+    let k = 1.0f32 / whole
+    HullMass { xx: a * k, xy: b * k, xz: c * k, yy: (m.xx * m.zz - m.xz * m.xz) * k, yz: (m.xy * m.xz - m.xx * m.yz) * k, zz: (m.xx * m.yy - m.xy * m.xy) * k }
+}
+
+/// The same for a thing that is turned so that its own directions are `x`, `y` and `z`.
+priv fn hull_mass_turned(m: HullMass, x: V3, y: V3, z: V3) -> HullMass {
+    // x, y and z are columns: first m times what lies across, then the columns again.
+    let (a, b, c) = (hull_times(m, v3(x.x, y.x, z.x)), hull_times(m, v3(x.y, y.y, z.y)), hull_times(m, v3(x.z, y.z, z.z)))
+    HullMass {
+        xx: x.x * a.x + y.x * a.y + z.x * a.z
+        xy: x.x * b.x + y.x * b.y + z.x * b.z
+        xz: x.x * c.x + y.x * c.y + z.x * c.z
+        yy: x.y * b.x + y.y * b.y + z.y * b.z
+        yz: x.y * c.x + y.y * c.y + z.y * c.z
+        zz: x.z * c.x + y.z * c.y + z.z * c.z
+    }
+}
+
+/// How a push at `r` from the middle is felt there, when the thing has this turning mass undone.
+priv fn hull_mass_at(m: HullMass, r: V3) -> HullMass {
+    // Three pushes of size 1, one along each direction.
+    let (x, y, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0))
+    let (a, b, c) = (hull_times(m, r.cross(x)).cross(r), hull_times(m, r.cross(y)).cross(r), hull_times(m, r.cross(z)).cross(r))
+    HullMass { xx: a.x, xy: b.x, xz: c.x, yy: b.y, yz: c.y, zz: c.z }
+}
+
+@inline
+priv fn hull_back(q: Spin) -> Spin { Spin { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+
+priv fn hull_spin_unit(q: Spin) -> Spin {
+    let n = std.f32.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if n > 0.000001f32 && n < 1000000.0f32 { Spin { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n } } else { Spin {} }
+}
+
+/// Turned on by a small turn: its direction is the axis, its length the angle.
+priv fn hull_spin_on(q: Spin, turn: V3) -> Spin {
+    let (x, y, z) = (turn.x * 0.5f32, turn.y * 0.5f32, turn.z * 0.5f32)
+    hull_spin_unit(Spin {
+        x: q.x + x * q.w + y * q.z - z * q.y
+        y: q.y + y * q.w + z * q.x - x * q.z
+        z: q.z + z * q.w + x * q.y - y * q.x
+        w: q.w - x * q.x - y * q.y - z * q.z
+    })
+}
+
+/// A turn as axis times angle, the short way round.
+priv fn hull_spin_way(q: Spin) -> V3 {
+    let s = if q.w < 0.0f32 { -1.0f32 } else { 1.0f32 }
+    let v = v3(q.x * s, q.y * s, q.z * s)
+    let long = v.long()
+    if long < 0.000001f32 { return v.times(2.0) }
+    v.times(2.0f32 * std.f32.atan2(long, q.w * s) / long)
+}
+
+/// Two directions that stand upright on `n` and on each other.
+priv fn hull_sides(n: V3) -> (V3, V3) {
+    let a = if n.x.abs() < 0.57f32 { v3(0.0, n.z, -n.y).unit() } else { v3(-n.y, n.x, 0.0).unit() }
+    (a, n.cross(a))
+}
+
+@inline
+priv fn hull_least(a: V3, b: V3) -> V3 { v3(if a.x < b.x { a.x } else { b.x }, if a.y < b.y { a.y } else { b.y }, if a.z < b.z { a.z } else { b.z }) }
+@inline
+priv fn hull_largest(a: V3, b: V3) -> V3 { v3(if a.x > b.x { a.x } else { b.x }, if a.y > b.y { a.y } else { b.y }, if a.z > b.z { a.z } else { b.z }) }
+@inline
+priv fn hull_sizes(a: V3) -> V3 { v3(a.x.abs(), a.y.abs(), a.z.abs()) }
+@inline
+priv fn hull_limit(x: f32, low: f32, high: f32) -> f32 { if x < low { low } else if x > high { high } else { x } }

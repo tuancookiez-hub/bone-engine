@@ -1,0 +1,193 @@
+/// The forms a body in 3D can have, and convex shapes made from points.
+///
+///     let rock = hulls.points([games.v3(0.0, 1.0, 0.0), games.v3(1.0, 0.0, 0.0), ...])       // the tightest skin around them
+///     hulls.list.put(stone, games.Hull.of(rock, games.v3(0.0, 9.0, 0.0), 30.0))
+///     let barrel = hulls.points(games.drum_points(0.4, 1.2))
+///     let car = hulls.points(games.mesh_points(mesh))                                        // around a model
+///
+/// Points inside the skin and points in one plane do no harm. Fewer than 40 or so on the skin keep it quick. A shape is made once and used by any number of bodies.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum HullForm {
+    /// `size` is the whole width, height and depth.
+    Box,
+    /// `size.x` is the width.
+    Ball,
+    /// Upright, with round ends: `size.x` is the width, `size.y` the whole height.
+    Pill,
+    /// A convex shape from `Hulls.points`; its number is in `shape`.
+    Points,
+    /// Ground from `Hulls.ground`; its number is in `shape`. Never moves.
+    Ground,
+}
+
+/// One flat side: where it looks, how far from the middle it lies, and which part of `rim` are its corners.
+@derive(Copy)
+priv struct HullSide { way: V3, far: f32, from: u32, count: u32 }
+
+priv struct HullShape {
+    /// Seen from the middle of its weight.
+    points: Vec<V3> = []
+    sides: Vec<HullSide> = []
+    rim: Vec<u32> = []
+    /// The directions of its edges, each only once.
+    edges: Vec<V3> = []
+    /// Where the middle of its weight lies, as the points were given.
+    middle: V3 = V3 {}
+    /// How hard it is to turn, for each kilo.
+    mass: HullMass = HullMass { xx: 1.0, yy: 1.0, zz: 1.0 }
+    /// The upright box around it.
+    box_at: V3 = V3 {}
+    box_half: V3 = V3 {}
+    /// Only ground has these.
+    threes: Vec<HullThree> = []
+    nodes: Vec<HullNode> = []
+}
+
+/// The corners of a mesh, for `Hulls.points`.
+pub fn mesh_points(m: Mesh) -> Vec<V3> {
+    let out: Vec<V3> = []
+    for c in m.corners { out.push(v3(c.x, c.y, c.z)) }
+    out
+}
+
+/// The corners of an upright drum: a barrel, a coin, a wheel.
+pub fn drum_points(radius: f32, tall: f32, corners: u32 = 16) -> Vec<V3> {
+    let out: Vec<V3> = []
+    for i in 0u32..corners {
+        let (s, c) = std.f32.sin_cos(6.2831855f32 * i.to_f32() / corners.to_f32())
+        out.push(v3(c * radius, tall / 2.0f32, s * radius))
+        out.push(v3(c * radius, -tall / 2.0f32, s * radius))
+    }
+    out
+}
+
+/// Makes a convex shape around points, and gives back its number for `Hull.of`.
+pub fn Hulls.points(mut w: Hulls, corners: [V3]) -> u32 {
+    w.shapes.push(hull_skin(corners))
+    (w.shapes.len() - 1).to_u32()
+}
+
+@derive(Copy)
+priv struct HullFlat { a: u32, b: u32, c: u32, way: V3, far: f32 }
+
+priv fn hull_flat(p: [V3], a: u32, b: u32, c: u32) -> HullFlat {
+    let (x, y, z) = (p[a.to_u64()], p[b.to_u64()], p[c.to_u64()])
+    let way = y.minus(x).cross(z.minus(x)).unit()
+    HullFlat { a, b, c, way, far: way.dot(x) }
+}
+
+/// The skin as triangles. Empty when all points lie in one plane.
+priv fn hull_wrap(p: [V3], close: f32) -> Vec<HullFlat> {
+    let out: Vec<HullFlat> = []
+    if p.len() < 4 { return out }
+    // Four points that are far from each other to begin with.
+    let (a, b, c, d): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for i in 0..p.len() { if p[i].x < p[a].x { a = i } }
+    for i in 0..p.len() { if p[i].minus(p[a]).long() > p[b].minus(p[a]).long() { b = i } }
+    let line = p[b].minus(p[a]).unit()
+    let best: f32 = 0.0
+    for i in 0..p.len() { let far = line.cross(p[i].minus(p[a])).long(); if far > best { best = far; c = i } }
+    if best <= close { return out }
+    let first = hull_flat(p, a.to_u32(), b.to_u32(), c.to_u32())
+    best = 0.0
+    for i in 0..p.len() { let far = (first.way.dot(p[i]) - first.far).abs(); if far > best { best = far; d = i } }
+    if best <= close { return out }
+    if first.way.dot(p[d]) > first.far { let t = b; b = c; c = t }
+    let (a, b, c, d) = (a.to_u32(), b.to_u32(), c.to_u32(), d.to_u32())
+    out.push(hull_flat(p, a, b, c))
+    out.push(hull_flat(p, a, c, d))
+    out.push(hull_flat(p, c, b, d))
+    out.push(hull_flat(p, b, a, d))
+    let (stay, seen): (Vec<HullFlat>, Vec<HullFlat>) = ([], [])
+    for i in 0u32..p.len().to_u32() {
+        if i == a || i == b || i == c || i == d { continue }
+        stay.clear()
+        seen.clear()
+        for f in out { if f.way.dot(p[i.to_u64()]) > f.far + close { seen.push(f) } else { stay.push(f) } }
+        if seen.len() == 0 { continue }
+        // What the point sees goes, and the border of that hole is tied to the point.
+        for f in seen { for (s, e) in [(f.a, f.b), (f.b, f.c), (f.c, f.a)] {
+            let inner = seen.any { o => (o.a == e && o.b == s) || (o.b == e && o.c == s) || (o.c == e && o.a == s) }
+            if !inner { stay.push(hull_flat(p, s, e, i)) }
+        } }
+        out.clear()
+        for f in stay { out.push(f) }
+    }
+    out
+}
+
+priv fn hull_box_points(low: V3, high: V3) -> Vec<V3> {
+    let out: Vec<V3> = []
+    for x in [low.x, high.x] { for y in [low.y, high.y] { for z in [low.z, high.z] { out.push(v3(x, y, z)) } } }
+    out
+}
+
+priv fn hull_skin(given: [V3]) -> HullShape {
+    let (low, high) = (v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0))
+    if given.len() > 0 { low = given[0]; high = given[0] }
+    for p in given { low = hull_least(low, p); high = hull_largest(high, p) }
+    let size = high.minus(low).long()
+    // The same point twice would only cost time.
+    let p: Vec<V3> = []
+    for q in given { if !(p.any { o => o.minus(q).long() <= size * 0.0001f32 }) { p.push(q) } }
+    let flats = hull_wrap(p.view_of(), size * 0.0002f32)
+    if flats.len() == 0 {
+        // All in one plane or on one line: the box around them, at least two centimetres thick.
+        let (mid, half) = (low.plus(high).times(0.5), high.minus(low).times(0.5))
+        half = hull_largest(half, v3(0.01, 0.01, 0.01))
+        p = hull_box_points(mid.minus(half), mid.plus(half))
+        flats = hull_wrap(p.view_of(), 0.0001)
+        low = mid.minus(half)
+        high = mid.plus(half)
+    }
+    let s = HullShape {}
+    // Its weight: every triangle with one point inside is a wedge.
+    let from = low.plus(high).times(0.5)
+    let (whole, sum, c): (f32, V3, HullMass) = (0.0, V3 {}, HullMass {})
+    for f in flats {
+        let (x, y, z) = (p[f.a.to_u64()].minus(from), p[f.b.to_u64()].minus(from), p[f.c.to_u64()].minus(from))
+        let v = x.dot(y.cross(z)) / 6.0f32
+        let all = x.plus(y).plus(z)
+        whole += v
+        sum = sum.plus(all.times(v / 4.0f32))
+        for q in [x, y, z, all] {
+            let k = v / 20.0f32
+            c = hull_mass_plus(c, HullMass { xx: q.x * q.x * k, yy: q.y * q.y * k, zz: q.z * q.z * k, xy: q.x * q.y * k, xz: q.x * q.z * k, yz: q.y * q.z * k })
+        }
+    }
+    let m = sum.times(1.0f32 / whole)
+    s.middle = from.plus(m)
+    let k = 1.0f32 / whole
+    let (xx, yy, zz) = (c.xx * k - m.x * m.x, c.yy * k - m.y * m.y, c.zz * k - m.z * m.z)
+    s.mass = HullMass { xx: yy + zz, yy: xx + zz, zz: xx + yy, xy: m.x * m.y - c.xy * k, xz: m.x * m.z - c.xz * k, yz: m.y * m.z - c.yz * k }
+    // Only the corners of the skin stay.
+    for i in 0u32..p.len().to_u32() { if (flats.any { f => f.a == i || f.b == i || f.c == i }) { s.points.push(p[i.to_u64()].minus(s.middle)) } }
+    s.box_at = from.minus(s.middle)
+    s.box_half = high.minus(low).times(0.5)
+    // Triangles in one plane are one side.
+    for f in flats {
+        let far = f.far - f.way.dot(s.middle)
+        if (s.sides.any { o => o.way.dot(f.way) > 0.9998f32 }) { continue }
+        let (mine, mid): (Vec<(f32, u32)>, V3) = ([], V3 {})
+        let close = size * 0.0015f32
+        for q in s.points { if (q.dot(f.way) - far).abs() < close { mid = mid.plus(q); mine.push((0.0f32, 0u32)) } }
+        if mine.len() < 3 { continue }
+        mid = mid.times(1.0f32 / mine.len().to_f32())
+        mine.clear()
+        let (right, up) = hull_sides(f.way)
+        for i in 0u32..s.points.len().to_u32() {
+            let q = s.points[i.to_u64()]
+            if (q.dot(f.way) - far).abs() < close { let d = q.minus(mid); mine.push((std.f32.atan2(d.dot(up), d.dot(right)), i)) }
+        }
+        mine.sort_unstable_by { (a: (f32, u32), b: (f32, u32)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+        s.sides.push(HullSide { way: f.way, far, from: s.rim.len().to_u32(), count: mine.len().to_u32() })
+        for i in 0..mine.len() {
+            s.rim.push(mine[i].1)
+            let e = s.points[mine[(i + 1) % mine.len()].1.to_u64()].minus(s.points[mine[i].1.to_u64()]).unit()
+            if !(s.edges.any { o => o.dot(e).abs() > 0.9995f32 }) { s.edges.push(e) }
+        }
+    }
+    s
+}

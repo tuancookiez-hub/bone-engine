@@ -1,0 +1,171 @@
+/// A character that walks: up slopes and steps, jumps, stands on lifts and turntables, slides along walls and pushes light things.
+///
+///     hulls.walker(hero, games.v3(0.0, 0.0, 0.0))                       // where its feet are; `radius: 0.3, tall: 1.7, jump: 6.0` behind it changes it
+///     while clock.due() {
+///         hulls.walk(hero, games.v3(dx * 4.0f32, 0.0, dy * 4.0f32))      // metres a second; it goes on until it is told otherwise
+///         if jump { hulls.jump(hero) }
+///         hulls.step(clock.size)
+///     }
+///     g.solid(figure, games.Solid { place: hulls.feet(hero), spin: hulls.facing(hero) })
+///
+/// It is a body like others, so it is in `hulls.list` and in `touches`, and things that hit it move it. Its pill begins above the knees: what is lower than `climb` it steps over, and the legs
+/// hold it at the right height. `hulls.walkers.get(hero)` tells whether it `stands` and what it stands `on`.
+namespace games
+
+@derive(Copy)
+pub struct Walker {
+    pub radius: f32 = 0.35
+    pub tall: f32 = 1.8
+    pub weight: f32 = 80.0
+    /// The highest step it goes up without jumping.
+    pub climb: f32 = 0.4
+    /// The steepest slope it can walk on, in radians. On steeper ones it slides down.
+    pub steep: f32 = 0.9
+    /// The speed with which it jumps: v * v / 19.6 metres high.
+    pub jump: f32 = 5.0
+    /// How quickly it reaches its speed, on the ground and in the air, in metres a second for each second.
+    pub quick: f32 = 50.0
+    pub quick_air: f32 = 12.0
+    /// The heaviest thing it can push, in kilos.
+    pub pushes: f32 = 60.0
+    /// How much of the gravity it feels.
+    pub pull: f32 = 1.0
+    /// How quickly it turns to where it walks, in radians a second.
+    pub turns: f32 = 12.0
+    /// From here on the engine writes. The speed it was asked for:
+    pub want: V3 = V3 {}
+    pub stands: bool = false
+    /// What it stands on, and where the ground looks there.
+    pub on: Entity = NOBODY
+    pub ground: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// Where it looks, around the direction up. At 0 it looks away from you, along -z.
+    pub face: f32 = 0.0
+    /// Seconds since it stood, since it jumped, and for how long a wish to jump still holds.
+    pub since: f32 = 0.0
+    pub leap: f32 = 10.0
+    pub wish: f32 = 0.0
+}
+
+/// Gives an entity a body that walks. Its feet are at `feet`.
+pub fn Hulls.walker(mut w: Hulls, e: Entity, feet: V3, how: Walker = Walker {}) {
+    w.list.put(e, Hull {
+        restless: true, upright: true, rough: 0.0, pull: 0.0, pushes: how.pushes, legs: std.num.min(how.climb, how.tall - how.radius * 2.0f32),
+        ..Hull.pill(feet.plus(v3(0.0, how.tall * 0.5f32, 0.0)), how.radius, how.tall, how.weight)
+    })
+    w.walkers.put(e, how)
+}
+
+/// The speed at which it is to go, in metres a second. Up and down do not count.
+pub fn Hulls.walk(mut w: Hulls, e: Entity, speed: V3) { if w.walkers.find(e) is .Some(i) { w.walkers.items[i].want = v3(speed.x, 0.0, speed.z) } }
+/// It jumps when it stands, or did a moment ago, or will in a moment.
+pub fn Hulls.jump(mut w: Hulls, e: Entity) { if w.walkers.find(e) is .Some(i) { w.walkers.items[i].wish = 0.12 } }
+/// The place between its feet.
+pub fn Hulls.feet(w: Hulls, e: Entity) -> V3 { if w.list.get(e) is .Some(h) { h.place.minus(v3(0.0, h.size.y * 0.5f32, 0.0)) } else { V3 {} } }
+/// How a figure that looks along -z is to be turned.
+pub fn Hulls.facing(w: Hulls, e: Entity) -> Spin { if w.walkers.get(e) is .Some(k) { Spin.around(v3(0.0, 1.0, 0.0), k.face) } else { Spin {} } }
+
+/// Everybody who walks gets the speed for this step.
+priv fn hull_do_walk_all(mut w: Hulls, step: f32) {
+    // The desk is taken out for the time of the questions, as these only read the world.
+    let desk = HullDesk {}
+    std.mem.swap(mut w.desk, mut desk)
+    let i: u64 = 0
+    while i < w.walkers.len() {
+        let e = w.walkers.owners[i]
+        let .Some(at) = w.list.find(e) else { let _ = w.walkers.take(e); continue }
+        let k = w.walkers.items[i]
+        let h = w.list.items[at]
+        if hull_sane(h) { hull_walk_one(mut w, mut desk, e, mut k, mut h, step) }
+        w.walkers.items[i] = k
+        w.list.items[at] = h
+        i += 1
+    }
+    std.mem.swap(mut w.desk, mut desk)
+}
+
+priv fn hull_walk_one(mut w: Hulls, mut desk: HullDesk, e: Entity, mut k: Walker, mut h: Hull, step: f32) {
+    let up = v3(0.0, 1.0, 0.0)
+    let (feet, r) = (h.place.y - h.size.y * 0.5f32, h.size.x * 0.5f32)
+    // A ball somewhat thinner than itself is let down from the lower end of the pill.
+    let thin = r * 0.6f32
+    let from = v3(h.place.x, feet + h.legs + r, h.place.z)
+    let to_feet = h.legs + r - thin
+    let reach = to_feet + (if k.stands { h.legs } else { std.num.max(-h.speed.y * step, 0.0f32) + 0.03f32 })
+    k.leap += step
+    k.since += step
+    k.stands = false
+    let (n, carry, slides) = (up, V3 {}, false)
+    let (height, spin): (f32, f32) = (feet, 0.0)
+    if k.leap > 0.15f32 {
+        if hull_do_cast(w, mut desk, Hull.ball(from, thin), v3(0.0, -reach, 0.0), h.meets, e) is .Some(hit) {
+            n = hit.way
+            height = from.y - reach * hit.part - thin
+            let flat = std.f32.cos(k.steep)
+            let good = n.y >= flat
+            // On the edge of a step the ball leans, though the step itself is flat.
+            if !good { if hull_do_cast(w, mut desk, Hull { form: .Ball, size: V3 {}, ..Hull.box(from, V3 {}) }, v3(0.0, -reach - thin - 0.1f32, 0.0), h.meets, e) is .Some(below) { good = below.way.y >= flat } }
+            let new = k.on != hit.who
+            k.ground = n
+            k.on = hit.who
+            if w.list.find(hit.who) is .Some(g) {
+                let o = w.list.items[g]
+                carry = o.speed.plus(o.roll.cross(hit.place.minus(o.place)))
+                spin = o.roll.y
+                // It weighs on what it stands on, but nothing light is squeezed into the ground.
+                if good && o.weight > 0.0f32 && (new || !o.asleep) { w.push(hit.who, w.pull.times(std.num.min(h.weight, o.weight * 3.0f32) * step), hit.place) }
+            }
+            k.stands = good
+            slides = !good
+        }
+    }
+    if k.stands { k.since = 0.0 } else if !slides { k.on = NOBODY }
+    let want = k.want
+    if slides {
+        // Too steep: it cannot go up there.
+        let out = v3(n.x, 0.0, n.z).unit()
+        let against = want.dot(out)
+        if against < 0.0f32 { want = want.minus(out.times(against)) }
+    }
+    let now = v3(h.speed.x, 0.0, h.speed.z)
+    let aim = v3(carry.x, 0.0, carry.z).plus(want)
+    if !k.stands { aim = if want.dot(want) > 0.0f32 { want } else { now.times(1.0f32 - std.num.min(step * 0.5f32, 1.0f32)) } }
+    let change = aim.minus(now)
+    let most = (if k.stands { k.quick } else { k.quick_air }) * step
+    if change.long() > most { change = change.unit().times(most) }
+    now = now.plus(change)
+    let rise = h.speed.y
+    if k.stands {
+        // Along the slope, and the legs bend or stretch until the height is right.
+        let along = now.minus(v3(carry.x, 0.0, carry.z))
+        let slope = hull_limit(-(n.x * along.x + n.z * along.z) / std.num.max(n.y, 0.5f32), -6.0, 6.0)
+        rise = carry.y + slope + hull_limit((height - feet) * 18.0f32, -8.0, 8.0)
+    } else {
+        rise += w.pull.y * k.pull * step
+        if slides {
+            let v = v3(now.x, rise, now.z)
+            let into = v.dot(n)
+            if into < 0.0f32 { v = v.minus(n.times(into)) }
+            now = v3(v.x, 0.0, v.z)
+            rise = v.y + hull_limit((height - feet) * 10.0f32, 0.0, 4.0)
+        }
+    }
+    if k.wish > 0.0f32 {
+        k.wish -= step
+        if k.stands || (k.since < 0.1f32 && k.leap > 0.3f32) {
+            rise = (if k.stands { carry.y } else { 0.0f32 }) + k.jump
+            k.wish = 0.0
+            k.leap = 0.0
+            k.stands = false
+        }
+    }
+    h.speed = v3(now.x, rise, now.z)
+    k.face += spin * step
+    if k.want.dot(k.want) > 0.01f32 {
+        let way = lerp_turn(k.face, std.f32.atan2(-k.want.x, -k.want.z), 1.0) - k.face
+        k.face += hull_limit(way, -k.turns * step, k.turns * step)
+    }
+}
+
+priv fn hull_do_walked(mut w: Hulls) {
+    for i in 0..w.walkers.len() { if w.list.find(w.walkers.owners[i]) is .Some(at) { w.list.items[at].stands = w.walkers.items[i].stands } }
+}
