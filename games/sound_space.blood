@@ -1,0 +1,109 @@
+/// Sounds that come from a place: quieter with distance, left and right, duller behind a wall, and with another pitch while they come nearer or go away.
+///
+///     g.listen(eye)                                                     // 3D: once for each picture, or never when the game looks through `g.space.eye`
+///     let motor = g.play_at(engine, games.v3(4.0, 0.0, -2.0), again: true, near: 2.0, far: 60.0)
+///     g.move_sound(motor, car.place)                                    // as often as it moves
+///     g.wall_sound(motor, 0.8)                                          // 0: nothing between, 1: behind a thick wall
+///
+///     g.listen_page(camera)                                             // 2D: the middle of what the camera shows, or of the page when this is never called
+///     let _ = g.play_there(hit, x, y)
+///
+/// `near` and `far` are metres in 3D and on a page: up to `near` a sound is as loud as it is, twice as far away half as loud, and beyond `far` it is not heard.
+/// A page has 200 units to the metre; `Hearer.metre` changes that. The pitch of things that move is changed only after `ear.doppler = 1.0` (`g.ear`).
+namespace games
+
+/// Who listens: a place, and which ways are right and ahead.
+@derive(Copy)
+pub struct Hearer {
+    pub place: V3 = V3 {}
+    pub right: V3 = V3 { x: 1.0 }
+    pub ahead: V3 = V3 { z: -1.0 }
+    /// So many units of the game are one metre.
+    pub metre: f32 = 1.0
+    /// How much the pitch changes with speed. 1 is as in the world, 0 not at all.
+    pub doppler: f32 = 0.0
+}
+
+pub fn Hearer.eye(e: Eye) -> Hearer {
+    let (right, _, back) = e.ways()
+    Hearer { place: e.place, right, ahead: back.times(-1.0) }
+}
+/// Two metres in front of the page, so that what passes the middle does not jump from left to right.
+pub fn Hearer.page(c: Camera) -> Hearer {
+    let (sin, cos) = std.f32.sin_cos(c.turn)
+    Hearer { place: V3 { x: c.x, y: c.y, z: 400.0f32 / c.zoom }, right: V3 { x: cos, y: sin }, metre: 200.0f32 / c.zoom }
+}
+
+/// What a voice with a place remembers from piece to piece.
+@derive(Copy)
+priv struct SoundSpot {
+    there: bool = false
+    place: V3 = V3 {}
+    near: f32 = 1.0
+    far: f32 = 50.0
+    /// The way in metres, smoothed twice, for the speed. Below 0: not known yet.
+    way: f32 = -1.0
+    way_slow: f32 = 0.0
+}
+
+/// How loud, how far to the right, how dull, and how much faster a sound arrives.
+@derive(Copy)
+priv struct SoundHeard { loud: f32 = 1.0, side: f32 = 0.0, dull: f32 = 0.0, pitch: f32 = 1.0 }
+
+/// Once for each piece of 256 samples.
+priv fn sound_hear(mut s: SoundSpot, ear: Hearer) -> SoundHeard {
+    let metre = if ear.metre > 0.0001f32 { ear.metre } else { 1.0f32 }
+    let to = s.place.minus(ear.place)
+    let long = to.long()
+    let d = long / metre
+    if !std.f32.is_finite(d) { return SoundHeard { loud: 0.0 } }
+    let near = if s.near > 0.01f32 { s.near } else { 0.01f32 }
+    let far = if s.far > near { s.far } else { near * 1.01f32 }
+    // Ends at `far` without a step.
+    let share = d / far
+    let edge = if share >= 1.0f32 { 0.0f32 } else { 1.0f32 - share * share * share * share }
+    let loud = (if d > near { near / d } else { 1.0f32 }) * edge * edge
+    let unit = if long > 0.0001f32 { to.times(1.0f32 / long) } else { V3 {} }
+    // Close by it is on both sides, and never on one alone, as a head is no wall.
+    let close = if d < near { d / near } else { 1.0f32 }
+    let side = sound_sane(unit.dot(ear.right), -1.0, 1.0, 0.0) * 0.85f32 * close
+    let behind = 0.0f32 - unit.dot(ear.ahead)
+    let dull = if behind > 0.0f32 { behind * 0.18f32 * close } else { 0.0f32 }
+    let pitch = 1.0f32
+    let was = s.way_slow
+    if s.way < 0.0f32 || (d - s.way).abs() > 20.0f32 {
+        // New, or put somewhere else at once: that is no speed.
+        s.way = d
+        s.way_slow = d
+    } else {
+        // Places change with the pictures and not with these pieces, so the way is smoothed.
+        s.way += (d - s.way) * 0.12f32
+        s.way_slow += (s.way - s.way_slow) * 0.12f32
+        if ear.doppler > 0.0f32 {
+            let speed = (s.way_slow - was) * 48000.0f32 / 256.0f32 * ear.doppler
+            pitch = 343.0f32 / (343.0f32 + sound_sane(speed, -170.0, 1000.0, 0.0))
+        }
+    }
+    SoundHeard { loud, side, dull, pitch }
+}
+
+test "twice as far is half as loud, and the side follows the listener" {
+    let ear = Hearer.eye(Eye.at(V3 {}, V3 { z: -1.0 }))
+    let s = SoundSpot { there: true, place: V3 { x: 2.0 }, near: 1.0, far: 1000.0 }
+    let a = sound_hear(mut s, ear)
+    s.place = V3 { x: 4.0 }
+    let b = sound_hear(mut s, ear)
+    assert (a.loud - 0.5f32).abs() < 0.001f32 && (b.loud - 0.25f32).abs() < 0.001f32 && a.side > 0.8f32
+    let back = sound_hear(mut s, Hearer.eye(Eye.at(V3 {}, V3 { z: 1.0 })))
+    assert back.side < -0.8f32
+    s.place = V3 { z: 5.0 }
+    assert sound_hear(mut s, ear).dull > 0.1f32
+    s.place = V3 { z: 1001.0 }
+    assert sound_hear(mut s, ear).loud == 0.0f32
+    // Comes nearer at 34.3 metres a second: a tenth of the speed of sound.
+    let e = Hearer { doppler: 1.0, ..ear }
+    let c = SoundSpot { there: true, place: V3 { x: 100.0 }, near: 1.0, far: 1000.0 }
+    let pitch = 0.0f32
+    for i in 0u64..200 { c.place.x = 100.0f32 - i.to_f32() * 256.0f32 / 48000.0f32 * 34.3f32; pitch = sound_hear(mut c, e).pitch }
+    assert (pitch - 1.0f32 / 0.9f32).abs() < 0.002f32
+}

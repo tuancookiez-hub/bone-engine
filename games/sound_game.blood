@@ -1,0 +1,74 @@
+/// Sound in a game that begins with `Game.start`: effects, music, places and buses, on the thread of `games/sound_desk.blood`.
+///
+///     let hit = g.sound("hit.wav")
+///     let song = g.sound("song.ogg")                                    // WAV, Ogg Vorbis, MP3; long packed ones are unpacked while they play
+///     g.music(song, 2.0)
+///     let _ = g.play(hit, volume: 0.5, side: -0.3, pitch: 1.1)
+///     let p = g.play_at(engine, car.place, again: true, near: 3.0)      // 3D, metres
+///     let _ = g.play_there(hit, x, y)                                   // on the page, or in the world of a 2D camera
+///     g.bus(games.EFFECTS, room: 0.3)
+///
+/// Nothing here waits: what is asked for is heard with the next picture.
+namespace games
+
+/// Plays a sound: `g.play(hit)`, `g.play(hit, volume: 0.5, side: -0.3, pitch: 1.1)`. What comes back is for changing or stopping it.
+pub fn Game.play(mut g: Game, sound: u32, how: Play = Play {}) -> Playing { if g.kit.speakers.len() == 0 { NOT_PLAYING } else { g.kit.speakers[0].play(sound, how) } }
+
+/// Plays it at a place in 3D. `near`, `far` and `wall` go into the same call: `games/sound_space.blood`.
+pub fn Game.play_at(mut g: Game, sound: u32, place: V3, how: Play = Play {}) -> Playing {
+    let h = how
+    h.place = .Some(place)
+    if !g.kit.heard { g.kit.ear = Hearer { metre: g.kit.ear.metre, doppler: g.kit.ear.doppler, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
+    g.play(sound, h)
+}
+/// Plays it at a place on the page, or in the world of the camera given to `listen_page`.
+pub fn Game.play_there(mut g: Game, sound: u32, x: f32, y: f32, how: Play = Play {}) -> Playing {
+    let h = how
+    h.place = .Some(V3 { x, y })
+    if !g.kit.heard { g.listen_page(Camera { x: g.wide / 2.0f32, y: g.high / 2.0f32, wide: g.wide, high: g.high }) }
+    g.play(sound, h)
+}
+
+/// Who listens from now on: the camera in 3D, or in 2D. Once for each picture when it moves. Without it, `g.space.eye` or the middle of the page.
+pub fn Game.listen(mut g: Game, eye: Eye) { g.kit.ear = Hearer { metre: 1.0, doppler: g.kit.ear.doppler, ..Hearer.eye(eye) }; g.kit.heard = true; game_hear(mut g) }
+pub fn Game.listen_page(mut g: Game, c: Camera) { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ..Hearer.page(c) }; g.kit.heard = true; game_hear(mut g) }
+/// How much the pitch changes while a sound comes nearer or goes away: 1 as in the world, 0 (the usual) not at all.
+pub fn Game.doppler(mut g: Game, much: f32) { g.kit.ear.doppler = sound_sane(much, 0.0, 10.0, 0.0); game_hear(mut g) }
+priv fn game_hear(mut g: Game) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].listen(g.kit.ear) } }
+
+/// Before each picture: without `listen`, whoever looks also listens.
+priv fn game_sound_next(mut g: Game) needs { Audio, std.Unsafe } {
+    if g.kit.speakers.len() == 0 { return }
+    if !g.kit.heard { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
+    g.kit.speakers[0].feed()
+}
+/// The game is over: the sound fades and its thread ends.
+priv fn game_sound_end(mut g: Game) needs { Audio, std.Unsafe } { if g.kit.speakers.len() > 0 { g.kit.speakers[0].close() } }
+
+/// Changes a sound that plays: where it is, how much is between it and the listener (0 to 1), and the rest.
+pub fn Game.move_sound(mut g: Game, p: Playing, place: V3) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].set_place(p, place) } }
+pub fn Game.wall_sound(mut g: Game, p: Playing, wall: f32) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].set_wall(p, wall) } }
+pub fn Game.tune_sound(mut g: Game, p: Playing, volume: f32, pitch: f32 = 1.0, side: f32 = 0.0) {
+    if g.kit.speakers.len() == 0 { return }
+    g.kit.speakers[0].set_volume(p, volume)
+    g.kit.speakers[0].set_pitch(p, pitch)
+    g.kit.speakers[0].set_side(p, side)
+}
+/// Ends it within `fade` seconds.
+pub fn Game.stop(mut g: Game, p: Playing, fade: f32 = 0.0) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].stop(p, fade) } }
+/// Whether it can still be heard, or will be.
+pub fn Game.sounding(g: Game, p: Playing) -> bool { g.kit.speakers.len() > 0 && g.kit.speakers[0].playing(p) }
+
+/// Plays on and on. Another one later crosses over within `fade` seconds.
+pub fn Game.music(mut g: Game, sound: u32, fade: f32 = 1.0, volume: f32 = 1.0) { if g.kit.speakers.len() > 0 { let _ = g.kit.speakers[0].music(sound, fade, volume) } }
+pub fn Game.music_end(mut g: Game, fade: f32 = 1.0) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].music_end(fade) } }
+
+/// The volume and effects of a group: `g.bus(games.MUSIC, volume: 0.5, dull: 0.6)`. What is not named is off. `hold_sounds` lets a group stand still, and go on.
+pub fn Game.bus(mut g: Game, group: u32, look: Bus = Bus {}) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].bus(group, look) } }
+pub fn Game.hold_sounds(mut g: Game, group: u32, on: bool) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].pause(group, on) } }
+
+/// How loud everything is, from 0 to 1.
+pub fn Game.volume(mut g: Game, to: f32) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].volume(sound_sane(to, 0.0, 1.0, 0.0)) } }
+
+/// What each voice does now, for showing it: `g.speaker()` is `.None` before the first sound.
+pub fn Game.speaker(g: Game) -> Option<view Speaker> { g.kit.speakers.get_view(0) }

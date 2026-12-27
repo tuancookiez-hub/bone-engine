@@ -123,8 +123,8 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
 }
 
 /// Reads what happened, and starts the next picture. False once the window is closed.
-pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
-    if g.kit.done { return false }
+pub fn Game.next(mut g: Game) -> bool needs { Os, Audio, std.Unsafe } {
+    if g.kit.done { game_sound_end(mut g); return false }
     g.touch.began = false
     g.touch.ended = false
     g.key = 0u32
@@ -133,7 +133,7 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
     let m = g.note
     while Os.peek(m, 0, 0u32, 0u32, 1u32) != 0i32 {
         let (what, w, l) = (get(m + 8), get_long(m + 16), get(m + 24))
-        if what == 0x12u32 { return false }
+        if what == 0x12u32 { game_sound_end(mut g); return false }
         let known = keys_message(mut g.keys, what, w)
         // While any button is down, the mouse is followed beyond the window.
         if known && what > 0x200u32 { if g.keys.buttons > 0u32 { let _ = Os.capture(g.window) } else { let _ = Os.capture_end() } }

@@ -37,6 +37,9 @@ pub struct Kit {
     priv style: Option<TextStyle> = .None
     priv no_font: bool = false
     priv speakers: Vec<Speaker> = []
+    /// Who listens to sounds with a place, and whether the game said so itself.
+    priv ear: Hearer = Hearer {}
+    priv heard: bool = false
     /// Where a picture of the game itself goes, and after how many seconds.
     priv shot_to: str = ""
     priv shot_after: f64 = 1.0
@@ -91,7 +94,7 @@ pub fn Game.image(mut g: Game, name: str, soft: bool = true) -> Cut needs { Mach
     g.painter.add_image(image, soft).whole()
 }
 
-/// A WAV file, for `play` and `music`.
+/// A WAV, Ogg Vorbis or MP3 file, for `play` and `music` (`games/sound_game.blood`).
 pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } {
     if start_file(name) is .Some(file) {
         let read: Option<Sound> = try { .Some(Sound.read(file.view_of())?) } catch { BadSound { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
@@ -103,24 +106,8 @@ pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } {
 /// A sound that was worked out with `Sound.make`.
 pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
     if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() { .Nowhere } else { .Loudspeakers })) }
-    g.kit.speakers[0].mixer.add(sound)
+    g.kit.speakers[0].add(sound)
 }
-
-/// Plays a sound: `g.play(hit)`, `g.play(hit, volume: 0.5, side: -0.3, pitch: 1.1)`. What comes back is for `g.mixer`.
-pub fn Game.play(mut g: Game, sound: u32, how: Play = Play {}) -> Playing {
-    if g.kit.speakers.len() == 0 { return NOT_PLAYING }
-    g.kit.speakers[0].mixer.play(sound, how)
-}
-
-/// Plays on and on. Another one later crosses over within `fade` seconds.
-pub fn Game.music(mut g: Game, sound: u32, fade: f32 = 1.0, volume: f32 = 1.0) {
-    if g.kit.speakers.len() > 0 { let _ = g.kit.speakers[0].mixer.music(sound, fade, volume) }
-}
-pub fn Game.music_end(mut g: Game, fade: f32 = 1.0) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].mixer.music_end(fade) } }
-pub fn Game.stop(mut g: Game, p: Playing, fade: f32 = 0.0) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].mixer.stop(p, fade) } }
-
-/// How loud everything is, from 0 to 1.
-pub fn Game.volume(mut g: Game, to: f32) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].mixer.volume = if to > 1.0f32 { 1.0f32 } else if to > 0.0f32 { to } else { 0.0f32 } } }
 
 /// A font file in a size, for `write_in`. The first one is also what `write` uses from then on. With `rim`, every letter has a dark border that wide.
 pub fn Game.font(mut g: Game, name: str, size: f32, rim: f32 = 0.0) -> Option<TextStyle> needs { Machine } {
@@ -161,7 +148,7 @@ priv fn start_before_show(mut g: Game) needs { Machine } {
         g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
         g.kit.texts[0].handed_over()
     }
-    if g.kit.speakers.len() > 0 { g.kit.speakers[0].feed() }
+    game_sound_next(mut g)
 }
 
 /// True when this picture was the one to keep. The game ends with the next `next`.

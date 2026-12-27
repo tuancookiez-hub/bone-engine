@@ -1,0 +1,173 @@
+/// The game's side of sound. The mixer works on a thread of its own, so music goes on while the window is dragged or a picture takes long.
+///
+///     let s = games.Speaker.open()
+///     let hit = s.add(games.Sound.load("hit.wav")?)
+///     let song = s.add(games.Sound.load("song.ogg")?)
+///     let _ = s.music(song, 2.0)
+///     while g.next() { ... let _ = s.play(hit, volume: 0.6, side: -0.3, pitch: 1.1) ... s.feed(); g.show() }
+///     s.close()
+///
+/// Games that begin with `Game.start` have one already: `g.sound`, `g.play`, `g.music` and so on in `games/sound_game.blood`.
+///
+/// What the game asks for is written on a list, and `feed` hands the list to the thread once for each picture. Nothing in memory belongs to both sides but one
+/// block behind a lock, which either side holds only while it copies.
+namespace games
+
+/// `Zeros` uses the device but sends it only silence, for trials. `Nowhere` has no device and no thread: `mixer` does everything, for pictures of a game.
+@derive(Copy, Eq)
+pub enum SoundTo { Loudspeakers, Zeros, Nowhere }
+
+@derive(Copy)
+priv enum SoundOrder {
+    Add { n: u32, sides: u64, gap: f32, most: u32, top: f32, long: u64, packed: bool, at: u64, count: u64 }
+    Forget { n: u32 }
+    Start { p: Playing, n: u32, how: Play }
+    Music { p: Playing, n: u32, fade: f32, volume: f32, again: bool }
+    MusicEnd { fade: f32 }
+    Stop { p: Playing, fade: f32 }
+    StopGroup { group: u32, fade: f32 }
+    Volume { p: Playing, to: f32 }
+    Side { p: Playing, to: f32 }
+    Pitch { p: Playing, to: f32 }
+    Wall { p: Playing, to: f32 }
+    Place { p: Playing, to: V3 }
+    Hear { to: Hearer }
+    Group { group: u32, volume: f32 }
+    Look { group: u32, bus: Bus }
+    Pause { group: u32, on: bool }
+    All { volume: f32 }
+}
+
+/// What the thread tells about a voice.
+@derive(Copy)
+priv struct SoundSeen { p: Playing, slot: u32, look: VoiceLook }
+
+pub struct Speaker {
+    /// Only for `.Nowhere`: otherwise the thread has its own, and this one stays empty.
+    pub mixer: Mixer
+    /// How often everything had been played before more came, which can be heard, and how often the device went away.
+    pub gaps: u64 = 0
+    pub lost: u64 = 0
+    /// Buffers of 512 samples sent since the device was opened, and how many wait in line.
+    pub sent: u64 = 0
+    pub depth: u64 = 0
+    priv there: bool = false
+    /// The block that both sides know, or 0 without a thread.
+    priv desk: u64 = 0
+    priv room: u64 = 0
+    priv orders: Vec<SoundOrder> = []
+    priv fresh: Vec<Sound> = []
+    /// For each sound its pause between two starts, and where on the list it was started since the last `feed`, from 1 on.
+    priv pauses: Vec<f32> = []
+    priv lately: Vec<u64> = []
+    priv ids: u32 = 0
+    priv done: u32 = 0
+    priv voices: Vec<SoundSeen> = []
+    priv held: f32 = 1.0
+    priv passed: u64 = 0
+}
+
+/// Whether there is a device now.
+pub fn Speaker.connected(s: Speaker) -> bool { s.there }
+
+/// Takes a sound in and gives the number to play it by.
+pub fn Speaker.add(mut s: Speaker, move sound: Sound) -> u32 {
+    if s.desk == 0 { return s.mixer.add(sound) }
+    let n = s.pauses.len().to_u32()
+    s.pauses.push(sound.gap)
+    s.lately.push(0)
+    s.orders.push(SoundOrder.Add { n, sides: sound.sides, gap: sound.gap, most: sound.most, top: sound.top, long: sound.long, packed: sound.packed(), at: 0, count: 0 })
+    s.fresh.push(sound)
+    n
+}
+/// Gives the memory of a sound back. Its number stays and plays nothing.
+pub fn Speaker.forget(mut s: Speaker, sound: u32) { speaker_tell(mut s, SoundOrder.Forget { n: sound }) }
+
+/// Starts a sound. Thousands in one picture are fine: see `Mixer`.
+pub fn Speaker.play(mut s: Speaker, sound: u32, how: Play = Play {}) -> Playing {
+    if s.desk == 0 { return s.mixer.play(sound, how) }
+    let n = sound.to_u64()
+    if n >= s.pauses.len() { return NOT_PLAYING }
+    // The same sound again before the list was handed over: only the loudest counts, as the mixer would have it.
+    let single = !how.again && how.place is .None && s.pauses[n] > 0.0f32
+    if single && s.lately[n] > 0 {
+        let at = s.lately[n] - 1
+        if s.orders[at] is .Start { p, n: which, how: was } { if how.volume > was.volume { s.orders[at] = SoundOrder.Start { p, n: which, how } } }
+        return NOT_PLAYING
+    }
+    let p = speaker_id(mut s)
+    s.orders.push(SoundOrder.Start { p, n: sound, how })
+    if single { s.lately[n] = s.orders.len() }
+    p
+}
+
+/// Plays music over and over. What played before goes within `fade` seconds while this one comes. The same music goes on as it is.
+pub fn Speaker.music(mut s: Speaker, sound: u32, fade: f32 = 1.0, volume: f32 = 1.0, again: bool = true) -> Playing {
+    if s.desk == 0 { return s.mixer.music(sound, fade, volume, again) }
+    if sound.to_u64() >= s.pauses.len() { return NOT_PLAYING }
+    let p = speaker_id(mut s)
+    s.orders.push(SoundOrder.Music { p, n: sound, fade, volume, again })
+    p
+}
+pub fn Speaker.music_end(mut s: Speaker, fade: f32 = 1.0) { speaker_tell(mut s, SoundOrder.MusicEnd { fade }) }
+
+/// Ends a sound, or a whole group, within `fade` seconds.
+pub fn Speaker.stop(mut s: Speaker, p: Playing, fade: f32 = 0.0) { speaker_tell(mut s, SoundOrder.Stop { p, fade }) }
+pub fn Speaker.stop_group(mut s: Speaker, group: u32, fade: f32 = 0.0) { speaker_tell(mut s, SoundOrder.StopGroup { group, fade }) }
+/// Changes a sound that plays.
+pub fn Speaker.set_volume(mut s: Speaker, p: Playing, to: f32) { speaker_tell(mut s, SoundOrder.Volume { p, to }) }
+pub fn Speaker.set_side(mut s: Speaker, p: Playing, to: f32) { speaker_tell(mut s, SoundOrder.Side { p, to }) }
+pub fn Speaker.set_pitch(mut s: Speaker, p: Playing, to: f32) { speaker_tell(mut s, SoundOrder.Pitch { p, to }) }
+pub fn Speaker.set_wall(mut s: Speaker, p: Playing, to: f32) { speaker_tell(mut s, SoundOrder.Wall { p, to }) }
+pub fn Speaker.set_place(mut s: Speaker, p: Playing, to: V3) { speaker_tell(mut s, SoundOrder.Place { p, to }) }
+/// Who listens to sounds with a place.
+pub fn Speaker.listen(mut s: Speaker, to: Hearer) { speaker_tell(mut s, SoundOrder.Hear { to }) }
+/// The volume of a group, its effects, and whether it stands still.
+pub fn Speaker.set_group(mut s: Speaker, group: u32, volume: f32) { speaker_tell(mut s, SoundOrder.Group { group, volume }) }
+pub fn Speaker.bus(mut s: Speaker, group: u32, bus: Bus = Bus {}) { speaker_tell(mut s, SoundOrder.Look { group, bus }) }
+pub fn Speaker.pause(mut s: Speaker, group: u32, on: bool) { speaker_tell(mut s, SoundOrder.Pause { group, on }) }
+/// All sounds together.
+pub fn Speaker.volume(mut s: Speaker, volume: f32) { speaker_tell(mut s, SoundOrder.All { volume }) }
+
+/// Whether it can still be heard, or will be.
+pub fn Speaker.playing(s: Speaker, p: Playing) -> bool {
+    if s.desk == 0 { return s.mixer.playing(p) }
+    if p.id > s.done { return true }
+    for v in s.voices { if v.p == p { return true } }
+    false
+}
+/// How many voices there are to look at, and what each does; `.None` while it is free.
+pub fn Speaker.slots(s: Speaker) -> u64 { if s.desk == 0 { s.mixer.slots() } else { s.room } }
+pub fn Speaker.look(s: Speaker, slot: u64) -> Option<VoiceLook> {
+    if s.desk == 0 { return s.mixer.look(slot) }
+    for v in s.voices { if v.slot.to_u64() == slot { return .Some(v.look) } }
+    .None
+}
+/// How much the limit at the top leaves, 1 when nothing is too loud.
+pub fn Speaker.limited(s: Speaker) -> f32 { if s.desk == 0 { s.mixer.limited() } else { s.held } }
+
+priv fn speaker_id(mut s: Speaker) -> Playing { s.ids = s.ids.wrapping_add(1u32); Playing { id: s.ids } }
+priv fn speaker_tell(mut s: Speaker, o: SoundOrder) { if s.desk == 0 { sound_obey(mut s.mixer, o) } else { s.orders.push(o) } }
+
+/// Does what the game asked for. `Add` needs memory of the other side and is done by the thread itself.
+priv fn sound_obey(mut m: Mixer, o: SoundOrder) {
+    match o {
+        .Add { .. } => { }
+        .Forget { n } => m.forget(n)
+        .Start { p, n, how } => { let _ = m.start(n, how, false, p) }
+        .Music { p, n, fade, volume, again } => { let _ = m.start_music(n, fade, volume, again, p) }
+        .MusicEnd { fade } => m.music_end(fade)
+        .Stop { p, fade } => m.stop(p, fade)
+        .StopGroup { group, fade } => m.stop_group(group, fade)
+        .Volume { p, to } => m.set_volume(p, to)
+        .Side { p, to } => m.set_side(p, to)
+        .Pitch { p, to } => m.set_pitch(p, to)
+        .Wall { p, to } => m.set_wall(p, to)
+        .Place { p, to } => m.set_place(p, to)
+        .Hear { to } => { m.ear = to }
+        .Group { group, volume } => m.set_group(group, volume)
+        .Look { group, bus } => m.bus(group, bus)
+        .Pause { group, on } => m.pause(group, on)
+        .All { volume } => { m.volume = volume }
+    }
+}

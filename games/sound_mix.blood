@@ -17,45 +17,81 @@ pub fn Mixer.mix(mut m: Mixer, count: u64) {
     }
 }
 
+/// What a voice gets from its group and its place.
+@derive(Copy)
+priv struct SoundGo { loud: f32, side: f32, paused: bool, both: bool = false }
+
 priv fn Mixer.piece(mut m: Mixer, count: u64) {
     for i in 0..count { m.left[i] = 0.0f32; m.right[i] = 0.0f32 }
+    let (works, used): ([bool; 8], [bool; 8]) = ([false; 8], [false; 8])
+    for g in 0u64..8 { if bus_works(m.buses[g]) { works[g] = true; for i in 0..count { m.buses[g].left[i] = 0.0f32; m.buses[g].right[i] = 0.0f32 } } }
     let all = sound_sane(m.volume, 0.0, 8.0, 0.0)
     for i in 0..m.voices.len() {
         if !m.voices[i].live { continue }
         let v = m.voices[i]
         let g = v.group.to_u64()
-        let quiet = m.paused[g] && (v.fresh || (v.left == 0.0f32 && v.right == 0.0f32))
-        if v.reel > 0 && !quiet {
-            // What was heard already goes, and what this piece needs is unpacked.
-            let r = v.reel - 1
-            let gone = v.at >> 32u32
-            if gone > 4096 { m.reels[r].drop(gone - 1); v.at -= (gone - 1) * SOUND_ONE }
-            m.reels[r].fill(m.sounds[v.sound.to_u64()].file.view_of(), (v.at >> 32u32) + ((count * v.step) >> 32u32) + 4)
-            let left = m.reels[r].left.view_of()
-            sound_voice(mut v, left, if m.reels[r].tape.sides == 2 { m.reels[r].right.view_of() } else { left }, mut m.left, mut m.right, mut m.line, count, m.groups[g] * all, m.paused[g], m.reels[r].tape.sides == 2)
-        } else {
-            // The second side lies behind the first; a sound with one side gives it to both.
-            let sound = m.sounds[v.sound.to_u64()]
-            let long = sound.dots.len() / sound.sides
-            let dots = sound.dots.view_of()
-            sound_voice(mut v, dots[0..long], if sound.sides == 2 { dots[long..long * 2] } else { dots[0..long] }, mut m.left, mut m.right, mut m.line, count, m.groups[g] * all, m.paused[g], sound.sides == 2)
+        let go = SoundGo { loud: m.buses[g].look.volume * all * (1.0f32 - 0.5f32 * v.wall), side: v.side, paused: m.paused[g] }
+        let quiet = go.paused && (v.fresh || (v.left == 0.0f32 && v.right == 0.0f32))
+        let (step, dull) = (v.step, v.wall)
+        if v.spot.there && !quiet {
+            let h = sound_hear(mut v.spot, m.ear)
+            go.loud *= h.loud
+            go.side = sound_sane(v.side + h.side, -1.0, 1.0, 0.0)
+            dull = 1.0f32 - (1.0f32 - dull) * (1.0f32 - h.dull)
+            if h.pitch != 1.0f32 { v.step = (step.to_f64() * h.pitch.to_f64()).to_u64() }
         }
+        v.side_now = go.side
+        v.dulled = if v.fresh { dull } else { v.dulled + (dull - v.dulled) * 0.2f32 }
+        if dull == 0.0f32 && v.dulled < 0.001f32 { v.dulled = 0.0 }
+        if v.dulled > 0.0f32 || works[g] {
+            for k in 0..count { m.own_left[k] = 0.0f32; m.own_right[k] = 0.0f32 }
+            sound_run(mut v, m.sounds, mut m.reels, mut m.own_left, mut m.own_right, mut m.line, count, go, quiet)
+            if v.dulled > 0.0f32 { sound_dull(mut v.dull, sound_dull_step(v.dulled), mut m.own_left.items.slice_mut(0, count), mut m.own_right.items.slice_mut(0, count)) }
+            if works[g] {
+                used[g] = true
+                for k in 0..count { m.buses[g].left[k] += m.own_left[k]; m.buses[g].right[k] += m.own_right[k] }
+            } else { for k in 0..count { m.left[k] += m.own_left[k]; m.right[k] += m.own_right[k] } }
+        } else { sound_run(mut v, m.sounds, mut m.reels, mut m.left, mut m.right, mut m.line, count, go, quiet) }
+        v.step = step
         m.voices[i] = v
     }
+    for g in 0u64..8 { if works[g] { bus_run(mut m.buses[g], count, used[g], mut m.left, mut m.right) } }
     m.clock += count
     m.held = sound_top(m.left, m.right, mut m.out, count, m.held)
+}
+
+/// One voice, from memory or from its reel.
+priv fn sound_run(mut v: SoundVoice, sounds: Vec<Sound>, mut reels: Vec<SoundReel>, mut left: Vec<f32>, mut right: Vec<f32>, mut line: Vec<f32>, count: u64, how: SoundGo, quiet: bool) {
+    let go = how
+    let sound = sounds[v.sound.to_u64()]
+    go.both = sound.sides == 2
+    if v.reel > 0 && !quiet {
+        // What was heard already goes, and what this piece needs is unpacked.
+        let r = v.reel - 1
+        let gone = v.at >> 32u32
+        if gone > 4096 { reels[r].drop(gone - 1); v.at -= (gone - 1) * SOUND_ONE }
+        reels[r].fill(sound.file.view_of(), (v.at >> 32u32) + ((count * v.step) >> 32u32) + 4)
+        let one = reels[r].left.view_of()
+        sound_voice(mut v, one, if go.both { reels[r].right.view_of() } else { one }, mut left, mut right, mut line, count, go)
+        return
+    }
+    // The second side lies behind the first; a sound with one side gives it to both.
+    let long = sound.dots.len() / sound.sides
+    let dots = sound.dots.view_of()
+    sound_voice(mut v, dots[0..long], if go.both { dots[long..long * 2] } else { dots[0..long] }, mut left, mut right, mut line, count, go)
 }
 
 /// Equal loudness while one music goes and the next one comes.
 priv fn sound_faded(fade: f32) -> f32 { if fade >= 1.0f32 { 1.0f32 } else { std.f32.sin(fade * std.f32.HALF_PI) } }
 
-priv fn sound_voice(mut v: SoundVoice, one: [i16], two: [i16], mut sum_left: Vec<f32>, mut sum_right: Vec<f32>, mut line: Vec<f32>, count: u64, group: f32, paused: bool, both: bool) {
+priv fn sound_voice(mut v: SoundVoice, one: [i16], two: [i16], mut sum_left: Vec<f32>, mut sum_right: Vec<f32>, mut line: Vec<f32>, count: u64, go: SoundGo) {
+    let (group, paused, both) = (go.loud, go.paused, go.both)
     if paused && (v.fresh || (v.left == 0.0f32 && v.right == 0.0f32)) {
         if v.ending { v.live = false }
         v.loud = 0.0f32
         return
     }
-    let (l, r) = sound_sides(v.side)
+    let (l, r) = sound_sides(go.side)
     if v.fresh {
         // From the first sample on as loud as it should be: a hit has to be a hit.
         let k = v.volume * group * sound_faded(v.fade)

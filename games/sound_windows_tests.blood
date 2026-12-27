@@ -1,39 +1,55 @@
-/// The real device, but only ever with silence. On a computer without one the second test has nothing to try.
+/// The real device, but only ever with silence. On a computer without one the later tests have nothing to try.
 namespace games
 
 test "without a device the sounds go on unheard" {
     provide { std.Unsafe } { provide { Audio } {
-        let s = Speaker.open(.Nowhere)
-        s.to = .Zeros
-        s.device = 9999u32
-        let id = s.mixer.add(Sound.of(Vec.filled<i16>(100, 1000i16), 1))
-        let p = s.mixer.play(id)
-        s.passed -= 50000000
-        s.feed()
-        assert !s.connected() && s.ask > 0 && !s.mixer.playing(p)
-        s.close()
+        let (s, m) = (SoundLine { device: 9999u32, passed: std.perf.now_ns() - 50000000 }, Mixer.new())
+        let id = m.add(Sound.of(Vec.filled<i16>(100, 1000i16), 1))
+        let p = m.play(id)
+        s.feed(mut m)
+        assert s.line == 0 && s.ask > 0 && !m.playing(p)
+        s.hang_up()
     } }
 }
 
 test "a device that is torn away or stands still is let go, and found again" {
     provide { std.Unsafe } { provide { Audio } {
-        let s = Speaker.open(.Zeros)
-        if !s.connected() { return }
-        s.feed()
+        let (s, m) = (SoundLine { passed: std.perf.now_ns() }, Mixer.new())
+        s.feed(mut m)
+        if s.line == 0 { return }
         assert s.sent == SOUND_FEWEST
         // Somebody else ends the line.
         let _ = Audio.sound_reset(s.line)
         let _ = Audio.sound_close(s.line)
-        s.feed()
-        assert !s.connected() && s.lost == 1
+        s.feed(mut m)
+        assert s.line == 0 && s.lost == 1
         s.ask = 0
-        s.feed()
-        assert s.connected()
+        s.feed(mut m)
+        assert s.line != 0
         // Nothing played for two seconds; more than once, as a buffer may just have ended.
-        for _ in 0u64..200 { if s.connected() { s.moved -= 2000000000; s.feed() } }
-        assert !s.connected() && s.lost == 2
-        s.close()
+        for _ in 0u64..200 { if s.line != 0 { s.moved -= 2000000000; s.feed(mut m) } }
+        assert s.line == 0 && s.lost == 2
+    } }
+}
+
+test "the thread plays what the game asks for while the game stands still, and ends with it" {
+    provide { std.Unsafe } { provide { Audio } {
+        let s = Speaker.open(.Zeros)
+        let long = s.add(Sound.of(Vec.filled<i16>(480000, 1000i16), 1))
+        let short = s.add(Sound.of(Vec.filled<i16>(4800, 1000i16), 1))
+        let (a, b) = (s.play(long), s.play(short))
+        // Twice in one picture is once.
+        assert s.play(short) == NOT_PLAYING && s.playing(a) && s.playing(b)
         s.feed()
-        assert !s.connected()
+        let _ = Audio.sound_wait(Audio.sound_bell(0, 1i32, 0i32, 0), 700u32)
+        s.feed()
+        assert s.playing(a) && !s.playing(b)
+        s.stop(a)
+        s.feed()
+        let _ = Audio.sound_wait(Audio.sound_bell(0, 1i32, 0i32, 0), 200u32)
+        s.feed()
+        assert !s.playing(a)
+        s.close()
+        assert s.desk == 0
     } }
 }
