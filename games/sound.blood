@@ -26,6 +26,9 @@ pub struct Sound {
     pub most: u32 = 8
     /// Its loudest sample.
     priv top: f32 = 0.0
+    /// The file of a packed song, then `dots` is empty, and how long it is.
+    priv file: Vec<u8> = []
+    priv long: u64 = 0
 }
 
 /// From samples of one's own, lying as in `Sound.dots`: `sides` is 1 or 2.
@@ -37,8 +40,10 @@ pub fn Sound.of(move dots: Vec<i16>, sides: u64) -> Sound {
     Sound { sides: two, dots, top }
 }
 /// How many samples each side has.
-pub fn Sound.len(s: Sound) -> u64 { s.dots.len() / s.sides }
+pub fn Sound.len(s: Sound) -> u64 { if s.file.len() > 0 { s.long } else { s.dots.len() / s.sides } }
 pub fn Sound.seconds(s: Sound) -> f32 { s.len().to_f32() / 48000.0f32 }
+/// Whether it is unpacked only while it plays.
+pub fn Sound.packed(s: Sound) -> bool { s.file.len() > 0 }
 
 /// How a sound is played.
 @derive(Copy)
@@ -90,6 +95,8 @@ priv struct SoundVoice {
     right: f32 = 0.0
     loud: f32 = 0.0
     born: u64 = 0
+    /// The reel of a packed song, counted from 1.
+    reel: u64 = 0
 }
 
 /// When a sound last started, and in which voice.
@@ -102,6 +109,8 @@ pub struct Mixer {
     /// What `mix` made: left and right in turn.
     pub out: Vec<i16> = []
     priv sounds: Vec<Sound> = []
+    /// Packed songs that play, or did and wait to be used again.
+    priv reels: Vec<SoundReel> = []
     priv starts: Vec<SoundStart> = []
     priv voices: Vec<SoundVoice> = []
     /// So many voices at once. The rest of `voices` is for those that are just going quiet.
@@ -138,6 +147,7 @@ pub fn Mixer.forget(mut m: Mixer, sound: u32) {
     if sound.to_u64() >= m.sounds.len() { return }
     for i in 0..m.voices.len() { if m.voices[i].sound == sound { m.voices[i].live = false } }
     m.sounds[sound.to_u64()] = Sound.of([], 1)
+    for i in 0..m.reels.len() { if m.reels[i].sound == sound { m.reels[i].sound = 0xffffffffu32; m.reels[i].tape = SoundTape {} } }
 }
 
 /// A number from the game, kept within limits; what is no number counts as `other`.
@@ -167,7 +177,7 @@ pub fn Mixer.play(mut m: Mixer, sound: u32, how: Play = Play {}) -> Playing { m.
 
 priv fn Mixer.start(mut m: Mixer, sound: u32, how: Play, kept: bool) -> Playing {
     let n = sound.to_u64()
-    if n >= m.sounds.len() || m.sounds[n].dots.len() == 0 { return NOT_PLAYING }
+    if n >= m.sounds.len() || m.sounds[n].len() == 0 { return NOT_PLAYING }
     let volume = sound_sane(how.volume, 0.0, 8.0, 0.0)
     let side = sound_sane(how.side, -1.0, 1.0, 0.0)
     let group = sound_group(how.group)
@@ -212,15 +222,33 @@ priv fn Mixer.start(mut m: Mixer, sound: u32, how: Play, kept: bool) -> Playing 
         if slot is .Some(s) { if v.loud < m.voices[s].loud { slot = .Some(i) } } else { slot = .Some(i) }
     }
     let .Some(s) = slot else { return NOT_PLAYING }
+    m.voices[s].live = false
+    let reel = if m.sounds[n].packed() { m.reel_for(sound, how.again) } else { 0u64 }
+    if m.sounds[n].packed() && reel == 0 { return NOT_PLAYING }
     let rise = sound_sane(how.rise, 0.0, 600.0, 0.0)
     let life = m.voices[s].life.wrapping_add(1u32)
     m.voices[s] = SoundVoice {
-        live: true, life, sound, group: group.to_u32(), again: how.again, kept, step: sound_step(how.pitch), volume, side, loud, born: m.clock,
+        live: true, life, sound, group: group.to_u32(), again: how.again && reel == 0, reel, kept, step: sound_step(how.pitch), volume, side, loud, born: m.clock,
         fade: if rise > 0.0f32 { 0.0f32 } else { 1.0f32 }, fade_step: if rise > 0.0f32 { 1.0f32 / (rise * 48000.0f32) } else { 0.0f32 },
     }
     let p = Playing { n: s.to_u32(), life }
     if single { m.starts[n] = SoundStart { ever: true, clock: m.clock, voice: p } }
     p
+}
+
+/// A free reel with this song, wound back to its start. Gives its number from 1 on.
+priv fn Mixer.reel_for(mut m: Mixer, sound: u32, again: bool) -> u64 {
+    let empty: u64 = 0
+    for i in 1..m.reels.len() + 1 {
+        if (m.voices.any { v => v.live && v.reel == i }) { continue }
+        if m.reels[i - 1].sound == sound { m.reels[i - 1].start(again); return i }
+        if m.reels[i - 1].sound == 0xffffffffu32 { empty = i }
+    }
+    let made: Option<SoundReel> = try { .Some(SoundReel.open(sound, m.sounds[sound.to_u64()].file.view_of())?) } catch { BadSound { .. } => .None }
+    let .Some(r) = move made else { return 0 }
+    if empty > 0 { m.reels[empty - 1] = r } else { m.reels.push(r); empty = m.reels.len() }
+    m.reels[empty - 1].start(again)
+    empty
 }
 
 /// Whether it can still be heard, or will be.
@@ -251,7 +279,7 @@ pub fn Mixer.stop_group(mut m: Mixer, group: u32, fade: f32 = 0.0) {
 
 /// Plays music over and over. What played before goes within `fade` seconds while this one comes. The same music goes on as it is.
 pub fn Mixer.music(mut m: Mixer, sound: u32, fade: f32 = 1.0, volume: f32 = 1.0, again: bool = true) -> Playing {
-    if sound.to_u64() >= m.sounds.len() || m.sounds[sound.to_u64()].dots.len() == 0 { return NOT_PLAYING }
+    if sound.to_u64() >= m.sounds.len() || m.sounds[sound.to_u64()].len() == 0 { return NOT_PLAYING }
     let going = 0u32
     for i in 0..m.voices.len() {
         let v = m.voices[i]

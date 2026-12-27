@@ -1,0 +1,322 @@
+/// Vorbis, from its public specification (xiph.org/vorbis/doc/Vorbis_I_spec.html): this file reads what comes before the music, `sound_vorbis_play.blood` the music.
+/// Files of the first test versions, before 2001 (floor 0), are refused.
+namespace games
+
+/// Bits from the lowest on. Behind the end only zeros come, and `over` tells.
+@derive(Copy)
+struct VorbisBits { at: u64 = 0, end: u64 = 0, over: bool = false }
+
+/// Up to 32 bits. The packet has eight empty bytes behind it.
+@inline
+@overflow(wrap)
+fn VorbisBits.look(b: VorbisBits, p: [u8]) -> u32 { (std.bytes.load_u64_le(p, b.at >> 3u64) >> (b.at & 7)).to_u32() }
+
+@inline
+@overflow(wrap)
+fn VorbisBits.skip(mut b: VorbisBits, n: u64) {
+    b.at += n
+    if b.at > b.end { b.at = b.end; b.over = true }
+}
+
+fn VorbisBits.take(mut b: VorbisBits, p: [u8], n: u32) -> u32 {
+    if n == 0u32 { return 0u32 }
+    let v = b.look(p)
+    b.skip(n.to_u64())
+    if b.over { return 0u32 }
+    if n >= 32u32 { v } else { v & ((1u32 << n) - 1u32) }
+}
+
+struct VorbisBook { wide: u64 = 1, codes: SoundCodes = SoundCodes {}, values: Vec<f32> = [] }
+
+@derive(Copy)
+struct VorbisClass { wide: u32 = 0, more: u32 = 0, book: u32 = 0, books: [i32; 8] = [-1; 8] }
+
+/// A line with bends that says how loud each frequency is.
+struct VorbisFloor {
+    parts: Vec<u32> = []
+    classes: Vec<VorbisClass> = []
+    /// Which of 256, 128, 86, 64 steps.
+    times: u32 = 1
+    places: Vec<u32> = []
+    /// The places in order, and for each one from the third on its neighbours among those told before.
+    order: Vec<u32> = []
+    low: Vec<u32> = []
+    high: Vec<u32> = []
+}
+
+struct VorbisRest { kind: u32 = 0, from: u64 = 0, to: u64 = 0, part: u64 = 1, classes: u64 = 1, book: u64 = 0, books: Vec<i32> = [] }
+struct VorbisMap { pairs: Vec<(u32, u32)> = [], mux: [u32; 2] = [0, 0], floors: Vec<u32> = [], rests: Vec<u32> = [] }
+@derive(Copy)
+struct VorbisMode { long: bool, map: u32 }
+
+/// A song that is being unpacked. The file itself is handed over at each call.
+struct VorbisTape {
+    ogg: OggTape
+    sides: u64 = 0
+    rate: u64 = 0
+    total: u64 = 0
+    /// The two sizes of blocks, for each half of its bow, and the turn for each.
+    sizes: [u64; 2] = [0, 0]
+    bows: Vec<Vec<f32>> = []
+    turns: Vec<SoundTurn> = []
+    books: Vec<VorbisBook> = []
+    floors: Vec<VorbisFloor> = []
+    rests: Vec<VorbisRest> = []
+    maps: Vec<VorbisMap> = []
+    modes: Vec<VorbisMode> = []
+    /// How loud each of the 256 steps is.
+    steps: Vec<f32> = []
+    /// Where the music begins.
+    start: [u64; 4] = [0, 0, 0, 0]
+    /// The frequencies and then samples of the present block, one side after the other, and the second half of the one before.
+    now: Vec<f32> = []
+    before: Vec<f32> = []
+    before_half: u64 = 0
+    given: u64 = 0
+    /// What the last call unpacked, for each side.
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+    heights: Vec<i32> = []
+    kinds: Vec<u32> = []
+}
+
+priv fn vorbis_bad(why: str) -> BadSound { BadSound { why: "Ogg Vorbis: $why" } }
+
+/// The bits it takes to write a number.
+priv fn vorbis_width(n: u32) -> u32 { 32u32 - n.leading_zeros() }
+
+fn VorbisTape.open(f: [u8]) -> VorbisTape fails { BadSound } {
+    let t = VorbisTape { ogg: OggTape.new() }
+    if !t.ogg.read(f) { fail vorbis_bad("no whole page in it") }
+    if t.ogg.long >= 8 && sound_word(t.ogg.packet.view_of(), 0, "OpusHead") { fail BadSound { why: "it is Opus, which is not known; save it as Ogg Vorbis" } }
+    vorbis_first(mut t)?
+    if !t.ogg.read(f) || !vorbis_head(t.ogg, 3u8) { fail vorbis_bad("its second part is missing") }
+    if !t.ogg.read(f) || !vorbis_head(t.ogg, 5u8) { fail vorbis_bad("its third part is missing") }
+    vorbis_setup(mut t)?
+    t.start = [t.ogg.next, t.ogg.list, t.ogg.left, t.ogg.body]
+    t.total = t.ogg.length(f)
+    if t.total == 0 { fail vorbis_bad("it has no samples") }
+    for size in t.sizes {
+        let half = size / 2
+        t.turns.push(SoundTurn.new(half))
+        t.bows.push(Vec.from_fn<f32>(half) { i =>
+            let s = std.f64.sin((i.to_f64() + 0.5) / size.to_f64() * std.f64.PI)
+            std.f64.sin(s * s * std.f64.HALF_PI).to_f32()
+        })
+    }
+    // From -140 dB up to 0, in the steps of the specification.
+    for i in 0u64..256 { t.steps.push(std.f64.pow(10.0, (i.to_f64() - 255.0) * 0.02734375).to_f32()) }
+    t.now = Vec.filled<f32>(t.sizes[1] * t.sides, 0.0f32)
+    t.before = Vec.filled<f32>(t.sizes[1] / 2 * t.sides, 0.0f32)
+    t
+}
+
+/// Back to the first note.
+fn VorbisTape.rewind(mut t: VorbisTape) {
+    t.ogg.next = t.start[0]
+    t.ogg.list = t.start[1]
+    t.ogg.left = t.start[2]
+    t.ogg.body = t.start[3]
+    t.ogg.packet.clear()
+    t.before_half = 0
+    t.given = 0
+}
+
+priv fn vorbis_head(o: OggTape, kind: u8) -> bool { o.long >= 7 && o.packet[0] == kind && sound_word(o.packet.view_of(), 1, "vorbis") }
+
+priv fn vorbis_first(mut t: VorbisTape) fails { BadSound } {
+    if !vorbis_head(t.ogg, 1u8) || t.ogg.long < 30 { fail BadSound { why: "an Ogg file, but no Vorbis in it" } }
+    let p = t.ogg.packet.view_of()
+    if std.bytes.load_u32_le(p, 7) != 0u32 { fail vorbis_bad("a version that is not known") }
+    let (sides, rate) = (p[11].to_u64(), std.bytes.load_u32_le(p, 12).to_u64())
+    if sides != 1 && sides != 2 { fail BadSound { why: "it has $sides sides, not one or two" } }
+    if rate < 1000 || rate > 384000 { fail BadSound { why: "$rate samples a second" } }
+    let (small, large) = ((p[28] & 15u8).to_u64(), (p[28] >> 4u8).to_u64())
+    if small < 6 || large > 13 || small > large { fail vorbis_bad("its blocks have a wrong size") }
+    t.sides = sides
+    t.rate = rate
+    t.sizes = [1u64 << small, 1u64 << large]
+}
+
+priv fn vorbis_setup(mut t: VorbisTape) fails { BadSound } {
+    let packet = std.mem.take(mut t.ogg.packet)
+    let p = packet.view_of()
+    let b = VorbisBits { at: 56, end: t.ogg.long * 8 }
+    let room: u64 = 0
+    for _ in 0u32..b.take(p, 8u32) + 1u32 { t.books.push(vorbis_book(p, mut b, mut room)?) }
+    let books = t.books.len().to_u32()
+    for _ in 0u32..b.take(p, 6u32) + 1u32 { if b.take(p, 16u32) != 0u32 { fail vorbis_bad("its third part is broken") } }
+    for _ in 0u32..b.take(p, 6u32) + 1u32 { t.floors.push(vorbis_floor(p, mut b, books)?) }
+    for _ in 0u32..b.take(p, 6u32) + 1u32 { let r = vorbis_rest(p, mut b, t.books)?; t.rests.push(r) }
+    for _ in 0u32..b.take(p, 6u32) + 1u32 { t.maps.push(vorbis_map(p, mut b, t.sides.to_u32(), t.floors.len().to_u32(), t.rests.len().to_u32())?) }
+    for _ in 0u32..b.take(p, 6u32) + 1u32 {
+        let long = b.take(p, 1u32) == 1u32
+        let zero = b.take(p, 32u32)
+        let map = b.take(p, 8u32)
+        if zero != 0u32 || map.to_u64() >= t.maps.len() { fail vorbis_bad("a wrong mode") }
+        t.modes.push(VorbisMode { long, map })
+    }
+    if b.take(p, 1u32) != 1u32 || b.over { fail vorbis_bad("its third part ends too early") }
+}
+
+priv fn vorbis_book(p: [u8], mut b: VorbisBits, mut room: u64) -> VorbisBook fails { BadSound } {
+    if b.take(p, 24u32) != 0x564342u32 { fail vorbis_bad("a list of codes does not begin where it should") }
+    let (wide, count) = (b.take(p, 16u32).to_u64(), b.take(p, 24u32).to_u64())
+    room += count * std.num.max(wide, 1u64)
+    // No real one has a hundredth of that.
+    if wide == 0 || count == 0 || room > 4000000 { fail vorbis_bad("a list of codes of a wrong size") }
+    let lengths: Vec<u32> = []
+    if b.take(p, 1u32) == 1u32 {
+        let long = b.take(p, 5u32) + 1u32
+        while lengths.len() < count {
+            let left = count - lengths.len()
+            let n = b.take(p, vorbis_width(left.to_u32())).to_u64()
+            if n > left || long > 32u32 || b.over { fail vorbis_bad("wrong lengths of codes") }
+            for _ in 0..n { lengths.push(long) }
+            long += 1u32
+        }
+    } else {
+        let some = b.take(p, 1u32) == 1u32
+        for _ in 0..count { lengths.push(if !some || b.take(p, 1u32) == 1u32 { b.take(p, 5u32) + 1u32 } else { 0u32 }) }
+    }
+    if b.over { fail vorbis_bad("a list of codes ends too early") }
+    let book = VorbisBook { wide, codes: sound_codes(vorbis_codes(lengths)?.view_of(), true) }
+    let kind = b.take(p, 4u32)
+    if kind == 0u32 { return book }
+    if kind > 2u32 { fail vorbis_bad("a list of values of a kind that is not known") }
+    let (least, step) = (vorbis_float(b.take(p, 32u32)), vorbis_float(b.take(p, 32u32)))
+    let (bits, sums) = (b.take(p, 4u32) + 1u32, b.take(p, 1u32) == 1u32)
+    let many = count * wide
+    if kind == 1u32 {
+        // The largest number that taken `wide` times by itself is not more than `count`.
+        many = 1
+        while vorbis_fits(many + 1, wide, count) { many += 1 }
+    }
+    let raw: Vec<f32> = []
+    for _ in 0..many { raw.push(b.take(p, bits).to_f32()) }
+    if b.over { fail vorbis_bad("a list of values ends too early") }
+    for e in 0..count {
+        let (last, rest) = (0.0f32, e)
+        for j in 0..wide {
+            let i = if kind == 1u32 { let r = rest % many; rest /= many; r } else { e * wide + j }
+            let v = raw[i] * step + least + last
+            if sums { last = v }
+            book.values.push(v)
+        }
+    }
+    book
+}
+priv fn vorbis_fits(n: u64, wide: u64, count: u64) -> bool {
+    let all: u64 = 1
+    for _ in 0..wide { all *= n; if all > count { return false }; if n == 1 { break } }
+    true
+}
+/// 21 bits, a power of two, and a sign.
+priv fn vorbis_float(n: u32) -> f32 {
+    let v = (n & 0x1fffffu32).to_f64() * std.f64.pow(2.0, ((n >> 21u32) & 1023u32).to_f64() - 788.0)
+    (if n >> 31u32 == 1u32 { -v } else { v }).to_f32()
+}
+
+/// The codes themselves are not in the file: each one is the lowest that is still free for its length.
+priv fn vorbis_codes(lengths: Vec<u32>) -> Vec<(u32, u32, u32)> fails { BadSound } {
+    let out: Vec<(u32, u32, u32)> = []
+    // For each length the one free place that is left, if any.
+    let free: [u32; 33] = [0; 33]
+    let open: [bool; 33] = [false; 33]
+    open[0] = true
+    for i in 0..lengths.len() {
+        let n = lengths[i].to_u64()
+        if n == 0 { continue }
+        let z = n
+        while z > 0 && !open[z] { z -= 1 }
+        if !open[z] { fail vorbis_bad("more codes than there is room for") }
+        let code = free[z]
+        open[z] = false
+        for y in z + 1..=n { open[y] = true; free[y] = code | (1u32 << (32 - y).to_u32()) }
+        out.push((code, n.to_u32(), i.to_u32()))
+    }
+    out
+}
+
+priv fn vorbis_floor(p: [u8], mut b: VorbisBits, books: u32) -> VorbisFloor fails { BadSound } {
+    let kind = b.take(p, 16u32)
+    if kind == 0u32 { fail vorbis_bad("written before 2001 in a way that is not known") }
+    if kind != 1u32 { fail vorbis_bad("a floor of a kind that is not known") }
+    let f = VorbisFloor {}
+    let most: u32 = 0
+    for _ in 0u32..b.take(p, 5u32) { let c = b.take(p, 4u32); f.parts.push(c); most = std.num.max(most, c + 1u32) }
+    for _ in 0u32..most {
+        let c = VorbisClass { wide: b.take(p, 3u32) + 1u32, more: b.take(p, 2u32) }
+        if c.more > 0u32 { c.book = b.take(p, 8u32); if c.book >= books { fail vorbis_bad("a floor names a list that is not there") } }
+        for i in 0u64..(1u64 << c.more.to_u64()) {
+            let n = b.take(p, 8u32).to_i32() - 1i32
+            if n >= books.to_i32() { fail vorbis_bad("a floor names a list that is not there") }
+            c.books[i] = n
+        }
+        f.classes.push(c)
+    }
+    f.times = b.take(p, 2u32) + 1u32
+    let bits = b.take(p, 4u32)
+    f.places.push(0u32)
+    f.places.push(1u32 << bits)
+    for i in 0..f.parts.len() { for _ in 0u32..f.classes[f.parts[i].to_u64()].wide { f.places.push(b.take(p, bits)) } }
+    if b.over || f.places.len() > 65 { fail vorbis_bad("a floor of a wrong size") }
+    for i in 0..f.places.len() {
+        let at = i
+        f.order.push(i.to_u32())
+        while at > 0 && f.places[f.order[at - 1].to_u64()] > f.places[i] { f.order[at] = f.order[at - 1]; at -= 1 }
+        f.order[at] = i.to_u32()
+        if at > 0 { if f.places[f.order[at - 1].to_u64()] == f.places[i] { fail vorbis_bad("a floor with the same place twice") } }
+        if i < 2 { continue }
+        // Among those before it, the nearest on both sides.
+        let (low, high): (u64, u64) = (0, 1)
+        for j in 0..i {
+            if f.places[j] < f.places[i] && f.places[j] > f.places[low] { low = j }
+            if f.places[j] > f.places[i] && f.places[j] < f.places[high] { high = j }
+        }
+        f.low.push(low.to_u32())
+        f.high.push(high.to_u32())
+    }
+    f
+}
+
+priv fn vorbis_rest(p: [u8], mut b: VorbisBits, books: Vec<VorbisBook>) -> VorbisRest fails { BadSound } {
+    let kind = b.take(p, 16u32)
+    if kind > 2u32 { fail vorbis_bad("a residue of a kind that is not known") }
+    let r = VorbisRest { kind, from: b.take(p, 24u32).to_u64(), to: b.take(p, 24u32).to_u64(), part: b.take(p, 24u32).to_u64() + 1, classes: b.take(p, 6u32).to_u64() + 1, book: b.take(p, 8u32).to_u64() }
+    if r.from > r.to || r.book >= books.len() { fail vorbis_bad("a wrong residue") }
+    let marks: Vec<u32> = []
+    for _ in 0..r.classes { let low = b.take(p, 3u32); marks.push(low | if b.take(p, 1u32) == 1u32 { b.take(p, 5u32) << 3u32 } else { 0u32 }) }
+    for m in marks { for pass in 0u32..8u32 {
+        if (m >> pass) & 1u32 == 0u32 { r.books.push(-1i32); continue }
+        let n = b.take(p, 8u32).to_u64()
+        if n >= books.len() { fail vorbis_bad("a residue names a list that is not there") }
+        if books[n].values.len() == 0 { fail vorbis_bad("a residue names a list without values") }
+        r.books.push(n.to_i32())
+    } }
+    r
+}
+
+priv fn vorbis_map(p: [u8], mut b: VorbisBits, sides: u32, floors: u32, rests: u32) -> VorbisMap fails { BadSound } {
+    if b.take(p, 16u32) != 0u32 { fail vorbis_bad("a mapping of a kind that is not known") }
+    let m = VorbisMap {}
+    let parts = if b.take(p, 1u32) == 1u32 { b.take(p, 4u32) + 1u32 } else { 1u32 }
+    if b.take(p, 1u32) == 1u32 {
+        let bits = vorbis_width(sides - 1u32)
+        for _ in 0u32..b.take(p, 8u32) + 1u32 {
+            let (loud, side) = (b.take(p, bits), b.take(p, bits))
+            if loud == side || loud >= sides || side >= sides { fail vorbis_bad("sides that do not go together") }
+            m.pairs.push((loud, side))
+        }
+    }
+    if b.take(p, 2u32) != 0u32 { fail vorbis_bad("a wrong mapping") }
+    if parts > 1u32 { for i in 0u64..sides.to_u64() { m.mux[i] = b.take(p, 4u32); if m.mux[i] >= parts { fail vorbis_bad("a wrong mapping") } } }
+    for _ in 0u32..parts {
+        let _ = b.take(p, 8u32)
+        let (floor, rest) = (b.take(p, 8u32), b.take(p, 8u32))
+        if floor >= floors || rest >= rests { fail vorbis_bad("a mapping names what is not there") }
+        m.floors.push(floor)
+        m.rests.push(rest)
+    }
+    m
+}

@@ -1,4 +1,5 @@
-/// WAV files: 8, 16, 24 and 32 bits or float, one or two sides, any rate from 1,000 to 384,000. What is broken is refused with the reason.
+/// Sound files: WAV (8, 16, 24 and 32 bits or float), and Ogg Vorbis and MP3, which `sound_vorbis.blood` and `sound_mp3.blood` read. One or two sides, any rate from
+/// 1,000 to 384,000. What is broken is refused with the reason.
 ///
 ///     let hit = games.Sound.load("hit.wav") catch { e => ... }
 namespace games
@@ -21,9 +22,10 @@ priv fn sound_word(b: [u8], at: u64, word: str) -> bool {
     true
 }
 
-/// A whole WAV file that is already in memory.
+/// A whole file that is already in memory: WAV, Ogg Vorbis or MP3. Long packed ones stay packed and are unpacked while they play.
 pub fn Sound.read(b: [u8]) -> Sound fails { BadSound } {
-    if b.len() < 12 || !sound_word(b, 0, "RIFF") || !sound_word(b, 8, "WAVE") { fail BadSound { why: "not a WAV file" } }
+    if sound_packed(b) { return sound_pack(b)? }
+    if b.len() < 12 || !sound_word(b, 0, "RIFF") || !sound_word(b, 8, "WAVE") { fail BadSound { why: "neither WAV nor Ogg Vorbis nor MP3" } }
     let (kind, sides, rate, bits, each): (u32, u64, u64, u64, u64) = (0u32, 0, 0, 0, 0)
     let at: u64 = 12
     while at + 8 <= b.len() {
@@ -69,6 +71,21 @@ pub fn Sound.read(b: [u8]) -> Sound fails { BadSound } {
     fail BadSound { why: "it has no samples" }
 }
 
+/// The sound as a WAV file of 16 bits, for keeping it or looking at it. A packed one has to be unpacked first.
+pub fn Sound.wav(s: Sound) -> Vec<u8> {
+    let b: Vec<u8> = []
+    let (sides, bytes) = (s.sides.to_u32(), (s.dots.len() * 2).to_u32())
+    b.push_str("RIFF")
+    b.push_u32_le(bytes + 36u32)
+    b.push_str("WAVEfmt ")
+    for v in [16u32, 1u32 | (sides << 16u32), SOUND_RATE, SOUND_RATE * sides * 2u32, (sides * 2u32) | 0x100000u32] { b.push_u32_le(v) }
+    b.push_str("data")
+    b.push_u32_le(bytes)
+    let long = s.dots.len() / s.sides
+    for i in 0..long { for k in 0..s.sides { b.push_u16_le(s.dots[k * long + i].to_u16()) } }
+    b
+}
+
 priv fn sound_sample(b: [u8], at: u64, kind: u32, bits: u64) -> f32 {
     if kind == 3u32 { return sound_sane(std.f32.from_bits(std.bytes.load_u32_le(b, at)), -1.0, 1.0, 0.0) }
     if bits == 16 { return std.bytes.load_i16_le(b, at).to_f32() / 32768.0f32 }
@@ -87,31 +104,10 @@ priv fn sound_to_rate(wave: Vec<f32>, sides: u64, rate: u64) -> Vec<i16> {
         for v in wave { out.push(sound_short(v)) }
         return out
     }
-    let (a, c): (u64, u64) = (48000, rate)
-    while c != 0 { let r = a % c; a = c; c = r }
-    let (up, down) = (48000 / a, rate / a)
-    let narrow = if rate > 48000 { 48000.0f32 / rate.to_f32() } else { 1.0f32 }
-    let half = std.f32.ceil(24.0f32 / narrow).to_u64()
-    let taps = half * 2
-    // The weights for every place between two samples that occurs; for odd rates the nearest of 1024.
-    let phases = std.num.min(up, 1024u64)
-    let weights: Vec<f32> = Vec.with_capacity<f32>(phases * taps)
-    let cut = narrow * 0.93f32
-    for p in 0..phases {
-        let sum = 0.0f32
-        for t in 0..taps {
-            let x = t.to_f32() - (half - 1).to_f32() - p.to_f32() / phases.to_f32()
-            let y = x * cut * std.f32.PI
-            let s = if y.abs() < 0.0001f32 { 1.0f32 } else { std.f32.sin(y) / y }
-            let w = x / half.to_f32() * std.f32.PI
-            let v = if x.abs() >= half.to_f32() { 0.0f32 } else { s * (0.42f32 + 0.5f32 * std.f32.cos(w) + 0.08f32 * std.f32.cos(w * 2.0f32)) }
-            weights.push(v)
-            sum += v
-        }
-        for t in 0..taps { weights[p * taps + t] /= sum }
-    }
+    let r = SoundRate.new(rate)
+    let (up, down, half, taps, phases) = (r.up, r.down, r.half, r.taps, r.phases)
     let count = wave.len() / sides
-    let (all, table) = (wave.view_of(), weights.view_of())
+    let (all, table) = (wave.view_of(), r.weights.view_of())
     let many = (count * up + down - 1) / down
     for s in 0..sides {
         let side = all[s * count..(s + 1) * count]

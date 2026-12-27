@@ -4,7 +4,7 @@
 ///     M next music   N no music   P hold the music   + and - louder and quieter
 ///
 /// `example_sound shot FILE.bmp` plays by itself without any device, writes a picture and ends. `example_sound trial` measures, and sends the device only silence.
-/// `example_sound read FILE...` says what is in WAV files.
+/// `example_sound read FILE...` says what is in sound files, `example_sound wave FILE OUT.wav` writes one unpacked, and `example_sound mix FILE OUT.wav SECONDS` as it is played.
 namespace example_sound
 
 struct Effects { laser: u32, blow: u32, coin: u32, jump: u32, step: u32, engine: u32, day: u32, night: u32 }
@@ -161,6 +161,32 @@ fn trial() needs { games.Audio, std.Unsafe, std.sys.Stdio } {
     std.sys.Stdio.eprintln("one minute of music, ${song.seconds()} s, read in ${(std.perf.now_ns() - r) / 1000000} ms")
 }
 
+/// Writes what comes out of a file, for looking at it with other programs.
+fn wave(a: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let file = std.sys.Fs.read(a[1])?
+        let began = std.perf.now_ns()
+        let s = if a[0] == "wave" { games.Sound.unpacked(file.view_of())? } else { games.Sound.read(file.view_of())? }
+        if a[0] == "mix" {
+            let m = games.Mixer.new()
+            let packed = s.packed()
+            let id = m.add(s)
+            let _ = m.music(id, 0.0)
+            let all: Vec<i16> = []
+            for _ in 0..(if a.len() > 3 { a[3].parse_u64()? } else { 20 }) * 100 {
+                m.mix(480)
+                all.append_copy(m.out)
+            }
+            let both: Vec<i16> = []
+            for side in 0u64..2 { for i in 0..all.len() / 2 { both.push(all[i * 2 + side]) } }
+            s = games.Sound.of(both, 2)
+            std.sys.Stdio.eprintln("unpacked while it plays: $packed")
+        }
+        std.sys.Stdio.eprintln("${s.sides} sides, ${s.seconds()} s, in ${(std.perf.now_ns() - began) / 1000000} ms")
+        std.sys.Fs.write(a[2], s.wav())?
+    } catch { games.BadSound { why } => std.sys.Stdio.eprintln("refused: $why"), std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("$path: cannot be opened"), std.Malformed { .. } | std.Overflow => std.sys.Stdio.eprintln("no number of seconds") }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
@@ -179,6 +205,7 @@ pub fn main() -> u8 {
                 }
                 return 0u8
             }
+            if a.len() > 2 && (a[0] == "wave" || a[0] == "mix") { wave(a); return 0u8 }
             // Any word at all keeps the device out of it: only the bare program can be heard.
             let s = games.Speaker.open(if a.len() > 0 { .Nowhere } else { .Loudspeakers })
             let d = Desk { all: effects(mut s.mixer), lit: Vec.filled<f32>(KEYS.len(), 0.0f32) }

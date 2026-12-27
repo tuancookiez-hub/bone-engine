@@ -1,0 +1,183 @@
+/// Packed songs (Ogg Vorbis and MP3) that are unpacked while they play, a few hundredths of a second ahead. A song of four minutes takes the 4 MB of its file instead of 46.
+///
+///     let song = s.mixer.add(games.Sound.load("song.ogg")?)       // nothing else to do
+///
+/// Up to ten seconds long, `Sound.read` unpacks them at once, as effects should begin without any work. `Sound.unpacked` does it for any length.
+namespace games
+
+/// Seconds up to which a packed sound is unpacked at once.
+const SOUND_SHORT: u64 = 10
+
+/// A packed file of either kind on its way to samples.
+struct SoundTape { vorbis: Vec<VorbisTape> = [], mp3: Vec<Mp3Tape> = [], sides: u64 = 1, rate: u64 = 48000, total: u64 = 0 }
+
+priv fn sound_packed(f: [u8]) -> bool { f.len >= 4 && sound_word(f, 0, "OggS") || mp3_likely(f) }
+
+fn SoundTape.open(f: [u8]) -> SoundTape fails { BadSound } {
+    if sound_word(f, 0, "OggS") {
+        let v = VorbisTape.open(f)?
+        let (sides, rate, total) = (v.sides, v.rate, v.total)
+        return SoundTape { vorbis: [v], sides, rate, total }
+    }
+    let m = Mp3Tape.open(f)?
+    let (sides, rate, total) = (m.sides, m.rate, m.total)
+    SoundTape { mp3: [m], sides, rate, total }
+}
+fn SoundTape.next(mut t: SoundTape, f: [u8]) -> bool { if t.vorbis.len() > 0 { t.vorbis[0].next(f) } else { t.mp3[0].next(f) } }
+fn SoundTape.rewind(mut t: SoundTape) { if t.vorbis.len() > 0 { t.vorbis[0].rewind() } else { t.mp3[0].rewind() } }
+fn SoundTape.seconds(t: SoundTape) -> f32 { t.total.to_f32() / t.rate.to_f32() }
+
+/// Any packed file as a sound that lies in memory as a whole.
+priv fn sound_unpack(f: [u8]) -> Sound fails { BadSound } {
+    let t = SoundTape.open(f)?
+    if t.total * 48000 / t.rate > SOUND_LONGEST { fail BadSound { why: "longer than half an hour" } }
+    let (left, right): (Vec<f32>, Vec<f32>) = ([], [])
+    while t.next(f) {
+        if t.vorbis.len() > 0 { left.append_copy(t.vorbis[0].left); right.append_copy(t.vorbis[0].right) } else { left.append_copy(t.mp3[0].left); right.append_copy(t.mp3[0].right) }
+    }
+    if left.len() == 0 { fail BadSound { why: "nothing in it can be unpacked" } }
+    left.append_copy(right)
+    Sound.of(sound_to_rate(left, t.sides, t.rate), t.sides)
+}
+
+/// A packed file as a sound: short ones unpacked, long ones as they are.
+priv fn sound_pack(f: [u8]) -> Sound fails { BadSound } {
+    let t = SoundTape.open(f)?
+    if t.total <= t.rate * SOUND_SHORT { return sound_unpack(f)? }
+    let s = Sound { sides: t.sides, dots: [], top: 1.0, long: t.total * 48000 / t.rate }
+    s.file = f.to_vec()
+    s
+}
+
+/// WAV, Ogg Vorbis and MP3, and always unpacked as a whole: for long sounds that are played with another pitch many times at once.
+pub fn Sound.unpacked(b: [u8]) -> Sound fails { BadSound } { if sound_packed(b) { sound_unpack(b)? } else { Sound.read(b)? } }
+
+/// The weights for bringing samples to 48,000 a second: `up` new ones for `down` old ones, each weighed from `taps` around it.
+struct SoundRate { up: u64, down: u64, half: u64, taps: u64, phases: u64, weights: Vec<f32> = [] }
+
+fn SoundRate.new(rate: u64) -> SoundRate {
+    let (a, c): (u64, u64) = (48000, rate)
+    while c != 0 { let r = a % c; a = c; c = r }
+    let (up, down) = (48000 / a, rate / a)
+    let narrow = if rate > 48000 { 48000.0f32 / rate.to_f32() } else { 1.0f32 }
+    let half = std.f32.ceil(24.0f32 / narrow).to_u64()
+    let taps = half * 2
+    // The weights for every place between two samples that occurs; for odd rates the nearest of 1024.
+    let r = SoundRate { up, down, half, taps, phases: std.num.min(up, 1024u64) }
+    let cut = narrow * 0.93f32
+    for p in 0..r.phases {
+        let sum = 0.0f32
+        for t in 0..taps {
+            let x = t.to_f32() - (half - 1).to_f32() - p.to_f32() / r.phases.to_f32()
+            let y = x * cut * std.f32.PI
+            let s = if y.abs() < 0.0001f32 { 1.0f32 } else { std.f32.sin(y) / y }
+            let w = x / half.to_f32() * std.f32.PI
+            let v = if x.abs() >= half.to_f32() { 0.0f32 } else { s * (0.42f32 + 0.5f32 * std.f32.cos(w) + 0.08f32 * std.f32.cos(w * 2.0f32)) }
+            r.weights.push(v)
+            sum += v
+        }
+        for t in 0..taps { r.weights[p * taps + t] /= sum }
+    }
+    r
+}
+
+/// A song that is playing: its samples for the next moment, at 48,000 a second.
+struct SoundReel {
+    sound: u32
+    tape: SoundTape
+    rate: SoundRate
+    again: bool = false
+    /// No more will come.
+    over: bool = false
+    left: Vec<i16> = []
+    right: Vec<i16> = []
+    /// What was unpacked and waits to be brought to 48,000, and how far that has come: the place, and `up`ths of the way to the next one.
+    in_left: Vec<f32> = []
+    in_right: Vec<f32> = []
+    at: u64 = 0
+    part: u64 = 0
+}
+
+fn SoundReel.open(sound: u32, f: [u8]) -> SoundReel fails { BadSound } {
+    let tape = SoundTape.open(f)?
+    let rate = SoundRate.new(tape.rate)
+    SoundReel { sound, tape, rate }
+}
+
+fn SoundReel.start(mut r: SoundReel, again: bool) {
+    r.tape.rewind()
+    r.again = again
+    r.over = false
+    r.left.clear()
+    r.right.clear()
+    r.in_left.clear()
+    r.in_right.clear()
+    r.at = 0
+    r.part = 0
+}
+
+/// Forgets the first `n` samples.
+fn SoundReel.drop(mut r: SoundReel, n: u64) {
+    r.left.drop_front(n)
+    if r.tape.sides == 2 { r.right.drop_front(n) }
+}
+
+/// Unpacks until `need` samples are there, or the song is over.
+fn SoundReel.fill(mut r: SoundReel, f: [u8], need: u64) {
+    let empty: u64 = 0
+    while r.left.len() < need && !r.over {
+        if !r.tape.next(f) {
+            empty += 1
+            // A second end without a sample between them: a broken file must not go round for ever.
+            if r.again && empty < 2 { r.tape.rewind(); continue }
+            r.over = true
+            // The last sample goes on for as long as the weights reach.
+            reel_hold(mut r.in_left, r.rate.half)
+            if r.tape.sides == 2 { reel_hold(mut r.in_right, r.rate.half) }
+        } else if r.tape.vorbis.len() > 0 {
+            if r.tape.vorbis[0].left.len() > 0 { empty = 0 }
+            reel_take(mut r.in_left, r.tape.vorbis[0].left, r.rate.half)
+            if r.tape.sides == 2 { reel_take(mut r.in_right, r.tape.vorbis[0].right, r.rate.half) }
+        } else {
+            if r.tape.mp3[0].left.len() > 0 { empty = 0 }
+            reel_take(mut r.in_left, r.tape.mp3[0].left, r.rate.half)
+            if r.tape.sides == 2 { reel_take(mut r.in_right, r.tape.mp3[0].right, r.rate.half) }
+        }
+        reel_turn(mut r)
+    }
+}
+/// Before the first sample lie as many of the same as the weights reach back.
+priv fn reel_take(mut to: Vec<f32>, from: Vec<f32>, half: u64) {
+    if to.len() == 0 && from.len() > 0 { for _ in 0..half { to.push(from[0]) } }
+    to.append_copy(from)
+}
+priv fn reel_hold(mut to: Vec<f32>, half: u64) { if to.len() > 0 { let v = to[to.len() - 1]; for _ in 0..half + 1 { to.push(v) } } }
+
+priv fn reel_turn(mut r: SoundReel) {
+    let k = r.rate.taps
+    let (at, part) = (r.at, r.part)
+    let weights = r.rate.weights.view_of()
+    let left = r.in_left.view_of()
+    let right = r.in_right.view_of()
+    let plain = r.rate.up == r.rate.down
+    // The sample at `at` lies `half` further behind, and its weights begin one after it.
+    while at + k + 1 <= left.len {
+        if plain {
+            r.left.push(sound_short(left[at + r.rate.half]))
+            if r.tape.sides == 2 { r.right.push(sound_short(right[at + r.rate.half])) }
+            at += 1
+            continue
+        }
+        let row = part * r.rate.phases / r.rate.up * k
+        r.left.push(sound_short(sound_weighed(weights[row..row + k], left[at + 1..at + 1 + k])))
+        if r.tape.sides == 2 { r.right.push(sound_short(sound_weighed(weights[row..row + k], right[at + 1..at + 1 + k]))) }
+        part += r.rate.down
+        at += part / r.rate.up
+        part %= r.rate.up
+    }
+    let gone = std.num.min(at, r.in_left.len())
+    r.in_left.drop_front(gone)
+    if r.tape.sides == 2 { r.in_right.drop_front(gone) }
+    r.at = at - gone
+    r.part = part
+}
