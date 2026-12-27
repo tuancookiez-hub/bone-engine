@@ -4,7 +4,7 @@
 ///     let beside = [...]                                          // the bytes of each file named by `ModelFile.wants(file)?`
 ///     let fox = games.ModelFile.read(file.view_of(), beside)?
 ///
-/// Read are shapes, the tree they hang in, materials with their first picture (PNG or JPEG), bones and animations. Everything of one material
+/// Read are shapes, the tree they hang in, materials with their pictures (PNG or JPEG), bones and animations. Everything of one material
 /// becomes one part, so the card draws it in one go. A broken file fails with the reason.
 ///
 /// Not read: shapes that melt into others (morph targets), cameras, lamps, colours of single corners, packed shapes (Draco, meshopt).
@@ -37,7 +37,12 @@ pub struct ModelPaint {
     pub rough: f32 = 1.0
     pub metal: f32 = 1.0
     pub glow: f32 = 0.0
+    /// Its pictures, as numbers in `ModelFile.pictures`: the colour, then bumps, how rough (green) and metal (blue) it is, and where it glows.
     pub picture: Option<u64> = .None
+    pub bumps: Option<u64> = .None
+    pub bump: f32 = 1.0
+    pub parts: Option<u64> = .None
+    pub glows: Option<u64> = .None
     pub sheer: ModelSheer = .Solid
     /// Below this a dot is a hole.
     pub hole: f32 = 0.5
@@ -262,7 +267,8 @@ priv fn gltf_takes(mut f: GltfIn, root: std.json.DocNode) fails { BadFile } {
             t.few_at = [av, gltf_whole(at, "byteOffset", 0)?, gltf_whole(at, "componentType", 0)?]
             t.few_new = [nv, gltf_whole(new, "byteOffset", 0)?]
             let small = gltf_wide(t.few_at[2])
-            if small == 0 || t.few > t.count { fail BadFile { why: "changed numbers do not fit" } }
+            // Only whole numbers without a sign name a place.
+            if small == 0 || t.few_at[2] == 5120 || t.few_at[2] == 5122 || t.few_at[2] == 5126 || t.few > t.count { fail BadFile { why: "changed numbers do not fit" } }
             if t.few > 0 {
                 gltf_fits(GltfView { step: 0, ..f.views[av] }, t.few_at[1], t.few, small)?
                 gltf_fits(GltfView { step: 0, ..f.views[nv] }, t.few_new[1], t.few, t.parts * wide)?

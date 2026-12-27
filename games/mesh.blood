@@ -63,7 +63,7 @@ pub fn Mesh.ball(radius: f32, rings: u32 = 16) -> Mesh {
     for i in 0u32..rings + 1u32 {
         let (s, c) = std.f32.sin_cos(3.1415927f32 * i.to_f32() / rings.to_f32())
         for j in 0u32..round + 1u32 {
-            let (sj, cj) = std.f32.sin_cos(6.2831855f32 * j.to_f32() / round.to_f32())
+            let (sj, cj) = std.f32.sin_cos(6.2831855f32 * (j % round).to_f32() / round.to_f32())
             let n = v3(s * cj, c, s * sj)
             m.corners.push(mesh_corner(n.times(radius), n, 1.0f32 - j.to_f32() / round.to_f32(), i.to_f32() / rings.to_f32()))
         }
@@ -92,7 +92,7 @@ priv fn mesh_round(mut m: Mesh, line: [(f32, f32, f32, f32)], round: u32) {
     for i in 0..line.len() {
         let (out, high, look, up) = line[i]
         for j in 0u32..round + 1u32 {
-            let (s, c) = std.f32.sin_cos(6.2831855f32 * j.to_f32() / round.to_f32())
+            let (s, c) = std.f32.sin_cos(6.2831855f32 * (j % round).to_f32() / round.to_f32())
             m.corners.push(mesh_corner(v3(out * c, high, out * s), v3(look * c, up, look * s), 1.0f32 - j.to_f32() / round.to_f32(), i.to_f32() / last.to_f32()))
         }
     }
@@ -111,7 +111,7 @@ priv fn mesh_lid(mut m: Mesh, radius: f32, high: f32, round: u32, up: bool) {
     let n = v3(0.0, if up { 1.0 } else { -1.0 }, 0.0)
     m.corners.push(mesh_corner(v3(0.0, high, 0.0), n, 0.5, 0.5))
     for j in 0u32..round + 1u32 {
-        let (s, c) = std.f32.sin_cos(6.2831855f32 * j.to_f32() / round.to_f32())
+        let (s, c) = std.f32.sin_cos(6.2831855f32 * (j % round).to_f32() / round.to_f32())
         m.corners.push(mesh_corner(v3(radius * c, high, radius * s), n, 0.5f32 + c / 2.0f32, 0.5f32 + (if up { s } else { -s }) / 2.0f32))
     }
     for j in 1u32..round + 1u32 { for k in if up { [0u32, j + 1u32, j] } else { [0u32, j, j + 1u32] } { m.order.push(first + k) } }
@@ -159,7 +159,7 @@ pub fn Mesh.torus(radius: f32, thick: f32, round: u32 = 48, band: u32 = 16) -> M
     let m = Mesh {}
     let line: Vec<(f32, f32, f32, f32)> = []
     for i in 0u32..band + 1u32 {
-        let (s, c) = std.f32.sin_cos(6.2831855f32 * i.to_f32() / band.to_f32())
+        let (s, c) = std.f32.sin_cos(6.2831855f32 * (i % band).to_f32() / band.to_f32())
         line.push((radius + thick * s, thick * c, s, c))
     }
     mesh_round(mut m, line.view_of(), round)

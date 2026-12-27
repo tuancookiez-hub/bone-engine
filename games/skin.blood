@@ -50,6 +50,16 @@ priv fn skin_ways(m: SkinMatrix) -> (V3, V3, V3) { (v3(m.a[0], m.b[0], m.c[0]), 
 /// Less than 0 when it turns things inside out, as a mirror does.
 pub fn SkinMatrix.volume(m: SkinMatrix) -> f32 { let (x, y, z) = skin_ways(m); x.cross(y).dot(z) }
 
+/// The way back. One that presses everything flat has none, and stays as it is.
+pub fn SkinMatrix.back(m: SkinMatrix) -> SkinMatrix {
+    let (x, y, z) = skin_ways(m)
+    let all = m.volume()
+    if all.abs() < 1.0e-20f32 { return m }
+    let (a, b, c) = (y.cross(z).times(1.0f32 / all), z.cross(x).times(1.0f32 / all), x.cross(y).times(1.0f32 / all))
+    let p = m.place()
+    SkinMatrix { a: [a.x, a.y, a.z, -a.dot(p)], b: [b.x, b.y, b.z, -b.dot(p)], c: [c.x, c.y, c.z, -c.dot(p)] }
+}
+
 /// Only how it turns.
 pub fn SkinMatrix.spin(m: SkinMatrix) -> Spin {
     let (x, y, z) = skin_ways(m)

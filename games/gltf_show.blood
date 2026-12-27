@@ -9,10 +9,11 @@
 ///         m.play(run, 0.3)
 ///         m.step(g.step)
 ///         g.show_moving(fox, m, games.v3(0.0, 0.0, 0.0), games.Spin {}, games.v3(0.02, 0.02, 0.02))
+///         g.solid(hat, g.bone_at(fox, m, head, games.v3(0.0, 0.0, 0.0), games.Spin {}, games.v3(0.02, 0.02, 0.02)))
 ///         g.show()
 ///     }
 ///
-/// Files are looked for as by `Game.image`. A thousand of the same model cost one order to the card for each of its materials.
+/// `head` is `g.bone(fox, "Head")`, or `g.hook(fox, "Head", place)` for a place given in the model at rest. Files are looked for as by `Game.image`. A thousand of the same model cost one order to the card for each of its materials.
 namespace games
 
 /// A model that was loaded. Only a number, so it can be put into anything.
@@ -35,6 +36,19 @@ priv fn figure_tint(a: u32, b: u32) -> u32 {
     let out = 0u32
     for part in [0u32, 8u32, 16u32, 24u32] { out |= ((((a >> part) & 255u32) * ((b >> part) & 255u32) + 127u32) / 255u32) << part }
     out
+}
+
+/// The picture of what is metal is not drawn, so its middle stands for all of it. The shader takes a glow of 1 four times.
+priv fn figure_kind(m: ModelFile, p: ModelPaint) -> u32 {
+    let (rough, metal) = (p.rough, p.metal)
+    if p.parts is .Some(i) {
+        let (green, blue): (u64, u64) = (0, 0)
+        for d in m.pictures[i].image.dots { green += ((d >> 8u32) & 255u32).to_u64(); blue += ((d >> 16u32) & 255u32).to_u64() }
+        let all = m.pictures[i].image.dots.len().to_f32() * 255.0f32
+        rough = rough * green.to_f32() / all
+        metal = metal * blue.to_f32() / all
+    }
+    made(rough, metal, if p.glows is .None { p.glow / 4.0f32 } else { 0.0f32 })
 }
 
 /// A `.glb` file, or a `.gltf` file with what lies beside it. One that is missing or broken becomes a pink box, and the reason is written out.
@@ -75,7 +89,7 @@ pub fn Game.add_model(mut g: Game, m: ModelFile, name: str = "model") -> Figure 
             let on = if sheet is .Some(_) { sheet } else { g.space.plain }
             shape = skin_shape(mut g.painter, p, if on is .Some(s) { s.n } else { 0u32 })
         } else { shape = g.model(p.mesh, sheet).n.to_u64() }
-        parts.push(FigurePart { shape, tint: paint.tint, kind: made(paint.rough, paint.metal, paint.glow) })
+        parts.push(FigurePart { shape, tint: paint.tint, kind: figure_kind(m, paint) })
     }
     g.space.figures.push(Figured { name: name.clone(), file: m.bones.clone(), parts, moving: m.moving, low: m.low, high: m.high })
     Figure { n: (g.space.figures.len() - 1).to_u32() }
@@ -124,25 +138,40 @@ pub fn Game.motion_at(g: Game, figure: Figure, n: u64) -> Motion {
     if n < f.file.motions.len() { Motion { n: n.to_u32(), long: f.file.motions[n].long } } else { AT_REST }
 }
 
+/// A place on a bone where something can hang, in the bone's own directions and the measure of the file.
+@derive(Copy)
+pub struct Hook { pub bone: u32 = NO_BONE, pub place: V3 = V3 {}, pub spin: Spin = Spin {} }
+
 /// A bone by its name, for `bone_at`. When there is none like that, that is written out, and the place of the model itself is meant.
-pub fn Game.bone(g: Game, figure: Figure, name: str) -> u32 needs { std.sys.Stdio } {
+pub fn Game.bone(g: Game, figure: Figure, name: str) -> Hook needs { std.sys.Stdio } {
     let f = g.space.figures[figure.n.to_u64()]
-    for i in 0..f.file.names.len() { if f.file.names[i] == name { return i.to_u32() } }
+    for i in 0..f.file.names.len() { if f.file.names[i] == name { return Hook { bone: i.to_u32() } } }
     std.sys.Stdio.eprintln("${f.name}: no bone \"$name\"")
-    NO_BONE
+    Hook {}
 }
 
-/// A thing that stands where a bone is and turns with it, to put a sword into a hand: `g.solid(sword, g.bone_at(fox, m, hand, place, spin, size))`.
-/// It has its own size and not that of the figure. `aside` moves it away from the bone, in the bone's own directions and in metres.
-pub fn Game.bone_at(mut g: Game, figure: Figure, mover: Mover, bone: u32, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, aside: V3 = V3 {}) -> Solid {
+/// The same for a place given in the model at rest, in the measure of the file: `g.hook(fox, "Head", games.v3(0.0, 80.0, 60.0))`. From then on it goes
+/// with the bone. Nobody has to know how the bone itself lies.
+pub fn Game.hook(g: Game, figure: Figure, name: str, place: V3, spin: Spin = Spin {}) -> Hook needs { std.sys.Stdio } {
+    let h = g.bone(figure, name)
+    let knots = g.space.figures[figure.n.to_u64()].file.knots.view_of()
+    let stand = SkinMatrix {}
+    let k = h.bone
+    while k != NO_BONE { stand = knots[k.to_u64()].rest.after(stand); k = knots[k.to_u64()].parent }
+    let turn = stand.spin()
+    Hook { bone: h.bone, place: stand.back().put(place), spin: spin.then(Spin { x: -turn.x, y: -turn.y, z: -turn.z, w: turn.w }) }
+}
+
+/// A thing that stands where a hook is and turns with it: `g.solid(sword, g.bone_at(fox, m, hand, place, spin, size))`, with the same place, spin and size as
+/// the figure. The thing has a size of its own.
+pub fn Game.bone_at(mut g: Game, figure: Figure, mover: Mover, hook: Hook, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }) -> Solid {
     let n = figure.n.to_u64()
     let whole = SkinMatrix.of(place, spin, size)
-    if bone.to_u64() < g.space.figures[n].file.knots.len() {
+    if hook.bone.to_u64() < g.space.figures[n].file.knots.len() {
         let room = skin_room(g.space.figures[n].file)
         while g.space.skin.one.len() < room { g.space.skin.one.push(SkinMatrix {}) }
         skin_pose(g.space.figures[n].file, mover, mut g.space.skin.one[0..room])
-        whole = whole.after(g.space.skin.one[bone.to_u64()])
+        whole = whole.after(g.space.skin.one[hook.bone.to_u64()])
     }
-    let turn = whole.spin()
-    Solid { place: whole.place().plus(turn.turn(aside)), spin: turn }
+    Solid { place: whole.put(hook.place), spin: hook.spin.then(whole.spin()) }
 }

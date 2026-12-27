@@ -21,62 +21,49 @@ priv fn gltf_paint(mut pictures: Vec<ModelPicture>, mut made: Vec<(u64, bool)>, 
     p.sheer = if how == "MASK" { .Holes } else if how == "BLEND" { .Glass } else { .Solid }
     p.hole = gltf_number(n, "alphaCutoff", 0.5)?
     if n.get("doubleSided") is .Some(v) { p.both_sides = v.as_bool() ?? false }
-    let textures = gltf_count(root, "textures")
-    let base: Vec<f32> = []
-    let on: Option<u64> = .None
+    let base: Vec<f32> = [1.0f32, 1.0f32, 1.0f32, 1.0f32].to_vec()
     if n.get("pbrMetallicRoughness") is .Some(s) {
-        base = gltf_numbers(s, "baseColorFactor", 4)?
+        let factor = gltf_numbers(s, "baseColorFactor", 4)?
+        if factor.len() == 4 { base = factor }
         p.metal = gltf_number(s, "metallicFactor", 1.0)?
         p.rough = gltf_number(s, "roughnessFactor", 1.0)?
-        if s.get("baseColorTexture") is .Some(t) {
-            on = gltf_index(t, "index", textures, "texture")?
-            gltf_spot(mut p, t)?
-        }
-        // The picture of what is metal is not drawn. Its middle stands for all of it.
-        if s.get("metallicRoughnessTexture") is .Some(t) {
-            if gltf_index(t, "index", textures, "texture")? is .Some(x) {
-                let image = gltf_image(f, root, x)?.image
-                let (green, blue): (u64, u64) = (0, 0)
-                for d in image.dots { green += ((d >> 8u32) & 255u32).to_u64(); blue += ((d >> 16u32) & 255u32).to_u64() }
-                let all = image.dots.len().to_f32() * 255.0f32
-                p.rough = p.rough * green.to_f32() / all
-                p.metal = p.metal * blue.to_f32() / all
-            }
-        }
+        p.parts = gltf_picture(mut pictures, mut made, f, root, s, "metallicRoughnessTexture", false)?
+        p.picture = gltf_picture(mut pictures, mut made, f, root, s, "baseColorTexture", p.sheer != .Solid)?
+        // All pictures of a surface lie on it in the same way: that of its colour, or of the first there is.
+        for key in ["metallicRoughnessTexture", "baseColorTexture"] { if s.get(key) is .Some(t) { gltf_spot(mut p, t)? } }
     }
-    if base.len() == 0 { base = [1.0f32, 1.0f32, 1.0f32, 1.0f32].to_vec() }
-    // Glow has the colour of the surface here. A thing without a picture takes the colour it glows in.
+    p.bumps = gltf_picture(mut pictures, mut made, f, root, n, "normalTexture", false)?
+    p.glows = gltf_picture(mut pictures, mut made, f, root, n, "emissiveTexture", false)?
+    if n.get("normalTexture") is .Some(t) { p.bump = gltf_number(t, "scale", 1.0)?; if p.picture is .None && p.parts is .None { gltf_spot(mut p, t)? } }
+    // Without a picture for it, glow has the colour of the surface. A thing without any picture takes the colour it glows in.
     let glow = gltf_numbers(n, "emissiveFactor", 3)?
     if glow.len() == 3 {
         let most = if glow[0] > glow[1] { glow[0] } else { glow[1] }
         if glow[2] > most { most = glow[2] }
-        let same = true
-        if n.get("emissiveTexture") is .Some(t) { let from = gltf_index(t, "index", textures, "texture")?; same = from is .None || from == on }
-        if most > 0.0f32 && same {
+        if most > 0.0f32 {
             let power: f32 = 1.0
             if n.get("extensions") is .Some(e) { if e.get("KHR_materials_emissive_strength") is .Some(s) { power = gltf_number(s, "emissiveStrength", 1.0)? } }
-            // The shader takes a glow of 1 four times.
-            p.glow = most * power / 4.0f32
-            if on is .None { for k in 0u64..3 { base[k] = glow[k] / most } }
+            p.glow = most * power
+            if p.picture is .None && p.glows is .None { for k in 0u64..3 { base[k] = glow[k] / most } }
         }
     }
-    let solid = if p.sheer == .Solid { 1.0f32 } else { base[3] }
-    p.tint = tint(gltf_shade(base[0]), gltf_shade(base[1]), gltf_shade(base[2]), solid)
-    if on is .Some(t) {
-        let through = p.sheer != .Solid
-        for i in 0..made.len() { if made[i] == (t, through) { p.picture = .Some(i) } }
-        if p.picture is .None {
-            let picture = gltf_image(f, root, t)?
-            for i in 0..picture.image.dots.len() {
-                let d = picture.image.dots[i]
-                picture.image.dots[i] = if through { solid_dot(d & 255u32, (d >> 8u32) & 255u32, (d >> 16u32) & 255u32, d >> 24u32) } else { d | 0xff000000u32 }
-            }
-            p.picture = .Some(pictures.len())
-            pictures.push(picture)
-            made.push((t, through))
-        }
-    }
+    p.tint = tint(gltf_shade(base[0]), gltf_shade(base[1]), gltf_shade(base[2]), if p.sheer == .Solid { 1.0f32 } else { base[3] })
     p
+}
+
+/// The number of a picture in the model. Each is read once for all materials that have it. `through`: how solid its dots are counts.
+priv fn gltf_picture(mut pictures: Vec<ModelPicture>, mut made: Vec<(u64, bool)>, f: GltfIn, root: std.json.DocNode, n: std.json.DocNode, key: str, through: bool) -> Option<u64> fails { BadFile } {
+    let .Some(t) = n.get(key) else { return .None }
+    let .Some(x) = gltf_index(t, "index", gltf_count(root, "textures"), "texture")? else { return .None }
+    for i in 0..made.len() { if made[i].0 == x && made[i].1 == through { return .Some(i) } }
+    let picture = gltf_image(f, root, x)?
+    for i in 0..picture.image.dots.len() {
+        let d = picture.image.dots[i]
+        picture.image.dots[i] = if through { solid_dot(d & 255u32, (d >> 8u32) & 255u32, (d >> 16u32) & 255u32, d >> 24u32) } else { d | 0xff000000u32 }
+    }
+    pictures.push(picture)
+    made.push((x, through))
+    .Some(made.len() - 1)
 }
 
 /// Which place of a corner is meant, and how the picture is moved on it.
