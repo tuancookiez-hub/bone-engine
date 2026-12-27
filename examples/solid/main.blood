@@ -1,0 +1,38 @@
+/// 3D: shapes, metals, a sun with shadows, lamps, and words over it. `example_solid shot FILE.bmp` takes a picture of itself.
+namespace example_solid
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let g = games.Game.start("Solid things")
+        g.back = (0.55, 0.68, 0.82)
+        g.space.fog = 0.02
+        let floor = g.model(games.Mesh.floor(600.0, 600.0))
+        let crate = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+        let ball = g.model(games.Mesh.ball(0.5, 32u32))
+        let up = games.v3(0.0, 1.0, 0.0)
+        while g.next() {
+            let t = g.time.to_f32()
+            let (s, c) = std.f32.sin_cos(0.5f32 + t * 0.2f32)
+            g.space.eye = games.Eye.at(games.v3(s * 10.0f32, 5.0, c * 10.0f32), games.v3(0.0, 0.6, 0.0))
+            g.solid(floor, games.Solid { place: games.v3(0.0, 0.0, 0.0), tint: games.tint(0.45, 0.55, 0.42), kind: games.made(0.9) })
+            g.solid(crate, games.Solid { place: games.v3(0.0, 1.0, 0.0), tint: games.tint(0.49, 0.56, 1.0), size: games.v3(2.0, 2.0, 2.0), spin: games.Spin.around(up, t * 0.5f32) })
+            // From smooth to rough: metal behind, paint in front.
+            for i in 0..6 {
+                let x = i.to_f32() * 1.3f32 - 3.25f32
+                let rough = 0.08f32 + i.to_f32() * 0.17f32
+                g.solid(ball, games.Solid { place: games.v3(x, 0.5, 3.2), tint: games.tint(0.86, 0.2, 0.22), kind: games.made(rough) })
+                g.solid(ball, games.Solid { place: games.v3(x, 0.5, -3.2), tint: games.tint(1.0, 0.82, 0.45), kind: games.made(rough, 1.0) })
+            }
+            g.space.lamps.clear()
+            for i in 0..2 {
+                let (a, b) = std.f32.sin_cos(t + i.to_f32() * 3.14159f32)
+                let at = games.v3(a * 4.5f32, 1.4, b * 4.5f32)
+                g.space.lamps.push(games.Lamp { place: at, colour: if i == 0 { games.v3(1.0, 0.45, 0.15) } else { games.v3(0.2, 0.55, 1.0) } })
+                g.solid(ball, games.Solid { place: at, size: games.v3(0.3, 0.3, 0.3), kind: games.made(1.0, 0.0, 1.0), tint: if i == 0 { games.tint(1.0, 0.6, 0.3) } else { games.tint(0.4, 0.7, 1.0) } })
+            }
+            g.write("Solid things, in Blood", 40.0, 30.0)
+            g.show()
+        }
+    } }
+    0u8
+}

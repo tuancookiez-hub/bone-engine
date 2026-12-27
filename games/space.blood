@@ -1,0 +1,105 @@
+/// Places, turns and the camera in 3D. Lengths are metres, x goes right, y goes up, and z comes towards you, as in Bevy.
+///
+///     let eye = games.Eye.at(games.v3(-2.5, 4.5, 9.0), games.v3(0.0, 0.0, 0.0))
+///     let lean = games.Spin.around(games.v3(0.0, 1.0, 0.0), 0.5)
+///     let ahead = lean.turn(games.v3(0.0, 0.0, -1.0))
+namespace games
+
+@repr(C)
+@derive(Copy)
+pub struct V3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn V3.plus(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn V3.minus(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn V3.times(a: V3, k: f32) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+/// Stands upright on both.
+pub fn V3.cross(a: V3, b: V3) -> V3 { V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+pub fn V3.long(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+/// The same direction, one metre long. What has no length stays as it is.
+pub fn V3.unit(a: V3) -> V3 { let n = a.long(); if n > 0.0000001f32 { a.times(1.0f32 / n) } else { a } }
+
+/// How something is turned (a quaternion). It never locks up, whatever the order of turns.
+@repr(C)
+@derive(Copy)
+pub struct Spin { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0, pub w: f32 = 1.0 }
+
+/// Turned by `angle` radians around a direction, to the left when it points at you.
+pub fn Spin.around(axis: V3, angle: f32) -> Spin {
+    let a = axis.unit()
+    let (s, c) = std.f32.sin_cos(angle / 2.0f32)
+    Spin { x: a.x * s, y: a.y * s, z: a.z * s, w: c }
+}
+/// First `a`, then `b`.
+pub fn Spin.then(a: Spin, b: Spin) -> Spin {
+    Spin {
+        x: b.w * a.x + b.x * a.w + b.y * a.z - b.z * a.y
+        y: b.w * a.y - b.x * a.z + b.y * a.w + b.z * a.x
+        z: b.w * a.z + b.x * a.y - b.y * a.x + b.z * a.w
+        w: b.w * a.w - b.x * a.x - b.y * a.y - b.z * a.z
+    }
+}
+pub fn Spin.turn(q: Spin, p: V3) -> V3 {
+    let u = V3 { x: q.x, y: q.y, z: q.z }
+    let t = u.cross(p).times(2.0f32)
+    p.plus(t.times(q.w)).plus(u.cross(t))
+}
+
+/// The camera.
+@derive(Copy)
+pub struct Eye {
+    pub place: V3
+    pub to: V3
+    /// How much is seen from top to bottom, in radians.
+    pub wide: f32 = 0.7853982
+    /// Nothing nearer than this is seen. There is no farthest.
+    pub near: f32 = 0.1
+}
+pub fn Eye.at(place: V3, to: V3) -> Eye { Eye { place, to } }
+
+/// Right, up and back as the camera has them.
+pub fn Eye.ways(e: Eye) -> (V3, V3, V3) { space_ways(e.place.minus(e.to).unit()) }
+
+priv fn space_ways(back: V3) -> (V3, V3, V3) {
+    // Straight up or down has no right of its own.
+    let up = if back.y.abs() > 0.9999f32 { v3(0.0, 0.0, -1.0) } else { v3(0.0, 1.0, 0.0) }
+    let right = up.cross(back).unit()
+    (right, back.cross(right), back)
+}
+
+/// From the world to the screen, column by column. Near is 1 and far is 0: that way far things do not flicker through each other.
+pub fn Eye.matrix(e: Eye, shape: f32) -> [f32; 16] {
+    let (r, u, b) = e.ways()
+    let (s, c) = std.f32.sin_cos(e.wide / 2.0f32)
+    let f = c / s
+    let g = f / shape
+    [
+        g * r.x, -f * u.x, 0.0, -b.x,
+        g * r.y, -f * u.y, 0.0, -b.y,
+        g * r.z, -f * u.z, 0.0, -b.z,
+        -g * r.dot(e.place), f * u.dot(e.place), e.near, b.dot(e.place),
+    ]
+}
+
+/// What the sun sees around `middle`, for its shadows: `reach` metres to each side. It moves in whole dots of the shadow image, or edges would crawl.
+pub fn sun_matrix(sun: V3, middle: V3, reach: f32, dots: f32) -> [f32; 16] {
+    let (r, u, b) = space_ways(sun.unit())
+    let size = 2.0f32 * reach / dots
+    let x = (r.dot(middle) / size).floor() * size
+    let y = (u.dot(middle) / size).floor() * size
+    let k = 1.0f32 / reach
+    let d = 0.125f32 / reach
+    [
+        k * r.x, -k * u.x, -d * b.x, 0.0,
+        k * r.y, -k * u.y, -d * b.y, 0.0,
+        k * r.z, -k * u.z, -d * b.z, 0.0,
+        -k * x, k * y, 0.5f32 + d * b.dot(middle), 1.0,
+    ]
+}
+
+/// A place through a matrix, before it is divided by the last number.
+pub fn through(m: [f32; 16], p: V3) -> (f32, f32, f32, f32) {
+    (m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+     m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14], m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15])
+}

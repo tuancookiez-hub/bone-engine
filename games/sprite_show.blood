@@ -3,7 +3,7 @@ namespace games
 
 /// Draws all pictures, one go for each run, and shows them. They are placed on a page of `wide` by `high`, fitted into the window. With `keep` the
 /// finished image also comes back as dots, for checking. None when there was nothing to draw on.
-pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe } {
+pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe } {
     if p.pages.chain == 0 && !card_make_pages(mut p) { return .None }
     let v = p.v
     let t = p.turns[p.turn]
@@ -17,6 +17,8 @@ pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [Vi
     t.pictures = card_room(mut p, t.pictures, bytes, 0x80u32)
     t.changes = card_room(mut p, t.changes, p.staged.len() * 4, 1u32)
     p.turns[p.turn] = t
+    let solid = p.solids.models.len() > 0
+    if solid { solid_ready(mut p, space, back) }
     if bytes > 0 { let _ = Card.copy_pictures(t.pictures.at, pictures, bytes) }
 
     p.desk.used = 0
@@ -33,13 +35,14 @@ pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [Vi
     put(start + 16, 1u32)
     good(Card.c2(v.begin, t.orders, start))
     sheet_orders(mut p, t.orders, t.changes)
+    if solid { solid_orders(mut p, space, t.orders, page, back) }
     let clear = p.desk.block(16, 0u32)
     put_float(clear, back.0)
     put_float(clear + 4, back.1)
     put_float(clear + 8, back.2)
     put_float(clear + 12, 1.0)
     let pass = p.desk.block(64, 43u32)
-    put_long(pass + 16, p.pass)
+    put_long(pass + 16, if solid { p.pass_over } else { p.pass })
     put_long(pass + 24, p.pages.frames[page])
     put(pass + 40, w)
     put(pass + 44, h)

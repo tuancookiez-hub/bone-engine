@@ -1,0 +1,52 @@
+namespace games
+
+priv fn close(a: f32, b: f32) -> bool { (a - b).abs() < 0.001f32 }
+priv fn close3(a: V3, b: V3) -> bool { close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z) }
+
+test "a quarter turn to the left around up brings ahead to the left" {
+    let q = Spin.around(v3(0.0, 1.0, 0.0), 1.5707964)
+    assert close3(q.turn(v3(0.0, 0.0, -1.0)), v3(-1.0, 0.0, 0.0))
+}
+
+test "turns one after the other are the same as both at once" {
+    let a = Spin.around(v3(1.0, 2.0, 0.5), 0.7)
+    let b = Spin.around(v3(-0.3, 1.0, 2.0), -1.9)
+    let p = v3(0.4, -1.2, 2.2)
+    assert close3(a.then(b).turn(p), b.turn(a.turn(p)))
+}
+
+test "what the camera looks at is in the middle, and right, up and near are where they belong" {
+    let e = Eye.at(v3(-2.5, 4.5, 9.0), v3(0.0, 0.5, 0.0))
+    let m = e.matrix(1.5)
+    let (x, y, z, w) = through(m, e.to)
+    assert close(x, 0.0) && close(y, 0.0) && w > 0.0f32
+    let (r, u, b) = e.ways()
+    let right = through(m, e.to.plus(r))
+    let up = through(m, e.to.plus(u))
+    let nearer = through(m, e.to.plus(b))
+    // On the card, y goes down.
+    assert right.0 > 0.0f32 && up.1 < 0.0f32
+    assert nearer.2 / nearer.3 > z / w
+    let edge = through(m, e.place.minus(b.times(e.near)))
+    assert close(edge.2 / edge.3, 1.0)
+}
+
+test "a camera that looks straight down still has a right" {
+    let (r, u, _) = Eye.at(v3(0.0, 5.0, 0.0), v3(0.0, 0.0, 0.0)).ways()
+    assert close(r.long(), 1.0) && close(u.long(), 1.0) && close(r.dot(u), 0.0)
+}
+
+test "the sun sees what is nearer to it as nearer" {
+    let sun = v3(0.4, 1.0, 0.3)
+    let middle = v3(3.0, 0.0, -2.0)
+    let m = sun_matrix(sun, middle, 20.0, 2048.0)
+    let here = through(m, middle)
+    assert here.0.abs() < 0.01f32 && here.1.abs() < 0.01f32 && close(here.2, 0.5)
+    assert through(m, middle.plus(sun)).2 < here.2
+}
+
+test "shapes are closed and the right way out" {
+    assert close(Mesh.box(2.0, 3.0, 0.5).volume(), 3.0)
+    let ball = Mesh.ball(1.0, 32u32).volume()
+    assert ball > 4.12f32 && ball < 4.19f32
+}

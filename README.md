@@ -1,6 +1,6 @@
 # Bone Native Games
 
-**A 2D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to Windows and to the graphics
+**A 2D and 3D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to Windows and to the graphics
 card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
 Early work. It runs on Windows with a Vulkan graphics card. Phones, inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) screen, are the plan and not there yet.
@@ -80,6 +80,7 @@ Each file has a sample on top.
 |---|---|
 | Entities, and who is near whom among thousands | `entities`, `grid` |
 | Pictures, sheets, layers, stretched panels, frames | `sprite`, `sprite_sheet`, `sprite_film`, `image` |
+| 3D: shapes, things, camera, sun, shadows, lamps | `solid`, `mesh`, `space` |
 | Camera that follows, zooms, turns and shakes; tile maps; shapes | `camera`, `tiles`, `shapes` |
 | Text from font files, with wrapping, borders and shadows | `text`, `text_write` |
 | Effects and music, from WAV files or worked out in code | `sound`, `sound_make` |
@@ -108,7 +109,9 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 ## Not yet
 
 - Phones, Mac and Linux. Other graphics cards than the one above were not tried.
-- 3D and a visual editor. Neither is planned for now.
+- 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, physics in 3D, see-through things,
+  and leaving out what the camera does not see. It has not been raced against Bevy.
+- A visual editor.
 - Music from Ogg or MP3. Sound stops while the window is dragged.
 - Physics: things do not tip over or roll, and there are no joints.
 - Text: writing from right to left, letters that join, fonts in `.otf`.

@@ -7,6 +7,8 @@ pub shareable extern service Card {
     priv fn find_in(library: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
     priv fn room(count: u64, size: u64) -> u64 = "calloc";
     priv fn copy_pictures(to: u64, @ptr from: [Picture], bytes: u64) -> u64 = "memcpy";
+    priv fn copy_solids(to: u64, @ptr from: [Solid], bytes: u64) -> u64 = "memcpy";
+    priv fn copy_corners(to: u64, @ptr from: [Corner], bytes: u64) -> u64 = "memcpy";
     priv fn copy_dots(to: u64, @ptr from: [u32], bytes: u64) -> u64 = "memcpy";
     @indirect priv fn find(f: u64, instance: u64, name: std.ffi.CStr) -> u64;
     @indirect priv fn c1(f: u64, a: u64) -> i32;
@@ -87,6 +89,9 @@ pub struct Painter {
     priv format: u32
     priv space: u32
     priv pass: u64
+    /// The same, over what 3D has drawn already.
+    priv pass_over: u64 = 0
+    priv solids: SpaceCard = SpaceCard {}
     priv layout: u64
     priv pipeline: u64
     /// The other one, for shapes that are worked out on the card.
@@ -270,7 +275,8 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
         v, desk: d, physical, queue, family, surface, kinds, format, space, pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 0, smooth: 0, crisp: 0, pool: 0
         turns: [], pages: Pages {}, waits, name, most
     }
-    p.make_pass()
+    p.pass = p.make_pass(false)
+    p.pass_over = p.make_pass(true)
     p.make_layout()
     p.pipeline = p.make_pipeline(PICTURE_CORNERS, PICTURE_DOTS)
     p.shape_pipeline = p.make_pipeline(SHAPE_CORNERS, SHAPE_DOTS)
@@ -281,14 +287,14 @@ pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Ca
 }
 
 /// What happens to the window's image: cleared, drawn on, shown.
-priv fn Painter.make_pass(mut p: Painter) needs { Card, std.Unsafe } {
+priv fn Painter.make_pass(mut p: Painter, over: bool) -> u64 needs { Card, std.Unsafe } {
     p.desk.used = 0
-    let image = p.desk.numbers([0u32, p.format, 1u32, 1u32, 0u32, 2u32, 1u32, 0u32, 1000001002u32])
+    let image = p.desk.numbers([0u32, p.format, 1u32, if over { 0u32 } else { 1u32 }, 0u32, 2u32, 1u32, if over { 2u32 } else { 0u32 }, 1000001002u32])
     let colour = p.desk.numbers([0u32, 2u32])
     let part = p.desk.block(72, 0u32)
     put(part + 24, 1u32)
     put_long(part + 32, colour)
-    let after = p.desk.numbers([0xffffffffu32, 0u32, 0x400u32, 0x400u32, 0u32, 0x100u32, 0u32])
+    let after = p.desk.numbers([0xffffffffu32, 0u32, 0x400u32, 0x400u32, 0x100u32, 0x180u32, 0u32])
     let order = p.desk.block(64, 38u32)
     put(order + 20, 1u32)
     put_long(order + 24, image)
@@ -298,10 +304,10 @@ priv fn Painter.make_pass(mut p: Painter) needs { Card, std.Unsafe } {
     put_long(order + 56, after)
     let out = p.desk.block(8, 0u32)
     good(Card.c4(vk(p.v, c"vkCreateRenderPass"), p.v.device, order, 0, out))
-    p.pass = get_long(out)
+    get_long(out)
 }
 
-priv fn Painter.shader(mut p: Painter, code: [u32]) -> u64 needs { Card, std.Unsafe } {
+fn Painter.shader(mut p: Painter, code: [u32]) -> u64 needs { Card, std.Unsafe } {
     let words = p.desk.numbers(code)
     let order = p.desk.block(40, 16u32)
     put_long(order + 24, code.len() * 4)
@@ -503,6 +509,7 @@ priv fn card_make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
 
 priv fn Painter.forget_pages(mut p: Painter) needs { Card } {
     let v = p.v
+    solid_forget(mut p)
     for f in p.pages.frames { let _ = Card.c3(vk(v, c"vkDestroyFramebuffer"), v.device, f, 0) }
     for i in p.pages.views { let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, i, 0) }
     for s in p.pages.done { let _ = Card.c3(vk(v, c"vkDestroySemaphore"), v.device, s, 0) }

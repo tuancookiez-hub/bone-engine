@@ -1,0 +1,88 @@
+/// Shapes in 3D, made of triangles. Seen from outside, the corners of each go round to the left.
+///
+///     let crate = games.Mesh.box(1.0, 1.0, 1.0)
+///     let ball = games.Mesh.ball(0.5)
+namespace games
+
+/// One corner. The card reads these 32 bytes as they are.
+@repr(C)
+@derive(Copy)
+pub struct Corner {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    /// Where the surface looks here.
+    pub nx: f32
+    pub ny: f32
+    pub nz: f32
+    /// The place on its picture, from 0 to 1.
+    pub u: f32
+    pub v: f32
+}
+
+pub struct Mesh { pub corners: Vec<Corner> = [], pub order: Vec<u32> = [] }
+
+priv fn mesh_corner(p: V3, n: V3, u: f32, v: f32) -> Corner { Corner { x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, u, v } }
+
+/// A flat piece with four corners around `middle`. It looks to where `right` and `up` would turn a screw.
+pub fn Mesh.piece(mut m: Mesh, middle: V3, right: V3, up: V3) {
+    let n = right.cross(up).unit()
+    let first = m.corners.len().to_u32()
+    m.corners.push(mesh_corner(middle.minus(right).minus(up), n, 0.0, 1.0))
+    m.corners.push(mesh_corner(middle.plus(right).minus(up), n, 1.0, 1.0))
+    m.corners.push(mesh_corner(middle.plus(right).plus(up), n, 1.0, 0.0))
+    m.corners.push(mesh_corner(middle.minus(right).plus(up), n, 0.0, 0.0))
+    for k in [0u32, 1u32, 2u32, 0u32, 2u32, 3u32] { m.order.push(first + k) }
+}
+
+pub fn Mesh.box(w: f32, h: f32, d: f32) -> Mesh {
+    let (x, y, z) = (v3(w / 2.0f32, 0.0, 0.0), v3(0.0, h / 2.0f32, 0.0), v3(0.0, 0.0, d / 2.0f32))
+    let m = Mesh {}
+    m.piece(z, x, y)
+    m.piece(z.times(-1.0), x.times(-1.0), y)
+    m.piece(x, z.times(-1.0), y)
+    m.piece(x.times(-1.0), z, y)
+    m.piece(y, x, z.times(-1.0))
+    m.piece(y.times(-1.0), x, z)
+    m
+}
+
+/// A floor that looks up.
+pub fn Mesh.floor(w: f32, d: f32) -> Mesh {
+    let m = Mesh {}
+    m.piece(v3(0.0, 0.0, 0.0), v3(w / 2.0f32, 0.0, 0.0), v3(0.0, 0.0, -d / 2.0f32))
+    m
+}
+
+pub fn Mesh.ball(radius: f32, rings: u32 = 16) -> Mesh {
+    let m = Mesh {}
+    let round = rings * 2u32
+    for i in 0u32..rings + 1u32 {
+        let (s, c) = std.f32.sin_cos(3.1415927f32 * i.to_f32() / rings.to_f32())
+        for j in 0u32..round + 1u32 {
+            let (sj, cj) = std.f32.sin_cos(6.2831855f32 * j.to_f32() / round.to_f32())
+            let n = v3(s * cj, c, s * sj)
+            m.corners.push(mesh_corner(n.times(radius), n, 1.0f32 - j.to_f32() / round.to_f32(), i.to_f32() / rings.to_f32()))
+        }
+    }
+    for i in 0u32..rings { for j in 0u32..round {
+        let a = i * (round + 1u32) + j
+        let b = a + round + 1u32
+        // At the poles one of the two has no size.
+        if i > 0u32 { for k in [a, a + 1u32, b] { m.order.push(k) } }
+        if i + 1u32 < rings { for k in [b, a + 1u32, b + 1u32] { m.order.push(k) } }
+    } }
+    m
+}
+
+/// How much it holds. Less than 0 means inside out, and a hole gives a wrong number: good for tests.
+pub fn Mesh.volume(m: Mesh) -> f32 {
+    let sum: f32 = 0.0
+    let i: u64 = 0
+    while i + 2 < m.order.len() {
+        let (a, b, c) = (m.corners[m.order[i].to_u64()], m.corners[m.order[i + 1].to_u64()], m.corners[m.order[i + 2].to_u64()])
+        sum += v3(a.x, a.y, a.z).dot(v3(b.x, b.y, b.z).cross(v3(c.x, c.y, c.z)))
+        i += 3
+    }
+    sum / 6.0f32
+}
