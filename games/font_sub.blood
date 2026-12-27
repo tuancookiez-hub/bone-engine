@@ -1,0 +1,169 @@
+/// Other shapes for letters that stand together: ligatures, joined Arabic letters, and whatever else a font has in `GSUB`.
+namespace games
+
+/// Carries the rules out on all items, one after the other, as the specification wants it.
+priv fn sub_run(f: Font, mut items: Vec<FontItem>, lookups: Vec<FontLookup>, mut joined: u32) {
+    let work: u64 = 20000 + items.len() * 200
+    for l in lookups { sub_one(f, mut items, l, mut joined, mut work) catch { _ => () } }
+}
+
+/// `work` goes down with each step, so that a font whose rules never end does not hold the game up.
+priv fn sub_one(f: Font, mut items: Vec<FontItem>, l: FontLookup, mut joined: u32, mut work: u64) fails { FontError } {
+    let b = f.file.view_of()
+    let (kind, skip, at, count) = rules_open(b, f.rules.sub, f.rules.def, l.n)?
+    let backwards = kind == 8u32
+    if kind == 7u32 && count > 0 { backwards = rules_piece(b, at, 0, kind, 7u32)?.1 == 8u32 }
+    if backwards {
+        let i = items.len()
+        while i > 0 { i -= 1; if items[i].mask & l.mask != 0u32 && !rules_skips(b, skip, items[i]) { let _ = sub_at(f, mut items, kind, skip, at, count, i, 0u32, mut joined, mut work)? } }
+        return
+    }
+    let i: u64 = 0
+    while i < items.len() {
+        if items[i].mask & l.mask == 0u32 || rules_skips(b, skip, items[i]) { i += 1; continue }
+        let next = sub_at(f, mut items, kind, skip, at, count, i, 0u32, mut joined, mut work)?
+        i = next ?? i + 1
+    }
+}
+
+/// Tries the parts of one rule on item `i`. Gives where to go on when one of them was carried out.
+priv fn sub_at(f: Font, mut items: Vec<FontItem>, kind: u32, skip: FontSkip, at: u64, count: u64, i: u64, deep: u32, mut joined: u32, mut work: u64) -> Option<u64> fails { FontError } {
+    let b = f.file.view_of()
+    for k in 0..count {
+        if work == 0 { fail .Broken }
+        work -= 1
+        let (p, what) = rules_piece(b, at, k, kind, 7u32)?
+        let done: Option<u64> = match what {
+            1u32 => sub_other(f, b, mut items, p, i)?
+            2u32 => sub_several(f, b, mut items, p, i)?
+            3u32 => sub_choice(f, b, mut items, p, i)?
+            4u32 => sub_joined(f, b, mut items, skip, p, i, mut joined)?
+            5u32 | 6u32 => sub_between(f, b, mut items, skip, p, i, what == 6u32, deep, mut joined, mut work)?
+            8u32 => sub_backwards(f, b, mut items, skip, p, i)?
+            _ => .None
+        }
+        if done is .Some(_) { return done }
+    }
+    .None
+}
+
+priv fn sub_put(f: Font, mut i: FontItem, glyph: u32) fails { FontError } {
+    if glyph >= f.count { fail .Broken }
+    i.glyph = glyph
+    // A sign that only joins others and got a shape is a letter like any other now.
+    if i.code >= 0xadu32 && uni(i.code) & 0x10000u32 != 0u32 { i.code = 0xfffcu32 }
+    rules_name(f, mut i)
+}
+
+/// One shape for another.
+priv fn sub_other(f: Font, b: [u8], mut items: Vec<FontItem>, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let to = if font_u16(b, p)? == 1u32 { (items[i].glyph + font_u16(b, p + 4)?) & 0xffffu32 } else { font_u16(b, p + 6 + n.to_u64() * 2)? }
+    let v = items[i]
+    sub_put(f, mut v, to)?
+    items[i] = v
+    .Some(i + 1)
+}
+
+/// Several for one.
+priv fn sub_several(f: Font, b: [u8], mut items: Vec<FontItem>, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let list = p + font_u16(b, p + 6 + n.to_u64() * 2)?.to_u64()
+    let count = font_u16(b, list)?.to_u64()
+    if count > 64 || items.len() + count > 100000 { fail .Broken }
+    let old = items[i]
+    if count == 0 { let _ = items.try_remove(i); return .Some(i) }
+    for k in 0..count {
+        let v = old
+        sub_put(f, mut v, font_u16(b, list + 2 + k * 2)?)?
+        if k == 0 { items[i] = v } else { items.insert_copy(i + k, v) catch { _ => () } }
+    }
+    .Some(i + count)
+}
+
+/// The first of several choices.
+priv fn sub_choice(f: Font, b: [u8], mut items: Vec<FontItem>, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let list = p + font_u16(b, p + 6 + n.to_u64() * 2)?.to_u64()
+    if font_u16(b, list)? == 0u32 { return .None }
+    let v = items[i]
+    sub_put(f, mut v, font_u16(b, list + 2)?)?
+    items[i] = v
+    .Some(i + 1)
+}
+
+/// One for several: a ligature. Marks between its letters stay, and know to which of them they belong.
+priv fn sub_joined(f: Font, b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64, mut joined: u32) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let set = p + font_u16(b, p + 6 + n.to_u64() * 2)?.to_u64()
+    for k in 0u64..font_u16(b, set)?.to_u64() {
+        let r = set + font_u16(b, set + 2 + k * 2)?.to_u64()
+        let count = font_u16(b, r + 2)?.to_u64()
+        let places: [u64; 32] = [0; 32]
+        if rules_match(b, items, skip, i, .None, (r + 4, count, RulesBy.Glyph), 1, .None, mut places)? == 0 { continue }
+        let v = items[i]
+        let marks = v.kind == 3u32
+        for m in 1..count { v.to = std.num.max(v.to, items[places[m]].to); v.at = std.num.min(v.at, items[places[m]].at); if items[places[m]].kind != 3u32 { marks = false } }
+        sub_put(f, mut v, font_u16(b, r)?)?
+        if !marks {
+            joined += 1u32
+            v.joined = joined
+            v.part = 0u32
+            // Counted from 1, by the letter that stands before the mark.
+            let part = 0u32
+            let last = places[count - 1]
+            for j in i..items.len() {
+                if part.to_u64() < count && places[part.to_u64()] == j { part += 1u32; continue }
+                if items[j].kind != 3u32 { if j > last { break } else { continue } }
+                items[j].joined = joined
+                items[j].part = part
+            }
+        }
+        items[i] = v
+        let m = count
+        while m > 1 { m -= 1; let _ = items.try_remove(places[m]) }
+        return .Some(i + 1)
+    }
+    .None
+}
+
+/// Rules between neighbours: carries out others at some of the places.
+priv fn sub_between(f: Font, b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64, chained: bool, deep: u32, mut joined: u32, mut work: u64) -> Option<u64> fails { FontError } {
+    let places: [u64; 32] = [0; 32]
+    let (n, list, count) = rules_context(b, items, skip, i, p, chained, mut places)?
+    if n == 0 { return .None }
+    let end = places[n - 1] + 1
+    if deep > 5u32 { return .Some(end) }
+    for k in 0..count {
+        let (which, lookup) = (font_u16(b, list + k * 4)?.to_u64(), font_u16(b, list + k * 4 + 2)?)
+        if which >= n || places[which] >= items.len() { continue }
+        let (kind, inner, at, parts) = rules_open(b, f.rules.sub, f.rules.def, lookup)?
+        let before = items.len()
+        let _ = sub_at(f, mut items, kind, inner, at, parts, places[which], deep + 1u32, mut joined, mut work)?
+        // Later places move when letters came or went.
+        let after = items.len()
+        if after > before { for m in which + 1..n { places[m] += after - before }; end += after - before }
+        if after < before { for m in which + 1..n { places[m] = std.num.max(places[m] - std.num.min(before - after, places[m]), places[which]) }; end -= std.num.min(before - after, end) }
+    }
+    .Some(std.num.max(end, i + 1))
+}
+
+/// One shape for another between neighbours, from the end to the start.
+priv fn sub_backwards(f: Font, b: [u8], mut items: Vec<FontItem>, skip: FontSkip, p: u64, i: u64) -> Option<u64> fails { FontError } {
+    let n = rules_cover(b, p + font_u16(b, p + 2)?.to_u64(), items[i].glyph)?
+    if n == TEXT_NONE { return .None }
+    let ahead = p + 6 + font_u16(b, p + 4)?.to_u64() * 2
+    let list = ahead + 2 + font_u16(b, ahead)?.to_u64() * 2
+    let by = RulesBy.Cover { base: p }
+    let places: [u64; 32] = [0; 32]
+    if rules_match(b, items, skip, i, .Some((p + 4, by)), (0, 1, by), 1, .Some((ahead, by)), mut places)? == 0 { return .None }
+    if n >= font_u16(b, list)? { return .None }
+    let v = items[i]
+    sub_put(f, mut v, font_u16(b, list + 2 + n.to_u64() * 2)?)?
+    items[i] = v
+    .Some(i + 1)
+}

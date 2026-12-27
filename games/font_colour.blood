@@ -1,0 +1,83 @@
+/// Coloured letters, such as emoji: the tables `COLR` and `CPAL`. A coloured letter is a pile of plain ones, each in one colour.
+/// Newer fonts have shadings as well (version 1). They are not read, but the emoji of Windows bring the plain pile too.
+namespace games
+
+@derive(Copy)
+struct FontColours { list: FontTable = FontTable {}, colours: u64 = 0, count: u32 = 0 }
+
+priv fn colour_read(b: [u8], list: Option<FontTable>, colours: Option<FontTable>) -> FontColours fails { FontError } {
+    let .Some(l) = list else { return FontColours {} }
+    let .Some(c) = colours else { return FontColours {} }
+    if l.len < 14 || c.len < 14 || font_u16(b, l.at + 2)? == 0u32 { return FontColours {} }
+    let count = font_u16(b, c.at + 2)?
+    let at = c.at + font_u32(b, c.at + 8)?.to_u64() + font_u16(b, c.at + 12)?.to_u64() * 4
+    if at + count.to_u64() * 4 > b.len { fail .Cut }
+    FontColours { list: l, colours: at, count }
+}
+
+/// Where the pile for a shape begins in the list of all layers, and how many there are. 0 for a plain letter.
+priv fn colour_layers(f: Font, shape: u32) -> (u64, u64) fails { FontError } {
+    let t = f.colours.list
+    if t.len == 0 { return (0, 0) }
+    let b = f.file.view_of()
+    let all = t.at + font_u32(b, t.at + 4)?.to_u64()
+    let layers = t.at + font_u32(b, t.at + 8)?.to_u64()
+    let (low, high): (u64, u64) = (0, font_u16(b, t.at + 2)?.to_u64())
+    while low < high {
+        let mid = (low + high) / 2
+        let g = font_u16(b, all + mid * 6)?
+        if g == shape {
+            let count = font_u16(b, all + mid * 6 + 4)?.to_u64()
+            if count > 1000 { fail .Broken }
+            return (layers + font_u16(b, all + mid * 6 + 2)?.to_u64() * 4, count)
+        }
+        if g < shape { low = mid + 1 } else { high = mid }
+    }
+    (0, 0)
+}
+
+/// Draws the pile into `d.paint`: four numbers for each dot, multiplied by how solid it is. False when the letter is a plain one.
+priv fn colour_draw(f: Font, shape: u32, scale: f32, most: u32, mut d: FontDrawing) -> bool fails { FontError } {
+    let (at, count) = colour_layers(f, shape)?
+    if count == 0 { return false }
+    let b = f.file.view_of()
+    // First how much room they take together.
+    let (left, top, right, low): (f32, f32, f32, f32) = (1000000.0, 1000000.0, -1000000.0, -1000000.0)
+    for i in 0..count {
+        font_draw(f, font_u16(b, at + i * 4)?, scale, 0.0, 0.0, most, mut d)?
+        if d.w == 0u32 { continue }
+        left = std.f32.min(left, d.left)
+        top = std.f32.min(top, d.top)
+        right = std.f32.max(right, d.left + d.w.to_f32())
+        low = std.f32.max(low, d.top + d.h.to_f32())
+    }
+    d.paint.clear()
+    if right <= left { d.w = 0u32; d.h = 0u32; return true }
+    if right - left > most.to_f32() || low - top > most.to_f32() { fail .TooLarge }
+    let (w, h) = ((right - left).to_u64(), (low - top).to_u64())
+    for _ in 0..w * h * 4 { d.paint.push(0.0f32) }
+    for i in 0..count {
+        font_draw(f, font_u16(b, at + i * 4)?, scale, 0.0, 0.0, most, mut d)?
+        let n = font_u16(b, at + i * 4 + 2)?
+        // Blue, green, red and how solid; the last number of all means the colour of the text.
+        let c = if n < f.colours.count { font_u32(b, f.colours.colours + n.to_u64() * 4)? } else { 0xffffffffu32 }
+        let solid = (c & 255u32).to_f32() / 255.0f32
+        let (red, green, blue) = (((c >> 8u32) & 255u32).to_f32() * solid, ((c >> 16u32) & 255u32).to_f32() * solid, (c >> 24u32).to_f32() * solid)
+        let (dx, dy, dw) = ((d.left - left).to_u64(), (d.top - top).to_u64(), d.w.to_u64())
+        for y in 0u64..d.h.to_u64() { for x in 0..dw {
+            let k = d.cover[y * dw + x]
+            if k <= 0.0f32 { continue }
+            let p = ((y + dy) * w + x + dx) * 4
+            let rest = 1.0f32 - k * solid
+            d.paint[p] = d.paint[p] * rest + red * k
+            d.paint[p + 1] = d.paint[p + 1] * rest + green * k
+            d.paint[p + 2] = d.paint[p + 2] * rest + blue * k
+            d.paint[p + 3] = d.paint[p + 3] * rest + 255.0f32 * solid * k
+        } }
+    }
+    d.left = left
+    d.top = top
+    d.w = w.to_u32()
+    d.h = h.to_u32()
+    true
+}

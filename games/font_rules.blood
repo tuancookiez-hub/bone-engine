@@ -1,0 +1,280 @@
+/// The rules a font brings for letters that stand together: the tables `GSUB` (other shapes), `GPOS` (other places) and `GDEF` (what is a mark), from the public
+/// OpenType specification. This file finds the rules for a script and matches what they ask for; `font_sub.blood` and `font_pos.blood` carry them out.
+namespace games
+
+/// One shape on its way from a character to the page.
+@derive(Copy)
+struct FontItem {
+    glyph: u32
+    /// The character it came from, and its bytes in the text.
+    code: u32
+    at: u32
+    to: u32
+    /// Which rules are meant for it, one bit for each group.
+    mask: u32 = 1
+    /// 1 a letter, 2 a joined one, 3 a mark above or below, 4 a part. From `GDEF`.
+    kind: u32 = 0
+    group: u32 = 0
+    /// Joined letters have a number, and the marks on them know on which part they belong.
+    joined: u32 = 0
+    part: u32 = 0
+    /// In units of the font: how far the next one stands, and where this one is moved to.
+    wide: f32 = 0.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Stands on another one: its place in the list from 1 on. Then `x`, `y` count from there.
+    on: u32 = 0
+    /// Hangs together with another one in height only.
+    tied: u32 = 0
+    /// Which syllable, for the scripts of India.
+    syllable: u32 = 0
+    role: u32 = 0
+    /// How high it stands when everything it hangs together with is counted.
+    lift: f32 = 0.0
+}
+
+/// Where the rules lie. A length of 0: there are none.
+@derive(Copy)
+struct FontRules { sub: FontTable = FontTable {}, pos: FontTable = FontTable {}, def: FontTable = FontTable {} }
+
+/// One rule to carry out, and for which letters.
+@derive(Copy)
+struct FontLookup { n: u32, mask: u32 }
+
+/// Which letters a rule passes over.
+@derive(Copy)
+struct FontSkip { flag: u32 = 0, set: u64 = 0 }
+
+/// The place of a glyph in a list of glyphs. `TEXT_NONE` when it is not in it.
+priv fn rules_cover(b: [u8], at: u64, glyph: u32) -> u32 fails { FontError } {
+    let (kind, count) = (font_u16(b, at)?, font_u16(b, at + 2)?.to_u64())
+    let (low, high): (u64, u64) = (0, count)
+    while low < high {
+        let mid = (low + high) / 2
+        if kind == 1u32 {
+            let g = font_u16(b, at + 4 + mid * 2)?
+            if g == glyph { return mid.to_u32() }
+            if g < glyph { low = mid + 1 } else { high = mid }
+        } else {
+            let r = at + 4 + mid * 6
+            let first = font_u16(b, r)?
+            if glyph < first { high = mid } else if glyph > font_u16(b, r + 2)? { low = mid + 1 } else { return font_u16(b, r + 4)? + glyph - first }
+        }
+    }
+    TEXT_NONE
+}
+
+/// The class of a glyph; 0 for all that are not named.
+priv fn rules_class(b: [u8], at: u64, glyph: u32) -> u32 fails { FontError } {
+    if font_u16(b, at)? == 1u32 {
+        let first = font_u16(b, at + 2)?
+        if glyph < first || glyph - first >= font_u16(b, at + 4)? { return 0u32 }
+        return font_u16(b, at + 6 + (glyph - first).to_u64() * 2)?
+    }
+    let (low, high): (u64, u64) = (0, font_u16(b, at + 2)?.to_u64())
+    while low < high {
+        let mid = (low + high) / 2
+        let r = at + 4 + mid * 6
+        if glyph < font_u16(b, r)? { high = mid } else if glyph > font_u16(b, r + 2)? { low = mid + 1 } else { return font_u16(b, r + 4)? }
+    }
+    0u32
+}
+
+/// Fills in what `GDEF` says about a glyph.
+priv fn rules_name(f: Font, mut i: FontItem) {
+    if f.rules.def.len == 0 { i.kind = if text_is_mark(i.code) { 3u32 } else { 1u32 }; return }
+    let b = f.file.view_of()
+    let d = f.rules.def.at
+    i.kind = (rules_part_class(b, d, 4, i.glyph) catch { _ => 0u32 })
+    i.group = if i.kind == 3u32 { rules_part_class(b, d, 10, i.glyph) catch { _ => 0u32 } } else { 0u32 }
+}
+priv fn rules_part_class(b: [u8], table: u64, at: u64, glyph: u32) -> u32 fails { FontError } {
+    let off = font_u16(b, table + at)?.to_u64()
+    if off == 0 { return 0u32 }
+    rules_class(b, table + off, glyph)?
+}
+
+/// Collects the rules for a script in the order in which they are to be carried out. `wants`: names of groups of rules, and the letters each is for.
+priv fn rules_find(b: [u8], t: FontTable, script: [u32; 2], wants: [(u32, u32)], mut out: Vec<FontLookup>) fails { FontError } {
+    out.clear()
+    if t.len < 10 { return }
+    let scripts = t.at + font_u16(b, t.at + 4)?.to_u64()
+    let features = t.at + font_u16(b, t.at + 6)?.to_u64()
+    let found: u64 = 0
+    // Its own rules, or else those for all scripts, or for Latin.
+    for name in [script[0], script[1], 0x44464C54u32, 0x6C61746Eu32] {
+        if found != 0 || name == 0u32 { continue }
+        for i in 0u64..font_u16(b, scripts)?.to_u64() { if font_u32(b, scripts + 2 + i * 6)? == name { found = scripts + font_u16(b, scripts + 6 + i * 6)?.to_u64(); break } }
+    }
+    if found == 0 { return }
+    let usual = font_u16(b, found)?.to_u64()
+    if usual == 0 { if font_u16(b, found + 2)? == 0u32 { return }; usual = font_u16(b, found + 8)?.to_u64() }
+    let lang = found + usual
+    let count = font_u16(b, lang + 4)?.to_u64()
+    let must = font_u16(b, lang + 2)?
+    for i in 0..count + 1 {
+        let n = if i == count { must } else { font_u16(b, lang + 6 + i * 2)? }
+        if n == 0xffffu32 { continue }
+        let r = features + 2 + n.to_u64() * 6
+        let name = font_u32(b, r)?
+        let mask = 0u32
+        for (wanted, bits) in wants { if wanted == name { mask = bits } }
+        if i == count && mask == 0u32 { mask = 1u32 }
+        if mask == 0u32 { continue }
+        let feature = features + font_u16(b, r + 4)?.to_u64()
+        for k in 0u64..font_u16(b, feature + 2)?.to_u64() {
+            let lookup = font_u16(b, feature + 4 + k * 2)?
+            let at: u64 = 0
+            while at < out.len() && out[at].n < lookup { at += 1 }
+            if at < out.len() && out[at].n == lookup { out[at].mask |= mask; continue }
+            if out.len() > 2000 { fail .Broken }
+            out.push(FontLookup { n: lookup, mask })
+            let j = out.len() - 1
+            while j > at { out[j] = out[j - 1]; j -= 1 }
+            out[at] = FontLookup { n: lookup, mask }
+        }
+    }
+}
+
+/// A rule's kind, what it passes over, and where its parts are listed. Kinds that only point further are followed by `rules_piece`.
+priv fn rules_open(b: [u8], t: FontTable, def: FontTable, n: u32) -> (u32, FontSkip, u64, u64) fails { FontError } {
+    let list = t.at + font_u16(b, t.at + 8)?.to_u64()
+    if n >= font_u16(b, list)? { fail .Broken }
+    let at = list + font_u16(b, list + 2 + n.to_u64() * 2)?.to_u64()
+    let (kind, flag, count) = (font_u16(b, at)?, font_u16(b, at + 2)?, font_u16(b, at + 4)?.to_u64())
+    let skip = FontSkip { flag }
+    if flag & 0x10u32 != 0u32 && def.len > 14 {
+        let sets = font_u16(b, def.at + 12)?.to_u64()
+        if sets != 0 { skip.set = def.at + sets + font_u32(b, def.at + sets + 4 + font_u16(b, at + 6 + count * 2)?.to_u64() * 4)?.to_u64() }
+    }
+    (kind, skip, at, count)
+}
+/// Part `k` of a rule, and its kind. `far`: the kind that only points further.
+priv fn rules_piece(b: [u8], at: u64, k: u64, kind: u32, far: u32) -> (u64, u32) fails { FontError } {
+    let p = at + font_u16(b, at + 6 + k * 2)?.to_u64()
+    if kind != far { return (p, kind) }
+    (p + font_u32(b, p + 4)?.to_u64(), font_u16(b, p + 2)?)
+}
+
+priv fn rules_skips(b: [u8], s: FontSkip, i: FontItem) -> bool {
+    if s.flag & 0xff1eu32 == 0u32 { return false }
+    if s.flag & 2u32 != 0u32 && i.kind == 1u32 || s.flag & 4u32 != 0u32 && i.kind == 2u32 { return true }
+    if i.kind != 3u32 { return false }
+    if s.flag & 8u32 != 0u32 { return true }
+    if s.flag & 0xff00u32 != 0u32 { return i.group != s.flag >> 8u32 }
+    if s.set != 0 { return (rules_cover(b, s.set, i.glyph) catch { _ => TEXT_NONE }) == TEXT_NONE }
+    false
+}
+
+/// The next letter from `from` on, or before it, that a rule does not pass over.
+priv fn rules_after(b: [u8], items: Vec<FontItem>, s: FontSkip, from: u64) -> Option<u64> {
+    let i = from
+    while i < items.len() { if !rules_skips(b, s, items[i]) { return .Some(i) }; i += 1 }
+    .None
+}
+priv fn rules_before(b: [u8], items: Vec<FontItem>, s: FontSkip, from: u64) -> Option<u64> {
+    let i = from
+    while i > 0 { i -= 1; if !rules_skips(b, s, items[i]) { return .Some(i) } }
+    .None
+}
+
+/// How a rule names letters: by themselves, by a class, or by a list for each place.
+@derive(Copy)
+enum RulesBy { Glyph, Class { at: u64 }, Cover { base: u64 } }
+
+priv fn rules_fits(b: [u8], by: RulesBy, value: u32, glyph: u32) -> bool fails { FontError } {
+    match by {
+        .Glyph => value == glyph
+        .Class { at } => rules_class(b, at, glyph)? == value
+        .Cover { base } => rules_cover(b, base + value.to_u64(), glyph)? != TEXT_NONE
+    }
+}
+
+/// Whether what stands around letter `i` is what a rule asks for. `back`, `own` and `ahead` are lists of numbers with their count in front; the letter itself is not in
+/// `own` any more (`first` 1), or it is (`first` 0). The places of the matched letters go to `places`; gives how many, 0 for no match.
+priv fn rules_match(b: [u8], items: Vec<FontItem>, s: FontSkip, i: u64, back: Option<(u64, RulesBy)>, own: (u64, u64, RulesBy), first: u64, ahead: Option<(u64, RulesBy)>, mut places: [u64; 32]) -> u64 fails { FontError } {
+    let (list, count, by) = own
+    if count == 0 || count > 32 { return 0 }
+    places[0] = i
+    let at = i
+    for k in 1..count {
+        let next = rules_after(b, items, s, at + 1)
+        let .Some(j) = next else { return 0 }
+        if !rules_fits(b, by, font_u16(b, list + (k - first) * 2)?, items[j].glyph)? { return 0 }
+        places[k] = j
+        at = j
+    }
+    if ahead is .Some(a) {
+        let (where_, how) = a
+        for k in 0u64..font_u16(b, where_)?.to_u64() {
+            let next = rules_after(b, items, s, at + 1)
+            let .Some(j) = next else { return 0 }
+            if !rules_fits(b, how, font_u16(b, where_ + 2 + k * 2)?, items[j].glyph)? { return 0 }
+            at = j
+        }
+    }
+    if back is .Some(a) {
+        let (where_, how) = a
+        at = i
+        for k in 0u64..font_u16(b, where_)?.to_u64() {
+            let next = rules_before(b, items, s, at)
+            let .Some(j) = next else { return 0 }
+            if !rules_fits(b, how, font_u16(b, where_ + 2 + k * 2)?, items[j].glyph)? { return 0 }
+            at = j
+        }
+    }
+    count
+}
+
+/// Rules that hold only between certain neighbours, the same for shapes (kinds 5 and 6) and for places (7 and 8). When one fits: how many letters it covers, their
+/// places, and where the list of rules to carry out there lies, with its length.
+priv fn rules_context(b: [u8], items: Vec<FontItem>, s: FontSkip, i: u64, at: u64, chained: bool, mut places: [u64; 32]) -> (u64, u64, u64) fails { FontError } {
+    let no: (u64, u64, u64) = (0, 0, 0)
+    let form = font_u16(b, at)?
+    let glyph = items[i].glyph
+    if form == 3u32 {
+        // One list of letters for each place.
+        let by = RulesBy.Cover { base: at }
+        if !chained {
+            let (count, rules) = (font_u16(b, at + 2)?.to_u64(), font_u16(b, at + 4)?.to_u64())
+            if count == 0 || !rules_fits(b, by, font_u16(b, at + 6)?, glyph)? { return no }
+            let n = rules_match(b, items, s, i, .None, (at + 6, count, by), 0, .None, mut places)?
+            return (n, at + 6 + count * 2, rules)
+        }
+        let own = at + 4 + font_u16(b, at + 2)?.to_u64() * 2
+        let count = font_u16(b, own)?.to_u64()
+        let ahead = own + 2 + count * 2
+        let rules = ahead + 2 + font_u16(b, ahead)?.to_u64() * 2
+        if count == 0 || !rules_fits(b, by, font_u16(b, own + 2)?, glyph)? { return no }
+        let n = rules_match(b, items, s, i, .Some((at + 2, by)), (own + 2, count, by), 0, .Some((ahead, by)), mut places)?
+        return (n, rules + 2, font_u16(b, rules)?.to_u64())
+    }
+    let place = rules_cover(b, at + font_u16(b, at + 2)?.to_u64(), glyph)?
+    if place == TEXT_NONE || form == 0u32 || form > 2u32 { return no }
+    // By the letters themselves (1) or by their classes (2): a list of sets, and in each a list of rules.
+    let (sets, which) = if form == 1u32 { (at + 4, place) } else if chained { (at + 10, rules_class(b, at + font_u16(b, at + 6)?.to_u64(), glyph)?) } else { (at + 6, rules_class(b, at + font_u16(b, at + 4)?.to_u64(), glyph)?) }
+    let (before, by, after) = if form == 1u32 { (RulesBy.Glyph, RulesBy.Glyph, RulesBy.Glyph) }
+        else if chained { (RulesBy.Class { at: at + font_u16(b, at + 4)?.to_u64() }, RulesBy.Class { at: at + font_u16(b, at + 6)?.to_u64() }, RulesBy.Class { at: at + font_u16(b, at + 8)?.to_u64() }) }
+        else { let c = RulesBy.Class { at: at + font_u16(b, at + 4)?.to_u64() }; (c, c, c) }
+    if which >= font_u16(b, sets)? { return no }
+    let off = font_u16(b, sets + 2 + which.to_u64() * 2)?.to_u64()
+    if off == 0 { return no }
+    let set = at + off
+    for k in 0u64..font_u16(b, set)?.to_u64() {
+        let r = set + font_u16(b, set + 2 + k * 2)?.to_u64()
+        if !chained {
+            let (count, rules) = (font_u16(b, r)?.to_u64(), font_u16(b, r + 2)?.to_u64())
+            let n = rules_match(b, items, s, i, .None, (r + 4, count, by), 1, .None, mut places)?
+            if n > 0 { return (n, r + 4 + (count - 1) * 2, rules) }
+            continue
+        }
+        let own = r + 2 + font_u16(b, r)?.to_u64() * 2
+        let count = font_u16(b, own)?.to_u64()
+        if count == 0 { continue }
+        let ahead = own + 2 + (count - 1) * 2
+        let rules = ahead + 2 + font_u16(b, ahead)?.to_u64() * 2
+        let n = rules_match(b, items, s, i, .Some((r, before)), (own + 2, count, by), 1, .Some((ahead, after)), mut places)?
+        if n > 0 { return (n, rules + 2, font_u16(b, rules)?.to_u64()) }
+    }
+    no
+}

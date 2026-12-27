@@ -1,0 +1,145 @@
+/// The scripts of India, from Devanagari to Malayalam: letters are written in another order than they are typed, and consonants without a vowel become half ones.
+/// After the public OpenType notes on these scripts. The common case of each is here; what is rare in old texts may stand a little wrong.
+namespace games
+
+/// What a character is within a syllable.
+const INDIA_OTHER: u32 = 0
+const INDIA_LETTER: u32 = 1
+const INDIA_DOT: u32 = 2
+const INDIA_STOP: u32 = 3
+const INDIA_VOWEL: u32 = 4
+const INDIA_BEFORE: u32 = 5
+const INDIA_SIGN: u32 = 6
+const INDIA_JOIN: u32 = 7
+const INDIA_REPH: u32 = 8
+const INDIA_FREE: u32 = 9
+/// The sign before an r that is written in front of the letters it follows, where the font has a form for that: Malayalam, Telugu, Kannada.
+const INDIA_PULL: u32 = 10
+
+/// The blocks of these scripts are built alike, so a place in one means the same in all.
+priv fn india_role(code: u32) -> u32 {
+    if code == 0x200du32 || code == 0x200cu32 { return INDIA_JOIN }
+    if code < 0x900u32 || code >= 0xd80u32 { return INDIA_OTHER }
+    let n = code & 0x7fu32
+    if n >= 0x15u32 && n <= 0x39u32 || n >= 0x58u32 && n <= 0x5fu32 || code == 0x9f0u32 || code == 0x9f1u32 { return INDIA_LETTER }
+    if n == 0x3cu32 { return INDIA_DOT }
+    if n == 0x4du32 { return INDIA_STOP }
+    if n >= 1u32 && n <= 3u32 || n >= 0x51u32 && n <= 0x54u32 || n == 0x70u32 || n == 0x71u32 { return INDIA_SIGN }
+    if n >= 4u32 && n <= 0x14u32 { return INDIA_FREE }
+    if code == 0x93fu32 || code == 0x9bfu32 || code == 0x9c7u32 || code == 0x9c8u32 || code == 0xa3fu32 || code == 0xabfu32 || code == 0xb47u32 || code >= 0xbc6u32 && code <= 0xbc8u32 || code >= 0xd46u32 && code <= 0xd48u32 { return INDIA_BEFORE }
+    if n >= 0x3eu32 && n <= 0x57u32 || n == 0x62u32 || n == 0x63u32 { return INDIA_VOWEL }
+    INDIA_OTHER
+}
+
+/// Vowels that stand on both sides of their letter are two signs.
+priv fn india_two(code: u32) -> (u32, u32) {
+    match code {
+        0x9cbu32 => (0x9c7u32, 0x9beu32), 0x9ccu32 => (0x9c7u32, 0x9d7u32), 0xb48u32 => (0xb47u32, 0xb56u32), 0xb4bu32 => (0xb47u32, 0xb3eu32), 0xb4cu32 => (0xb47u32, 0xb57u32)
+        0xbcau32 => (0xbc6u32, 0xbbeu32), 0xbcbu32 => (0xbc7u32, 0xbbeu32), 0xbccu32 => (0xbc6u32, 0xbd7u32), 0xd4au32 => (0xd46u32, 0xd3eu32), 0xd4bu32 => (0xd47u32, 0xd3eu32), 0xd4cu32 => (0xd46u32, 0xd57u32)
+        _ => (0u32, 0u32)
+    }
+}
+
+/// Moves item `from` to place `to`; those between make room.
+priv fn india_move(mut items: Vec<FontItem>, from: u64, to: u64) {
+    let v = items[from]
+    let i = from
+    while i > to { items[i] = items[i - 1]; i -= 1 }
+    while i < to { items[i] = items[i + 1]; i += 1 }
+    items[to] = v
+}
+
+/// Finds the syllables, names the parts of each, and puts the vowels that are written first to the front.
+priv fn india_first(f: Font, script: u32, mut items: Vec<FontItem>, mut spare: Vec<FontItem>) {
+    spare.clear()
+    for v in items {
+        let (a, b) = india_two(v.code)
+        if a != 0u32 && f.shape(a) != 0u32 && f.shape(b) != 0u32 {
+            for c in [a, b] { let w = FontItem { glyph: f.shape(c), code: c, ..v }; rules_name(f, mut w); spare.push(w) }
+        } else { spare.push(v) }
+    }
+    items.clear()
+    items.append_copy(spare)
+    let (i, n) = (0u64, 0u32)
+    while i < items.len() {
+        n += 1u32
+        let end = i
+        let role = india_role(items[i].code)
+        if role == INDIA_LETTER {
+            // Letters held together by the sign that takes the vowel away.
+            while true {
+                end += 1
+                while end < items.len() && india_role(items[end].code) == INDIA_DOT { end += 1 }
+                if end >= items.len() || india_role(items[end].code) != INDIA_STOP { break }
+                end += 1
+                while end < items.len() && india_role(items[end].code) == INDIA_JOIN { end += 1 }
+                if end >= items.len() || india_role(items[end].code) != INDIA_LETTER { break }
+            }
+        } else { end += 1 }
+        while end < items.len() { let r = india_role(items[end].code); if r == INDIA_DOT || r == INDIA_STOP || r == INDIA_VOWEL || r == INDIA_BEFORE || r == INDIA_SIGN { end += 1 } else { break } }
+        let (at, to) = (items[i].at, items[end - 1].to)
+        for k in i..end { items[k].at = at; items[k].to = std.num.max(to, items[k].to); items[k].syllable = n; items[k].role = india_role(items[k].code) }
+        if role == INDIA_LETTER { india_syllable(script, mut items, i, end) }
+        i = end
+    }
+}
+
+priv fn india_syllable(script: u32, mut items: Vec<FontItem>, from: u64, end: u64) {
+    let ra = items[from].code & 0x7fu32 == 0x30u32
+    // An r without a vowel at the start becomes a hook above the letter it is spoken before. Not in Tamil, and in Telugu and Malayalam no more today.
+    let reph = ra && end > from + 2 && items[from + 1].role == INDIA_STOP && items[from + 2].role == INDIA_LETTER && script != 14u32 && script != 15u32 && script != 17u32
+    let start = if reph { items[from].mask |= MASK_REPH; items[from + 1].mask |= MASK_REPH; items[from].role = INDIA_REPH; from + 2 } else { from }
+    // The letter that carries the vowel: the last one, but for those that only hang on it, and in Telugu and Kannada the first.
+    let base = start
+    if script != 15u32 && script != 16u32 {
+        for k in start..end { if items[k].role == INDIA_LETTER { base = k } }
+        while base >= start + 2 && items[base - 1].role == INDIA_STOP {
+            let n = items[base].code & 0x7fu32
+            let hangs = n == 0x30u32 || (script == 10u32 || script == 11u32 || script == 13u32 || script == 17u32) && n == 0x2fu32 || (script == 11u32 || script == 17u32) && n == 0x35u32
+            if !hangs || script == 14u32 { break }
+            let k = base - 1
+            while k > start && items[k].role != INDIA_LETTER { k -= 1 }
+            base = k
+        }
+    }
+    for k in start..base { items[k].mask |= MASK_HALF }
+    for k in base + 1..end { items[k].mask |= MASK_AFTER }
+    // In Telugu and Kannada the vowel sits on the first letter, and the others hang below both.
+    if script == 15u32 || script == 16u32 {
+        let to = base + 1
+        while to < end && items[to].role == INDIA_DOT { to += 1 }
+        for k in to..end { if items[k].role == INDIA_VOWEL { india_move(mut items, k, to); to += 1 } }
+    }
+    if script >= 15u32 { for k in base + 1..end { if k + 1 < end && items[k].role == INDIA_STOP && items[k + 1].code & 0x7fu32 == 0x30u32 { items[k].role = INDIA_PULL } } }
+    // The first in a word has a form of its own in Bengali.
+    let word = from == 0 || india_role(items[from - 1].code) == INDIA_OTHER
+    for k in base..end { if items[k].role == INDIA_BEFORE { if word { items[k].mask |= MASK_START }; india_move(mut items, k, start) } }
+}
+
+/// After the letters found their forms: the vowel in front stands behind half letters that stayed apart, and the hook goes to its place.
+priv fn india_last(script: u32, mut items: Vec<FontItem>, mut spare: Vec<FontItem>) {
+    spare.clear()
+    let i: u64 = 0
+    while i < items.len() {
+        let end = i + 1
+        while end < items.len() && items[end].syllable == items[i].syllable { end += 1 }
+        for k in i..end {
+            if items[k].role != INDIA_BEFORE { continue }
+            let to = k
+            // Behind the last stop sign that is still seen, as long as a letter follows it.
+            for j in k + 1..end { if items[j].role == INDIA_STOP && items[j].joined == 0u32 && j + 1 < end && items[j + 1].role == INDIA_LETTER && items[j].mask & MASK_HALF != 0u32 { to = j } }
+            if to > k { india_move(mut items, k, to) }
+            break
+        }
+        for k in i + 1..end { if items[k].role == INDIA_PULL && items[k].joined != 0u32 { let to = i; while to < k && items[to].role == INDIA_BEFORE { to += 1 }; india_move(mut items, k, to) } }
+        // The hook is one shape now. If the font had none, r and its sign stay where they are.
+        if items[i].role == INDIA_REPH && !(i + 1 < end && items[i + 1].role == INDIA_STOP && items[i + 1].mask & MASK_REPH != 0u32) {
+            let to = end - 1
+            while to > i && items[to].role == INDIA_SIGN { to -= 1 }
+            // In Bengali before the vowel behind the letter, in Oriya and Gurmukhi too.
+            if script == 10u32 || script == 11u32 || script == 13u32 { while to > i && items[to].role == INDIA_VOWEL && items[to].kind != 3u32 { to -= 1 } }
+            india_move(mut items, i, to)
+        }
+        i = end
+    }
+}

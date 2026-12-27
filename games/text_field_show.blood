@@ -113,8 +113,7 @@ priv fn field_seen(slid: f32, low: f32, high: f32, room: f32) -> f32 {
 
 priv fn field_style(mut g: Game, wanted: Option<TextStyle>) -> Option<TextStyle> needs { Machine } {
     if wanted is .Some(s) { return .Some(s) }
-    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
-    g.kit.style
+    game_style(mut g)
 }
 
 /// A dot for each letter of a secret.

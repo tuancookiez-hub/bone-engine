@@ -25,10 +25,6 @@ namespace games
 /// What a function of a game needs when it calls `next`, `show`, `image`, `sound` or `font`: `needs { games.Machine }`.
 pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.Unsafe }
 
-/// The font of the words, as long as the game brings none.
-const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"
-const START_PAGE: u32 = 1024
-
 /// Everything beyond the pictures, made when it is first asked for.
 pub struct Kit {
     /// The letters. Empty until the first word.
@@ -36,6 +32,10 @@ pub struct Kit {
     priv sheet: Sheet = Sheet { n: 0u32, w: 0u32, h: 0u32 }
     priv style: Option<TextStyle> = .None
     priv no_font: bool = false
+    /// Which fonts of Windows were asked already, when words were last written, and when letters last had the size of the window.
+    priv asked: u32 = 0
+    priv text_at: f64 = -1.0
+    priv sized_at: f64 = 0.0
     priv speakers: Vec<Speaker> = []
     /// Who listens to sounds with a place, and whether the game said so itself.
     priv ear: Hearer = Hearer {}
@@ -109,45 +109,9 @@ pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
     g.kit.speakers[0].add(sound)
 }
 
-/// A font file in a size, for `write_in`. The first one is also what `write` uses from then on. With `rim`, every letter has a dark border that wide.
-pub fn Game.font(mut g: Game, name: str, size: f32, rim: f32 = 0.0) -> Option<TextStyle> needs { Machine } {
-    let .Some(file) = start_file(name) else { std.sys.Stdio.eprintln("$name: not found, also not in assets"); return .None }
-    let font: Option<Font> = try { .Some(Font.read(file)?) } catch { e => { std.sys.Stdio.eprintln("$name: $e"); .None } }
-    let .Some(font) = font else { return .None }
-    if g.kit.texts.len() == 0 {
-        g.kit.texts.push(Text.new(START_PAGE, START_PAGE, 1.0))
-        let empty = Image.empty(START_PAGE, START_PAGE)
-        g.kit.sheet = g.painter.add_image(empty, true)
-    }
-    let n = g.kit.texts[0].add(font)
-    let style = g.kit.texts[0].style(n, size, rim)
-    if g.kit.style is .None { g.kit.style = .Some(style) }
-    .Some(style)
-}
-
-/// Writes words with the first font, or with one of Windows when the game brought none.
-/// `g.write("Score", 40.0, 40.0)`, `g.write("Over", 640.0, 300.0, size: 60.0, side: .Middle, tint: games.tint(1.0, 0.4, 0.4))`.
-pub fn Game.write(mut g: Game, words: str, x: f32, y: f32, look: TextLook = TextLook {}) needs { Machine } {
-    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
-    if g.kit.style is .Some(style) { g.write_in(style, words, x, y, look) }
-}
-
-/// The same in a style from `font`.
-pub fn Game.write_in(mut g: Game, style: TextStyle, words: str, x: f32, y: f32, look: TextLook = TextLook {}) {
-    let was = g.sheet_now()
-    g.on(g.kit.sheet)
-    g.kit.texts[0].write(mut g.pictures, style, words, x, y, look)
-    g.on(was)
-}
-
 /// New letters go to the card, and the sound goes on.
 priv fn start_before_show(mut g: Game) needs { Machine } {
-    if g.kit.texts.len() > 0 && g.kit.texts[0].changed {
-        let (from, to, w) = (g.kit.texts[0].fresh_from, g.kit.texts[0].fresh_to, g.kit.texts[0].w)
-        let all = g.kit.texts[0].dots.view_of()
-        g.painter.change_sheet(g.kit.sheet, 0u32, from, w, to - from, all[from.to_u64() * w.to_u64()..to.to_u64() * w.to_u64()])
-        g.kit.texts[0].handed_over()
-    }
+    game_text_next(mut g)
     game_sound_next(mut g)
 }
 

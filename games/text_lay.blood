@@ -1,0 +1,313 @@
+/// Lays a text out once: which font has each letter, which way it runs, how its letters join, and where its lines break. Writing, measuring and cursors all use
+/// what comes out. The last 512 texts are kept, so a text that is written in every picture costs nothing more, and one that changes uses the memory of an old one.
+namespace games
+
+/// One shape in its place, in dots from the start of its line. `left` and `wide`: the room it takes, for cursors. `letter`: TEXT_NONE for nothing to be seen.
+/// `over`: the same without a rim, for letters that touch, or the rim of one would lie on the one before.
+@derive(Copy)
+struct TextSpot { letter: u32, over: u32, x: f32, y: f32, left: f32, wide: f32, at: u32, to: u32, back: bool }
+
+/// One line: the bytes it shows, where the next one begins, its spots from left to right, and how high it is.
+@derive(Copy)
+struct TextRow { from: u64 = 0, end: u64 = 0, next: u64 = 0, more: bool = false, first: u64 = 0, count: u64 = 0, wide: f32 = 0.0, up: f32 = 0.0, high: f32 = 0.0, back: bool = false }
+
+@derive(Default)
+struct TextLaid { key: u64 = 0, words: str = "", most: f32 = 0.0, cuts: Vec<(u64, u64)> = [], rows: Vec<TextRow> = [], spots: Vec<TextSpot> = [], used: u64 = 0 }
+
+/// Shapes that belong together: `first` to before `end` among the items.
+@derive(Copy)
+struct TextRun { first: u64, end: u64, face: u64, level: u32 }
+
+/// Memory for laying out, used again.
+@derive(Default)
+struct TextDesk {
+    codes: Vec<u32> = []
+    what: Vec<u32> = []
+    from: Vec<u32> = []
+    faces: Vec<u32> = []
+    scripts: Vec<u32> = []
+    order: TextOrder = TextOrder {}
+    items: Vec<FontItem> = []
+    /// 1: a line may be cut before this item if it must, 2: it may break there.
+    flags: Vec<u32> = []
+    shaped: Vec<FontItem> = []
+    spare: Vec<FontItem> = []
+    runs: Vec<TextRun> = []
+    segments: Vec<TextRun> = []
+    pens: Vec<f32> = []
+    words: str = ""
+    cuts: Vec<(u64, u64)> = []
+}
+
+const TEXT_KEPT: u64 = 512
+
+priv fn text_unlay(mut t: Text) { t.laid_at.clear(); t.plans.clear(); for i in 0..t.laid.len() { t.laid[i].used = 0; t.laid[i].words.clear(); t.laid[i].cuts.clear() } }
+
+/// Gives the number of the text in `t.laid`. `cuts`: up to which byte each style goes. `most`: how wide a line may be in dots, or 0.
+@overflow(wrap)
+priv fn text_lay(mut t: Text, s: str, cuts: [(u64, u64)], most: f32) -> u64 {
+    let key = 14695981039346656037u64 ^ std.f32.to_bits(most).to_u64()
+    for c in cuts { key = (key ^ (c.0 * 65536 + c.1)) * 1099511628211u64 }
+    for b in std.bytes.of_str(s) { key = (key ^ b.to_u64()) * 1099511628211u64 }
+    t.turn += 1
+    if t.laid_at.lookup(key) is .Some(n) {
+        let i = n.to_u64()
+        if t.laid[i].words == s && t.laid[i].most == most && text_same(t.laid[i].cuts, cuts) { t.laid[i].used = t.turn; return i }
+    }
+    // The one not used for the longest time makes room.
+    let i = t.laid.len()
+    if i < TEXT_KEPT { t.laid.push(TextLaid {}) } else {
+        i = 0
+        for j in 1..TEXT_KEPT { if t.laid[j].used < t.laid[i].used { i = j } }
+        let old = t.laid[i].key
+        if t.laid_at.lookup(old) is .Some(n) { if n.to_u64() == i { let _ = t.laid_at.remove(old) } }
+    }
+    let l = std.mem.take(mut t.laid[i])
+    l.key = key
+    l.words.clear()
+    l.words.push(s)
+    l.most = most
+    l.cuts.clear()
+    for c in cuts { l.cuts.push(c) }
+    l.rows.clear()
+    l.spots.clear()
+    l.used = t.turn
+    let desk = std.mem.take(mut t.desk)
+    let at: u64 = 0
+    while true {
+        let end = at
+        while end < s.len() && std.text.byte(s, end) != 10u8 { end += 1 }
+        lay_paragraph(mut t, mut desk, mut l, at, end)
+        if end >= s.len() { break }
+        at = end + 1
+    }
+    t.desk = desk
+    t.laid[i] = l
+    t.laid_at.insert(key, i.to_u32())
+    i
+}
+priv fn text_same(a: Vec<(u64, u64)>, b: [(u64, u64)]) -> bool {
+    if a.len() != b.len { return false }
+    for i in 0..b.len { if a[i].0 != b[i].0 || a[i].1 != b[i].1 { return false } }
+    true
+}
+/// The style at a byte.
+priv fn lay_style(l: TextLaid, at: u64) -> u64 { for c in l.cuts { if at < c.0 { return c.1 } }; l.cuts[l.cuts.len() - 1].1 }
+
+priv fn lay_paragraph(mut t: Text, mut d: TextDesk, mut l: TextLaid, from: u64, end: u64) {
+    d.codes.clear()
+    d.what.clear()
+    d.from.clear()
+    d.faces.clear()
+    d.scripts.clear()
+    d.items.clear()
+    d.runs.clear()
+    let at = from
+    while at < end {
+        let c = std.text.decode_char(l.words, at)
+        let code: u32 = c.c
+        d.codes.push(code)
+        d.what.push(uni(code))
+        d.from.push(at.to_u32())
+        at += c.len
+    }
+    let n = d.codes.len()
+    let base = order_run(mut d.order, d.codes.view_of(), d.what.view_of())
+    let east = lay_east(t, lay_style(l, from), d)
+    // The font for each letter with its marks, and the script; signs that belong to all scripts go with the one before.
+    let i: u64 = 0
+    let script = 0u32
+    while i < n {
+        let next = std.text.next_grapheme(l.words, d.from[i].to_u64())
+        let j = i + 1
+        while j < n && d.from[j].to_u64() < next { j += 1 }
+        let style = lay_style(l, d.from[i].to_u64())
+        let sign = uni_script(d.what[i])
+        let face = if east != TEXT_NONE && (sign >= 28u32 && sign <= 30u32 || d.codes[i] >= 0x3000u32 && t.fonts[east.to_u64()].shape(d.codes[i]) != 0u32 && d.what[i] & 0x20000u32 == 0u32) { text_kin(mut t, style, east.to_u64()) }
+            else { lay_face(mut t, style, d.codes.view_of()[i..j], d.what.view_of()[i..j]) }
+        for k in i..j {
+            let own = uni_script(d.what[k])
+            if own > 1u32 { if script == 0u32 { for m in 0..k { d.scripts[m] = own } }; script = own }
+            d.scripts.push(script)
+            d.faces.push(face.to_u32())
+        }
+        i = j
+    }
+    i = 0
+    while i < n {
+        let j = i + 1
+        while j < n && d.faces[j] == d.faces[i] && d.order.levels[j] == d.order.levels[i] && d.scripts[j] == d.scripts[i] { j += 1 }
+        let face = d.faces[i].to_u64()
+        let a = t.faces[face]
+        let plan: u64 = 0
+        while plan < t.plans.len() && (t.plans[plan].font != a.font || t.plans[plan].script != d.scripts[i]) { plan += 1 }
+        if plan == t.plans.len() { let p = shape_plan(t.fonts[a.font], a.font, d.scripts[i]); t.plans.push(p) }
+        let level = d.order.levels[i]
+        shape_run(t.fonts[a.font], t.plans[plan], d.codes.view_of()[i..j], d.what.view_of()[i..j], d.from.view_of()[i..j], if j < n { d.from[j] } else { end.to_u32() }, level & 1u32 == 1u32, mut d.shaped, mut d.spare)
+        let first = d.items.len()
+        for v in d.shaped { d.items.push(FontItem { x: v.x * a.scale, y: v.y * a.scale, wide: v.wide * a.scale, on: if v.on > 0u32 { v.on + first.to_u32() } else { 0u32 }, ..v }) }
+        d.runs.push(TextRun { first, end: d.items.len(), face, level })
+        i = j
+    }
+    lay_flags(mut d, l.words)
+    lay_rows(mut t, mut d, mut l, from, end, base)
+}
+
+/// Chinese and Japanese signs of one paragraph should come from one font: the first that has them all. TEXT_NONE when there is none, or the style's own has them.
+priv fn lay_east(t: Text, face: u64, d: TextDesk) -> u32 {
+    let own = t.faces[face].font
+    for i in 0..t.fallbacks.len() + 1 {
+        let font = if i == 0 { own } else { t.fallbacks[i - 1] }
+        let (some, all) = (false, true)
+        for k in 0..d.codes.len() { let s = uni_script(d.what[k]); if s >= 28u32 && s <= 30u32 { some = true; if t.fonts[font].shape(d.codes[k]) == 0u32 { all = false; break } } }
+        if !some { return TEXT_NONE }
+        if all { return if i == 0 { TEXT_NONE } else { font.to_u32() } }
+    }
+    TEXT_NONE
+}
+
+/// The style's own font when it has the letter and its marks, or else the first that does. Emoji look for a coloured one first.
+priv fn lay_face(mut t: Text, face: u64, codes: [u32], what: [u32]) -> u64 {
+    let own = t.faces[face].font
+    let colour = what[0] & 0x20000u32 != 0u32
+    for c in codes { if c == 0xfe0fu32 { colour = true } }
+    for c in codes { if c == 0xfe0eu32 { colour = false } }
+    if !colour && lay_has(t.fonts[own], codes, what) { return face }
+    for round in 0u32..3u32 {
+        // First with colours, then any, then one that has at least the letter without its marks.
+        if round == 0u32 && !colour { continue }
+        for i in 0..t.fallbacks.len() + 1 {
+            let font = if i == 0 { own } else { t.fallbacks[i - 1] }
+            if round == 0u32 && t.fonts[font].colours.list.len == 0 { continue }
+            if if round < 2u32 { lay_has(t.fonts[font], codes, what) } else { t.fonts[font].shape(codes[0]) != 0u32 } {
+                if round > 0u32 && colour { lay_miss(mut t, codes[0]) }
+                return text_kin(mut t, face, font)
+            }
+        }
+    }
+    for i in 0..codes.len { if what[i] & 0x18000u32 == 0u32 { lay_miss(mut t, codes[i]) } }
+    face
+}
+priv fn lay_has(f: Font, codes: [u32], what: [u32]) -> bool {
+    for i in 0..codes.len { if codes[i] >= 32u32 && what[i] & 0x10000u32 == 0u32 && f.shape(codes[i]) == 0u32 {
+        // A letter and its mark may be there as one.
+        if i > 0 && f.shape(uni_joined(codes[i - 1], codes[i])) != 0u32 && uni_joined(codes[i - 1], codes[i]) != 0u32 { continue }
+        return false
+    } }
+    true
+}
+priv fn lay_miss(mut t: Text, code: u32) { if code > 32u32 && t.missing.len() < 64 { for m in t.missing { if m == code { return } }; t.missing.push(code) } }
+
+/// Where lines may break: beside Chinese and Japanese letters but not before their full stops and small letters nor behind an opening bracket, behind a hyphen
+/// between letters, and in Thai, which has no spaces, before the vowels that begin a syllable. Spaces are looked at in `lay_rows`.
+priv fn lay_flags(mut d: TextDesk, words: str) {
+    d.flags.clear()
+    let (c, seen, edge): (u64, i64, u64) = (0, -1, 0)
+    for i in 0..d.items.len() {
+        let at = d.items[i].at
+        if at.to_i64() <= seen { d.flags.push(0u32); continue }
+        seen = at.to_i64()
+        while c + 1 < d.from.len() && d.from[c] < at { c += 1 }
+        while edge < at.to_u64() { edge = std.text.next_grapheme(words, edge) }
+        if edge != at.to_u64() || c == 0 { d.flags.push(if c == 0 { 1u32 } else { 0u32 }); continue }
+        let (a, b) = (lay_break(d, c - 1), uni_break(d.what[c]))
+        let thai = d.scripts[c] == SHAPE_THAI || d.scripts[c] == SHAPE_THAI + 1u32
+        let may = if b == 2u32 || b == 5u32 || a == 3u32 || a == 5u32 { false } else if a == 7u32 || a == 1u32 || b == 1u32 { true }
+            else if a == 6u32 { c > 1 && d.codes[c - 1] != 32u32 && uni_break(d.what[c - 2]) == 0u32 && d.codes[c - 2] > 64u32 && d.codes[c] > 64u32 }
+            else { thai && a == 4u32 && (d.codes[c] & 0xff7fu32) >= 0xe40u32 && (d.codes[c] & 0xff7fu32) <= 0xe44u32 }
+        d.flags.push(if may { 3u32 } else { 1u32 })
+    }
+}
+/// How lines break behind a character: marks count as the letter they stand on.
+priv fn lay_break(d: TextDesk, c: u64) -> u32 {
+    let i = c
+    while i > 0 && d.what[i] & 0x18000u32 != 0u32 && uni_break(d.what[i]) != 7u32 { i -= 1 }
+    uni_break(d.what[i])
+}
+
+/// Breaks the items into lines: before the word that does not fit, or within a word that is wider than a whole line.
+priv fn lay_rows(mut t: Text, mut d: TextDesk, mut l: TextLaid, from: u64, end: u64, base: u32) {
+    let n = d.items.len()
+    let (first, first_byte, i, wide): (u64, u64, u64, f32) = (0, from, 0, 0.0)
+    // Behind the last word: how many items, how wide, and where the next line would go on.
+    let (word, word_wide): (u64, f32) = (0, 0.0)
+    let (cut, cut_wide, cut_next): (u64, f32, u64) = (0, 0.0, 0)
+    while i < n {
+        let v = d.items[i]
+        if v.code == 32u32 || v.code == 9u32 {
+            if word > first { cut = word; cut_wide = word_wide; cut_next = i + 1 }
+            wide += v.wide
+            i += 1
+            continue
+        }
+        if i > first && d.flags[i] & 2u32 != 0u32 && word == i { cut = i; cut_wide = wide; cut_next = i }
+        if l.most > 0.0f32 && wide + v.wide > l.most && i > first && (cut_next > first || d.flags[i] & 1u32 != 0u32) {
+            let (to, next, w) = if cut_next > first { (cut, cut_next, cut_wide) } else { (i, i, wide) }
+            let next_byte = if next < n { d.items[next].at.to_u64() } else { end }
+            lay_row(mut t, mut d, mut l, first, to, TextRow { from: first_byte, end: std.num.max(d.items[to - 1].to.to_u64(), first_byte), next: next_byte, more: true, wide: w, back: base == 1u32 })
+            first = next
+            first_byte = next_byte
+            i = next
+            wide = 0.0
+            word = first
+            word_wide = 0.0
+            cut_next = first
+            continue
+        }
+        wide += v.wide
+        i += 1
+        word = i
+        word_wide = wide
+    }
+    let more = end < l.words.len()
+    lay_row(mut t, mut d, mut l, first, n, TextRow { from: first_byte, end, next: if more { end + 1 } else { end }, more, wide, back: base == 1u32 })
+}
+
+/// Puts the items of one line in the order in which they are seen, and each in its place.
+priv fn lay_row(mut t: Text, mut d: TextDesk, mut l: TextLaid, first: u64, end: u64, row: TextRow) {
+    let r = row
+    r.first = l.spots.len()
+    let style = t.faces[lay_style(l, std.num.min(r.from, std.num.max(l.words.len(), 1) - 1))]
+    r.up = style.up
+    r.high = style.line
+    d.segments.clear()
+    let most: u32 = 0
+    for u in d.runs {
+        let (a, b) = (std.num.max(u.first, first), std.num.min(u.end, end))
+        if a < b { d.segments.push(TextRun { first: a, end: b, face: u.face, level: u.level }); most = std.num.max(most, u.level) }
+    }
+    // From the highest level down, everything at least that high is turned round.
+    while most > 0u32 {
+        let i: u64 = 0
+        while i < d.segments.len() {
+            if d.segments[i].level < most { i += 1; continue }
+            let j = i
+            while j < d.segments.len() && d.segments[j].level >= most { j += 1 }
+            let (p, q) = (i, j - 1)
+            while p < q { let s = d.segments[p]; d.segments[p] = d.segments[q]; d.segments[q] = s; p += 1; q -= 1 }
+            i = j
+        }
+        most -= 1u32
+    }
+    while d.pens.len() < d.items.len() { d.pens.push(0.0f32) }
+    let pen: f32 = 0.0
+    for u in d.segments {
+        for k in 0..u.end - u.first { let i = if u.level & 1u32 == 1u32 { u.end - 1 - k } else { u.first + k }; d.pens[i] = pen; pen += d.items[i].wide }
+    }
+    for u in d.segments {
+        for k in 0..u.end - u.first {
+            let i = if u.level & 1u32 == 1u32 { u.end - 1 - k } else { u.first + k }
+            let v = d.items[i]
+            let (x, y, at, left): (f32, f32, u64, u32) = (v.x, v.y, i, 20)
+            while d.items[at].on > 0u32 && left > 0u32 { at = d.items[at].on.to_u64() - 1; x += d.items[at].x; y += d.items[at].y; left -= 1u32 }
+            let hidden = v.code <= 32u32 || v.code >= 0x7fu32 && uni(v.code) & 0x10000u32 != 0u32
+            let letter = if hidden { TEXT_NONE } else { text_shape_at(mut t, u.face, v.glyph).to_u32() }
+            let over = TEXT_NONE
+            if letter != TEXT_NONE && t.faces[u.face].rim > 0.0f32 && uni_script(uni(v.code)) == SHAPE_ARABIC { let bare = text_bare(mut t, u.face); over = text_shape_at(mut t, bare, v.glyph).to_u32() }
+            l.spots.push(TextSpot { letter, over, x: d.pens[at] + x, y, left: d.pens[i], wide: v.wide, at: v.at, to: v.to, back: u.level & 1u32 == 1u32 })
+            if l.cuts.len() > 1 { let a = t.faces[lay_style(l, v.at.to_u64())]; r.high = std.f32.max(r.high - r.up, a.line - a.up) + std.f32.max(r.up, a.up); r.up = std.f32.max(r.up, a.up) }
+        }
+    }
+    r.count = l.spots.len() - r.first
+    l.rows.push(r)
+}

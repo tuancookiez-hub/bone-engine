@@ -1,5 +1,9 @@
-/// Lays text out in lines and pushes a picture for each letter. See `games/text.blood` for how to begin.
-/// No memory is taken here, only by `out` while it still grows.
+/// Writes text: pushes a picture for each letter. See `games/text.blood` for how to begin, and `games/text_lay.blood` for how letters find their places.
+/// No memory is taken here for a text that was written before, only by `out` while it still grows.
+///
+/// Several colours, sizes and fonts in one text, which breaks into lines as a whole:
+///
+///     t.write_parts(mut g.pictures, plain, [games.words("You found "), games.words("12 coins", tint: .Some(gold), style: .Some(large)), games.words(".")], x, y, look)
 namespace games
 
 /// Which part of a line stands at `x`.
@@ -34,48 +38,16 @@ pub struct TextLook {
 @derive(Copy, Show)
 pub struct TextRoom { pub w: f32, pub h: f32, pub lines: u32 }
 
+/// How a piece of a text looks. What is not named is as in the rest of the text.
 @derive(Copy)
-struct TextLine { end: u64, next: u64, wide: f32, more: bool }
+pub struct WordsLook { pub tint: Option<u32> = .None, pub style: Option<TextStyle> = .None }
+/// A piece of a text with a look of its own: `games.words("gold", tint: .Some(games.tint(1.0, 0.8, 0.2)))`.
+pub struct TextPart { pub words: str, pub look: WordsLook = WordsLook {} }
+pub fn words(words: str, look: WordsLook = WordsLook {}) -> TextPart { TextPart { words: words.clone(), look } }
 
 /// Everything about a text that is the same for all of its letters. `k`: units of the page for each dot on the sheet.
 @derive(Copy)
-struct TextPen { face: u64, k: f32, x: f32, y: f32, sin: f32, cos: f32, turn: f32, still: bool, steps: f32, tint: u32 }
-
-/// The line that starts at `from`: broken where it says so, before the word that does not fit, or within a word that is wider than a whole line.
-priv fn text_line(mut t: Text, face: u64, s: str, from: u64, most: f32) -> TextLine {
-    let (at, wide, before): (u64, f32, u32) = (from, 0.0, TEXT_NONE)
-    // Behind the last word: where it ended, how wide it was till there, and where the next one starts.
-    let (word_end, word_wide): (u64, f32) = (from, 0.0)
-    let (cut, cut_wide, cut_next): (u64, f32, u64) = (from, 0.0, from)
-    while at < s.len() {
-        let c = std.text.decode_char(s, at)
-        let code: u32 = c.c
-        if code == 10u32 { return TextLine { end: at, next: at + c.len, wide, more: true } }
-        let n = text_find(mut t, face, code, 0u32)
-        let l = t.letters[n]
-        let step = l.wide + text_pair(t, face, before, l.shape)
-        if code == 32u32 || code == 9u32 {
-            if word_end > from { cut = word_end; cut_wide = word_wide; cut_next = at + c.len }
-        } else {
-            if most > 0.0f32 && wide + step > most && at > from {
-                return if cut_next > from { TextLine { end: cut, next: cut_next, wide: cut_wide, more: true } } else { TextLine { end: at, next: at, wide, more: true } }
-            }
-            word_end = at + c.len
-            word_wide = wide + step
-        }
-        wide += step
-        before = l.shape
-        at += c.len
-    }
-    TextLine { end: at, next: at, wide, more: false }
-}
-
-priv fn text_pair(t: Text, face: u64, left: u32, right: u32) -> f32 {
-    if left == TEXT_NONE { return 0.0 }
-    let a = t.faces[face]
-    if t.fonts[a.font].pair_count == 0 { return 0.0 }
-    t.fonts[a.font].pair(left, right) * a.scale
-}
+struct TextPen { k: f32, x: f32, y: f32, sin: f32, cos: f32, turn: f32, still: bool, tint: u32 }
 
 /// Sizes in dots: units of the page for each dot, and the widest a line may be.
 priv fn text_scale(t: Text, face: u64, look: TextLook) -> (f32, f32) {
@@ -84,52 +56,83 @@ priv fn text_scale(t: Text, face: u64, look: TextLook) -> (f32, f32) {
     (k, if look.wrap > 0.0f32 { look.wrap / k + 0.01f32 } else { 0.0f32 })
 }
 
-/// How much room a text would take. It draws letters that are new.
+/// How much room a text takes.
 pub fn Text.measure(mut t: Text, style: TextStyle, s: str, look: TextLook) -> TextRoom {
     let (k, most) = text_scale(t, style.n, look)
-    let (at, wide, lines): (u64, f32, u32) = (0, 0.0, 0)
-    while true {
-        let l = text_line(mut t, style.n, s, at, most)
-        wide = std.f32.max(wide, l.wide)
-        lines += 1u32
-        at = l.next
-        if !l.more { break }
-    }
-    let a = t.faces[style.n]
-    TextRoom { w: wide * k, h: (a.line + a.line * look.lines * (lines - 1u32).to_f32()) * k, lines }
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    text_room_of(t.laid[n], k, look)
+}
+priv fn text_room_of(l: TextLaid, k: f32, look: TextLook) -> TextRoom {
+    let (wide, high): (f32, f32) = (0.0, 0.0)
+    for i in 0..l.rows.len() { wide = std.f32.max(wide, l.rows[i].wide); high += l.rows[i].high * if i + 1 < l.rows.len() { look.lines } else { 1.0f32 } }
+    TextRoom { w: wide * k, h: high * k, lines: l.rows.len().to_u32() }
 }
 
 /// Writes a text at `x`, `y` of the page.
 pub fn Text.write(mut t: Text, mut out: Vec<Picture>, style: TextStyle, s: str, x: f32, y: f32, look: TextLook) {
     let (k, most) = text_scale(t, style.n, look)
-    let a = t.faces[style.n]
-    let first: f32 = if look.stand == .Foot { 0.0 } else { a.up }
-    if look.stand == .Middle || look.stand == .Bottom {
-        let high = t.measure(style, s, look).h / k
-        first -= if look.stand == .Middle { high / 2.0f32 } else { high }
-    }
-    // All shadows first, or the shadow of one letter would lie on the one before.
-    for round in 0u32..2 {
-        if round == 0u32 && look.shadow == 0.0f32 { continue }
-        let pen = text_pen(t, style.n, k, x, y, look, round == 0u32)
-        let (at, down) = (0u64, first)
-        while true {
-            let l = text_line(mut t, style.n, s, at, most)
-            let (i, right, before) = (at, text_start(look.side, l.wide), TEXT_NONE)
-            while i < l.end {
-                let c = std.text.decode_char(s, i)
-                let code: u32 = c.c
-                i += c.len
-                let n = text_find(mut t, style.n, code, 0u32)
-                let letter = t.letters[n]
-                right += text_pair(t, style.n, before, letter.shape)
-                if letter.w > 0.0f32 { text_put(mut t, mut out, pen, letter, code, right, down) }
-                right += letter.wide
-                before = letter.shape
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    text_put(mut t, mut out, n, [], k, x, y, look, look.size <= 0.0f32 || look.size == t.faces[style.n].size)
+}
+
+/// Writes a text of several pieces. `style`: for those that name none; a `size` in the look makes all of them larger alike.
+pub fn Text.write_parts(mut t: Text, mut out: Vec<Picture>, style: TextStyle, parts: [TextPart], x: f32, y: f32, look: TextLook) {
+    let (k, _) = text_scale(t, style.n, look)
+    let n = text_lay_parts(mut t, style, parts, look)
+    text_put(mut t, mut out, n, parts, k, x, y, look, look.size <= 0.0f32)
+}
+pub fn Text.measure_parts(mut t: Text, style: TextStyle, parts: [TextPart], look: TextLook) -> TextRoom {
+    let (k, _) = text_scale(t, style.n, look)
+    let n = text_lay_parts(mut t, style, parts, look)
+    text_room_of(t.laid[n], k, look)
+}
+priv fn text_lay_parts(mut t: Text, style: TextStyle, parts: [TextPart], look: TextLook) -> u64 {
+    let (_, most) = text_scale(t, style.n, look)
+    let (all, cuts) = (std.mem.take(mut t.desk.words), std.mem.take(mut t.desk.cuts))
+    all.clear()
+    cuts.clear()
+    for p in parts { all.push(p.words); cuts.push((all.len(), if p.look.style is .Some(s) { s.n } else { style.n })) }
+    if cuts.len() == 0 { cuts.push((0, style.n)) }
+    let n = text_lay(mut t, all, cuts.view_of(), most)
+    t.desk.words = all
+    t.desk.cuts = cuts
+    n
+}
+
+/// How far the first line stands below `y`, in dots.
+priv fn text_first(l: TextLaid, look: TextLook) -> f32 {
+    let up = l.rows[0].up
+    match look.stand { .Foot => 0.0f32, .Top => up, .Middle => up - text_room_of(l, 1.0, look).h / 2.0f32, .Bottom => up - text_room_of(l, 1.0, look).h }
+}
+
+priv fn text_put(mut t: Text, mut out: Vec<Picture>, n: u64, parts: [TextPart], k: f32, x: f32, y: f32, look: TextLook, same: bool) {
+    let first = text_first(t.laid[n], look)
+    // Round 0 draws letters that are new, so that a sheet which grows does so before the first picture. Then all shadows, or the shadow of one letter would lie on
+    // the one before.
+    // The last round lays the bare letters over those whose rims touch.
+    for round in 0u32..4u32 {
+        if round == 1u32 && look.shadow == 0.0f32 { continue }
+        let pen = text_pen(k, x, y, look, round == 1u32, same)
+        let top = first - t.laid[n].rows[0].up
+        for i in 0..t.laid[n].rows.len() {
+            let r = t.laid[n].rows[i]
+            let down = top + r.up
+            let right = text_start(look.side, r.wide)
+            for j in r.first..r.first + r.count {
+                let s = t.laid[n].spots[j]
+                if s.letter == TEXT_NONE || round == 3u32 && s.over == TEXT_NONE { continue }
+                let (letter, px, py) = text_pick(t, pen, s.letter.to_u64(), right + s.x, down - s.y)
+                if round == 0u32 { text_ready_letter(mut t, letter); if s.over != TEXT_NONE { text_ready_letter(mut t, s.over.to_u64()) }; continue }
+                if round == 3u32 { letter = s.over.to_u64() }
+                let mine = pen
+                if parts.len > 0 && round >= 2u32 {
+                    let p: u64 = 0
+                    while p + 1 < parts.len && s.at.to_u64() >= t.laid[n].cuts[p].0 { p += 1 }
+                    if parts[p].look.tint is .Some(c) { mine.tint = text_fade(c, look.tint >> 24u32) }
+                }
+                text_push(t, mut out, mine, letter, px, py, round == 1u32)
             }
-            down += a.line * look.lines
-            at = l.next
-            if !l.more { break }
+            top += r.high * look.lines
         }
     }
 }
@@ -139,39 +142,38 @@ pub fn Text.number(mut t: Text, mut out: Vec<Picture>, style: TextStyle, n: u64,
     let (k, _) = text_scale(t, style.n, look)
     let a = t.faces[style.n]
     // The last digit first.
-    let digits: [u32; 20] = [0u32; 20]
-    let (count, rest): (u64, u64) = (0, n)
+    let digits: [u64; 20] = [0; 20]
+    let (count, rest, wide): (u64, u64, f32) = (0, n, 0.0)
     while true {
-        digits[count] = 48u32 + (rest % 10).to_u32()
+        let at = text_find(mut t, style.n, 48u32 + (rest % 10).to_u32())
+        for step in 0..a.steps.to_u64() { text_ready_letter(mut t, at + step) }
+        wide += t.letters[at].wide
+        digits[count] = at
         count += 1
         rest = rest / 10
         if rest == 0 { break }
     }
-    let wide: f32 = 0.0
-    for i in 0..count { let at = text_find(mut t, style.n, digits[i], 0u32); wide += t.letters[at].wide }
     let down = match look.stand { .Top => a.up, .Middle => a.up - a.line / 2.0f32, .Bottom => a.up - a.line, .Foot => 0.0f32 }
-    for round in 0u32..2 {
-        if round == 0u32 && look.shadow == 0.0f32 { continue }
-        let pen = text_pen(t, style.n, k, x, y, look, round == 0u32)
+    for round in 1u32..3u32 {
+        if round == 1u32 && look.shadow == 0.0f32 { continue }
+        let pen = text_pen(k, x, y, look, round == 1u32, look.size <= 0.0f32 || look.size == a.size)
         let right = text_start(look.side, wide)
         let i = count
         while i > 0 {
             i -= 1
-            let at = text_find(mut t, style.n, digits[i], 0u32)
-            let letter = t.letters[at]
-            if letter.w > 0.0f32 { text_put(mut t, mut out, pen, letter, digits[i], right, down) }
-            right += letter.wide
+            let (letter, px, py) = text_pick(t, pen, digits[i], right, down)
+            text_push(t, mut out, pen, letter, px, py, round == 1u32)
+            right += t.letters[digits[i]].wide
         }
     }
 }
 
 priv fn text_start(side: TextSide, wide: f32) -> f32 { match side { .Left => 0.0f32, .Middle => -wide / 2.0f32, .Right => -wide } }
 
-priv fn text_pen(t: Text, face: u64, k: f32, x: f32, y: f32, look: TextLook, shadow: bool) -> TextPen {
+priv fn text_pen(k: f32, x: f32, y: f32, look: TextLook, shadow: bool, same: bool) -> TextPen {
     let (sin, cos): (f32, f32) = if look.turn == 0.0f32 { (0.0, 1.0) } else { std.f32.sin_cos(look.turn) }
-    let still = look.still && look.turn == 0.0f32 && (look.size <= 0.0f32 || look.size == t.faces[face].size)
     let off = if shadow { look.shadow } else { 0.0f32 }
-    TextPen { face, k, x: x + off, y: y + off, sin, cos, turn: look.turn, still, steps: t.faces[face].steps.to_f32(), tint: if shadow { text_fade(look.shadow_tint, look.tint >> 24u32) } else { look.tint } }
+    TextPen { k, x: x + off, y: y + off, sin, cos, turn: look.turn, still: look.still && look.turn == 0.0f32 && same, tint: if shadow { text_fade(look.shadow_tint, look.tint >> 24u32) } else { look.tint } }
 }
 
 /// A tint made less solid, `part` from 0 to 255.
@@ -182,21 +184,28 @@ priv fn text_fade(tint: u32, part: u32) -> u32 {
     sum
 }
 
-/// One letter that stands `right` and `down` from the pen's place, in dots.
-priv fn text_put(mut t: Text, mut out: Vec<Picture>, pen: TextPen, first: TextLetter, code: u32, right: f32, down: f32) {
-    let l = first
-    if pen.still {
-        let at = pen.x / pen.k + right
-        let x = std.f32.floor(at)
-        if pen.steps > 1.0f32 {
-            let step = std.f32.floor((at - x) * 4.0f32 + 0.5f32)
-            if step >= 4.0f32 { step = 0.0f32; x += 1.0f32 }
-            if step > 0.0f32 { let n = text_find(mut t, pen.face, code, step.to_u32()); l = t.letters[n] }
-        } else { x = std.f32.floor(at + 0.5f32) }
-        let y = std.f32.floor(pen.y / pen.k + down + 0.5f32)
-        out.push(Picture { x: (x + l.x) * pen.k, y: (y + l.y) * pen.k, w: l.w * pen.k, h: l.h * pen.k, turn: 0.0, tint: pen.tint, from: l.from, to: l.to })
-        return
-    }
-    let (dx, dy) = ((right + l.x) * pen.k, (down + l.y) * pen.k)
-    out.push(Picture { x: pen.x + dx * pen.cos - dy * pen.sin, y: pen.y + dx * pen.sin + dy * pen.cos, w: l.w * pen.k, h: l.h * pen.k, turn: pen.turn, tint: pen.tint, from: l.from, to: l.to })
+/// Which quarter of a dot suits a letter that stands `right` and `down` from the pen's place, in dots, and where it stands then: on whole dots for text that is
+/// still, as told for text that is not.
+@inline
+priv fn text_pick(t: Text, pen: TextPen, first: u64, right: f32, down: f32) -> (u64, f32, f32) {
+    if !pen.still { return (first, right, down) }
+    let at = pen.x / pen.k + right
+    let (x, n) = (std.f32.floor(at), first)
+    if t.faces[t.letters[first].face.to_u64()].steps > 1u32 {
+        let step = std.f32.floor((at - x) * 4.0f32 + 0.5f32)
+        if step >= 4.0f32 { step = 0.0f32; x += 1.0f32 }
+        n += step.to_u64()
+    } else { x = std.f32.floor(at + 0.5f32) }
+    (n, x, std.f32.floor(pen.y / pen.k + down + 0.5f32))
+}
+
+@inline
+priv fn text_push(t: Text, mut out: Vec<Picture>, pen: TextPen, n: u64, x: f32, y: f32, shadow: bool) {
+    let l = t.letters[n]
+    if l.w <= 0.0f32 { return }
+    // Coloured letters keep their colours and only fade.
+    let tint = if l.colour && !shadow { (pen.tint >> 24u32) * 0x1010101u32 } else { pen.tint }
+    let (dx, dy) = ((x + l.x) * pen.k, (y + l.y) * pen.k)
+    if pen.still { out.push(Picture { x: dx, y: dy, w: l.w * pen.k, h: l.h * pen.k, turn: 0.0, tint, from: l.from, to: l.to }); return }
+    out.push(Picture { x: pen.x + dx * pen.cos - dy * pen.sin, y: pen.y + dx * pen.sin + dy * pen.cos, w: l.w * pen.k, h: l.h * pen.k, turn: pen.turn, tint, from: l.from, to: l.to })
 }

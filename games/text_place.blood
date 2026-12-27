@@ -14,79 +14,106 @@ pub struct TextBox { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
 pub fn Text.caret(mut t: Text, style: TextStyle, s: str, look: TextLook, at: u64) -> TextCaret {
     let (k, most) = text_scale(t, style.n, look)
-    let a = t.faces[style.n]
-    let (from, down): (u64, f32) = (0, 0.0)
-    while true {
-        let l = text_line(mut t, style.n, s, from, most)
-        if at < l.next || !l.more || at <= l.end {
-            let x = text_start(look.side, l.wide) + text_run(mut t, style.n, s, from, std.num.min(at, l.end))
-            return TextCaret { x: x * k, y: down * k, h: a.line * k }
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    let l = t.laid[n]
+    let top: f32 = 0.0
+    for r in l.rows {
+        if at < r.next || !r.more || at <= r.end {
+            return TextCaret { x: (text_start(look.side, r.wide) + place_x(l, r, std.num.min(at, r.end))) * k, y: top * k, h: r.high * k }
         }
-        down += a.line * look.lines
-        from = l.next
+        top += r.high * look.lines
     }
-    TextCaret { x: 0.0, y: 0.0, h: a.line * k }
+    TextCaret { x: 0.0, y: 0.0, h: 0.0 }
 }
 
 /// The place in the text that is nearest to a point.
 pub fn Text.hit(mut t: Text, style: TextStyle, s: str, look: TextLook, x: f32, y: f32) -> u64 {
     let (k, most) = text_scale(t, style.n, look)
-    let a = t.faces[style.n]
-    let (from, down): (u64, f32) = (0, 0.0)
-    while true {
-        let l = text_line(mut t, style.n, s, from, most)
-        down += a.line * look.lines
-        if y / k < down || !l.more {
-            let start = text_start(look.side, l.wide)
-            let (i, before) = (from, 0.0f32)
-            while i < l.end {
-                let next = std.text.next_grapheme(s, i)
-                let w = text_run(mut t, style.n, s, from, next)
-                if x / k - start < (before + w) / 2.0f32 { return i }
-                before = w
-                i = next
-            }
-            return l.end
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    let l = t.laid[n]
+    let low: f32 = 0.0
+    for r in l.rows {
+        low += r.high * look.lines
+        if y / k >= low && r.more { continue }
+        let want = x / k - text_start(look.side, r.wide)
+        let (best, off, i): (u64, f32, u64) = (r.end, (place_x(l, r, r.end) - want).abs(), r.from)
+        while i < r.end {
+            let d = (place_x(l, r, i) - want).abs()
+            if d < off { best = i; off = d }
+            i = std.text.next_grapheme(s, i)
         }
-        from = l.next
+        return best
     }
-    0
+    s.len()
 }
 
-/// The boxes behind the letters from `from` to before `to`.
+/// The boxes behind the letters from `from` to before `to`: one for each line, or several where text runs both ways.
 pub fn Text.boxes(mut t: Text, style: TextStyle, s: str, look: TextLook, from: u64, to: u64, mut out: Vec<TextBox>) {
     let (k, most) = text_scale(t, style.n, look)
-    let a = t.faces[style.n]
-    let (at, down): (u64, f32) = (0, 0.0)
-    while true {
-        let l = text_line(mut t, style.n, s, at, most)
-        let (p, q) = (std.num.max(from, at), std.num.min(to, l.end))
-        if p < q || (p == q && l.more && from <= l.end && to > l.end) {
-            let start = text_start(look.side, l.wide)
-            let x = text_run(mut t, style.n, s, at, p)
-            let w = text_run(mut t, style.n, s, at, q) - x
-            // A line whose end is selected too shows a little more.
-            if to > l.end && l.more { w += a.line * 0.25f32 }
-            out.push(TextBox { x: (start + x) * k, y: down * k, w: w * k, h: a.line * look.lines * k })
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    let l = t.laid[n]
+    let top: f32 = 0.0
+    for r in l.rows {
+        let start = text_start(look.side, r.wide)
+        let mine = out.len()
+        for i in r.first..r.first + r.count {
+            let v = l.spots[i]
+            let (p, q) = (std.num.max(from, v.at.to_u64()), std.num.min(to, v.to.to_u64()))
+            if p >= q || v.wide <= 0.0f32 { continue }
+            // Part of a joined letter.
+            let (a, b) = (place_part(s, v, p), place_part(s, v, q))
+            let (x0, x1) = ((start + v.left + std.f32.min(a, b)) * k, (start + v.left + std.f32.max(a, b)) * k)
+            let last = out.len()
+            if last > mine && (out[last - 1].x + out[last - 1].w - x0).abs() < 0.1f32 { out[last - 1].w = x1 - out[last - 1].x } else { out.push(TextBox { x: x0, y: top * k, w: x1 - x0, h: r.high * look.lines * k }) }
         }
-        down += a.line * look.lines
-        at = l.next
-        if !l.more { break }
+        // A line whose end is selected too shows a little more.
+        if r.more && from <= r.end && to > r.end {
+            let more = r.high * 0.25f32 * k
+            let last = out.len()
+            if last > mine && !r.back { out[last - 1].w += more } else { let w = if r.back { 0.0f32 } else { r.wide }; out.push(TextBox { x: (start + w) * k - if r.back { more } else { 0.0f32 }, y: top * k, w: more, h: r.high * look.lines * k }) }
+        }
+        top += r.high * look.lines
     }
 }
 
-priv fn text_run(mut t: Text, face: u64, s: str, from: u64, to: u64) -> f32 {
-    let (i, wide, before) = (from, 0.0f32, TEXT_NONE)
-    while i < to {
-        let c = std.text.decode_char(s, i)
-        let code: u32 = c.c
-        i += c.len
-        let n = text_find(mut t, face, code, 0u32)
-        let l = t.letters[n]
-        wide += l.wide + text_pair(t, face, before, l.shape)
-        before = l.shape
+/// How far into a shape a byte lies: a joined letter is as many equal parts as it has letters.
+priv fn place_part(s: str, v: TextSpot, at: u64) -> f32 {
+    let (i, all, before): (u64, u32, u32) = (v.at.to_u64(), 0, 0)
+    while i < v.to.to_u64() { if i < at { before += 1u32 }; all += 1u32; i = std.text.next_grapheme(s, i) }
+    let part = if all == 0u32 { 0.0f32 } else { v.wide * before.to_f32() / all.to_f32() }
+    if v.back { v.wide - part } else { part }
+}
+
+/// Where a cursor before byte `at` stands in a line, in dots.
+priv fn place_x(l: TextLaid, r: TextRow, at: u64) -> f32 {
+    let (reach, found): (u64, Option<f32>) = (0, .None)
+    for i in r.first..r.first + r.count {
+        let v = l.spots[i]
+        if v.wide <= 0.0f32 { continue }
+        if at >= v.at.to_u64() && at < v.to.to_u64() { return v.left + place_part(l.words, v, at) }
+        // Behind the last letter: at its far side.
+        if v.to.to_u64() <= at && v.to.to_u64() > reach { reach = v.to.to_u64(); found = .Some(if v.back { v.left } else { v.left + v.wide }) }
     }
-    wide
+    if r.count == 0 { return 0.0 }
+    found ?? if r.back { r.wide } else { 0.0f32 }
+}
+
+/// One shape of a text, for games that draw letters in a way of their own: its number in the font `font`, and where it stands from the start of the text, `y` downwards.
+@derive(Copy)
+pub struct TextShape { pub font: u64, pub shape: u32, pub x: f32, pub y: f32, pub at: u64 }
+pub fn Text.shapes(mut t: Text, style: TextStyle, s: str, look: TextLook, mut out: Vec<TextShape>) {
+    let (k, most) = text_scale(t, style.n, look)
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    let top = text_first(t.laid[n], look) - t.laid[n].rows[0].up
+    for r in t.laid[n].rows {
+        for i in r.first..r.first + r.count {
+            let v = t.laid[n].spots[i]
+            if v.letter == TEXT_NONE { continue }
+            let l = t.letters[v.letter.to_u64()]
+            out.push(TextShape { font: t.faces[l.face.to_u64()].font, shape: l.shape, x: (text_start(look.side, r.wide) + v.x) * k, y: (top + r.up - v.y) * k, at: v.at.to_u64() })
+        }
+        top += r.high * look.lines
+    }
 }
 
 /// Cuts pictures that are not turned to a rectangle, from number `first` on: for text that scrolls inside of a box.

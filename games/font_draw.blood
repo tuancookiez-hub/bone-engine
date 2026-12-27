@@ -11,6 +11,8 @@ struct FontDrawing {
     lines: Vec<FontLine> = []
     cover: Vec<f32> = []
     rim: Vec<f32> = []
+    /// A coloured letter, four numbers for each dot.
+    paint: Vec<f32> = []
     left: f32 = 0.0
     top: f32 = 0.0
     w: u32 = 0
