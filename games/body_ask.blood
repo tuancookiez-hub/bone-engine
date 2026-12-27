@@ -1,0 +1,49 @@
+/// Questions to the bodies: what does a ray hit first, who is inside a shape.
+///
+///     if bodies.ray(x, y, 900.0, 0.0) is .Some(hit) { hurt(hit.who); spark(hit.x, hit.y) }
+///     near.clear()
+///     bodies.inside(games.Shape.circle(x, y, 120.0), mut near)            // everybody near the explosion
+///
+/// They look where the bodies were sorted at the last `step`. Bodies that were added or carried far away since then are found after the next one.
+namespace games
+
+@derive(Copy)
+pub struct Seen { pub who: Entity, pub part: f32, pub x: f32, pub y: f32, pub dx: f32, pub dy: f32 }
+
+/// The first body on the way, among those whose `layer` has a bit of `meets`. `skip`: who shoots does not hit himself. Hollow ones stop no ray.
+pub fn Bodies.ray(w: Bodies, x: f32, y: f32, dx: f32, dy: f32, meets: u32 = 0xffffffff, skip: Entity = Entity { n: 0xffffffffu32, life: 0u32 }) -> Option<Seen> {
+    let best: Option<Seen> = .None
+    let part: f32 = 1.0
+    let near: Vec<u32> = []
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    // Piece by piece, so that a long ray across a crowd asks only those up to the first hit.
+    let pieces = std.num.clamp((long / (w.near.grid.cell * 4.0f32)).to_u64(), 0, 200) + 1
+    for k in 0..pieces {
+        let (from, to) = (k.to_f32() / pieces.to_f32(), (k + 1).to_f32() / pieces.to_f32())
+        if part < from { break }
+        near.clear()
+        let (ax, ay, bx, by) = (x + dx * from, y + dy * from, x + dx * to, y + dy * to)
+        w.near.ask(std.num.min(ax, bx), std.num.min(ay, by), std.num.max(ax, bx), std.num.max(ay, by), mut near)
+        for n in near {
+            let i = n.to_u64()
+            if i >= w.list.items.len() || w.list.owners[i] == skip { continue }
+            let b = w.list.items[i]
+            if b.hollow || (b.layer & meets) == 0u32 { continue }
+            let .Some(hit) = ray(x, y, dx, dy, b.shape()) else { continue }
+            if hit.part < part || best is .None { part = hit.part; best = .Some(Seen { who: w.list.owners[i], part, x: hit.x, y: hit.y, dx: hit.dx, dy: hit.dy }) }
+        }
+    }
+    best
+}
+
+/// Everybody who touches a shape, added to `out`.
+pub fn Bodies.inside(w: Bodies, s: Shape, mut out: Vec<Entity>, meets: u32 = 0xffffffff) {
+    let near: Vec<u32> = []
+    let (rx, ry) = s.around()
+    w.near.ask(s.x - rx, s.y - ry, s.x + rx, s.y + ry, mut near)
+    for n in near {
+        let i = n.to_u64()
+        if i >= w.list.items.len() || (w.list.items[i].layer & meets) == 0u32 { continue }
+        if gap(s, w.list.items[i].shape()).far < 0.0f32 { out.push(w.list.owners[i]) }
+    }
+}

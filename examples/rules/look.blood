@@ -1,0 +1,42 @@
+/// The pictures of this example, worked out in code: five in a row, 64 dots each.
+namespace example_rules
+
+const CELL: u32 = 64
+const FULL: u32 = 0
+const BALL: u32 = 1
+const LIGHT: u32 = 2
+const PLAY: u32 = 3
+const AGAIN: u32 = 4
+const KINDS: u32 = 5
+
+fn cover(d: f32) -> f32 { std.num.clamp(0.5f32 - d * 32.0f32, 0.0f32, 1.0f32) }
+
+/// `x`, `y`: from -1 to 1.
+fn dot_of(what: u32, x: f32, y: f32) -> u32 {
+    let far = std.f32.sqrt(x * x + y * y)
+    if what == FULL { return games.WHITE }
+    if what == BALL { let k = 0.86f32 - 0.22f32 * y - 0.10f32 * x; return games.tint(k, k, k, cover(far - 0.94f32)) }
+    if what == LIGHT { let s = std.num.max(1.0f32 - far, 0.0f32); return games.tint(1.0, 1.0, 1.0, s * s) }
+    if what == PLAY { return games.tint(1.0, 1.0, 1.0, cover(std.num.max(-x - 0.6f32, (x + y.abs() * 1.35f32 - 0.75f32) * 0.6f32))) }
+    // A ring without its upper right quarter, and the head of an arrow at its end.
+    let ring = if x > 0.0f32 && y < 0.0f32 { 1.0f32 } else { (far - 0.6f32).abs() - 0.12f32 }
+    let head = std.num.max(-x - 0.05f32, (y + 0.6f32).abs() - (0.5f32 - x) * 0.75f32)
+    games.tint(1.0, 1.0, 1.0, cover(std.num.min(ring, head)))
+}
+
+fn sheet() -> Vec<u32> {
+    let dots: Vec<u32> = []
+    for py in 0u32..CELL { for px in 0u32..CELL * KINDS { dots.push(dot_of(px / CELL, ((px % CELL).to_f32() - 31.5f32) / 32.0f32, (py.to_f32() - 31.5f32) / 32.0f32)) } }
+    dots
+}
+
+/// The part of the sheet. Not from edge to edge, or the picture beside it would show.
+fn cut(what: u32) -> (u32, u32) {
+    if what == FULL { return games.part(8, 8, 48, 48, CELL * KINDS, CELL) }
+    games.part(what * CELL + 1, 1, CELL - 2, CELL - 2, CELL * KINDS, CELL)
+}
+
+fn piece(what: u32, x: f32, y: f32, w: f32, h: f32, turn: f32, tint: u32) -> games.Picture {
+    let (from, to) = cut(what)
+    games.Picture { x, y, w, h, turn, tint, from, to }
+}

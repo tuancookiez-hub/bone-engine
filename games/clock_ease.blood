@@ -1,0 +1,106 @@
+/// The usual curves for movement that starts or ends softly, and values that move by themselves:
+///
+///     let slide = games.Tween.new(-200.0, 640.0, 0.6, .Back)
+///     ...
+///     let x = slide.tick(g.step)
+///
+/// or only the curve: `let k = games.ease(.Bounce, t)` with `t` from 0 to 1. The curve is soft at the end unless told otherwise: `games.ease(.Cube, t, .Start)`.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum Curve {
+    Line
+    /// t to the power of 2, 3, 4 and 5.
+    Square, Cube, Fourth, Fifth
+    Sine, Circle, Power
+    /// Goes a little too far and comes back.
+    Back
+    /// Swings around the end like a rubber band.
+    Spring
+    /// Falls and jumps up a few times.
+    Bounce
+}
+
+/// Where the curve is soft (where a `Back` goes too far, where a `Bounce` jumps).
+@derive(Copy, Eq, Show)
+pub enum Soft { Start, End, Both }
+
+/// 0 at 0 and 1 at 1; in between as the curve says.
+pub fn ease(curve: Curve, t: f32, soft: Soft = .End) -> f32 {
+    if t <= 0.0f32 { return 0.0f32 }
+    if t >= 1.0f32 { return 1.0f32 }
+    match soft {
+        .Start => ease_start(curve, t),
+        .End => 1.0f32 - ease_start(curve, 1.0f32 - t),
+        .Both => if t < 0.5f32 { ease_start(curve, t * 2.0f32) * 0.5f32 } else { 1.0f32 - ease_start(curve, 2.0f32 - t * 2.0f32) * 0.5f32 },
+    }
+}
+
+priv fn ease_start(curve: Curve, t: f32) -> f32 {
+    match curve {
+        .Line => t,
+        .Square => t * t,
+        .Cube => t * t * t,
+        .Fourth => t * t * t * t,
+        .Fifth => t * t * t * t * t,
+        .Sine => 1.0f32 - std.f32.cos(t * std.f32.HALF_PI),
+        .Circle => 1.0f32 - std.f32.sqrt(std.num.max(1.0f32 - t * t, 0.0f32)),
+        .Power => std.f32.exp2(10.0f32 * t - 10.0f32) - 0.0009765625f32 * (1.0f32 - t),
+        .Back => t * t * (2.70158f32 * t - 1.70158f32),
+        .Spring => -std.f32.exp2(10.0f32 * t - 10.0f32) * std.f32.sin((t * 10.0f32 - 10.75f32) * std.f32.TAU / 3.0f32),
+        .Bounce => 1.0f32 - ease_fall(1.0f32 - t),
+    }
+}
+
+/// A ball that falls to 1 and jumps three times, lower each time.
+priv fn ease_fall(t: f32) -> f32 {
+    let (k, d): (f32, f32) = (7.5625, 2.75)
+    if t < 1.0f32 / d { return k * t * t }
+    if t < 2.0f32 / d { let s = t - 1.5f32 / d; return k * s * s + 0.75f32 }
+    if t < 2.5f32 / d { let s = t - 2.25f32 / d; return k * s * s + 0.9375f32 }
+    let s = t - 2.625f32 / d
+    k * s * s + 0.984375f32
+}
+
+/// What happens at the end: stop there, jump back to the start, or go back and forth.
+@derive(Copy, Eq, Show)
+pub enum Round { Once, Again, Swing }
+
+/// A number on its way from one value to another. It is plain numbers, so it can also be a part of an entity: `games.Parts<games.Tween>`.
+@derive(Copy)
+pub struct Tween {
+    pub from: f32
+    pub to: f32
+    pub secs: f32
+    pub curve: Curve = .Cube
+    pub soft: Soft = .End
+    pub round: Round = .Once
+    /// Seconds since the start. Below 0 it still waits, so `gone: -0.3` starts a little later.
+    pub gone: f32 = 0.0
+}
+
+pub fn Tween.new(from: f32, to: f32, secs: f32, curve: Curve = .Cube, soft: Soft = .End, round: Round = .Once) -> Tween { Tween { from, to, secs, curve, soft, round } }
+
+/// Goes on by `step` and gives the value now.
+pub fn Tween.tick(mut t: Tween, step: f32) -> f32 {
+    t.gone += step
+    // Kept small, or after hours of swinging the numbers would be too coarse for a step.
+    let whole = if t.round == .Swing { t.secs * 2.0f32 } else { t.secs }
+    if t.round != .Once && whole > 0.0f32 && t.gone >= whole { t.gone = std.f32.rem_euclid(t.gone, whole) }
+    t.value()
+}
+
+pub fn Tween.value(t: Tween) -> f32 {
+    let part = if t.gone <= 0.0f32 { 0.0f32 } else if t.secs <= 0.0f32 { 1.0f32 } else { t.gone / t.secs }
+    if t.round == .Swing && part > 1.0f32 { part = 2.0f32 - part }
+    let k = ease(t.curve, part, t.soft)
+    // Exactly the end at the end.
+    if k == 1.0f32 { return t.to }
+    t.from + (t.to - t.from) * k
+}
+
+/// Whether it has arrived. Never for one that goes on.
+pub fn Tween.done(t: Tween) -> bool { t.round == .Once && t.gone >= t.secs }
+
+/// From where it is now to another value, without a jump.
+pub fn Tween.turn_to(mut t: Tween, to: f32) { t.from = t.value(); t.to = to; t.gone = 0.0 }

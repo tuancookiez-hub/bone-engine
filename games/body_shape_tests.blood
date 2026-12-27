@@ -1,0 +1,86 @@
+namespace games
+
+@overflow(wrap)
+priv fn body_roll(mut n: u32, from: f32, to: f32) -> f32 {
+    n = n * 1664525u32 + 1013904223u32
+    from + (n >> 8u32).to_f32() / 16777216.0f32 * (to - from)
+}
+
+priv fn body_any(mut n: u32, far: f32) -> Shape {
+    let (x, y) = (body_roll(mut n, -far, far), body_roll(mut n, -far, far))
+    let kind = body_roll(mut n, 0.0, 3.0)
+    if kind < 1.0f32 { return Shape.circle(x, y, body_roll(mut n, 4.0, 20.0)) }
+    let turn = if kind < 2.0f32 { 0.0f32 } else { body_roll(mut n, -4.0, 4.0) }
+    Shape.box(x, y, body_roll(mut n, 8.0, 40.0), body_roll(mut n, 8.0, 40.0), turn)
+}
+
+/// Asks many dots of `a` whether they lie in `b`.
+priv fn body_dots(a: Shape, b: Shape) -> bool {
+    let (rx, ry) = a.around()
+    for iy in 0u64..41 { for ix in 0u64..41 {
+        let (x, y) = (a.x + rx * (ix.to_f32() / 20.0f32 - 1.0f32), a.y + ry * (iy.to_f32() / 20.0f32 - 1.0f32))
+        if a.holds(x, y) && b.holds(x, y) { return true }
+    } }
+    false
+}
+
+test "touching agrees with a look at all dots, and moving out by the depth parts them" {
+    let n = 5u32
+    let touching: u64 = 0
+    for _ in 0..600 {
+        let (a, b) = (body_any(mut n, 25.0), body_any(mut n, 25.0))
+        let m = meet(a, b)
+        if body_dots(a, b) { assert m is .Some(_) }
+        let .Some(m) = m else { continue }
+        touching += 1
+        if m.deep > 2.5f32 { assert body_dots(a, b) }
+        assert (m.dx * m.dx + m.dy * m.dy - 1.0f32).abs() < 0.001f32
+        let out = Shape { x: b.x + m.dx * (m.deep + 0.01f32), y: b.y + m.dy * (m.deep + 0.01f32), ..b }
+        assert meet(a, out) is .None
+        // From the other side it is the same the other way.
+        if meet(b, a) is .Some(o) { assert (o.deep - m.deep).abs() < 0.1f32 } else { assert false }
+    }
+    assert touching > 150 && touching < 500
+}
+
+test "a ray hits where walking along it first comes inside" {
+    let n = 77u32
+    let hits: u64 = 0
+    for _ in 0..1200 {
+        let s = body_any(mut n, 40.0)
+        let (x, y, dx, dy) = (body_roll(mut n, -100.0, 100.0), body_roll(mut n, -100.0, 100.0), body_roll(mut n, -200.0, 200.0), body_roll(mut n, -200.0, 200.0))
+        let first: Option<f32> = .None
+        for i in 0u64..=1000 { let t = i.to_f32() / 1000.0f32; if s.holds(x + dx * t, y + dy * t) { first = .Some(t); break } }
+        let r = ray(x, y, dx, dy, s)
+        if first is .Some(t) {
+            hits += 1
+            let .Some(r) = r else { assert false; return }
+            assert (r.part - t).abs() < 0.0022f32
+            // The surface faces the ray.
+            assert r.dx * dx + r.dy * dy <= 0.01f32
+        } else if r is .Some(r) {
+            // Only a corner between two steps may be missed by walking.
+            assert !s.holds(x + dx * (r.part + 0.002f32), y + dy * (r.part + 0.002f32))
+        }
+    }
+    assert hits > 60
+}
+
+test "a moving shape stops where it first touches" {
+    let n = 31u32
+    let hits: u64 = 0
+    for _ in 0..500 {
+        let (a, b) = (body_any(mut n, 20.0), body_any(mut n, 90.0))
+        let (dx, dy) = (body_roll(mut n, -200.0, 200.0), body_roll(mut n, -200.0, 200.0))
+        if gap(a, b).far <= 0.0f32 { continue }
+        let first: Option<f32> = .None
+        for i in 0u64..=1000 { let t = i.to_f32() / 1000.0f32; if gap(a, Shape { x: b.x + dx * t, y: b.y + dy * t, ..b }).far < 0.0f32 { first = .Some(t); break } }
+        let s = sweep(a, b, dx, dy)
+        if first is .Some(t) {
+            hits += 1
+            let .Some(s) = s else { assert false; return }
+            assert (s.far - t).abs() < 0.0022f32
+        } else if s is .Some(s) { assert gap(a, Shape { x: b.x + dx * (s.far + 0.002f32), y: b.y + dy * (s.far + 0.002f32), ..b }).far > -0.01f32 }
+    }
+    assert hits > 60
+}

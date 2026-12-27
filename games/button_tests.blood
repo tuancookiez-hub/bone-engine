@@ -1,0 +1,57 @@
+namespace games
+
+priv fn button_menu() -> Buttons {
+    let m = Buttons.new()
+    let _ = m.add(Button { panel: true, ..Button.new(100.0, 100.0, 200.0, 200.0) })
+    let _ = m.add(Button.new(100.0, 50.0, 100.0, 40.0))
+    let _ = m.add(Button.new(100.0, 150.0, 100.0, 40.0))
+    m
+}
+priv fn button_down(x: f32, y: f32) -> Touch { Touch { x, y, down: true, began: true } }
+priv fn button_hold(x: f32, y: f32) -> Touch { Touch { x, y, down: true } }
+priv fn button_up(x: f32, y: f32) -> Touch { Touch { x, y, ended: true } }
+
+test "pressed is what is let go where it began" {
+    let m = button_menu()
+    assert m.update(Touch { x: 100.0, y: 50.0 }) is .None && m.over == .Some(1)
+    assert m.update(button_down(100.0, 50.0)) is .None && m.sunk(1) == 1.0f32 && m.busy
+    assert m.update(button_up(110.0, 55.0)) == .Some(1)
+    assert m.update(Touch { x: 110.0, y: 55.0 }) is .None
+    // Slides off, and ends on another one.
+    let _ = m.update(button_down(100.0, 50.0))
+    assert m.update(button_hold(100.0, 150.0)) is .None && m.sunk(1) == 0.0f32 && m.over is .None
+    assert m.update(button_up(100.0, 150.0)) is .None
+}
+
+test "a quick tap counts, and so does one press right after another" {
+    let m = button_menu()
+    assert m.update(Touch { x: 100.0, y: 50.0, began: true, ended: true }) == .Some(1)
+    let _ = m.update(button_down(100.0, 150.0))
+    assert m.update(Touch { x: 100.0, y: 150.0, down: true, began: true, ended: true }) == .Some(2)
+    assert m.update(button_up(100.0, 150.0)) == .Some(2)
+}
+
+test "panels cover the game, and a finger that began in the game stays there" {
+    let m = button_menu()
+    let _ = m.update(button_down(20.0, 20.0))
+    assert m.busy && m.update(button_up(20.0, 20.0)) is .None
+    let _ = m.update(button_down(500.0, 50.0))
+    assert !m.busy
+    let _ = m.update(button_hold(100.0, 50.0))
+    assert !m.busy && m.over is .None
+    assert m.update(button_up(100.0, 50.0)) is .None
+}
+
+test "what is off or hidden cannot be pressed, and a finger leaves no light behind" {
+    let m = button_menu()
+    m.list[1].off = true
+    m.list[2].hidden = true
+    for y in [50.0f32, 150.0] { let _ = m.update(button_down(100.0, y)); assert m.update(button_up(100.0, y)) is .None }
+    let out: Vec<Picture> = []
+    m.draw(mut out, 0u32, 0u32)
+    assert out.len() == 10
+    let f = button_menu()
+    f.finger = true
+    let _ = f.update(button_down(100.0, 50.0))
+    assert f.over == .Some(1) && f.update(button_up(100.0, 50.0)) == .Some(1) && f.over is .None
+}

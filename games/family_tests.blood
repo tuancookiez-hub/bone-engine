@@ -1,0 +1,61 @@
+namespace games
+
+priv fn family_near(a: Option<Spot>, x: f32, y: f32, turn: f32, size: f32) -> bool {
+    let .Some(s) = a else { return false }
+    (s.x - x).abs() < 0.01f32 && (s.y - y).abs() < 0.01f32 && (s.turn - turn).abs() < 0.001f32 && (s.size - size).abs() < 0.001f32
+}
+
+test "children and their children follow, in whatever order they were made" {
+    let (all, f) = (Entities.new(), Family.new())
+    let (leaf, branch, tree) = (all.spawn(), all.spawn(), all.spawn())
+    f.put(leaf, Spot { x: 10.0 })
+    f.put(branch, Spot { y: -100.0, turn: std.f32.HALF_PI })
+    f.put(tree, Spot { x: 500.0, y: 300.0, size: 2.0 })
+    assert f.tie(leaf, branch) && f.tie(branch, tree)
+    f.follow(all)
+    assert family_near(f.seen(branch), 500.0, 100.0, std.f32.HALF_PI, 2.0)
+    assert family_near(f.seen(leaf), 500.0, 120.0, std.f32.HALF_PI, 2.0)
+    f.put(tree, Spot { x: 0.0, y: 0.0, turn: std.f32.HALF_PI })
+    assert family_near(f.find(leaf), 90.0, 0.0, std.f32.PI, 1.0)
+    f.follow(all)
+    assert family_near(f.seen(leaf), 90.0, 0.0, std.f32.PI, 1.0)
+}
+
+test "a circle is refused" {
+    let (all, f) = (Entities.new(), Family.new())
+    let (a, b, c) = (all.spawn(), all.spawn(), all.spawn())
+    for e in [a, b, c] { f.put(e, Spot {}) }
+    assert f.tie(b, a) && f.tie(c, b)
+    assert !f.tie(a, c) && !f.tie(a, a) && !f.tie(a, all.spawn())
+    f.follow(all)
+    assert f.parent(a) is .None && f.under(c, a)
+}
+
+test "tied and freed with `stay`, a thing does not move" {
+    let (all, f) = (Entities.new(), Family.new())
+    let (ship, crate) = (all.spawn(), all.spawn())
+    f.put(ship, Spot { x: 40.0, y: 70.0, turn: 1.0, size: 3.0 })
+    f.put(crate, Spot { x: -20.0, y: 5.0, turn: 0.5 })
+    assert f.tie(crate, ship, true)
+    f.follow(all)
+    assert family_near(f.seen(crate), -20.0, 5.0, 0.5, 1.0)
+    f.untie(crate)
+    assert family_near(f.spot(crate), -20.0, 5.0, 0.5, 1.0)
+}
+
+test "children of a removed parent stay, or go with it when asked" {
+    let (all, f) = (Entities.new(), Family.new())
+    let (a, b, c) = (all.spawn(), all.spawn(), all.spawn())
+    f.put(a, Spot { x: 100.0 })
+    f.put(b, Spot { x: 10.0 })
+    f.put(c, Spot { x: 1.0 })
+    assert f.tie(b, a) && f.tie(c, b)
+    f.follow(all)
+    let _ = all.remove(a)
+    // Another one gets the number of the old parent, and is not taken for it.
+    let other = all.spawn()
+    f.put(other, Spot { x: 9000.0 })
+    f.follow(all)
+    assert family_near(f.seen(c), 111.0, 0.0, 0.0, 1.0) && f.parent(b) is .None && f.under(c, b)
+    assert f.remove(mut all, b) == 2 && !all.alive(c) && all.alive(other) && f.len() == 1
+}

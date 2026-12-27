@@ -1,0 +1,93 @@
+/// How long much of everything takes. The middle of many steps, as other programs disturb single ones, and the slowest tenth.
+namespace example_rules
+
+fn ms(n: u64) -> str { std.text.fmt_f64_fixed(n.to_f64() / 1000000.0, 2) }
+
+fn tell(name: str, mut times: Vec<u64>, more: str) needs { std.sys.Stdio } {
+    times.sort_u64()
+    std.sys.Stdio.eprintln("$name: ${ms(times[times.len() / 2])} ms, one in ten above ${ms(times[times.len() * 9 / 10])} ms. $more")
+}
+
+/// A pit full of things: every second one a ball, every fourth a turned box.
+fn heap(count: u64, wide: f32) -> games.Bodies {
+    let (all, w) = (games.Entities.new(), games.Bodies.new(1200.0))
+    w.list.put(all.spawn(), games.Body.wall(0.0, 50.0, wide + 200.0f32, 100.0))
+    for x in [-wide / 2.0f32 - 50.0f32, wide / 2.0f32 + 50.0f32] { w.list.put(all.spawn(), games.Body.wall(x, -5000.0, 100.0, 10200.0)) }
+    let cols = (wide / 22.0f32).to_u64()
+    for i in 0..count {
+        let (x, y) = ((i % cols).to_f32() * 22.0f32 - wide / 2.0f32 + 14.0f32 + (i / cols % 3).to_f32() * 2.0f32, -14.0f32 - (i / cols).to_f32() * 22.0f32)
+        let size = 12.0f32 + (i * 7 % 8).to_f32()
+        w.list.put(all.spawn(), if i % 2 == 0 { games.Body.ball(x, y, size / 2.0f32) } else { games.Body { turn: if i % 4 == 1 { 0.6f32 } else { 0.0f32 }, ..games.Body.box(x, y, size, size) } })
+    }
+    w
+}
+
+fn bench() needs { std.sys.Stdio } {
+    for (count, wide) in [(1000u64, 700.0f32), (10000, 4000.0), (10000, 1500.0)] {
+        let w = heap(count, wide)
+        let (fall, rest): (Vec<u64>, Vec<u64>) = ([], [])
+        for i in 0u64..900 {
+            let start = std.perf.now_ns()
+            w.step(1.0f32 / 60.0f32)
+            let took = std.perf.now_ns() - start
+            if i < 200 { fall.push(took) } else if i >= 600 { rest.push(took) }
+        }
+        // How far the weight of the heap presses its things into each other.
+        let deep: f32 = 0.0
+        for t in w.touches {
+            if w.list.get(t.a) is .Some(a) { if w.list.get(t.b) is .Some(b) { if games.meet(a.shape(), b.shape()) is .Some(m) { deep = std.num.max(deep, m.deep) } } }
+        }
+        let quick: u64 = 0
+        for b in w.list.items { if b.dx.abs() + b.dy.abs() > 20.0f32 { quick += 1 } }
+        tell("$count bodies in a pit of ${wide.to_u64()}, falling", mut fall, "")
+        tell("$count bodies in a pit of ${wide.to_u64()}, lying", mut rest, "${w.touches.len()} touch, $quick still move, deepest overlap ${std.text.fmt_f64_fixed(deep.to_f64(), 1)} dots")
+    }
+    // Spread out, as in a game seen from above.
+    let (all, crowd) = (games.Entities.new(), games.Bodies.new(0.0))
+    for i in 0u64..10000 { let (s, c) = std.f32.sin_cos(i.to_f32()); crowd.list.put(all.spawn(), games.Body { dx: c * 90.0f32, dy: s * 90.0f32, bounce: 1.0, ..games.Body.ball((i % 100).to_f32() * 34.0f32, (i / 100).to_f32() * 34.0f32, 9.0) }) }
+    let times: Vec<u64> = []
+    for _ in 0..400 { let start = std.perf.now_ns(); crowd.step(1.0f32 / 60.0f32); times.push(std.perf.now_ns() - start) }
+    tell("10000 bodies spread out", mut times, "${crowd.touches.len()} touch")
+
+    let sparks = games.Particles.new(50000)
+    let look = sparks.look(games.Look { from: 0, to: 0, life: 1000.0, life_most: 1000.0, spin: 2.0, drag: 0.5, pull_y: 90.0 })
+    let _ = sparks.burst(look, 640.0, 360.0, 50000)
+    let out: Vec<games.Picture> = []
+    let (live, draw): (Vec<u64>, Vec<u64>) = ([], [])
+    for _ in 0..400 {
+        let start = std.perf.now_ns()
+        sparks.live(1.0f32 / 60.0f32)
+        let middle = std.perf.now_ns()
+        out.clear()
+        sparks.draw(mut out)
+        live.push(middle - start)
+        draw.push(std.perf.now_ns() - middle)
+    }
+    tell("${sparks.len()} particles, moving", mut live, "")
+    tell("${out.len()} particles, making pictures", mut draw, "")
+
+    let family = games.Family.new()
+    let those: Vec<games.Entity> = []
+    for i in 0u64..100000 {
+        let e = all.spawn()
+        family.put(e, games.Spot { x: 3.0, y: 1.0, turn: 0.1 })
+        if i % 4 != 0 { let _ = family.tie(e, those[i - 1]) }
+        those.push(e)
+    }
+    times.clear()
+    for _ in 0..200 { let start = std.perf.now_ns(); family.follow(all); times.push(std.perf.now_ns() - start) }
+    tell("100000 things, three of four on another one", mut times, "")
+}
+
+/// Saves again and again until somebody ends the program, to see that the file is always whole.
+fn saving(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    // What the last one left behind must be whole.
+    let last = games.Save.read(path) catch { games.SaveFault.Missing => games.Save.new(0), e => { std.sys.Stdio.eprintln("$e"); return } }
+    if (last.get_whole("round") ?? 0) != last.version.to_i64() { std.sys.Stdio.eprintln("mixed"); return }
+    for i in 0u64..1000000 {
+        let s = games.Save.new(i.to_u32())
+        s.text("long", "0123456789".repeat(20000))
+        s.whole("round", i.to_i64())
+        s.write(path) catch { e => std.sys.Stdio.eprintln("$e") }
+    }
+}

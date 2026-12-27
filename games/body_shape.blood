@@ -1,0 +1,220 @@
+/// Circles, boxes and turned boxes: whether they touch, how deep and in which direction, and where a ray hits them.
+///
+///     let ball = games.Shape.circle(100.0, 100.0, 20.0)
+///     let crate = games.Shape.box(130.0, 100.0, 40.0, 40.0, 0.3)
+///     if games.meet(ball, crate) is .Some(m) { x -= m.dx * m.deep; y -= m.dy * m.deep }      // the ball moves out
+///     if games.ray(0.0, 0.0, 500.0, 0.0, crate) is .Some(r) { spark(r.x, r.y) }
+namespace games
+
+@derive(Copy)
+pub struct Shape {
+    /// Its middle.
+    pub x: f32
+    pub y: f32
+    /// Half its width and height. For a circle both are its radius.
+    pub hw: f32
+    pub hh: f32
+    /// How far it is turned to the right.
+    pub sin: f32 = 0.0
+    pub cos: f32 = 1.0
+    pub round: bool = false
+}
+
+pub fn Shape.circle(x: f32, y: f32, r: f32) -> Shape { Shape { x, y, hw: r, hh: r, round: true } }
+
+/// By its middle, whole width and whole height, turned to the right in radians.
+pub fn Shape.box(x: f32, y: f32, w: f32, h: f32, turn: f32 = 0.0) -> Shape {
+    if turn == 0.0f32 { return Shape { x, y, hw: w / 2.0f32, hh: h / 2.0f32 } }
+    let (sin, cos) = std.f32.sin_cos(turn)
+    Shape { x, y, hw: w / 2.0f32, hh: h / 2.0f32, sin, cos }
+}
+
+/// Half the width and height of the upright box around it.
+pub fn Shape.around(s: Shape) -> (f32, f32) {
+    if s.round || s.sin == 0.0f32 { return (s.hw, s.hh) }
+    let (sin, cos) = (s.sin.abs(), s.cos.abs())
+    (s.hw * cos + s.hh * sin, s.hw * sin + s.hh * cos)
+}
+
+/// Whether a place lies inside.
+pub fn Shape.holds(s: Shape, x: f32, y: f32) -> bool {
+    let (dx, dy) = (x - s.x, y - s.y)
+    if s.round { return dx * dx + dy * dy <= s.hw * s.hw }
+    (dx * s.cos + dy * s.sin).abs() <= s.hw && (dy * s.cos - dx * s.sin).abs() <= s.hh
+}
+
+/// How two shapes lie to each other: the direction from the first to the second, and how far apart they are that way. Below 0 they overlap by so much.
+/// Between two boxes that do not touch, `far` can be less than the true distance, but is never below 0.
+@derive(Copy)
+pub struct Gap { pub dx: f32, pub dy: f32, pub far: f32 }
+
+pub fn gap(a: Shape, b: Shape) -> Gap {
+    if a.round && b.round { return body_gap_round(b.x - a.x, b.y - a.y, a.hw + b.hw) }
+    if a.round { let g = body_gap_box_round(b, a); return Gap { dx: -g.dx, dy: -g.dy, far: g.far } }
+    if b.round { return body_gap_box_round(a, b) }
+    body_gap_boxes(a, b)
+}
+
+priv fn body_gap_round(dx: f32, dy: f32, reach: f32) -> Gap {
+    let d = std.f32.sqrt(dx * dx + dy * dy)
+    // Two at the very same place part upwards.
+    if d < 0.000001f32 { return Gap { dx: 0.0, dy: -1.0, far: -reach } }
+    Gap { dx: dx / d, dy: dy / d, far: d - reach }
+}
+
+priv fn body_gap_box_round(a: Shape, b: Shape) -> Gap {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    // As the box sees it.
+    let (x, y) = (dx * a.cos + dy * a.sin, dy * a.cos - dx * a.sin)
+    let (ox, oy) = (x.abs() - a.hw, y.abs() - a.hh)
+    let (nx, ny, far): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    if ox > 0.0f32 && oy > 0.0f32 {
+        let g = body_gap_round(ox, oy, b.hw)
+        nx = g.dx
+        ny = g.dy
+        far = g.far
+    } else if ox > oy { nx = 1.0; far = ox - b.hw } else { ny = 1.0; far = oy - b.hw }
+    if x < 0.0f32 { nx = -nx }
+    if y < 0.0f32 { ny = -ny }
+    Gap { dx: nx * a.cos - ny * a.sin, dy: nx * a.sin + ny * a.cos, far }
+}
+
+/// They are apart when there is a side of one of them that has the other wholly in front of it. So look at all sides, and take the one with the most room.
+priv fn body_gap_boxes(a: Shape, b: Shape) -> Gap {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    if a.sin == 0.0f32 && b.sin == 0.0f32 {
+        let (fx, fy) = (dx.abs() - a.hw - b.hw, dy.abs() - a.hh - b.hh)
+        if fx > fy { return Gap { dx: if dx < 0.0f32 { -1.0f32 } else { 1.0f32 }, dy: 0.0, far: fx } }
+        return Gap { dx: 0.0, dy: if dy < 0.0f32 { -1.0f32 } else { 1.0f32 }, far: fy }
+    }
+    let (c, s) = ((a.cos * b.cos + a.sin * b.sin).abs(), (a.cos * b.sin - a.sin * b.cos).abs())
+    let best = body_side(dx, dy, a.cos, a.sin, a.hw + b.hw * c + b.hh * s)
+    let next = body_side(dx, dy, -a.sin, a.cos, a.hh + b.hw * s + b.hh * c)
+    if next.far > best.far { best = next }
+    // The other one's sides only when they are clearly better, or the direction would jump to and fro between two that are as good.
+    let clear = 0.001f32 * (a.hw + a.hh)
+    next = body_side(dx, dy, b.cos, b.sin, b.hw + a.hw * c + a.hh * s)
+    if next.far > best.far + clear { best = next }
+    next = body_side(dx, dy, -b.sin, b.cos, b.hh + a.hw * s + a.hh * c)
+    if next.far > best.far + clear { best = next }
+    best
+}
+
+@inline
+priv fn body_side(dx: f32, dy: f32, x: f32, y: f32, reach: f32) -> Gap {
+    let d = dx * x + dy * y
+    if d < 0.0f32 { Gap { dx: -x, dy: -y, far: -d - reach } } else { Gap { dx: x, dy: y, far: d - reach } }
+}
+
+/// Two shapes that touch: the direction from the first to the second (of length 1), how deep they overlap, and about where.
+@derive(Copy)
+pub struct Meet { pub dx: f32, pub dy: f32, pub deep: f32, pub x: f32, pub y: f32 }
+
+pub fn meet(a: Shape, b: Shape) -> Option<Meet> {
+    let g = gap(a, b)
+    if g.far >= 0.0f32 { return .None }
+    let (x, y) = body_middle(a, b)
+    .Some(Meet { dx: g.dx, dy: g.dy, deep: -g.far, x, y })
+}
+
+/// The middle of what the upright boxes around both have in common.
+priv fn body_middle(a: Shape, b: Shape) -> (f32, f32) {
+    let ((aw, ah), (bw, bh)) = (a.around(), b.around())
+    ((std.num.max(a.x - aw, b.x - bw) + std.num.min(a.x + aw, b.x + bw)) / 2.0f32, (std.num.max(a.y - ah, b.y - bh) + std.num.min(a.y + ah, b.y + bh)) / 2.0f32)
+}
+
+/// Where a ray hits: how much of its way is done, from 0 to 1, the place, and the direction the surface faces.
+@derive(Copy)
+pub struct Struck { pub part: f32, pub x: f32, pub y: f32, pub dx: f32, pub dy: f32 }
+
+/// A ray from a place, as long as `(dx, dy)`. One that starts inside hits at once, and the surface faces back along the ray.
+pub fn ray(x: f32, y: f32, dx: f32, dy: f32, s: Shape) -> Option<Struck> {
+    let (px, py) = (x - s.x, y - s.y)
+    let hit = if s.round { body_ray_circle(px, py, dx, dy, s.hw) } else {
+        body_ray_box(px * s.cos + py * s.sin, py * s.cos - px * s.sin, dx * s.cos + dy * s.sin, dy * s.cos - dx * s.sin, s.hw, s.hh, 0.0)
+    }
+    let .Some(h) = hit else { return .None }
+    let (nx, ny) = if s.round { (h.dx, h.dy) } else { (h.dx * s.cos - h.dy * s.sin, h.dx * s.sin + h.dy * s.cos) }
+    .Some(Struck { part: h.far, x: x + dx * h.far, y: y + dy * h.far, dx: nx, dy: ny })
+}
+
+/// In `far`: the part of the way.
+priv fn body_ray_circle(x: f32, y: f32, dx: f32, dy: f32, r: f32) -> Option<Gap> {
+    let (a, b, c) = (dx * dx + dy * dy, x * dx + y * dy, x * x + y * y - r * r)
+    if c <= 0.0f32 { return .Some(body_back(dx, dy)) }
+    let root = b * b - a * c
+    if b >= 0.0f32 || root < 0.0f32 { return .None }
+    // This way round nothing small is taken from something large.
+    let t = c / (std.f32.sqrt(root) - b)
+    if t > 1.0f32 { return .None }
+    .Some(Gap { dx: (x + dx * t) / r, dy: (y + dy * t) / r, far: t })
+}
+
+priv fn body_back(dx: f32, dy: f32) -> Gap {
+    let d = std.f32.sqrt(dx * dx + dy * dy)
+    if d == 0.0f32 { Gap { dx: 0.0, dy: -1.0, far: 0.0 } } else { Gap { dx: -dx / d, dy: -dy / d, far: 0.0 } }
+}
+
+/// A ray against an upright box in the middle, grown by `r` with round corners. That is also how a moving circle meets a box.
+priv fn body_ray_box(x: f32, y: f32, dx: f32, dy: f32, hw: f32, hh: f32, r: f32) -> Option<Gap> {
+    let (from, to, nx, ny): (f32, f32, f32, f32) = (0.0, 1.0, 0.0, 0.0)
+    if dx == 0.0f32 { if x.abs() > hw + r { return .None } } else {
+        let side = if dx > 0.0f32 { -1.0f32 } else { 1.0f32 }
+        let (near, far) = ((side * (hw + r) - x) / dx, (-side * (hw + r) - x) / dx)
+        if near > from { from = near; nx = side }
+        to = std.num.min(to, far)
+    }
+    if dy == 0.0f32 { if y.abs() > hh + r { return .None } } else {
+        let side = if dy > 0.0f32 { -1.0f32 } else { 1.0f32 }
+        let (near, far) = ((side * (hh + r) - y) / dy, (-side * (hh + r) - y) / dy)
+        if near > from { from = near; nx = 0.0; ny = side }
+        to = std.num.min(to, far)
+    }
+    if from > to { return .None }
+    let (px, py) = (x + dx * from, y + dy * from)
+    if r > 0.0f32 && px.abs() > hw && py.abs() > hh {
+        return body_ray_circle(x - std.f32.copysign(hw, px), y - std.f32.copysign(hh, py), dx, dy, r)
+    }
+    if nx == 0.0f32 && ny == 0.0f32 { return .Some(body_back(dx, dy)) }
+    .Some(Gap { dx: nx, dy: ny, far: from })
+}
+
+/// When the second shape moves by `(dx, dy)`: which part of the way it gets until it touches the first (in `far`), and the direction from the first to the second there.
+pub fn sweep(a: Shape, b: Shape, dx: f32, dy: f32) -> Option<Gap> {
+    let (x, y) = (b.x - a.x, b.y - a.y)
+    if a.round && b.round { return body_ray_circle(x, y, dx, dy, a.hw + b.hw) }
+    if a.round {
+        // From the box, the circle moves the other way.
+        let .Some(g) = sweep_round(b, -x, -y, -dx, -dy, a.hw) else { return .None }
+        return .Some(Gap { dx: -g.dx, dy: -g.dy, far: g.far })
+    }
+    if b.round { return sweep_round(a, x, y, dx, dy, b.hw) }
+    let (c, s) = ((a.cos * b.cos + a.sin * b.sin).abs(), (a.cos * b.sin - a.sin * b.cos).abs())
+    let way = BodyWay { from: 0.0, to: 1.0, dx: 0.0, dy: 0.0 }
+    body_along(mut way, x, y, dx, dy, a.cos, a.sin, a.hw + b.hw * c + b.hh * s)
+    body_along(mut way, x, y, dx, dy, -a.sin, a.cos, a.hh + b.hw * s + b.hh * c)
+    if a.sin != 0.0f32 || b.sin != 0.0f32 {
+        body_along(mut way, x, y, dx, dy, b.cos, b.sin, b.hw + a.hw * c + a.hh * s)
+        body_along(mut way, x, y, dx, dy, -b.sin, b.cos, b.hh + a.hw * s + a.hh * c)
+    }
+    if way.from > way.to { return .None }
+    if way.dx == 0.0f32 && way.dy == 0.0f32 { return .Some(body_back(dx, dy)) }
+    .Some(Gap { dx: way.dx, dy: way.dy, far: way.from })
+}
+
+priv fn sweep_round(a: Shape, x: f32, y: f32, dx: f32, dy: f32, r: f32) -> Option<Gap> {
+    let .Some(g) = body_ray_box(x * a.cos + y * a.sin, y * a.cos - x * a.sin, dx * a.cos + dy * a.sin, dy * a.cos - dx * a.sin, a.hw, a.hh, r) else { return .None }
+    .Some(Gap { dx: g.dx * a.cos - g.dy * a.sin, dy: g.dx * a.sin + g.dy * a.cos, far: g.far })
+}
+
+priv struct BodyWay { from: f32, to: f32, dx: f32, dy: f32 }
+
+/// Shortens the part of the way during which both overlap along one direction.
+priv fn body_along(mut w: BodyWay, x: f32, y: f32, dx: f32, dy: f32, nx: f32, ny: f32, reach: f32) {
+    let (at, speed) = (x * nx + y * ny, dx * nx + dy * ny)
+    if speed.abs() < 0.0000001f32 { if at.abs() > reach { w.from = 2.0 }; return }
+    let side = if speed > 0.0f32 { -1.0f32 } else { 1.0f32 }
+    let near = (side * reach - at) / speed
+    if near > w.from { w.from = near; w.dx = nx * side; w.dy = ny * side }
+    w.to = std.num.min(w.to, (-side * reach - at) / speed)
+}

@@ -1,0 +1,66 @@
+namespace games
+
+test "the rules go 60 times a second on any screen" {
+    for shown in [30.0f32, 60.0, 75.0, 144.0, 240.0] {
+        let c = Clock.new(60.0)
+        for _ in 0u64..(shown * 10.0f32).to_u64() { c.add(1.0f32 / shown); while c.due() {} }
+        assert c.steps >= 599 && c.steps <= 600 && c.lost == 0.0
+        assert c.rest() >= 0.0f32 && c.rest() <= 1.0f32
+    }
+}
+
+test "a slow picture causes no landslide" {
+    let c = Clock.new(60.0)
+    c.add(3.0)
+    let n: u64 = 0
+    while c.due() { n += 1 }
+    assert n == 5 && c.lost > 2.8
+    c.pace = 0.0
+    c.add(1.0)
+    assert !c.due()
+}
+
+test "the rest lies between two steps" {
+    let c = Clock.new(10.0)
+    c.add(0.125)
+    assert c.due() && !c.due()
+    assert (c.rest() - 0.25f32).abs() < 0.001f32
+    assert (lerp_turn(3.0, -3.0, 0.5).abs() - std.f32.PI).abs() < 0.001f32
+}
+
+test "timers ring once or as often as they should" {
+    let once = Timer.once(1.0)
+    assert once.tick(0.6) == 0u32 && !once.done()
+    assert once.tick(0.6) == 1u32 && once.done() && once.tick(5.0) == 0u32
+    let often = Timer.every(0.25)
+    let n = 0u32
+    for _ in 0..20 { n += often.tick(0.125) }
+    assert n == 10u32 && often.tick(1.0) == 4u32
+}
+
+test "every curve starts at 0, ends at 1 and does not jump" {
+    let curves: Vec<Curve> = [.Line, .Square, .Cube, .Fourth, .Fifth, .Sine, .Circle, .Power, .Back, .Spring, .Bounce]
+    let softs: Vec<Soft> = [.Start, .End, .Both]
+    for c in curves { for s in softs {
+        assert ease(c, 0.0, s) == 0.0f32 && ease(c, 1.0, s) == 1.0f32
+        let last: f32 = 0.0
+        for i in 0u64..1001 {
+            let v = ease(c, i.to_f32() / 1000.0f32, s)
+            assert (v - last).abs() < 0.07f32
+            last = v
+        }
+        assert (ease(c, 0.5, .Both) - 0.5f32).abs() < 0.001f32
+    } }
+    assert ease(.Back, 0.5) > 1.0f32 && ease(.Cube, 0.5) > 0.8f32
+}
+
+test "a tween arrives, swings and changes its mind without a jump" {
+    let t = Tween.new(10.0, 20.0, 1.0, .Line)
+    assert (t.tick(0.5) - 15.0f32).abs() < 0.001f32
+    t.turn_to(0.0)
+    assert (t.value() - 15.0f32).abs() < 0.001f32
+    assert t.tick(2.0) == 0.0f32 && t.done()
+    let s = Tween.new(0.0, 1.0, 1.0, .Line, .End, .Swing)
+    assert (s.tick(1.25) - 0.75f32).abs() < 0.001f32
+    assert (s.tick(1.0) - 0.25f32).abs() < 0.001f32 && !s.done()
+}

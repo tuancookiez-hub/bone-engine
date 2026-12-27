@@ -1,0 +1,208 @@
+namespace games
+
+priv fn body_room() -> (Entities, Bodies, Entity) {
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
+    let floor = all.spawn()
+    w.list.put(floor, Body.wall(0.0, 100.0, 4000.0, 200.0))
+    (all, w, floor)
+}
+priv fn body_go(mut w: Bodies, steps: u64) { for _ in 0..steps { w.step(1.0f32 / 60.0f32) } }
+priv fn body_of(w: Bodies, e: Entity) -> Body { w.list.get(e) ?? Body.ball(0.0, 0.0, 0.0) }
+
+test "a thing falls, lands and stands" {
+    let (all, w, floor) = body_room()
+    let e = all.spawn()
+    w.list.put(e, Body.box(0.0, -200.0, 40.0, 40.0))
+    body_go(mut w, 15)
+    let b = body_of(w, e)
+    assert (b.dy - 300.0f32).abs() < 1.0f32 && !b.stands
+    let hits: u64 = 0
+    for _ in 0..200 { w.step(1.0f32 / 60.0f32); for t in w.touches { if t.fresh { hits += 1; assert t.hard > 400.0f32 && (t.a == floor || t.b == floor) } } }
+    b = body_of(w, e)
+    assert b.stands && b.dy.abs() < 1.0f32 && (b.y + 20.0f32).abs() < 1.0f32 && hits == 1
+}
+
+test "a stack of ten and a wall of bricks stay as they are" {
+    let (all, w, _) = body_room()
+    let boxes: Vec<Entity> = []
+    for i in 0u64..10 { let e = all.spawn(); w.list.put(e, Body.box((i % 2).to_f32() * 3.0f32, -20.0f32 - i.to_f32() * 40.0f32, 40.0, 40.0)); boxes.push(e) }
+    for row in 0u64..8 { for col in 0u64..8 {
+        let e = all.spawn()
+        w.list.put(e, Body.box(500.0f32 + col.to_f32() * 40.5f32 + (row % 2).to_f32() * 20.0f32, -10.0f32 - row.to_f32() * 20.0f32, 40.0, 20.0))
+        boxes.push(e)
+    } }
+    let before: Vec<Body> = []
+    for e in boxes { before.push(body_of(w, e)) }
+    body_go(mut w, 900)
+    for i in 0..boxes.len() {
+        let b = body_of(w, boxes[i])
+        assert (b.x - before[i].x).abs() < 0.5f32
+        // Each lies a little into the one below, up to `slack` and some more under weight.
+        assert b.y - before[i].y > -0.5f32 && b.y - before[i].y < 10.0f32
+        assert b.dx.abs() < 0.5f32 && b.dy.abs() < 0.5f32
+    }
+}
+
+test "a ball jumps as high as its bounce says" {
+    let (all, w, _) = body_room()
+    let e = all.spawn()
+    w.list.put(e, Body { bounce: 0.8, ..Body.ball(0.0, -410.0, 10.0) })
+    body_go(mut w, 50)
+    let top: f32 = 0.0
+    for _ in 0..80 { w.step(1.0f32 / 60.0f32); top = std.num.min(top, body_of(w, e).y) }
+    // 400 high, and 0.8 of the speed is 0.64 of the height.
+    assert top < -240.0f32 && top > -285.0f32
+}
+
+test "friction stops, ice does not, and a slope holds what is rough enough" {
+    let (all, w, floor) = body_room()
+    w.list.items[0].rough = 0.5
+    let (rough, ice) = (all.spawn(), all.spawn())
+    w.list.put(rough, Body { dx: 300.0, rough: 0.5, ..Body.box(-1000.0, -20.0, 40.0, 40.0) })
+    w.list.put(ice, Body { dx: 300.0, rough: 0.0, ..Body.box(0.0, -20.0, 40.0, 40.0) })
+    body_go(mut w, 120)
+    // v * v / (2 * 0.5 * 1200)
+    assert body_of(w, rough).dx.abs() < 0.5f32 && (body_of(w, rough).x + 925.0f32).abs() < 4.0f32
+    assert (body_of(w, ice).dx - 300.0f32).abs() < 0.5f32
+    let _ = floor
+    let (slope, stays, slides) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(slope, Body { rough: 0.5, ..Body.wall(0.0, -1000.0, 900.0, 40.0, 0.35) })
+    let (s, c) = std.f32.sin_cos(0.35)
+    for (e, rough, along) in [(stays, 0.5f32, -200.0f32), (slides, 0.1f32, 100.0f32)] {
+        w.list.put(e, Body { turn: 0.35, rough, ..Body.box(along * c + 40.0f32 * s, -1000.0f32 + along * s - 40.0f32 * c, 40.0, 40.0) })
+    }
+    let from = body_of(w, stays).x
+    body_go(mut w, 60)
+    assert (body_of(w, stays).x - from).abs() < 1.0f32
+    assert body_of(w, slides).dx > 60.0f32
+}
+
+test "a floor of tiles is as smooth as one piece" {
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
+    for i in 0u64..80 { w.list.put(all.spawn(), Body.wall(i.to_f32() * 32.0f32, 16.0, 32.0, 32.0)) }
+    for i in 0u64..40 { w.list.put(all.spawn(), Body.wall(-100.0, -i.to_f32() * 32.0f32, 32.0, 32.0)) }
+    let runners: Vec<Entity> = []
+    for i in 0u64..12 {
+        let speed = 40.0f32 + i.to_f32() * 77.0f32
+        let b = if i % 2 == 0 { Body.box(40.0, -10.0, 20.0, 20.0) } else { Body.ball(40.0, -10.0, 10.0) }
+        let e = all.spawn()
+        w.list.put(e, Body { dx: speed, rough: 0.0, layer: 2u32, meets: 1u32, ..b })
+        runners.push(e)
+    }
+    // Pressed against the wall of tiles while it falls.
+    let faller = all.spawn()
+    w.list.put(faller, Body { dx: -50.0, rough: 0.0, layer: 2u32, meets: 1u32, ..Body.box(-74.0, -1200.0, 20.0, 20.0) })
+    body_go(mut w, 60)
+    let f = body_of(w, faller)
+    assert f.dy > 1150.0f32 && (f.x + 74.0f32).abs() < 1.0f32
+    body_go(mut w, 60)
+    for i in 0..12 {
+        let b = body_of(w, runners[i])
+        assert (b.dx - 40.0f32 - i.to_f32() * 77.0f32).abs() < 0.5f32
+        assert b.y > -10.5f32 && b.y < -8.9f32
+    }
+}
+
+test "nothing quick jumps through a wall" {
+    let (all, w) = (Entities.new(), Bodies.new(0.0))
+    w.list.put(all.spawn(), Body.wall(500.0, 0.0, 4.0, 400.0))
+    w.list.put(all.spawn(), Body.wall(-500.0, 0.0, 4.0, 400.0, 0.2))
+    let quick: Vec<Entity> = []
+    for i in 0u64..6 {
+        let e = all.spawn()
+        let b = if i % 2 == 0 { Body.ball(0.0, 0.0, 3.0) } else { Body.box(0.0, 0.0, 6.0, 6.0) }
+        w.list.put(e, Body { y: i.to_f32() * 20.0f32 - 50.0f32, dx: if i < 3 { 20000.0f32 } else { -20000.0f32 }, layer: 2u32, meets: 1u32, ..b })
+        quick.push(e)
+    }
+    body_go(mut w, 60)
+    for e in quick { let b = body_of(w, e); assert b.x.abs() < 540.0f32 }
+    // But what passes beside a corner is not held back by it.
+    let past = all.spawn()
+    w.list.put(past, Body { dx: 6000.0, ..Body.box(0.0, -206.0, 6.0, 6.0) })
+    body_go(mut w, 10)
+    assert (body_of(w, past).x - 1000.0f32).abs() < 1.0f32
+}
+
+test "layers ignore each other, hollow ones only tell, heavy ones push light ones" {
+    let (all, w) = (Entities.new(), Bodies.new(0.0))
+    let (ghost, wall, coin, heavy, light) = (all.spawn(), all.spawn(), all.spawn(), all.spawn(), all.spawn())
+    w.list.put(wall, Body.wall(50.0, 0.0, 10.0, 100.0))
+    w.list.put(ghost, Body { dx: 100.0, layer: 2u32, meets: 2u32, ..Body.ball(0.0, 0.0, 5.0) })
+    w.list.put(coin, Body { hollow: true, layer: 2u32, weight: 0.0, ..Body.ball(80.0, 0.0, 8.0) })
+    w.list.put(heavy, Body { dx: 100.0, ..Body.ball(0.0, 500.0, 10.0, 9.0) })
+    w.list.put(light, Body { bounce: 1.0, ..Body.ball(60.0, 500.0, 10.0, 1.0) })
+    let (found, stayed): (u64, u64) = (0, 0)
+    for _ in 0..120 {
+        w.step(1.0f32 / 60.0f32)
+        for t in w.touches { if t.a == coin || t.b == coin { assert t.a == ghost || t.b == ghost; if t.fresh { found += 1 } else { stayed += 1 } } }
+    }
+    assert (body_of(w, ghost).x - 200.0f32).abs() < 0.1f32 && found == 1 && stayed > 5
+    // The rule for two that bounce fully: 9 against 1.
+    assert (body_of(w, heavy).dx - 80.0f32).abs() < 1.0f32 && (body_of(w, light).dx - 180.0f32).abs() < 1.0f32
+}
+
+test "a lift carries, and what is removed is forgotten" {
+    let (all, w) = (Entities.new(), Bodies.new(1200.0))
+    let (lift, rider) = (all.spawn(), all.spawn())
+    w.list.put(lift, Body { dx: 60.0, dy: -30.0, ..Body.wall(0.0, 0.0, 200.0, 20.0) })
+    w.list.put(rider, Body.box(0.0, -30.0, 40.0, 40.0))
+    body_go(mut w, 120)
+    let b = body_of(w, rider)
+    assert (b.dx - 60.0f32).abs() < 1.0f32 && (b.dy + 30.0f32).abs() < 1.0f32 && b.stands && b.x > 90.0f32
+    let _ = all.remove(lift)
+    w.list.sweep(all)
+    body_go(mut w, 30)
+    assert body_of(w, rider).dy > 400.0f32 && w.touches.len() == 0
+}
+
+test "rays and shapes find the bodies that a look at all of them finds" {
+    let (all, w) = (Entities.new(), Bodies.new(0.0))
+    let n = 8u32
+    for i in 0u64..400 {
+        let s = body_any(mut n, 900.0)
+        let b = if s.round { Body.ball(s.x, s.y, s.hw) } else { Body { turn: body_roll(mut n, 0.0, 3.0), ..Body.box(s.x, s.y, s.hw * 2.0f32, s.hh * 2.0f32) } }
+        if i % 90 == 0 { b = Body.wall(s.x, s.y, 500.0, 20.0, 1.0) }
+        w.list.put(all.spawn(), Body { layer: if i % 3 == 0 { 2u32 } else { 1u32 }, meets: 0u32, ..b })
+    }
+    w.step(0.016)
+    let hits: u64 = 0
+    for _ in 0..200 {
+        let (x, y, dx, dy) = (body_roll(mut n, -900.0, 900.0), body_roll(mut n, -900.0, 900.0), body_roll(mut n, -900.0, 900.0), body_roll(mut n, -900.0, 900.0))
+        let part: f32 = 2.0
+        for b in w.list.items { if b.layer == 1u32 { if ray(x, y, dx, dy, b.shape()) is .Some(h) { part = std.num.min(part, h.part) } } }
+        if w.ray(x, y, dx, dy, 1u32) is .Some(h) { hits += 1; assert h.part == part } else { assert part == 2.0f32 }
+        let s = Shape.circle(x, y, 90.0)
+        let out: Vec<Entity> = []
+        w.inside(s, mut out)
+        let slow: u64 = 0
+        for b in w.list.items { if gap(s, b.shape()).far < 0.0f32 { slow += 1 } }
+        assert out.len() == slow
+    }
+    assert hits > 100
+}
+
+test "a heap comes to rest, takes no more memory, and one gone astray harms nobody" {
+    let (all, w, _) = body_room()
+    for x in [-220.0f32, 220.0] { w.list.put(all.spawn(), Body.wall(x, -500.0, 40.0, 1200.0)) }
+    let n = 4u32
+    for i in 0u64..300 {
+        let s = body_any(mut n, 1.0)
+        let (x, y) = (body_roll(mut n, -180.0, 180.0), -30.0f32 - i.to_f32() * 6.0f32)
+        w.list.put(all.spawn(), if s.round { Body.ball(x, y, s.hw) } else { Body { turn: if i % 2 == 0 { 0.0f32 } else { 0.5f32 }, ..Body.box(x, y, s.hw * 2.0f32, s.hh * 2.0f32) } })
+    }
+    let astray = all.spawn()
+    w.list.put(astray, Body { x: std.f32.NAN, ..Body.ball(0.0, 0.0, 5.0) })
+    body_go(mut w, 600)
+    let room = (w.joins.cap(), w.near.pairs.cap(), w.touches.cap())
+    body_go(mut w, 300)
+    assert room == (w.joins.cap(), w.near.pairs.cap(), w.touches.cap())
+    let (quick, count): (u64, u64) = (0, 0)
+    for i in 0..w.list.items.len() {
+        let b = w.list.items[i]
+        if w.list.owners[i] == astray || b.weight == 0.0f32 { continue }
+        assert b.x.abs() < 215.0f32 && b.y < 5.0f32
+        count += 1
+        if b.dx.abs() + b.dy.abs() > 20.0f32 { quick += 1 }
+    }
+    assert count == 300 && quick < 10
+}

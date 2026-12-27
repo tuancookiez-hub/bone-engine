@@ -1,0 +1,164 @@
+/// Things that hang on other things: a sword in a hand, wheels on a car. A child's place is told from its parent and follows when the parent moves, turns or grows.
+///
+///     let family = games.Family.new()
+///     family.put(tank, games.Spot { x: 300.0, y: 200.0 })
+///     family.put(tower, games.Spot { y: -10.0 })
+///     let ok = family.tie(tower, tank)                // false when that would make a circle
+///
+///     if family.spot(tank) is .Some(at) { family.put(tank, games.Spot { turn: at.turn + 0.02, ..at }) }
+///     family.follow(all)                              // once for each picture, when everything has moved
+///     if family.seen(tower) is .Some(s) { draw(s.x, s.y, s.turn, s.size) }
+///
+/// `family.remove(mut all, tank)` ends a thing with everything that hangs on it. When only the parent was ended with `all.remove`, its children stay where they were
+/// last seen and are free.
+namespace games
+
+/// Where a thing is, how far it is turned to the right in radians, and how large it is. `y` goes down.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: f32 = 0.0, pub y: f32 = 0.0, pub turn: f32 = 0.0, pub size: f32 = 1.0 }
+
+/// Where a place told from `parent` lies on the page.
+pub fn Spot.on(s: Spot, parent: Spot) -> Spot {
+    let (sin, cos) = std.f32.sin_cos(parent.turn)
+    family_on(s, parent, sin, cos)
+}
+
+@inline
+priv fn family_on(s: Spot, parent: Spot, sin: f32, cos: f32) -> Spot {
+    let (x, y) = (s.x * parent.size, s.y * parent.size)
+    Spot { x: parent.x + x * cos - y * sin, y: parent.y + x * sin + y * cos, turn: parent.turn + s.turn, size: parent.size * s.size }
+}
+
+/// The other way: a place on the page as told from `parent`. A parent of no size keeps the distance as it is.
+pub fn Spot.told_from(s: Spot, parent: Spot) -> Spot {
+    let (sin, cos) = std.f32.sin_cos(parent.turn)
+    let size = if parent.size == 0.0f32 { 1.0f32 } else { parent.size }
+    let (x, y) = ((s.x - parent.x) / size, (s.y - parent.y) / size)
+    Spot { x: x * cos + y * sin, y: y * cos - x * sin, turn: s.turn - parent.turn, size: s.size / size }
+}
+
+const FAMILY_NOBODY: Entity = Entity { n: 0xffffffffu32, life: 0u32 }
+
+@derive(Copy)
+priv struct Kin {
+    own: Spot
+    seen: Spot
+    parent: Entity
+    tied: bool
+    /// The round of `follow` in which `seen` was worked out.
+    round: u32
+}
+
+pub struct Family {
+    priv kin: Parts<Kin>
+    priv round: u32
+    priv path: Vec<u64>
+}
+
+pub fn Family.new() -> Family { Family { kin: Parts.new(), round: 0u32, path: [] } }
+pub fn Family.len(f: Family) -> u64 { f.kin.len() }
+
+/// Places a thing: on the page, or from its parent when it has one.
+pub fn Family.put(mut f: Family, e: Entity, spot: Spot) {
+    if f.kin.find(e) is .Some(i) { f.kin.items[i].own = spot; return }
+    f.kin.put(e, Kin { own: spot, seen: spot, parent: FAMILY_NOBODY, tied: false, round: 0u32 })
+}
+
+/// The place it was given, from its parent when it has one.
+pub fn Family.spot(f: Family, e: Entity) -> Option<Spot> { if f.kin.find(e) is .Some(i) { .Some(f.kin.items[i].own) } else { .None } }
+
+/// Where it is on the page, as of the last `follow`.
+pub fn Family.seen(f: Family, e: Entity) -> Option<Spot> { if f.kin.find(e) is .Some(i) { .Some(f.kin.items[i].seen) } else { .None } }
+
+pub fn Family.parent(f: Family, e: Entity) -> Option<Entity> {
+    if f.kin.find(e) is .Some(i) && f.kin.items[i].tied { .Some(f.kin.items[i].parent) } else { .None }
+}
+
+/// Where it is on the page right now, going up through all its parents.
+pub fn Family.find(f: Family, e: Entity) -> Option<Spot> {
+    let .Some(i) = f.kin.find(e) else { return .None }
+    let (at, spot) = (i, f.kin.items[i].own)
+    while f.kin.items[at].tied {
+        // The parent is gone, and `follow` has not seen it yet.
+        let .Some(up) = f.kin.find(f.kin.items[at].parent) else { return .Some(f.kin.items[i].seen) }
+        spot = spot.on(f.kin.items[up].own)
+        at = up
+    }
+    .Some(spot)
+}
+
+/// Whether `e` hangs on `above`, directly or through others.
+pub fn Family.under(f: Family, e: Entity, above: Entity) -> bool {
+    let at = f.kin.find(e)
+    while at is .Some(i) {
+        if !f.kin.items[i].tied { return false }
+        if f.kin.items[i].parent == above { return true }
+        at = f.kin.find(f.kin.items[i].parent)
+    }
+    false
+}
+
+/// Hangs `child` on `parent`; from now on the child's place counts from there. With `stay` it is worked out so that the child does not move on the page.
+/// False, and nothing changes, when one of them has no place yet or the parent already hangs on the child.
+pub fn Family.tie(mut f: Family, child: Entity, parent: Entity, stay: bool = false) -> bool {
+    if child == parent || !f.kin.has(parent) || f.under(parent, child) { return false }
+    let .Some(i) = f.kin.find(child) else { return false }
+    if stay { if f.find(child) is .Some(here) { if f.find(parent) is .Some(there) { f.kin.items[i].own = here.told_from(there) } } }
+    f.kin.items[i].parent = parent
+    f.kin.items[i].tied = true
+    true
+}
+
+/// Frees a child. It stays where it is on the page.
+pub fn Family.untie(mut f: Family, child: Entity) {
+    let .Some(i) = f.kin.find(child) else { return }
+    if !f.kin.items[i].tied { return }
+    if f.find(child) is .Some(here) { f.kin.items[i].own = here }
+    f.kin.items[i].tied = false
+}
+
+/// Works out where everything is, and forgets what is gone. Children come after their parents, however they were made.
+pub fn Family.follow(mut f: Family, all: Entities) {
+    f.kin.sweep(all)
+    f.round = f.round.wrapping_add(1u32)
+    let round = f.round
+    for start in 0..f.kin.len() {
+        if f.kin.items[start].round == round { continue }
+        if !f.kin.items[start].tied { f.kin.items[start].seen = f.kin.items[start].own; f.kin.items[start].round = round; continue }
+        // Up to the first one whose place is known, then back down.
+        f.path.clear()
+        let at = start
+        while f.kin.items[at].round != round {
+            if !f.kin.items[at].tied { f.kin.items[at].seen = f.kin.items[at].own; f.kin.items[at].round = round; break }
+            let .Some(up) = f.kin.find(f.kin.items[at].parent) else {
+                // Its parent is gone: free, where it was last seen.
+                f.kin.items[at].own = f.kin.items[at].seen
+                f.kin.items[at].tied = false
+                f.kin.items[at].round = round
+                break
+            }
+            f.path.push(at)
+            at = up
+        }
+        let k = f.path.len()
+        while k > 0 {
+            k -= 1
+            let child = f.path[k]
+            f.kin.items[child].seen = f.kin.items[child].own.on(f.kin.items[at].seen)
+            f.kin.items[child].round = round
+            at = child
+        }
+    }
+}
+
+/// Ends an entity and everything that hangs on it. How many. It looks at all of them once, so end many at once by tying them to one.
+pub fn Family.remove(mut f: Family, mut all: Entities, e: Entity) -> u64 {
+    if !all.alive(e) { return 0 }
+    f.path.clear()
+    for i in 0..f.kin.len() { if f.kin.items[i].tied && f.under(f.kin.owners[i], e) { f.path.push(i) } }
+    let count: u64 = 0
+    for i in f.path { if all.remove(f.kin.owners[i]) { count += 1 } }
+    if all.remove(e) { count += 1 }
+    f.kin.sweep(all)
+    count
+}

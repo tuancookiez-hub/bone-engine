@@ -1,0 +1,134 @@
+/// Which of very many things could touch, through `games.Grid`. Sizes may differ: large ones are looked up by the squares they cover.
+///
+///     near.clear()
+///     for s in shapes { near.add(s) }
+///     near.build()
+///     for p in near.pairs { if games.meet(shapes[p.a.to_u64()], shapes[p.b.to_u64()]) is .Some(m) { ... } }
+///
+/// `games.Bodies` does this by itself.
+namespace games
+
+/// The upright box around a thing. Two are a pair when each one's `meets` has a bit of the other's `layer`, and not both are `still`.
+@derive(Copy)
+pub struct Reach { pub x: f32, pub y: f32, pub rx: f32, pub ry: f32, pub layer: u32 = 1, pub meets: u32 = 0xffffffff, pub still: bool = false }
+
+@derive(Copy)
+pub struct Pair { pub a: u32, pub b: u32 }
+
+@derive(Copy)
+priv struct ReachRow { r: Reach, n: u32 }
+
+pub struct Near {
+    /// The numbers are those in the order of `add`.
+    pub pairs: Vec<Pair> = []
+    pub all: Vec<Reach> = []
+    priv grid: Grid = Grid.new(1.0, 1, 1)
+    priv places: Vec<Place> = []
+    /// The small ones, first as they came and then in the order of the grid, so that neighbours lie next to each other in memory.
+    priv small: Vec<u32> = []
+    priv rows: Vec<ReachRow> = []
+    priv large: Vec<u32> = []
+    priv sample: Vec<f32> = []
+}
+
+pub fn Near.new() -> Near { Near {} }
+pub fn Near.clear(mut n: Near) { n.all.clear() }
+pub fn Near.add(mut n: Near, s: Shape, layer: u32 = 1, meets: u32 = 0xffffffff, still: bool = false) {
+    let (rx, ry) = s.around()
+    n.all.push(Reach { x: s.x, y: s.y, rx, ry, layer, meets, still })
+}
+
+@inline
+priv fn body_pair(a: Reach, b: Reach) -> bool {
+    (a.x - b.x).abs() < a.rx + b.rx && (a.y - b.y).abs() < a.ry + b.ry && (a.meets & b.layer) != 0u32 && (b.meets & a.layer) != 0u32 && !(a.still && b.still)
+}
+
+/// From which place to which most things lie. A few that flew far away must not stretch the grid, so it asks some and leaves out the outermost.
+priv fn body_spread(mut sample: Vec<f32>, places: [Place], across: bool) -> (f32, f32) {
+    sample.clear()
+    let step = std.num.max(places.len() / 200, 1)
+    let i: u64 = 0
+    while i < places.len() { sample.push(if across { places[i].x } else { places[i].y }); i += step }
+    sample.sort_unstable_by { (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let out = sample.len() / 50
+    let (from, to) = (sample[out], sample[sample.len() - 1 - out])
+    let more = (to - from) * 0.05f32
+    (from - more, to + more)
+}
+
+/// Finds all pairs. No new memory once it has grown.
+pub fn Near.build(mut n: Near) {
+    n.pairs.clear()
+    n.small.clear()
+    n.large.clear()
+    n.places.clear()
+    n.rows.clear()
+    // A square is as wide as the largest thing that moves, but not when a few are far larger than the rest.
+    let (sum, most, count): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    let moving = n.all.any { r => !r.still }
+    for r in n.all { if !r.still || !moving {
+        let size = std.num.max(r.rx, r.ry) * 2.0f32
+        sum += size
+        most = std.num.max(most, size)
+        count += 1.0f32
+    } }
+    if count == 0.0f32 { return }
+    let usual = std.num.max(sum / count, 0.000001f32)
+    let cell = std.num.clamp(most, usual, usual * 4.0f32) * 1.001f32
+    for i in 0..n.all.len() {
+        let r = n.all[i]
+        if std.num.max(r.rx, r.ry) * 2.0f32 > cell { n.large.push(i.to_u32()); continue }
+        n.small.push(i.to_u32())
+        n.places.push(Place { x: r.x, y: r.y })
+    }
+    if n.small.len() > 0 {
+        let (left, right) = body_spread(mut n.sample, n.places.view_of(), true)
+        let (top, bottom) = body_spread(mut n.sample, n.places.view_of(), false)
+        // Not many more squares than things: where these are spread thin, the squares grow.
+        let (wide, high) = (right - left, bottom - top)
+        let room = (n.small.len() * 2 + 64).to_f32()
+        let size = cell
+        while (wide / size + 1.0f32) * (high / size + 1.0f32) > room { size *= 1.3f32 }
+        n.grid.cell = size
+        n.grid.cols = (wide / size).to_u64() + 1
+        n.grid.rows = (high / size).to_u64() + 1
+        n.grid.build(n.places.view_of(), (left + right) / 2.0f32, (top + bottom) / 2.0f32)
+        for k in n.grid.items { let i = n.small[k.to_u64()]; n.rows.push(ReachRow { r: n.all[i.to_u64()], n: i }) }
+        body_pairs(mut n.pairs, n.rows.view_of(), n.grid)
+    }
+    for k in 0..n.large.len() {
+        let i = n.large[k]
+        let r = n.all[i.to_u64()]
+        for o in 0..k { let j = n.large[o]; if body_pair(r, n.all[j.to_u64()]) { n.pairs.push(Pair { a: j, b: i }) } }
+        if n.small.len() == 0 { continue }
+        for row in 0..n.grid.lines(r.y - r.ry, r.y + r.ry) {
+            let (from, to) = n.grid.line(r.x - r.rx, r.x + r.rx, r.y - r.ry, row)
+            for m in from..to { if body_pair(r, n.rows[m].r) { n.pairs.push(Pair { a: i, b: n.rows[m].n }) } }
+        }
+    }
+}
+
+/// Each one looks at those behind it in its own row of squares, and at the three squares of the next row. So every pair comes up once.
+priv fn body_pairs(mut pairs: Vec<Pair>, rows: [ReachRow], grid: Grid) {
+    for k in 0..rows.len() {
+        let me = rows[k]
+        let (_, end) = grid.near(me.r.x, me.r.y, 1)
+        for o in k + 1..end { if body_pair(me.r, rows[o].r) { pairs.push(Pair { a: me.n, b: rows[o].n }) } }
+        let (from, to) = grid.near(me.r.x, me.r.y, 2)
+        for o in from..to { if body_pair(me.r, rows[o].r) { pairs.push(Pair { a: me.n, b: rows[o].n }) } }
+    }
+}
+
+/// The numbers of all things whose box may touch this one, as of the last `build`. Added to `out`.
+pub fn Near.ask(n: Near, left: f32, top: f32, right: f32, bottom: f32, mut out: Vec<u32>) {
+    let r = Reach { x: (left + right) / 2.0f32, y: (top + bottom) / 2.0f32, rx: (right - left) / 2.0f32, ry: (bottom - top) / 2.0f32 }
+    for i in n.large { if body_over(r, n.all[i.to_u64()]) { out.push(i) } }
+    if n.rows.len() == 0 { return }
+    for row in 0..n.grid.lines(top, bottom) {
+        let (from, to) = n.grid.line(left, right, top, row)
+        for m in from..to { if body_over(r, n.rows[m].r) { out.push(n.rows[m].n) } }
+    }
+}
+
+@inline
+priv fn body_over(a: Reach, b: Reach) -> bool { (a.x - b.x).abs() <= a.rx + b.rx && (a.y - b.y).abs() <= a.ry + b.ry }

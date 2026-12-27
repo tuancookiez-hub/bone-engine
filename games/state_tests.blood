@@ -1,0 +1,29 @@
+namespace games
+
+@derive(Copy, Eq)
+priv enum RuleScene { Menu, Play, Pause }
+
+test "a scene is just entered and just left for one picture" {
+    let s: State<RuleScene> = State.new(.Menu)
+    s.turn(0.1)
+    assert s.entered(.Menu) && !s.left(.Menu)
+    s.go(.Play)
+    assert s.on(.Menu)
+    s.turn(0.1)
+    assert s.entered(.Play) && s.left(.Menu) && !s.entered(.Menu) && s.time == 0.0f32
+    s.turn(0.1)
+    assert s.on(.Play) && !s.entered(.Play) && !s.left(.Menu) && s.time > 0.0f32
+}
+
+test "a pause goes back to where it was opened, and a scene can start anew" {
+    let s: State<RuleScene> = State.new(.Play)
+    s.turn()
+    s.go(.Pause)
+    s.turn()
+    s.back()
+    s.turn()
+    assert s.entered(.Play) && s.left(.Pause)
+    s.go(.Play)
+    s.turn()
+    assert s.entered(.Play) && s.left(.Play)
+}

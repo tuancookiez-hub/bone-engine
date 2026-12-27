@@ -1,22 +1,92 @@
-/// The example for rules. `example_rules shot FILE.bmp` draws one second, writes the last picture and ends.
+/// The example for the rules: a heap of things that fall, a crane whose arms hang on each other, curves, fire and dust, and a pause with buttons.
+/// The button at the top or the space bar opens the pause. How many things ever fell is kept from one evening to the next.
+///
+/// example_rules shot FILE.bmp [SECONDS] [pause] plays alone, writes the last picture and ends; example_rules bench tells how long much of everything takes.
 namespace example_rules
+
+fn draw_menu(menu: games.Buttons, again: u64, play: u64, mut out: Vec<games.Picture>) {
+    let (from, to) = cut(FULL)
+    menu.draw(mut out, from, to)
+    for (n, what) in [(play, PLAY), (again, AGAIN)] {
+        let b = menu.list[n]
+        if b.hidden { continue }
+        let size = 34.0f32 - menu.sunk(n) * 4.0f32
+        out.push(piece(what, b.x, b.y, size, size, 0.0, games.tint(0.97, 0.93, 0.85)))
+    }
+}
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
+        if a.len() > 0 && a[0] == "bench" { bench(); return 0u8 }
+        if a.len() > 1 && a[0] == "saving" { saving(a[1]); return 0u8 }
         let shot = a.len() > 1 && a[0] == "shot"
+        let until = if shot && a.len() > 2 { (a[2].parse_u64() ?? 4).to_f32() } else { 4.0f32 }
+        let path: Option<str> = if shot { .None } else { games.save_path("Bone Games rules", "progress") }
+        let kept = games.Save.new(1)
+        if path is .Some(p) { kept = games.Save.read(p) catch { _ => games.Save.new(1) } }
         provide { std.Unsafe } { provide { games.Os, games.Card } {
             let g = games.Game.open("Bone Games: rules", 1280u32, 720u32, !shot)
-            g.painter.sheet([games.WHITE], 1u32, 1u32)
+            g.back = (0.075, 0.08, 0.095)
+            g.painter.sheet(sheet().view_of(), CELL * KINDS, CELL)
+            let w = World.start()
+            w.dropped = kept.get_whole("dropped") ?? 0
+            let scene: games.State<Scene> = games.State.new(.Play)
+            let clock = games.Clock.new(60.0)
+            let menu = games.Buttons.new()
+            let stop = menu.add(games.Button.new(1230.0, 676.0, 56.0, 48.0))
+            let panel = menu.add(games.Button { panel: true, tint: games.tint(0.13, 0.135, 0.16, 0.94), ..games.Button.new(640.0, 340.0, 360.0, 170.0) })
+            let play = menu.add(games.Button.new(565.0, 340.0, 120.0, 90.0))
+            let again = menu.add(games.Button.new(715.0, 340.0, 120.0, 90.0))
+            let fall = games.Tween.new(-200.0, 340.0, 0.45, .Back)
+            let played: f32 = 0.0
             while g.next() {
-                g.pictures.push(games.Picture { x: 640.0, y: 360.0, w: 100.0, h: 100.0, turn: 0.0, tint: games.tint(0.9, 0.85, 0.7), from: 0u32, to: 0xffffffffu32 })
-                if shot && g.time > 1.0 {
+                // Alone it plays the same each time, whatever the PC is doing.
+                let step = if shot { 1.0f32 / 60.0f32 } else { g.step }
+                scene.turn(step)
+                if scene.entered(.Pause) { fall.gone = 0.0 }
+                if scene.entered(.Play) || scene.entered(.Pause) {
+                    for n in [panel, play, again] { menu.list[n].hidden = scene.on(.Play) }
+                    menu.list[stop].hidden = scene.on(.Pause)
+                }
+                let y = fall.tick(step)
+                for n in [panel, play, again] { menu.list[n].y = y }
+                if menu.update(g.touch) is .Some(n) {
+                    if n == again { let count = w.dropped; w = World.start(); w.dropped = count }
+                    scene.go(if n == stop { .Pause } else { .Play })
+                }
+                if g.key == 0x20u32 { scene.go(if scene.on(.Play) { .Pause } else { .Play }) }
+                if shot && a.len() > 3 && played == until - 1.0f32 { scene.go(.Pause) }
+                if scene.on(.Play) {
+                    // Where nobody pressed a button, the finger throws things about.
+                    if g.touch.began && !menu.busy {
+                        for i in 0..w.bodies.list.len() {
+                            let b = w.bodies.list.items[i]
+                            let (dx, dy) = (b.x - g.touch.x, b.y - g.touch.y)
+                            let far = std.num.max(std.f32.sqrt(dx * dx + dy * dy), 10.0f32)
+                            if b.weight > 0.0f32 && far < 160.0f32 { w.bodies.list.items[i].dx += dx / far * 500.0f32; w.bodies.list.items[i].dy += dy / far * 500.0f32 - 200.0f32 }
+                        }
+                        let _ = w.sparks.burst(w.fire, g.touch.x, g.touch.y, 60)
+                    }
+                    clock.add(step)
+                    while clock.due() { w.live(clock.size) }
+                    w.shine(step)
+                }
+                w.draw(mut g.pictures, clock.rest())
+                draw_menu(menu, again, play, mut g.pictures)
+                if !menu.list[stop].hidden { for x in [1223.0f32, 1237.0] { g.pictures.push(piece(FULL, x, 676.0, 6.0, 20.0, 0.0, games.tint(0.97, 0.93, 0.85))) } }
+                played = std.f32.round((played + step) * 60.0f32) / 60.0f32
+                if shot && played >= until {
                     if g.shot() is .Some(s) { std.sys.Fs.write(a[1], s.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
                     break
                 }
                 g.show()
             }
             g.close()
+            if path is .Some(p) {
+                kept.whole("dropped", w.dropped)
+                kept.write(p) catch { e => std.sys.Stdio.eprintln("not saved: $e") }
+            }
         } }
     }
     0u8

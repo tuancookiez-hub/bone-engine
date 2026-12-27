@@ -64,3 +64,15 @@ pub fn Grid.near(g: Grid, x: f32, y: f32, row: u64) -> (u64, u64) {
     let to = std.num.min(col + 2, g.cols)
     (g.starts[first + from].to_u64(), g.starts[first + to].to_u64())
 }
+
+/// For a box of any size: how many rows of squares it touches, with half a square added on each side, so that things that only reach into it are found too.
+pub fn Grid.lines(g: Grid, top: f32, bottom: f32) -> u64 {
+    column(bottom + g.cell / 2.0f32, g.top, g.cell, g.rows) - column(top - g.cell / 2.0f32, g.top, g.cell, g.rows) + 1
+}
+
+/// The part of `items` in one of these rows, counted from 0.
+pub fn Grid.line(g: Grid, left: f32, right: f32, top: f32, row: u64) -> (u64, u64) {
+    let first = (column(top - g.cell / 2.0f32, g.top, g.cell, g.rows) + row) * g.cols
+    let half = g.cell / 2.0f32
+    (g.starts[first + column(left - half, g.left, g.cell, g.cols)].to_u64(), g.starts[first + column(right + half, g.left, g.cell, g.cols) + 1].to_u64())
+}

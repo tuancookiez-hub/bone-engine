@@ -1,0 +1,72 @@
+namespace games
+
+priv fn save_sample() -> Save {
+    let s = Save.new(3)
+    s.number("sound", 0.8)
+    s.whole("coins", 9007199254740993)
+    s.whole("debt", -5)
+    s.text("name", "Ada Grün 🩸")
+    s.text("", "")
+    s
+}
+
+test "what was kept comes back" {
+    let s = Save.unpack(save_sample().pack().view_of())?
+    assert s.version == 3u32 && s.len() == 5
+    assert s.get_number("sound") == .Some(0.8) && s.get_whole("coins") == .Some(9007199254740993) && s.get_whole("debt") == .Some(-5)
+    assert s.get_text("name") == .Some("Ada Grün 🩸") && s.get_text("") == .Some("")
+    assert s.get_number("debt") == .Some(-5.0) && s.get_whole("sound") is .None && s.get_text("nothing") is .None
+    s.whole("sound", 1)
+    s.forget("coins")
+    assert s.len() == 4 && s.get_whole("sound") == .Some(1) && s.get_whole("coins") is .None
+}
+
+test "a file that was cut, or of which one bit is wrong, is refused" {
+    let b = save_sample().pack()
+    for n in 0..b.len() { assert (try { Save.unpack(b.view_of()[0..n])? }) is .Err(.Broken) }
+    for i in 0..b.len() * 8 {
+        let c = b.clone()
+        c[i / 8] = c[i / 8] ^ (1u8 << (i % 8).to_u8())
+        assert (try { Save.unpack(c.view_of())? }) is .Err(_)
+    }
+}
+
+test "wrong lengths behind a right sum do no harm" {
+    let b = save_sample().pack()
+    let n = 3u32
+    for round in 0u64..3000 {
+        let c = b.clone()
+        // The kind, name and value bytes, with the sum made right again: as somebody would who wants to break the game.
+        for _ in 0..round % 3 + 1 {
+            let at = 16 + body_roll(mut n, 0.0, (b.len() - 24).to_f32() - 0.5f32).to_u64()
+            c[at] = body_roll(mut n, 0.0, 255.9).to_u8()
+        }
+        let sum = std.hash.xxh64(c.view_of()[0..c.len() - 8], 0u64)
+        c.put_u64_le(c.len() - 8, sum)
+        let _ = try { Save.unpack(c.view_of())? }
+    }
+}
+
+test "writing replaces the old file wholly, and a failed one leaves it" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var_non_empty("TEMP") ?? "."
+        let path = "$folder/bone-games-save-test.save"
+        std.sys.Fs.remove(path) catch { _ => () }
+        assert (try { Save.read(path)? }) is .Err(.Missing)
+        save_sample().write(path)?
+        assert Save.read(path)?.version == 3u32
+        let s = Save.new(4)
+        s.text("long", "x".repeat(100000))
+        s.write(path)?
+        assert Save.read(path)?.version == 4u32
+        // Too large to be read again: refused, and the old one is still there.
+        let huge = Save.new(5)
+        huge.text("long", "x".repeat(SAVE_MOST))
+        assert (try { huge.write(path)? }) is .Err(.Refused)
+        assert (try { s.write("$folder/no such folder/x.save")? }) is .Err(.Refused)
+        assert Save.read(path)?.version == 4u32
+        std.sys.Fs.write(path, [1u8, 2u8, 3u8])?
+        assert (try { Save.read(path)? }) is .Err(.Broken)
+        std.sys.Fs.remove(path)?
+    }
+}

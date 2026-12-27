@@ -1,0 +1,77 @@
+/// News from one system to others, without either knowing the other:
+///
+///     let hits: games.Messages<Hit> = games.Messages.new()
+///     let sound = hits.listen()               // once, one for each system that wants to hear
+///
+///     hits.send(Hit { x, y, power })          // anywhere
+///
+///     let (from, to) = hits.read(sound)       // what is new for this one
+///     for k in from..to { boom(hits.items[k]) }
+///
+///     hits.sweep()                            // once at the end of each picture
+///
+/// A message stays until everybody who listens has read it, however rarely they do; a system that runs in fixed steps misses nothing when a picture has no step.
+/// A listener that stopped reading must not fill the memory: beyond `most` waiting messages the oldest go, and `missed` counts them.
+/// Sending and sweeping take no new memory once the list has grown to what one picture needs.
+namespace games
+
+/// Who listens.
+@derive(Copy, Eq, Show)
+pub struct Ear { n: u32, life: u32 }
+
+@derive(Copy)
+priv struct MessageEar { read: u64, life: u32, open: bool }
+
+pub struct Messages<T: std.Copy> {
+    pub items: Vec<T>
+    pub most: u64
+    /// How many went before everybody had read them.
+    pub missed: u64
+    priv ears: Vec<MessageEar>
+}
+
+pub fn Messages.new<T: std.Copy>() -> Messages<T> { Messages { items: [], most: 65536, missed: 0, ears: [] } }
+
+pub fn Messages.send<T: std.Copy>(mut m: Messages<T>, item: T) { m.items.push(item.clone()) }
+
+/// A new listener. It hears what is sent from now on.
+pub fn Messages.listen<T: std.Copy>(mut m: Messages<T>) -> Ear {
+    let read = m.items.len()
+    for i in 0..m.ears.len() {
+        if m.ears[i].open { continue }
+        let life = m.ears[i].life + 1u32
+        m.ears[i] = MessageEar { read, life, open: true }
+        return Ear { n: i.to_u32(), life }
+    }
+    m.ears.push(MessageEar { read, life: 1u32, open: true })
+    Ear { n: (m.ears.len() - 1).to_u32(), life: 1u32 }
+}
+
+priv fn messages_open<T: std.Copy>(m: Messages<T>, e: Ear) -> bool {
+    e.n.to_u64() < m.ears.len() && m.ears[e.n.to_u64()].open && m.ears[e.n.to_u64()].life == e.life
+}
+
+/// From where to where in `items` the news for this listener lie. They count as read, and stay there until `sweep`.
+pub fn Messages.read<T: std.Copy>(mut m: Messages<T>, e: Ear) -> (u64, u64) {
+    if !messages_open(m, e) { return (0, 0) }
+    let (from, to) = (m.ears[e.n.to_u64()].read, m.items.len())
+    m.ears[e.n.to_u64()].read = to
+    (from, to)
+}
+
+/// How many messages wait for this listener, without reading them.
+pub fn Messages.waiting<T: std.Copy>(m: Messages<T>, e: Ear) -> u64 { if messages_open(m, e) { m.items.len() - m.ears[e.n.to_u64()].read } else { 0 } }
+
+/// Listens no more, so that nothing is kept for it.
+pub fn Messages.leave<T: std.Copy>(mut m: Messages<T>, e: Ear) { if messages_open(m, e) { m.ears[e.n.to_u64()].open = false } }
+
+/// Forgets what everybody has read. Not between a `read` and the use of its places.
+pub fn Messages.sweep<T: std.Copy>(mut m: Messages<T>) {
+    let count = m.items.len()
+    let first = count
+    for e in m.ears { if e.open { first = std.num.min(first, e.read) } }
+    if count - first > m.most { m.missed += count - first - m.most; first = count - m.most }
+    if first == 0 { return }
+    m.items.drop_front(first)
+    for i in 0..m.ears.len() { m.ears[i].read = std.num.max(m.ears[i].read, first) - first }
+}

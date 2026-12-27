@@ -1,0 +1,155 @@
+/// What a game keeps between two evenings: a small file of numbers and texts, each with a name.
+///
+///     let s = games.Save.new(2)                        // the version of what YOUR game keeps
+///     s.number("sound", 0.8)
+///     s.whole("coins", 1250)
+///     s.text("name", "Ada")
+///     s.write(path)?
+///
+///     let s = games.Save.read(path) catch { games.SaveFault.Missing => games.Save.new(2), e => ... }
+///     let coins = s.get_whole("coins") ?? 0
+///     if s.version < 2 { ... }                         // an older game wrote it
+///
+/// `write` makes a new file beside the old one, hands it to the disk, and only then puts it in the old one's place. When the game or the PC dies in between, the old one is whole.
+/// `read` refuses a file of which a single bit is wrong. Tell the player then, and do not write over it without asking.
+///
+/// `games.save_path("My game", "progress")` gives the usual place on Windows. The file is not secret: who wants to cheat can.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum SaveFault {
+    /// There is none yet.
+    Missing
+    /// Not a file of this kind, or one that was cut or changed.
+    Broken
+    /// Written by a newer engine than this one.
+    Newer
+    /// The disk refused.
+    Refused
+}
+
+pub enum SaveValue { Number(f64), Whole(i64), Text(str) }
+priv struct SaveEntry { name: str, value: SaveValue }
+
+pub struct Save {
+    /// Of what the game keeps, for the game's own use.
+    pub version: u32
+    priv entries: Vec<SaveEntry> = []
+}
+
+/// The most a file may hold, in bytes. A larger one is refused before it is read.
+pub const SAVE_MOST: u64 = 16777216
+const SAVE_FORM: u32 = 1
+
+pub fn Save.new(version: u32 = 1) -> Save { Save { version } }
+pub fn Save.len(s: Save) -> u64 { s.entries.len() }
+
+priv fn save_find(s: Save, name: str) -> Option<u64> { s.entries.find_index { e => e.name == name } }
+
+/// Keeps a value under a name, in place of the one that was there.
+pub fn Save.put(mut s: Save, name: str, move value: SaveValue) {
+    if save_find(s, name) is .Some(i) { s.entries[i].value = move value } else { s.entries.push(SaveEntry { name: name.clone(), value: move value }) }
+}
+pub fn Save.number(mut s: Save, name: str, value: f64) { s.put(name, .Number(value)) }
+pub fn Save.whole(mut s: Save, name: str, value: i64) { s.put(name, .Whole(value)) }
+pub fn Save.text(mut s: Save, name: str, value: str) { s.put(name, .Text(value.clone())) }
+
+/// A number, also when it was kept as a whole one. None when there is none of that name, or it is a text.
+pub fn Save.get_number(s: Save, name: str) -> Option<f64> {
+    let .Some(i) = save_find(s, name) else { return .None }
+    match s.entries[i].value { .Number(n) => .Some(n), .Whole(n) => .Some(n.to_f64()), .Text(_) => .None }
+}
+pub fn Save.get_whole(s: Save, name: str) -> Option<i64> {
+    let .Some(i) = save_find(s, name) else { return .None }
+    match s.entries[i].value { .Whole(n) => .Some(n), _ => .None }
+}
+pub fn Save.get_text(s: Save, name: str) -> Option<str> {
+    let .Some(i) = save_find(s, name) else { return .None }
+    match s.entries[i].value { .Text(t) => .Some(t.clone()), _ => .None }
+}
+pub fn Save.forget(mut s: Save, name: str) { if save_find(s, name) is .Some(i) { let _ = s.entries.try_remove(i) } }
+
+/// "BONESAVE", the form of the file, the game's version, how many; then for each its kind, name and value; at the end a sum over all of it.
+pub fn Save.pack(s: Save) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_str("BONESAVE")
+    b.push_u32_le(SAVE_FORM)
+    b.push_u32_le(s.version)
+    b.push_u32_le(s.entries.len().to_u32())
+    for e in s.entries {
+        b.push_byte(match e.value { .Number(_) => 0u8, .Whole(_) => 1u8, .Text(_) => 2u8 })
+        save_text(mut b, e.name)
+        match e.value {
+            .Number(n) => b.push_u64_le(std.f64.to_bits(n)),
+            .Whole(n) => b.push_u64_le(n.to_u64()),
+            .Text(t) => save_text(mut b, t),
+        }
+    }
+    let sum = std.hash.xxh64(b.view_of(), 0u64)
+    b.push_u64_le(sum)
+    b
+}
+priv fn save_text(mut b: Vec<u8>, t: str) { b.push_u32_le(t.len().to_u32()); b.push_str(t) }
+
+pub fn Save.unpack(bytes: [u8]) -> Save fails { SaveFault } {
+    let size = bytes.len()
+    if size < 28 || size > SAVE_MOST { fail .Broken }
+    let start = std.bytes.of_str("BONESAVE")
+    for i in 0u64..8 { if bytes[i] != start[i] { fail .Broken } }
+    if save_u64(bytes, size - 8) != std.hash.xxh64(bytes[0..size - 8], 0u64) { fail .Broken }
+    if save_u32(bytes, 8) > SAVE_FORM { fail .Newer }
+    let s = Save.new(save_u32(bytes, 12))
+    let (at, end): (u64, u64) = (20, size - 8)
+    for _ in 0u32..save_u32(bytes, 16) {
+        if end - at < 5 { fail .Broken }
+        let kind = bytes[at]
+        let name = save_piece(bytes, at + 1, end)?
+        at += 5 + name.len()
+        if save_find(s, name) is .Some(_) { fail .Broken }
+        if kind == 2u8 {
+            let t = save_piece(bytes, at, end)?
+            at += 4 + t.len()
+            s.entries.push(SaveEntry { name, value: .Text(t) })
+            continue
+        }
+        if kind > 2u8 || end - at < 8 { fail .Broken }
+        let n = save_u64(bytes, at)
+        at += 8
+        s.entries.push(SaveEntry { name, value: if kind == 0u8 { .Number(std.f64.from_bits(n)) } else { .Whole(n.to_i64()) } })
+    }
+    if at != end { fail .Broken }
+    s
+}
+
+priv fn save_u32(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8u32) | (b[at + 2].to_u32() << 16u32) | (b[at + 3].to_u32() << 24u32) }
+priv fn save_u64(b: [u8], at: u64) -> u64 { save_u32(b, at).to_u64() | (save_u32(b, at + 4).to_u64() << 32u32) }
+priv fn save_piece(b: [u8], at: u64, end: u64) -> str fails { SaveFault } {
+    if end - at < 4 { fail .Broken }
+    let long = save_u32(b, at).to_u64()
+    if end - at - 4 < long { fail .Broken }
+    let v: Vec<u8> = b[at + 4..at + 4 + long].to_vec()
+    v.to_str() catch { _ => fail SaveFault.Broken }
+}
+
+/// Puts it in place of the file at `path`, wholly or not at all. The folder must exist.
+pub fn Save.write(s: Save, path: str) needs { std.sys.Fs } fails { SaveFault } {
+    let b = s.pack()
+    // Nothing is written that could not be read again.
+    if b.len() > SAVE_MOST { fail .Refused }
+    std.sys.Fs.write_durable(path, b.view_of(), .Stable) catch { _ => fail SaveFault.Refused }
+}
+
+pub fn Save.read(path: str) -> Save needs { std.sys.Fs } fails { SaveFault } {
+    let there = std.sys.Fs.exists(path) catch { _ => fail SaveFault.Refused }
+    if !there { fail .Missing }
+    let b = std.sys.Fs.read_regular_bounded(path, SAVE_MOST) catch { _ => fail SaveFault.Refused }
+    Save.unpack(b.view_of())?
+}
+
+/// `%APPDATA%/GAME/NAME.save`, and makes the folder. None when Windows names no such place.
+pub fn save_path(game: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let .Some(home) = std.sys.Env.var_non_empty("APPDATA") else { return .None }
+    let folder = "$home/$game"
+    if !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir(folder) catch { _ => return .None } }
+    .Some("$folder/$name.save")
+}

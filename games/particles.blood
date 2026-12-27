@@ -1,0 +1,197 @@
+/// Sparks, smoke, rain: very many small pictures that live for a moment.
+///
+///     let sparks = games.Particles.new(20000)
+///     let fire = sparks.look(games.Look { from, to, first: games.Shade { r: 1.0, g: 0.8, b: 0.3 }, last: games.Shade { r: 0.9, g: 0.1, b: 0.0, solid: 0.0 }, glow: 1.0 })
+///     let torch = games.Emitter { look: fire, x: 300.0, y: 200.0, rate: 250.0 }
+///
+///     sparks.spare(g.step)                         // fewer when pictures take too long
+///     sparks.pour(mut torch, g.step)               // a steady stream
+///     let _ = sparks.burst(fire, x, y, 40)         // all at once
+///     sparks.live(g.step)
+///     sparks.draw(mut g.pictures, -camera_x, -camera_y)
+///
+/// A look says how they fly and how size and colour change over their life. There are never more than `most`, and fewer while the game has no time for them.
+namespace games
+
+@derive(Copy)
+pub struct Shade { pub r: f32 = 1.0, pub g: f32 = 1.0, pub b: f32 = 1.0, pub solid: f32 = 1.0 }
+
+const PARTICLE_WHITE: Shade = Shade { r: 1.0, g: 1.0, b: 1.0, solid: 1.0 }
+
+@derive(Copy)
+pub struct Look {
+    /// The part of the sheet, as in `Picture`.
+    pub from: u32
+    pub to: u32
+    /// The colours at the start, in the middle and at the end. Without a middle one it goes straight from the first to the last.
+    pub first: Shade = PARTICLE_WHITE
+    pub middle: Option<Shade> = .None
+    pub last: Shade = PARTICLE_WHITE
+    /// 1: adds light to what is behind it, 0: covers it.
+    pub glow: f32 = 0.0
+    pub size: f32 = 12.0
+    pub size_last: f32 = 0.0
+    /// Each one is larger or smaller by up to this part.
+    pub vary: f32 = 0.3
+    /// Seconds, somewhere between the two.
+    pub life: f32 = 0.5
+    pub life_most: f32 = 1.0
+    /// Dots a second, somewhere between the two.
+    pub speed: f32 = 60.0
+    pub speed_most: f32 = 200.0
+    /// The direction, to the right at 0 and down at a quarter turn, and how far to both sides of it they fly. Half a turn: all around.
+    pub turn: f32 = 0.0
+    pub spread: f32 = std.f32.PI
+    /// How quickly they turn, at most, either way round.
+    pub spin: f32 = 0.0
+    /// What pulls at them, in dots a second for each second, and how much of their speed the air takes in a second, about.
+    pub pull_x: f32 = 0.0
+    pub pull_y: f32 = 0.0
+    pub drag: f32 = 0.0
+}
+
+/// A place where they come out all the time.
+@derive(Copy)
+pub struct Emitter {
+    pub look: u32
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// How many in a second.
+    pub rate: f32 = 100.0
+    /// They come out anywhere in a box of this size: rain from a wide one.
+    pub wide: f32 = 0.0
+    pub high: f32 = 0.0
+    /// Added to the look's direction, for a rocket that turns.
+    pub turn: f32 = 0.0
+    pub on: bool = true
+    /// The part of the next one that is due.
+    pub owed: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Speck { x: f32, y: f32, dx: f32, dy: f32, age: f32, pace: f32, turn: f32, spin: f32, size: f32, look: u32 }
+
+/// Size and colour are worked out once for so many moments of a life.
+const PARTICLE_STEPS: u64 = 64
+@derive(Copy)
+priv struct SpeckTone { size: f32, tint: u32 }
+
+pub struct Particles {
+    /// The most there may ever be.
+    pub most: u64
+    /// Which part of `most` there is time for now, from 0.05 to 1.
+    pub plenty: f32 = 1.0
+    /// How many were left out.
+    pub skipped: u64 = 0
+    priv specks: Vec<Speck> = []
+    priv looks: Vec<Look> = []
+    priv tones: Vec<SpeckTone> = []
+    priv dice: u32 = 1
+}
+
+pub fn Particles.new(most: u64) -> Particles { Particles { most } }
+pub fn Particles.len(p: Particles) -> u64 { p.specks.len() }
+pub fn Particles.limit(p: Particles) -> u64 { (p.most.to_f32() * p.plenty).to_u64() }
+pub fn Particles.clear(mut p: Particles) { p.specks.clear() }
+
+/// Makes a look known. Once at the start for each; the number is for `burst` and `Emitter.look`.
+pub fn Particles.look(mut p: Particles, l: Look) -> u32 {
+    p.looks.push(l)
+    for i in 0..PARTICLE_STEPS {
+        let t = i.to_f32() / (PARTICLE_STEPS - 1).to_f32()
+        let c = if l.middle is .Some(m) { if t < 0.5f32 { particle_mix(l.first, m, t * 2.0f32) } else { particle_mix(m, l.last, t * 2.0f32 - 1.0f32) } } else { particle_mix(l.first, l.last, t) }
+        // The colours are multiplied by how solid they are already, so what covers less than its colours say adds light.
+        let full = tint(c.r, c.g, c.b, c.solid)
+        let cover = ((full >> 24u32).to_f32() * (1.0f32 - std.num.clamp(l.glow, 0.0f32, 1.0f32)) + 0.5f32).to_u32()
+        p.tones.push(SpeckTone { size: std.f32.lerp(l.size, l.size_last, t), tint: (full & 0xffffffu32) | (cover << 24u32) })
+    }
+    (p.looks.len() - 1).to_u32()
+}
+
+priv fn particle_mix(a: Shade, b: Shade, t: f32) -> Shade {
+    Shade { r: std.f32.lerp(a.r, b.r, t), g: std.f32.lerp(a.g, b.g, t), b: std.f32.lerp(a.b, b.b, t), solid: std.f32.lerp(a.solid, b.solid, t) }
+}
+
+@overflow(wrap)
+priv fn particle_roll(mut dice: u32, from: f32, to: f32) -> f32 {
+    dice = dice * 1664525u32 + 1013904223u32
+    from + (dice >> 8u32).to_f32() / 16777216.0f32 * (to - from)
+}
+
+/// `gone`: how many seconds ago it came out.
+priv fn particle_add(mut p: Particles, look: u32, x: f32, y: f32, turn: f32, gone: f32) -> bool {
+    if p.specks.len() >= p.limit() { p.skipped += 1; return false }
+    let l = p.looks[look.to_u64()]
+    let (sin, cos) = std.f32.sin_cos(l.turn + turn + particle_roll(mut p.dice, -l.spread, l.spread))
+    let speed = particle_roll(mut p.dice, l.speed, l.speed_most)
+    let pace = 1.0f32 / std.num.max(particle_roll(mut p.dice, l.life, l.life_most), 0.001f32)
+    let (dx, dy) = (cos * speed, sin * speed)
+    let spin = particle_roll(mut p.dice, -l.spin, l.spin)
+    let start = if l.spin > 0.0f32 { particle_roll(mut p.dice, 0.0, std.f32.TAU) } else { 0.0f32 }
+    p.specks.push(Speck { x: x + dx * gone, y: y + dy * gone, dx, dy, age: gone * pace, pace, turn: start, spin, size: particle_roll(mut p.dice, 1.0f32 - l.vary, 1.0f32 + l.vary), look })
+    true
+}
+
+/// Many at once from one place. How many there was room for.
+pub fn Particles.burst(mut p: Particles, look: u32, x: f32, y: f32, count: u64, turn: f32 = 0.0) -> u64 {
+    for i in 0..count { if !particle_add(mut p, look, x, y, turn, 0.0) { p.skipped += count - i - 1; return i } }
+    count
+}
+
+/// What comes out of an emitter during `step`, evenly spread over that time.
+pub fn Particles.pour(mut p: Particles, mut e: Emitter, step: f32) {
+    if !e.on || e.rate <= 0.0f32 || step <= 0.0f32 { return }
+    e.owed += e.rate * step
+    // No more than could be alive anyway, also after a long wait.
+    let count = std.num.min(e.owed, p.most.to_f32()).to_u64()
+    e.owed -= std.f32.floor(e.owed)
+    for i in 0..count {
+        let (x, y) = (e.x + particle_roll(mut p.dice, -0.5, 0.5) * e.wide, e.y + particle_roll(mut p.dice, -0.5, 0.5) * e.high)
+        if !particle_add(mut p, e.look, x, y, e.turn, step * i.to_f32() / count.to_f32()) { p.skipped += count - i - 1; return }
+    }
+}
+
+/// All of them a moment later. Those above a limit that was just lowered age three times as quickly, so that they fade instead of vanishing.
+pub fn Particles.live(mut p: Particles, step: f32) {
+    let hurry = if p.specks.len() > p.limit() { step * 3.0f32 } else { step }
+    let kept: u64 = 0
+    // One look after the other mostly stays the same, so its numbers are only worked out when it changes.
+    let (look, px, py, keep): (u32, f32, f32, f32) = (0xffffffffu32, 0.0, 0.0, 1.0)
+    for i in 0..p.specks.len() {
+        let s = p.specks[i]
+        s.age += s.pace * hurry
+        if s.age >= 1.0f32 { continue }
+        if s.look != look {
+            look = s.look
+            let l = p.looks[look.to_u64()]
+            px = l.pull_x * step
+            py = l.pull_y * step
+            keep = 1.0f32 / (1.0f32 + l.drag * step)
+        }
+        s.dx = (s.dx + px) * keep
+        s.dy = (s.dy + py) * keep
+        s.x += s.dx * step
+        s.y += s.dy * step
+        s.turn += s.spin * step
+        p.specks[kept] = s
+        kept += 1
+    }
+    p.specks.truncate(kept)
+}
+
+/// Lowers the limit when the last picture took too long, and raises it slowly again. `each_second`: how many pictures the game wants to keep.
+pub fn Particles.spare(mut p: Particles, step: f32, each_second: f32 = 60.0) {
+    p.plenty = std.num.clamp(p.plenty + if step * each_second > 1.11f32 { -0.05f32 } else { 0.01f32 }, 0.05f32, 1.0f32)
+}
+
+/// Adds a picture for each, moved by `(x, y)`. Those outside of a page of `wide` by `high` are left out when that is given.
+pub fn Particles.draw(p: Particles, mut out: Vec<Picture>, x: f32 = 0.0, y: f32 = 0.0, wide: f32 = 0.0, high: f32 = 0.0) {
+    for s in p.specks {
+        let l = p.looks[s.look.to_u64()]
+        let tone = p.tones[s.look.to_u64() * PARTICLE_STEPS + (s.age * (PARTICLE_STEPS - 1).to_f32()).to_u64()]
+        let size = tone.size * s.size
+        let (px, py) = (s.x + x, s.y + y)
+        if wide > 0.0f32 && (px < -size || py < -size || px > wide + size || py > high + size) { continue }
+        out.push(Picture { x: px, y: py, w: size, h: size, turn: s.turn, tint: tone.tint, from: l.from, to: l.to })
+    }
+}
