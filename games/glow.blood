@@ -1,0 +1,92 @@
+/// The last touch on a picture in 3D: a glow around what is very bright, brightness, colours, and the shade where things touch.
+///
+///     g.space.finish.glow = 0.1
+///     g.space.finish.warmth = 0.2
+///     g.space.finish = games.Finish { occlusion: 0.0, glow: 0.0 }      // for slow cards
+///
+/// Pictures and words that are drawn over the world stay as they are.
+namespace games
+
+@derive(Copy)
+pub struct Finish {
+    pub brightness: f32 = 1.0
+    /// How strongly bright things glow, and from which brightness on. White paper in the sun has about 1. 0: no glow, and nothing is spent on it.
+    pub glow: f32 = 0.10
+    pub glow_from: f32 = 1.2
+    /// Bright light goes softly into white, as on film. Without, it is cut off.
+    pub film: bool = true
+    /// 1 leaves them as they are.
+    pub contrast: f32 = 1.0
+    pub colour: f32 = 1.0
+    /// From -1, cold, to 1, warm.
+    pub warmth: f32 = 0.0
+    pub tint: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Darker towards the corners of the window, from 0 to 1.
+    pub rim: f32 = 0.0
+    /// How dark corners get and how far that reaches in metres. 0: off. Then distances are not drawn beforehand either, unless lines or soft particles need them.
+    pub occlusion: f32 = 1.0
+    pub occlusion_reach: f32 = 0.7
+}
+
+/// What `film` in finish.frag makes darker or brighter, the other way round: the light that ends as this colour of the page.
+priv fn glow_unfilm(page: f32, f: Finish) -> f32 {
+    let y = std.f32.pow(if page > 0.0f32 { page } else { 0.0f32 }, 2.2)
+    let k = if f.brightness > 0.0001f32 { f.brightness } else { 0.0001f32 }
+    if !f.film { return y / k }
+    let (a, b, c) = (2.43f32 * y - 2.51f32, 0.59f32 * y - 0.03f32, 0.14f32 * y)
+    (-b - std.f32.sqrt(b * b - 4.0f32 * a * c)) / (2.0f32 * a) / k
+}
+
+const GLOW_STEPS: u64 = 6
+
+/// The glow: the bright parts smaller and smaller, then all sizes laid over each other.
+priv fn glow_orders(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Unsafe } {
+    if f.glow <= 0.0f32 { return }
+    let used = p.desk.used
+    for i in 0..GLOW_STEPS {
+        p.desk.used = used
+        let (w, h) = (solid_part(p.pages.w, i + 1), solid_part(p.pages.h, i + 1))
+        solid_pass_begin(mut p, orders, p.solids.paint_pass, p.solids.glow_frames[i], w, h, 0, 0u32)
+        glow_paint(mut p, orders, p.solids.glow_down, if i == 0 { p.solids.light_set } else { p.solids.glow_sets[i - 1] })
+        let how = p.desk.block(16, 0u32)
+        put_float(how, f.glow_from)
+        put_float(how + 4, if i == 0 { 1.0 } else { 0.0 })
+        let _ = Card.c6(p.v.constants, orders, p.solids.glow_layout, 16, 0, 16, how)
+        let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
+        let _ = Card.c1(p.v.pass_end, orders)
+    }
+    for k in 1..GLOW_STEPS {
+        let i = GLOW_STEPS - 1 - k
+        p.desk.used = used
+        let (w, h) = (solid_part(p.pages.w, i + 1), solid_part(p.pages.h, i + 1))
+        solid_pass_begin(mut p, orders, p.solids.over_pass, p.solids.glow_frames[i], w, h, 0, 0u32)
+        glow_paint(mut p, orders, p.solids.glow_up, p.solids.glow_sets[i + 1])
+        let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
+        let _ = Card.c1(p.v.pass_end, orders)
+    }
+    p.desk.used = used
+}
+priv fn glow_paint(mut p: Painter, orders: u64, program: u64, set: u64) needs { Card, std.Unsafe } {
+    let _ = Card.c3(p.v.bind, orders, 0, program)
+    let set_at = p.desk.long(set)
+    let _ = Card.c8(p.v.bind_set, orders, 0, p.solids.glow_layout, 0, 1, set_at, 0, 0)
+}
+
+/// Puts light and glow together into the window's image. The pass must have begun.
+priv fn glow_finish(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Unsafe } {
+    glow_paint(mut p, orders, p.solids.finish, p.solids.light_set)
+    // Without a glow its image was never drawn, so the light itself stands in and counts nothing.
+    let second = p.desk.long(if f.glow > 0.0f32 { p.solids.glow_sets[0] } else { p.solids.light_set })
+    let _ = Card.c8(p.v.bind_set, orders, 0, p.solids.glow_layout, 1, 1, second, 0, 0)
+    let how = p.desk.block(48, 0u32)
+    put_float(how, f.brightness)
+    put_float(how + 4, if f.glow > 0.0f32 { f.glow } else { 0.0 })
+    put_float(how + 8, if f.film { 1.0 } else { 0.0 })
+    put_float(how + 12, f.rim)
+    put_float(how + 16, f.contrast)
+    put_float(how + 20, f.colour)
+    put_float(how + 24, f.warmth)
+    put_v3(how + 32, f.tint, 1.0, 1.0)
+    let _ = Card.c6(p.v.constants, orders, p.solids.glow_layout, 16, 0, 48, how)
+    let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
+}

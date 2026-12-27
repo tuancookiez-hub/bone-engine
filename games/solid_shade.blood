@@ -1,0 +1,174 @@
+/// Where shadows come from: the sun's steps, each wider than the one before, and the tiles of lamps. And which lamp shines into which part of the picture.
+namespace games
+
+const LAMPS_MOST: u64 = 1024
+const LAMP_CELLS: u64 = 3456
+const LAMP_NEAR: u64 = 32768
+const LAMP_BYTES: u64 = 211456
+
+/// How the light of this picture is laid out.
+struct SolidShade {
+    /// What each step of the sun and each tile of a lamp sees.
+    suns: Vec<[f32; 16]> = []
+    sun_dots: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    tiles: Vec<[f32; 16]> = []
+    /// The lamps that are used, and the first tile of each or -1.
+    lamps: Vec<Lamp> = []
+    lamp_tiles: Vec<f32> = []
+    /// Cell and lamp, for each part of the picture a lamp shines into.
+    hits: Vec<u32> = []
+    counts: Vec<u32> = []
+}
+
+priv fn shade_steps(s: Space) -> u32 { if !s.shadows { 0u32 } else if s.shadow_steps < 1u32 { 1u32 } else if s.shadow_steps > 4u32 { 4u32 } else { s.shadow_steps } }
+
+/// The sun's steps: a ball around each part of what the camera sees. A ball stays as wide when the camera turns, so edges do not crawl.
+priv fn shade_suns(mut h: SolidShade, mut views: Vec<SeenBy>, s: Space, sun: V3, kx: f32, ky: f32) {
+    h.suns.clear()
+    let steps = shade_steps(s)
+    let (_, _, back) = s.eye.ways()
+    let start = if s.eye.near > 0.5f32 { s.eye.near } else { 0.5f32 }
+    let end = if s.shadow_reach > start + 1.0f32 { s.shadow_reach } else { start + 1.0f32 }
+    let k2 = kx * kx + ky * ky
+    let a = s.eye.near
+    for i in 0u32..steps {
+        let part = (i + 1u32).to_f32() / steps.to_f32()
+        let b = std.f32.lerp(start + (end - start) * part, start * std.f32.pow(end / start, part), 0.82)
+        let c = (a + b) * 0.5f32 * (1.0f32 + k2)
+        if c > b { c = b }
+        let radius = std.num.max(std.f32.sqrt((b - c) * (b - c) + k2 * b * b), std.f32.sqrt((c - a) * (c - a) + k2 * a * a))
+        // In whole steps, and with a rim for the soft edge.
+        radius = std.f32.ceil(radius * 16.0f32) / 16.0f32 * 1.04f32
+        let middle = s.eye.place.minus(back.times(c))
+        h.suns.push(sun_matrix(sun, middle, radius, s.shadow_dots.to_f32()))
+        h.sun_dots[i.to_u64()] = 2.0f32 * radius / s.shadow_dots.to_f32()
+        views.push(solid_shaft(sun, middle, radius))
+        a = b * 0.92f32
+    }
+    while views.len() < SEEN_LAMPS { views.push(shade_nothing()) }
+}
+/// Sees nothing at all.
+priv fn shade_nothing() -> SeenBy { let s = SeenBy { sides: [0.0; 20] }; s.sides[3] = -1000000000000.0; s }
+
+/// A lamp's look in one direction. `k` is how far it sees to the side one metre ahead.
+priv fn shade_tile(place: V3, x: V3, y: V3, ahead: V3, k: f32, reach: f32) -> [f32; 16] {
+    let near: f32 = 0.05
+    let f = 1.0f32 / k
+    let d = reach / (reach - near)
+    [
+        f * x.x, f * y.x, d * ahead.x, ahead.x,
+        f * x.y, f * y.y, d * ahead.y, ahead.y,
+        f * x.z, f * y.z, d * ahead.z, ahead.z,
+        -f * x.dot(place), -f * y.dot(place), -d * ahead.dot(place) - d * near, -ahead.dot(place),
+    ]
+}
+
+/// Picks the lamps that shine into the picture, and gives tiles to those with shadows.
+priv fn shade_lamps(mut h: SolidShade, mut views: Vec<SeenBy>, s: Space, camera: SeenBy) {
+    h.lamps.clear()
+    h.lamp_tiles.clear()
+    h.tiles.clear()
+    let dots = (s.shadow_dots / 4u32).to_f32()
+    for l in s.lamps {
+        if h.lamps.len() == LAMPS_MOST { break }
+        if l.reach <= 0.0f32 || l.power <= 0.0f32 || !solid_inside(camera, l.place, l.reach) { continue }
+        let tile: f32 = -1.0
+        let wants: u64 = if l.wide > 0.0f32 { 1 } else { 6 }
+        if l.shadows && s.shadows && h.tiles.len() + wants <= 16 {
+            tile = h.tiles.len().to_f32()
+            // A little wider than the light, for the soft edge.
+            let k = shade_side(l) * (1.0f32 + 8.0f32 / dots)
+            if wants == 1 {
+                let (x, y, b) = space_ways(l.way.unit().times(-1.0))
+                h.tiles.push(shade_tile(l.place, x, y, b.times(-1.0), k, l.reach))
+                views.push(solid_cone(l.place, x.times(k), y.times(k), b.times(-1.0), l.reach))
+            } else {
+                for side in [v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0)] {
+                    let (x, y, b) = space_ways(side.times(-1.0))
+                    h.tiles.push(shade_tile(l.place, x, y, b.times(-1.0), k, l.reach))
+                    views.push(solid_cone(l.place, x.times(k), y.times(k), b.times(-1.0), l.reach))
+                }
+            }
+        }
+        h.lamps.push(l)
+        h.lamp_tiles.push(tile)
+    }
+}
+priv fn shade_side(l: Lamp) -> f32 {
+    if l.wide <= 0.0f32 { return 1.0 }
+    let half = if l.wide > 2.8f32 { 1.4f32 } else { l.wide / 2.0f32 }
+    std.f32.tan(half)
+}
+
+/// From which distance on the picture is divided in depth, and how finely.
+const CELL_NEAR: f32 = 0.5
+priv fn shade_depth() -> (f32, f32) { let k = 24.0f32 / std.f32.ln(400.0f32 / CELL_NEAR); (k, -std.f32.ln(CELL_NEAR) * k) }
+
+/// Writes the lamps to the card, and for each of 16 by 9 by 24 parts of the picture which of them shine there.
+priv fn shade_cells(mut h: SolidShade, eye: Eye, kx: f32, ky: f32, dots: u32, to: u64) needs { std.Unsafe } {
+    let (r, u, b) = eye.ways()
+    let (k, plus) = shade_depth()
+    for i in 0..h.tiles.len() { for j in 0u64..16 { put_float(to + i * 64 + j * 4, h.tiles[i][j]) } }
+    h.hits.clear()
+    while h.counts.len() < LAMP_CELLS { h.counts.push(0u32) }
+    for i in 0..LAMP_CELLS { h.counts[i] = 0u32 }
+    for i in 0..h.lamps.len() {
+        let l = h.lamps[i]
+        let at = to + 1024 + i * 64
+        put_v3(at, l.place, 1.0, l.reach)
+        put_v3(at + 16, l.colour, l.power, h.lamp_tiles[i])
+        put_v3(at + 32, l.way.unit(), 1.0, if l.wide > 0.0f32 { 1.0 } else { 0.0 })
+        let half = l.wide / 2.0f32
+        let (edge, full) = (std.f32.cos(half), std.f32.cos(half * (1.0f32 - std.f32.clamp(l.soft, 0.01, 1.0))))
+        let times = 1.0f32 / std.num.max(full - edge, 0.0001f32)
+        put_float(at + 48, times)
+        put_float(at + 52, -edge * times)
+        put_float(at + 56, 2.0f32 * shade_side(l) / (dots / 4u32).to_f32())
+        put_float(at + 60, if l.wide > 0.0f32 { 1.0 } else { 6.0 })
+
+        let d = l.place.minus(eye.place)
+        let (x, y, far) = (d.dot(r), d.dot(u), -d.dot(b))
+        for z in shade_slice(far - l.reach, k, plus)..shade_slice(far + l.reach, k, plus) + 1 {
+            // The ball of light where it is widest within this slice.
+            let from = if z == 0 { eye.near } else { std.f32.exp((z.to_f32() - plus) / k) }
+            let until = if z == 23 { 1000000.0f32 } else { std.f32.exp(((z + 1).to_f32() - plus) / k) }
+            let off = if far < from { from - far } else if far > until { far - until } else { 0.0f32 }
+            if off >= l.reach { continue }
+            let wide = std.f32.sqrt(l.reach * l.reach - off * off)
+            let (x0, x1) = shade_span(x, wide, from, until, kx, 16.0)
+            let (y0, y1) = shade_span(-y, wide, from, until, ky, 9.0)
+            for cy in y0..y1 { for cx in x0..x1 {
+                if h.hits.len() == LAMP_NEAR { break }
+                let cell = (z * 9 + cy) * 16 + cx
+                h.hits.push((cell.to_u32() << 10u32) | i.to_u32())
+                h.counts[cell] += 1u32
+            } }
+        }
+    }
+    let first: u32 = 0
+    for i in 0..LAMP_CELLS {
+        let n = h.counts[i]
+        put(to + 66560 + i * 4, first | (n << 16u32))
+        h.counts[i] = first
+        first += n
+    }
+    for hit in h.hits {
+        let cell = (hit >> 10u32).to_u64()
+        put(to + 80384 + h.counts[cell].to_u64() * 4, hit & 1023u32)
+        h.counts[cell] += 1u32
+    }
+}
+priv fn shade_slice(far: f32, k: f32, plus: f32) -> u64 {
+    if far <= CELL_NEAR { return 0 }
+    let n = std.f32.ln(far) * k + plus
+    if n >= 23.0f32 { 23 } else if n > 0.0f32 { n.to_u64() } else { 0 }
+}
+/// From which to which of `count` columns (or rows) something reaches that is `wide` to each side of `x`, somewhere between two distances.
+priv fn shade_span(x: f32, wide: f32, from: f32, until: f32, side: f32, count: f32) -> (u64, u64) {
+    let (a, b) = (x - wide, x + wide)
+    let left = a / (if a < 0.0f32 { from } else { until }) / side
+    let right = b / (if b > 0.0f32 { from } else { until }) / side
+    let (p, q) = ((left * 0.5f32 + 0.5f32) * count, (right * 0.5f32 + 0.5f32) * count)
+    if q <= 0.0f32 || p >= count { return (0, 0) }
+    (if p > 0.0f32 { p.to_u64() } else { 0 }, if q >= count { count.to_u64() } else { q.to_u64() + 1 })
+}

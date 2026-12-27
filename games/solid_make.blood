@@ -174,3 +174,135 @@ priv fn solid_program(mut p: Painter, corners: [u32], dots: [u32], rows: [u32], 
     good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
     get_long(out)
 }
+
+/// The size of an image that was halved `times` times.
+priv fn solid_part(n: u32, times: u64) -> u32 { let m = n; for _ in 0..times { m = m / 2u32 }; if m > 0u32 { m } else { 1u32 } }
+
+/// One image, painted on all over. `load`: 0 keeps what is on it, 1 clears it, 2 does not care. It is ready to be read afterwards, or with `shown` to be drawn on.
+priv fn solid_paint_pass(mut p: Painter, format: u32, load: u32, shown: bool) -> u64 needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    let colour = p.desk.numbers([0u32, 2u32])
+    let part = p.desk.block(72, 0u32)
+    put(part + 24, 1u32)
+    put_long(part + 32, colour)
+    solid_pass(mut p, [0u32, format, 1u32, load, 0u32, 2u32, 1u32, if load == 0u32 { 5u32 } else { 0u32 }, if shown { 2u32 } else { 5u32 }], part,
+        [0xffffffffu32, 0u32, 0x480u32, 0x480u32, 0x120u32, 0x1A0u32, 0u32, 0u32, 0xffffffffu32, 0x400u32, 0x480u32, 0x100u32, 0x1A0u32, 0u32])
+}
+
+/// Begins a pass on the whole of a frame, and draws on all of it. `clear` lies on the desk, 16 bytes for each of `clears` images, or is 0.
+priv fn solid_pass_begin(mut p: Painter, orders: u64, pass: u64, frame: u64, w: u32, h: u32, clear: u64, clears: u32) needs { Card, std.Unsafe } {
+    let b = p.desk.block(64, 43u32)
+    put_long(b + 16, pass)
+    put_long(b + 24, frame)
+    put(b + 40, w)
+    put(b + 44, h)
+    put(b + 48, clears)
+    put_long(b + 56, clear)
+    let _ = Card.c3(p.v.pass_begin, orders, b, 0)
+    solid_window_part(mut p, orders, 0u32, 0u32, w, h)
+}
+priv fn solid_window_part(mut p: Painter, orders: u64, x: u32, y: u32, w: u32, h: u32) needs { Card, std.Unsafe } {
+    let view = p.desk.block(24, 0u32)
+    put_float(view, x.to_f32())
+    put_float(view + 4, y.to_f32())
+    put_float(view + 8, w.to_f32())
+    put_float(view + 12, h.to_f32())
+    put_float(view + 20, 1.0)
+    let _ = Card.c4(p.v.view, orders, 0, 1, view)
+    let cut = p.desk.numbers([x, y, w, h])
+    let _ = Card.c4(p.v.cut, orders, 0, 1, cut)
+}
+/// Set 0 is the dress of a surface, set 1 the scene.
+priv fn solid_bind(mut p: Painter, orders: u64, n: u64, set: u64) needs { Card, std.Unsafe } {
+    let at = p.desk.long(set)
+    let _ = Card.c8(p.v.bind_set, orders, 0, p.solids.layout, n, 1, at, 0, 0)
+}
+
+/// Room for `count` sets with `images` pictures each. `more` has two numbers for each other kind.
+priv fn solid_pool(mut p: Painter, count: u32, images: u32, more: [u32]) -> u64 needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    let sizes = p.desk.block(64, 1u32)
+    put(sizes + 4, count * images)
+    for i in 0..more.len() { put(sizes + 8 + i * 4, more[i]) }
+    let order = p.desk.block(40, 33u32)
+    put(order + 20, count)
+    put(order + 24, 1u32 + (more.len() / 2).to_u32())
+    put_long(order + 32, sizes)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateDescriptorPool"), p.v.device, order, 0, out))
+    get_long(out)
+}
+priv fn solid_set(mut p: Painter, pool: u64, layout: u64) -> u64 needs { Card, std.Unsafe } {
+    let layouts = p.desk.long(layout)
+    let order = p.desk.block(40, 34u32)
+    put_long(order + 16, pool)
+    put(order + 24, 1u32)
+    put_long(order + 32, layouts)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c3(vk(p.v, c"vkAllocateDescriptorSets"), p.v.device, order, out))
+    get_long(out)
+}
+/// Names an image in a set. `how`: 5 for colours, 4 for distances that are also being tested against.
+priv fn solid_name_image(mut p: Painter, set: u64, n: u32, reads: u64, view: u64, how: u32 = 5) needs { Card, std.Unsafe } {
+    let used = p.desk.used
+    let image = p.desk.block(24, 0u32)
+    put_long(image, reads)
+    put_long(image + 8, view)
+    put(image + 16, how)
+    solid_name(mut p, set, n, 1u32, image, 0)
+    p.desk.used = used
+}
+priv fn solid_name(mut p: Painter, set: u64, n: u32, kind: u32, image: u64, block: u64) needs { Card, std.Unsafe } {
+    let write = p.desk.block(64, 35u32)
+    put_long(write + 16, set)
+    put(write + 24, n)
+    put(write + 32, 1u32)
+    put(write + 36, kind)
+    put_long(write + 40, image)
+    put_long(write + 48, block)
+    let _ = Card.c5(vk(p.v, c"vkUpdateDescriptorSets"), p.v.device, 1, write, 0, 0)
+}
+/// The names a program can be given: four numbers for each, its place, kind, count and who reads it (1 corners, 16 dots).
+priv fn solid_names(mut p: Painter, all: [u32]) -> u64 needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    let parts = p.desk.block(all.len() / 4 * 24, 0u32)
+    for i in 0..all.len() / 4 { for k in 0u64..4 { put(parts + i * 24 + k * 4, all[i * 4 + k]) } }
+    let order = p.desk.block(32, 32u32)
+    put(order + 20, (all.len() / 4).to_u32())
+    put_long(order + 24, parts)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateDescriptorSetLayout"), p.v.device, order, 0, out))
+    get_long(out)
+}
+/// Which names and which numbers (three each: who reads them, from where, how many bytes) a program is given.
+priv fn solid_layout(mut p: Painter, names: [u64], numbers: [u32]) -> u64 needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    let all = p.desk.block(names.len() * 8, 0u32)
+    for i in 0..names.len() { put_long(all + i * 8, names[i]) }
+    let order = p.desk.block(48, 30u32)
+    put(order + 20, names.len().to_u32())
+    put_long(order + 24, all)
+    put(order + 32, (numbers.len() / 3).to_u32())
+    put_long(order + 40, p.desk.numbers(numbers))
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreatePipelineLayout"), p.v.device, order, 0, out))
+    get_long(out)
+}
+/// How images are read. `soft` between dots, `round_` begins again at the left when it ends at the right (and `down` at the top), `near` answers whether something is nearer.
+priv fn solid_reads(mut p: Painter, soft: bool, round_: bool, down: bool, near: bool) -> u64 needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    let order = p.desk.block(80, 31u32)
+    let s: u32 = if soft { 1 } else { 0 }
+    put(order + 20, s)
+    put(order + 24, s)
+    put(order + 28, s)
+    put(order + 32, if round_ { 0u32 } else { 2u32 })
+    put(order + 36, if down { 0u32 } else { 2u32 })
+    put(order + 40, 2u32)
+    if near { put(order + 56, 1u32); put(order + 60, 3u32) }
+    // Smaller copies of a picture are used when it has them.
+    put_float(order + 68, 1000.0)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateSampler"), p.v.device, order, 0, out))
+    get_long(out)
+}
