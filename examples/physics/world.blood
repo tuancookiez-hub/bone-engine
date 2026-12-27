@@ -1,0 +1,211 @@
+/// What stands in the example, and its rules.
+namespace example_physics
+
+/// How a body is drawn.
+@derive(Copy, Eq)
+enum Kind { Cube, Ball, Land, Wheel, Stone, Limb, Hero }
+
+@derive(Copy)
+struct Look { kind: Kind, tint: u32 }
+
+struct World {
+    all: games.Entities = games.Entities.new()
+    hulls: games.Hulls = games.Hulls.new()
+    looks: games.Parts<Look> = games.Parts.new()
+    hero: games.Entity = games.NOBODY
+    lift: games.Entity = games.NOBODY
+    car: games.Entity = games.NOBODY
+    wheels: Vec<games.Entity> = []
+    wheel_shape: u32 = 0
+    stone_shape: u32 = 0
+    /// Where the character goes next when nobody plays.
+    goal: u64 = 0
+    time: f32 = 0.0
+}
+
+const WALK: [(f32, f32); 7] = [(0.0, 0.0), (7.4, 0.0), (7.4, 7.2), (3.0, 7.2), (0.2, 4.6), (-2.2, 4.6), (-2.2, 0.0)]
+
+fn stone_tint() -> u32 { games.tint(0.62, 0.62, 0.66) }
+
+/// Flat in the middle, with hills around.
+fn land() -> games.Mesh {
+    let heights: Vec<f32> = []
+    for z in 0..81 { for x in 0..81 {
+        let (a, b) = (x.to_f32() * 1.5f32 - 60.0f32, z.to_f32() * 1.5f32 - 60.0f32)
+        let far = std.f32.sqrt(a * a + b * b)
+        let k = std.num.clamp((far - 11.0f32) / 16.0f32, 0.0f32, 1.0f32)
+        heights.push(k * k * (3.0f32 - 2.0f32 * k) * (2.2f32 + 1.6f32 * std.f32.sin(a * 0.21f32) + 1.4f32 * std.f32.cos(b * 0.17f32 + a * 0.05f32)))
+    } }
+    games.hills(heights.view_of(), 81, 1.5)
+}
+
+/// A pill with its feet at 0.
+fn pill(radius: f32, tall: f32) -> games.Mesh {
+    let m = games.Mesh.ball(radius, 24u32)
+    let half = tall / 2.0f32 - radius
+    for i in 0..m.corners.len() { m.corners[i].y += tall / 2.0f32 + if m.corners[i].ny > 0.001f32 { half } else { -half } }
+    m
+}
+
+fn World.add(mut w: World, h: games.Hull, kind: Kind, tint: u32) -> games.Entity {
+    let e = w.all.spawn()
+    w.hulls.list.put(e, h)
+    w.looks.put(e, Look { kind, tint })
+    e
+}
+
+fn World.start() -> World {
+    let w = World {}
+    let v = games.v3(0.0, 1.0, 0.0)
+    let ground = w.hulls.ground(land())
+    let _ = w.add(games.Hull.of(ground, games.v3(0.0, 0.0, 0.0), 0.0), .Land, games.tint(0.42, 0.52, 0.36))
+    // A pyramid of crates, and the ball that is on its way to it.
+    for row in 0..5 { for col in 0..5 - row { for deep in 0..2 {
+        let at = games.v3(-6.5, 0.4f32 + row.to_f32() * 0.8f32, (col.to_f32() + row.to_f32() * 0.5f32 - 2.0f32) * 0.84f32)
+        let warm = 0.75f32 + (row * 7 + col * 3 + deep).to_f32() % 5.0f32 * 0.06f32
+        let _ = w.add(games.Hull.box(at.plus(games.v3(deep.to_f32() * 0.84f32, 0.0, 0.0)), games.v3(0.8, 0.8, 0.8), 12.0), .Cube, games.tint(warm, warm * 0.68f32, warm * 0.4f32))
+    } } }
+    let _ = w.add(games.Hull { speed: games.v3(17.0, 3.0, 0.0), ..games.Hull.ball(games.v3(-24.0, 2.6, 0.3), 0.6, 200.0) }, .Ball, games.tint(0.8, 0.16, 0.18))
+    w.gantry()
+    w.door()
+    // Stairs, a landing and a ramp down from it.
+    for i in 0..6 {
+        let y = 0.3f32 * (i + 1).to_f32()
+        let _ = w.add(games.Hull.wall(games.v3(3.4f32 + i.to_f32() * 0.4f32, y / 2.0f32, 0.0), games.v3(0.4, y, 2.4)), .Cube, stone_tint())
+    }
+    let _ = w.add(games.Hull.wall(games.v3(7.2, 0.9, 0.0), games.v3(3.2, 1.8, 2.4)), .Cube, stone_tint())
+    let slope = games.Spin.around(games.v3(1.0, 0.0, 0.0), 0.3805)
+    let _ = w.add(games.Hull.wall(games.v3(7.4, 0.807, 3.39), games.v3(2.0, 0.2, 4.846), slope), .Cube, stone_tint())
+    w.lift = w.add(games.Hull.wall(games.v3(10.2, 0.1, 0.0), games.v3(2.0, 0.2, 2.0)), .Cube, games.tint(0.85, 0.7, 0.25))
+    let _ = w.add(games.Hull.box(games.v3(10.2, 0.6, 0.0), games.v3(0.7, 0.7, 0.7), 10.0), .Cube, games.tint(0.45, 0.6, 0.8))
+    // Light things in the way of the character.
+    let drum = w.hulls.points(games.drum_points(0.35, 0.9, 20u32).view_of())
+    w.wheel_shape = drum
+    for i in 0..3 { let _ = w.add(games.Hull.of(drum, games.v3(-0.6f32 - i.to_f32() * 0.1f32, 0.46, 3.6f32 + i.to_f32() * 0.8f32), 8.0), .Wheel, games.tint(0.3, 0.55, 0.75)) }
+    // Stones: any convex shape.
+    let corners: Vec<games.V3> = []
+    for i in 0..14 { let a = i.to_f32() * 2.4f32; let y = i.to_f32() / 6.5f32 - 1.0f32; let r = std.f32.sqrt(std.num.max(1.0f32 - y * y, 0.0f32)); corners.push(games.v3(std.f32.cos(a) * r * 0.55f32, y * 0.35f32, std.f32.sin(a) * r * 0.45f32)) }
+    w.stone_shape = w.hulls.points(corners.view_of())
+    for i in 0..8 { let _ = w.add(games.Hull { roll: games.v3(1.0, i.to_f32(), 2.0), ..games.Hull.of(w.stone_shape, games.v3(2.6f32 + (i % 2).to_f32() * 0.4f32, 4.0f32 + i.to_f32() * 1.2f32, -4.5), 15.0) }, .Stone, games.tint(0.5, 0.48, 0.46)) }
+    w.doll(games.v3(-3.4, 5.0, 5.4))
+    w.drive()
+    w.hero = w.add(games.Hull.ball(v, 0.1), .Hero, games.tint(0.95, 0.55, 0.2))
+    w.hulls.walker(w.hero, games.v3(-2.2, 0.0, 0.0))
+    w.goal = 0
+    w
+}
+
+/// Two posts, a beam, and a heavy ball on a chain that swings.
+fn World.gantry(mut w: World) {
+    let wood = games.tint(0.5, 0.36, 0.24)
+    for x in [-3.2f32, 1.2] { let _ = w.add(games.Hull.wall(games.v3(x, 2.25, -4.5), games.v3(0.25, 4.5, 0.25)), .Cube, wood) }
+    let _ = w.add(games.Hull.wall(games.v3(-1.0, 4.6, -4.5), games.v3(4.9, 0.25, 0.3)), .Cube, wood)
+    let (last, at) = (games.NOBODY, games.v3(-1.0, 4.5, -4.5))
+    // It begins drawn to the side.
+    let way = games.v3(-0.8, -0.6, 0.0)
+    for _ in 0..9 {
+        let e = w.add(games.Hull { drag: 0.05, spin: games.Spin.around(games.v3(0.0, 0.0, 1.0), -0.9273), ..games.Hull.pill(at.plus(way.times(0.15)), 0.05, 0.3, 1.5) }, .Limb, games.tint(0.7, 0.72, 0.76))
+        w.hulls.join(e, games.HullJoint.ball(last, at))
+        last = e
+        at = at.plus(way.times(0.3))
+    }
+    let ball = w.add(games.Hull.ball(at.plus(way.times(0.4)), 0.4, 40.0), .Ball, games.tint(0.25, 0.27, 0.32))
+    w.hulls.join(ball, games.HullJoint.ball(last, at))
+}
+
+/// A door between two walls. A weak spring shuts it again.
+fn World.door(mut w: World) {
+    let wall = games.tint(0.78, 0.74, 0.68)
+    for z in [-1.35f32, 1.35] { let _ = w.add(games.Hull.wall(games.v3(1.6, 1.2, z), games.v3(0.2, 2.4, 1.5)), .Cube, wall) }
+    let _ = w.add(games.Hull.wall(games.v3(1.6, 2.6, 0.0), games.v3(0.2, 0.4, 4.2)), .Cube, wall)
+    let door = w.add(games.Hull.box(games.v3(1.6, 1.15, 0.0), games.v3(0.08, 2.2, 1.06), 12.0), .Cube, games.tint(0.62, 0.3, 0.22))
+    w.hulls.join(door, games.HullJoint { stiff: 0.4, damp: 0.6, ..games.HullJoint.hinge(games.NOBODY, games.v3(1.6, 1.15, -0.53), games.v3(0.0, 1.0, 0.0), -1.9, 1.9) })
+}
+
+/// A body, a head, two arms and two legs in two pieces each.
+fn World.doll(mut w: World, at: games.V3) {
+    let (skin, shirt, trousers) = (games.tint(0.9, 0.7, 0.55), games.tint(0.3, 0.6, 0.45), games.tint(0.25, 0.3, 0.45))
+    let down = games.v3(0.0, -1.0, 0.0)
+    let trunk = w.add(games.Hull { roll: games.v3(1.5, 0.5, 2.5), ..games.Hull.pill(at, 0.17, 0.66, 25.0) }, .Limb, shirt)
+    let head = w.add(games.Hull.ball(at.plus(games.v3(0.0, 0.5, 0.0)), 0.14, 5.0), .Ball, skin)
+    w.hulls.join(head, games.HullJoint { force: 2.0, ..games.HullJoint.ball(trunk, at.plus(games.v3(0.0, 0.35, 0.0)), games.v3(0.0, 1.0, 0.0), 0.6, 0.8) })
+    for side in [-1.0f32, 1.0] {
+        for (x, y, thick, long, tint, bend, weight) in [(0.25f32, 0.24f32, 0.06f32, 0.32f32, skin, 1.6f32, 2.0f32), (0.1, -0.3, 0.085, 0.42, trousers, 1.1, 5.0)] {
+            let top = at.plus(games.v3(side * x, y, 0.0))
+            let upper = w.add(games.Hull.pill(top.plus(down.times(long / 2.0f32)), thick, long + thick, weight), .Limb, tint)
+            w.hulls.join(upper, games.HullJoint { force: 1.5, ..games.HullJoint.ball(trunk, top, down, bend, 0.6) })
+            let knee = top.plus(down.times(long))
+            let lower = w.add(games.Hull.pill(knee.plus(down.times(long / 2.0f32)), thick * 0.85f32, long + thick, weight * 0.7f32), .Limb, skin)
+            // Elbows bend forwards, knees backwards.
+            let hinge = games.HullJoint.hinge(upper, knee, games.v3(1.0, 0.0, 0.0), if y > 0.0f32 { 0.0f32 } else { -2.2f32 }, if y > 0.0f32 { 2.2f32 } else { 0.0f32 })
+            w.hulls.join(lower, games.HullJoint { force: 0.8, ..hinge })
+        }
+    }
+}
+
+fn World.drive(mut w: World) {
+    let at = games.v3(-13.0, 1.6, 6.0)
+    w.car = w.add(games.Hull.box(at, games.v3(1.5, 0.5, 3.0), 600.0), .Cube, games.tint(0.2, 0.4, 0.8))
+    let roof = w.add(games.Hull.box(at.plus(games.v3(0.0, 0.5, -0.2)), games.v3(1.2, 0.5, 1.4), 40.0), .Cube, games.tint(0.85, 0.9, 0.95))
+    w.hulls.join(roof, games.HullJoint.fixed(w.car, at.plus(games.v3(0.0, 0.25, 0.0))))
+    for z in [-1.0f32, 1.0] { for x in [-0.95f32, 0.95] {
+        let place = at.plus(games.v3(x, -0.3, z))
+        let e = w.add(games.Hull { rough: 1.2, ..games.Hull.ball(place, 0.4, 25.0) }, .Ball, games.tint(0.13, 0.13, 0.15))
+        w.hulls.join(e, games.HullJoint.wheel(w.car, place, games.v3(1.0, 0.0, 0.0)))
+        w.wheels.push(e)
+    } }
+}
+
+fn World.throw(mut w: World, from: games.V3, speed: games.V3) { let _ = w.add(games.Hull { speed, bounce: 0.3, ..games.Hull.ball(from, 0.3, 20.0) }, .Ball, games.tint(0.95, 0.8, 0.25)) }
+
+/// The character walks its round.
+fn World.wander(mut w: World) {
+    let (x, z) = WALK[w.goal]
+    let feet = w.hulls.feet(w.hero)
+    let way = games.v3(x - feet.x, 0.0, z - feet.z)
+    if way.long() < 0.3f32 { w.goal = (w.goal + 1) % 7 }
+    w.hulls.walk(w.hero, way.unit().times(3.2))
+}
+
+fn World.live(mut w: World, step: f32) {
+    w.time += step
+    if w.hulls.list.find(w.lift) is .Some(i) { w.hulls.list.items[i].speed = games.v3(0.0, std.f32.sin(w.time * 0.9f32) * 0.8f32, 0.0) }
+    // The front wheels steer, all four pull: always around the place.
+    if w.hulls.list.get(w.car) is .Some(car) {
+        let ahead = car.spin.turn(games.v3(0.0, 0.0, -1.0))
+        let out = games.v3(car.place.x, 0.0, car.place.z)
+        let round = games.v3(-out.z, 0.0, out.x).unit().minus(out.unit().times((out.long() - 15.0f32) * 0.15f32)).unit()
+        let off = std.f32.atan2(ahead.cross(round).y, ahead.dot(round))
+        for i in 0..w.wheels.len() { if w.hulls.joints.find(w.wheels[i]) is .Some(k) {
+            w.hulls.joints.items[k].drive = -14.0
+            w.hulls.joints.items[k].force = 160.0
+            if i < 2 { w.hulls.joints.items[k].steer = std.num.clamp(off, -0.5f32, 0.5f32) }
+        } }
+    }
+    for i in 0..w.hulls.list.len() { if w.hulls.list.items[i].place.y < -20.0f32 { let _ = w.all.remove(w.hulls.list.owners[i]) } }
+    w.hulls.list.sweep(w.all)
+    w.looks.sweep(w.all)
+    w.hulls.step(step)
+}
+
+fn World.draw(w: World, mut g: games.Game, looks: Looks, rest: f32) {
+    for i in 0..w.hulls.list.len() {
+        let (h, e) = (w.hulls.list.items[i], w.hulls.list.owners[i])
+        let look = w.looks.get(e) ?? Look { kind: .Cube, tint: games.WHITE }
+        let s = games.Solid { tint: look.tint, kind: games.made(0.75), ..w.hulls.seen(i, rest) }
+        match look.kind {
+            .Cube => g.solid(looks.cube, games.Solid { size: h.size, ..s })
+            .Ball => g.solid(looks.ball, games.Solid { size: h.size, kind: games.made(0.35), ..s })
+            .Land => g.solid(looks.land, games.Solid { kind: games.made(0.95), ..s })
+            .Wheel => g.solid(looks.wheel, s)
+            .Stone => g.solid(looks.stone, s)
+            // The limb is two wide ends high; its foot lies at 0.
+            .Limb => g.solid(looks.limb, games.Solid { size: games.v3(h.size.x, h.size.y / 2.0f32, h.size.x), place: s.place.minus(s.spin.turn(games.v3(0.0, h.size.y / 2.0f32, 0.0))), ..s })
+            .Hero => {
+                let f = games.Solid { tint: look.tint, kind: games.made(0.5), ..w.hulls.figure(e, rest) }
+                g.solid(looks.body, f)
+                g.solid(looks.cube, games.Solid { place: f.place.plus(f.spin.turn(games.v3(0.0, 1.45, -0.3))), size: games.v3(0.4, 0.14, 0.2), tint: games.tint(0.12, 0.13, 0.17), ..f })
+            }
+        }
+    }
+}

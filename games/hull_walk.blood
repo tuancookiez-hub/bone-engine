@@ -6,7 +6,7 @@
 ///         if jump { hulls.jump(hero) }
 ///         hulls.step(clock.size)
 ///     }
-///     g.solid(figure, games.Solid { place: hulls.feet(hero), spin: hulls.facing(hero) })
+///     g.solid(figure, hulls.figure(hero, clock.rest()))              // a figure whose feet are at 0 and that looks along -z
 ///
 /// It is a body like others, so it is in `hulls.list` and in `touches`, and things that hit it move it. Its pill begins above the knees: what is lower than `climb` it steps over, and the legs
 /// hold it at the right height. `hulls.walkers.get(hero)` tells whether it `stands` and what it stands `on`.
@@ -61,7 +61,12 @@ pub fn Hulls.walk(mut w: Hulls, e: Entity, speed: V3) { if w.walkers.find(e) is 
 pub fn Hulls.jump(mut w: Hulls, e: Entity) { if w.walkers.find(e) is .Some(i) { w.walkers.items[i].wish = 0.12 } }
 /// The place between its feet.
 pub fn Hulls.feet(w: Hulls, e: Entity) -> V3 { if w.list.get(e) is .Some(h) { h.place.minus(v3(0.0, h.size.y * 0.5f32, 0.0)) } else { V3 {} } }
-/// How a figure that looks along -z is to be turned.
+/// Where to draw a figure whose feet are at 0 and that looks along -z.
+pub fn Hulls.figure(w: Hulls, e: Entity, rest: f32 = 1.0) -> Solid {
+    let .Some(i) = w.list.find(e) else { return Solid { place: V3 {} } }
+    Solid { place: w.seen(i, rest).place.minus(v3(0.0, w.list.items[i].size.y * 0.5f32, 0.0)), spin: w.facing(e) }
+}
+/// How such a figure is to be turned.
 pub fn Hulls.facing(w: Hulls, e: Entity) -> Spin { if w.walkers.get(e) is .Some(k) { Spin.around(v3(0.0, 1.0, 0.0), k.face) } else { Spin {} } }
 
 /// Everybody who walks gets the speed for this step.

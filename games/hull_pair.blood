@@ -52,7 +52,11 @@ priv fn hull_do_wake_near(mut w: Hulls) -> bool {
         let (a, b) = (w.list.items[p.a.to_u64()], w.list.items[p.b.to_u64()])
         if a.asleep == b.asleep || a.hollow || b.hollow || !hull_do_level(w, p) { continue }
         let (up, down) = if a.asleep { (b, a) } else { (a, b) }
-        if up.weight > 0.0f32 && (up.calm > 0.1f32 || up.legs > 0.0f32) { continue }
+        if up.legs > 0.0f32 {
+            // One that only stands there lets others sleep.
+            let k = w.walkers.get(w.list.owners[if a.asleep { p.b.to_u64() } else { p.a.to_u64() }]) ?? Walker {}
+            if k.want.dot(k.want) == 0.0f32 { continue }
+        } else if up.weight > 0.0f32 && up.calm > 0.1f32 { continue }
         hull_do_wake_pile(mut w, down.pile)
         any = true
     }

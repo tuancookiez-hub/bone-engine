@@ -6,7 +6,7 @@
 ///     hulls.list.put(ball, games.Hull { bounce: 0.6, ..games.Hull.ball(games.v3(0.2, 6.0, 0.0), 0.5, 5.0) })
 ///
 ///     while clock.due() { hulls.step(clock.size) }                      // always the same step, see games/clock.blood
-///     for h in hulls.list.items { g.solid(cube, games.Solid { place: h.place, spin: h.spin, size: h.size }) }
+///     for i in 0..hulls.list.len() { g.solid(cube, games.Solid { size: hulls.list.items[i].size, ..hulls.seen(i, clock.rest()) }) }
 ///     for t in hulls.touches { if t.fresh && t.hard > 3.0f32 { thud(t.place) } }
 ///     hulls.list.sweep(all)                                             // after entities were removed
 ///
@@ -95,6 +95,9 @@ priv struct HullOld { a: Entity, b: Entity, next: u32, from: u32, count: u32, wa
 @derive(Copy)
 priv struct HullOldPoint { own: V3, other: V3, press: f32, rub: V3 }
 
+@derive(Copy)
+priv struct HullWas { who: Entity, place: V3, spin: Spin }
+
 pub struct Hulls {
     pub list: Parts<Hull> = Parts.new()
     /// Gravity, in metres a second for each second.
@@ -129,10 +132,23 @@ pub struct Hulls {
     /// For each number of an entity the first of its old touches.
     priv first: Vec<u32> = []
     priv roots: Vec<u32> = []
+    /// Where everybody was before the last step.
+    priv was: Vec<HullWas> = []
     priv piles: u32 = 0
 }
 
 pub fn Hulls.new() -> Hulls { Hulls {} }
+
+/// Where to draw the body at this index of `list`: between the last step and this one, by `Clock.rest`, so that it moves smoothly at any number of pictures a second.
+pub fn Hulls.seen(w: Hulls, i: u64, rest: f32 = 1.0) -> Solid {
+    let h = w.list.items[i]
+    if i >= w.was.len() || w.was[i].who != w.list.owners[i] { return Solid { place: h.place, spin: h.spin } }
+    let o = w.was[i]
+    let (p, q) = (o.spin, h.spin)
+    let k = if p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w < 0.0f32 { -rest } else { rest }
+    let l = 1.0f32 - rest
+    Solid { place: o.place.times(l).plus(h.place.times(rest)), spin: hull_spin_unit(Spin { x: p.x * l + q.x * k, y: p.y * l + q.y * k, z: p.z * l + q.z * k, w: p.w * l + q.w * k }) }
+}
 
 /// Wakes a sleeping body and everything it fell asleep with.
 pub fn Hulls.wake(mut w: Hulls, e: Entity) {
@@ -174,6 +190,8 @@ pub fn Hulls.blast(mut w: Hulls, at: V3, reach: f32, speed: f32) {
 /// One step. Give it the same time each step.
 pub fn Hulls.step(mut w: Hulls, step: f32) {
     if step <= 0.0f32 { return }
+    w.was.clear()
+    for i in 0..w.list.items.len() { w.was.push(HullWas { who: w.list.owners[i], place: w.list.items[i].place, spin: w.list.items[i].spin }) }
     hull_do_wake_who_must(mut w)
     hull_do_sort(mut w, step)
     if hull_do_wake_near(mut w) { hull_do_sort(mut w, step) }
