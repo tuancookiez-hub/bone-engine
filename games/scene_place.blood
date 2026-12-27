@@ -1,0 +1,69 @@
+/// Where the things of a scene really stand, after everything they hang on.
+namespace games
+
+/// A place in the world and on the page: the first three for things in 3D, `spot` for those in 2D.
+@derive(Copy)
+pub struct ScenePlace { pub place: V3 = V3 {}, pub spin: Spin = Spin {}, pub zoom: f32 = 1.0, pub spot: Spot = Spot { x: 0.0, y: 0.0, turn: 0.0, size: 1.0 } }
+
+const SCENE_DEGREE: f32 = 0.017453292
+
+/// Degrees around x, y and z as a turn: first z, then x, then y.
+pub fn scene_spin(turn: V3) -> Spin {
+    if turn.x == 0.0f32 && turn.z == 0.0f32 { return if turn.y == 0.0f32 { Spin {} } else { Spin.around(v3(0.0, 1.0, 0.0), turn.y * SCENE_DEGREE) } }
+    Spin.around(v3(0.0, 0.0, 1.0), turn.z * SCENE_DEGREE).then(Spin.around(v3(1.0, 0.0, 0.0), turn.x * SCENE_DEGREE)).then(Spin.around(v3(0.0, 1.0, 0.0), turn.y * SCENE_DEGREE))
+}
+
+/// The other way round.
+pub fn scene_degrees(q: Spin) -> V3 {
+    let (x, y, z) = (q.turn(v3(1.0, 0.0, 0.0)), q.turn(v3(0.0, 1.0, 0.0)), q.turn(v3(0.0, 0.0, 1.0)))
+    let k = 1.0f32 / SCENE_DEGREE
+    let s = std.f32.clamp(-z.y, -1.0, 1.0)
+    // Straight up or down, y and z turn the same way: all of it goes to y.
+    if s.abs() > 0.99999f32 { return v3(std.f32.asin(s) * k, std.f32.atan2(-x.z, x.x) * k, 0.0) }
+    v3(std.f32.asin(s) * k, std.f32.atan2(z.x, z.z) * k, std.f32.atan2(x.y, y.y) * k)
+}
+
+/// The turn that takes `q` back.
+pub fn scene_back(q: Spin) -> Spin { Spin { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+
+/// The place of a thing whose parent stands at `up`.
+pub fn SceneThing.place(t: SceneThing, up: ScenePlace) -> ScenePlace {
+    if t.kind.flat() { return ScenePlace { spot: Spot { x: t.at.x, y: t.at.y, turn: t.turn.z * SCENE_DEGREE, size: t.zoom }.on(up.spot), place: up.place, spin: up.spin, zoom: up.zoom } }
+    ScenePlace { place: up.place.plus(up.spin.turn(t.at.times(up.zoom))), spin: scene_spin(t.turn).then(up.spin), zoom: up.zoom * t.zoom, spot: up.spot }
+}
+
+/// Where a place of the world is, told from `up`.
+pub fn ScenePlace.told(up: ScenePlace, place: V3) -> V3 {
+    let k = if up.zoom == 0.0f32 { 1.0f32 } else { up.zoom }
+    scene_back(up.spin).turn(place.minus(up.place)).times(1.0f32 / k)
+}
+
+/// The place of each thing. Parents come first in the list, so one walk is enough.
+pub fn scene_places(things: [SceneThing], mut out: Vec<ScenePlace>) {
+    out.clear()
+    for t in things {
+        let up = if t.parent is .Some(p) { out[p] } else { ScenePlace {} }
+        out.push(t.place(up))
+    }
+}
+
+/// Changes `t` so that it stands at `at`, though it hangs on `up` now: for things that get another parent and stay where they are.
+pub fn SceneThing.stay(mut t: SceneThing, at: ScenePlace, up: ScenePlace) {
+    if t.kind.flat() {
+        let s = at.spot.told_from(up.spot)
+        t.at = V3 { x: s.x, y: s.y, z: t.at.z }
+        t.turn = V3 { z: s.turn / SCENE_DEGREE }
+        t.zoom = s.size
+        return
+    }
+    t.at = up.told(at.place)
+    t.turn = scene_degrees(at.spin.then(scene_back(up.spin)))
+    t.zoom = if up.zoom == 0.0f32 { at.zoom } else { at.zoom / up.zoom }
+}
+
+/// The way to the sun.
+pub fn SceneWorld.sun(w: SceneWorld) -> V3 {
+    let (sh, ch) = std.f32.sin_cos(w.sun_high * SCENE_DEGREE)
+    let (sr, cr) = std.f32.sin_cos(w.sun_round * SCENE_DEGREE)
+    v3(sr * ch, sh, cr * ch)
+}

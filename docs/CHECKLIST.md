@@ -65,6 +65,12 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [ ] Physics, rays and a character that walks, in 3D
 - [ ] Sky pictures, glow around bright things, see-through things, particles in 3D, shadows far away
 
+## Editor and scenes
+- [~] Scene files, loading, showing, changing, inner scenes. Missing: the new looks, particles, sounds and animations in the file
+- [~] The editor: 3D, 2D, tile maps, playing, new projects. Pressed by script, not by hand yet
+- [~] Panels and fields for tools and games (`scene_ui`). Missing: letters of other keyboards
+- [x] Trying programs with made-up clicks (`scene_act`)
+
 ## Wave 4
 - [ ] Phones, inside a Bone Native screen
 - [-] Upgrades, menus and sounds for the survivors game, match three as a finished game: the engine comes first (owner)

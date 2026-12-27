@@ -55,6 +55,9 @@ pub struct Eye {
     pub wide: f32 = 0.7853982
     /// Nothing nearer than this is seen. There is no farthest.
     pub near: f32 = 0.1
+    /// Moves the middle of the picture to the right and down, 1 for half the window: for a view beside panels.
+    pub aside: f32 = 0.0
+    pub below: f32 = 0.0
 }
 pub fn Eye.at(place: V3, to: V3) -> Eye { Eye { place, to } }
 
@@ -74,11 +77,12 @@ pub fn Eye.matrix(e: Eye, shape: f32) -> [f32; 16] {
     let (s, c) = std.f32.sin_cos(e.wide / 2.0f32)
     let f = c / s
     let g = f / shape
+    let (k, l, far) = (e.aside, e.below, b.dot(e.place))
     [
-        g * r.x, -f * u.x, 0.0, -b.x,
-        g * r.y, -f * u.y, 0.0, -b.y,
-        g * r.z, -f * u.z, 0.0, -b.z,
-        -g * r.dot(e.place), f * u.dot(e.place), e.near, b.dot(e.place),
+        g * r.x - k * b.x, -f * u.x - l * b.x, 0.0, -b.x,
+        g * r.y - k * b.y, -f * u.y - l * b.y, 0.0, -b.y,
+        g * r.z - k * b.z, -f * u.z - l * b.z, 0.0, -b.z,
+        -g * r.dot(e.place) + k * far, f * u.dot(e.place) + l * far, e.near, far,
     ]
 }
 

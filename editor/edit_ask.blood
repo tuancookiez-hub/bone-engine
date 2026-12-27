@@ -1,0 +1,154 @@
+/// Questions over everything: unsaved work, names, opening a project, all keys. And what follows from them.
+namespace editor
+
+/// Wants to go somewhere else. Asks first when something is unsaved.
+fn wish(mut e: Edit, then: Then, file: str) {
+    e.then = then
+    e.then_file = file.clone()
+    if e.touched != "" { e.unsaved = true }
+    if e.unsaved { e.ask = .Leave } else { e.ask = .None; go(mut e) }
+}
+/// Goes there. Opening files needs the window, so `main` does it.
+priv fn go(mut e: Edit) {
+    match e.then {
+        .Close => { e.quit = true }
+        .Project => { e.ask = .Open; e.fresh.where_ = std.path.parent(e.project) ?? e.project.clone(); e.fresh.listed = "" }
+        .Fresh => { e.ask = .Fresh; e.fresh.name = "My game"; e.fresh.trouble = "" }
+        _ => {}
+    }
+    if !(e.then is .Scene | .NewScene) { e.then = .None }
+}
+
+/// What `main` still has to open.
+fn go_through(mut e: Edit) needs { games.Machine } {
+    if e.ask != .None { return }
+    if e.then == .Scene { let file = e.then_file.clone(); e.then = .None; open_scene(mut e, file) }
+    else if e.then == .NewScene { e.then = .None; new_scene(mut e) }
+}
+
+fn new_scene(mut e: Edit) {
+    let flat = e.flat
+    e.doc = games.Scene.new()
+    e.doc.world.flat = flat
+    e.file = ""
+    e.fitted = false
+    settle_fresh(mut e)
+}
+
+fn open_scene(mut e: Edit, file: str) needs { games.Machine } {
+    match games.scene_file(e.assets, file) {
+        .Ok(s) => {
+            e.doc = s.clone()
+            e.file = file.clone()
+            e.flat = s.world.flat
+            e.fitted = false
+            e.tree = Tree {}
+            settle_fresh(mut e)
+            if !e.flat { look_at_all(mut e) }
+        }
+        .Err(why) => say(mut e, "${file_stem(file)}: $why", true)
+    }
+}
+/// The camera stands so that all things are seen.
+priv fn look_at_all(mut e: Edit) {
+    let (low, high, any) = (games.v3(1000000.0, 1000000.0, 1000000.0), games.v3(-1000000.0, -1000000.0, -1000000.0), false)
+    let places: Vec<games.ScenePlace> = []
+    games.scene_places(e.doc.things.view_of(), mut places)
+    for i in 0..e.doc.things.len() {
+        // Floors have no end, and lamps and cameras stand aside.
+        if !e.doc.things[i].kind.solid() || e.doc.things[i].size.long() > 40.0f32 { continue }
+        let (p, r) = (places[i].place, e.doc.things[i].size.long() * places[i].zoom / 2.0f32)
+        low = games.v3(std.f32.min(low.x, p.x - r), std.f32.min(low.y, p.y - r), std.f32.min(low.z, p.z - r))
+        high = games.v3(std.f32.max(high.x, p.x + r), std.f32.max(high.y, p.y + r), std.f32.max(high.z, p.z + r))
+        any = true
+    }
+    e.middle = if any { low.plus(high).times(0.5) } else { games.V3 {} }
+    e.far = if any { std.f32.clamp(high.minus(low).long() * 0.95f32, 4.0, 120.0) } else { 12.0f32 }
+}
+
+fn save(mut e: Edit) needs { games.Machine } {
+    if e.file == "" { e.ask = .Name; e.fresh.name = "level1"; return }
+    let text = e.doc.text()
+    try { std.sys.Fs.write_atomic("${e.assets}/${e.file}", std.bytes.of_str(text).view_of())? } catch { _ => { say(mut e, "Not saved: ${e.file} cannot be written", true); e.then = .None; return } }
+    e.saved = text
+    e.unsaved = false
+    e.files.read = false
+    say(mut e, "Saved ${file_stem(e.file)}")
+}
+
+priv fn board(mut e: Edit, mut g: games.Game, w: f32, h: f32, words: str) -> games.Area {
+    e.ui.fill(mut g, games.area(0.0, 0.0, g.wide, g.high), games.tint(0.0, 0.0, 0.0, 0.55))
+    let a = games.area(std.f32.round((g.wide - w) / 2.0f32), std.f32.round((g.high - h) * 0.42f32), w, h)
+    e.ui.fill(mut g, a.inside(-1.0), games.tint(0.26, 0.255, 0.27), 9.0)
+    e.ui.fill(mut g, a, games.tint(0.110, 0.110, 0.120), 8.0)
+    e.ui.say(mut g, words, games.area(a.x + 22.0f32, a.y + 16.0f32, w - 44.0f32, 26.0), strong: true)
+    a
+}
+
+/// The open question. Everything else waits for it.
+fn question(mut e: Edit, mut g: games.Game) needs { games.Machine } {
+    if e.ask == .None { return }
+    e.ui.above()
+    let shut = g.pressed(games.KEY_ESCAPE) && !e.ui.writing()
+    match e.ask {
+        .Leave => {
+            let a = board(mut e, mut g, 440.0, 150.0, "Save ${if e.file == "" { "this scene" } else { file_stem(e.file) }} first?")
+            e.ui.say(mut g, "What you changed since the last time is lost otherwise.", games.area(a.x + 22.0f32, a.y + 48.0f32, a.w - 44.0f32, 24.0), tint: e.ui.tone.quiet)
+            let y = a.y + a.h - 46.0f32
+            if e.ui.button(mut g, "Do not save", games.area(a.x + 22.0f32, y, 110.0, 30.0)) { e.unsaved = false; e.touched = ""; e.ask = .None; go(mut e) }
+            if e.ui.button(mut g, "Cancel", games.area(a.x + a.w - 206.0f32, y, 86.0, 30.0)) || shut { e.ask = .None; e.then = .None }
+            if e.ui.button(mut g, "Save", games.area(a.x + a.w - 112.0f32, y, 90.0, 30.0), red: true, name: "Save it") { e.ask = .None; save(mut e); if e.ask == .None && !e.unsaved { go(mut e) } }
+        }
+        .Name => {
+            let a = board(mut e, mut g, 440.0, 160.0, "Name of the scene")
+            e.ui.write_in("scene name", e.fresh.name)
+            let entered = e.ui.text(mut g, "scene name", games.area(a.x + 22.0f32, a.y + 54.0f32, a.w - 44.0f32, 30.0), mut e.fresh.name)
+            let y = a.y + a.h - 46.0f32
+            let done = entered && g.pressed(games.KEY_ENTER)
+            if e.ui.button(mut g, "Cancel", games.area(a.x + a.w - 206.0f32, y, 86.0, 30.0)) || g.pressed(games.KEY_ESCAPE) { e.ask = .None; e.then = .None }
+            else if e.ui.button(mut g, "Save", games.area(a.x + a.w - 112.0f32, y, 90.0, 30.0), red: true, name: "Save it") || done || g.pressed(games.KEY_ENTER) {
+                let name = good_name(e.fresh.name)
+                if name != "" {
+                    let file = in_folder(e.files.at, "$name.scene")
+                    if file != e.file && (std.sys.Fs.exists("${e.assets}/$file") ?? false) { say(mut e, "There is a scene called $name already", true) }
+                    else { e.file = file; e.ask = .None; save(mut e); if e.then != .None && !e.unsaved { go(mut e) } }
+                }
+            }
+        }
+        .Open => open_board(mut e, mut g, shut)
+        .Fresh => fresh_board(mut e, mut g, shut)
+        .Help => help_board(mut e, mut g, shut)
+        .None => {}
+    }
+    e.ui.above_end()
+}
+
+/// Without signs that Windows does not take in a name.
+fn good_name(name: str) -> str {
+    let s: str = ""
+    for c in name.chars() { let code: u32 = c; if code >= 32u32 && code != 34u32 && code != 42u32 && code != 47u32 && code != 58u32 && code != 60u32 && code != 62u32 && code != 63u32 && code != 92u32 && code != 124u32 { s.push_scalar(code) } }
+    let s = s.trim()
+    if s.ends_with(".scene") { s[0..s.len() - 6].clone() } else { s }
+}
+
+priv fn help_board(mut e: Edit, mut g: games.Game, shut: bool) {
+    let a = board(mut e, mut g, 760.0, 470.0, "All keys")
+    let left: [(str, str); 14] = [
+        ("View in 3D", ""), ("Right button", "look around, with W A S D Q E fly"), ("Middle button", "move along"), ("Alt + left button", "go around"), ("Wheel", "nearer and farther"), ("F", "look at what is chosen"), ("1 and 2", "3D and 2D"), ("G", "grid on or off"),
+        ("", ""), ("View in 2D", ""), ("Right or middle button", "move along"), ("Wheel", "larger and smaller"), ("Playing", ""), ("F5 and Esc", "play and stop"),
+    ]
+    let right: [(str, str); 14] = [
+        ("Things", ""), ("W, E, R", "move, turn, resize"), ("B", "paint tiles"), ("Ctrl while pulling", "without steps, or with them"), ("Arrows", "one step"), ("Shift + click", "choose several"), ("Ctrl C, V, X", "copy, paste, cut"), ("Ctrl D", "double"), ("Ctrl G", "group"), ("H", "hide or show"),
+        ("F2", "rename"), ("Del", "delete"), ("Ctrl Z, Ctrl Y", "undo, redo"), ("Ctrl S", "save"),
+    ]
+    for (side, all) in [(0.0f32, left), (1.0f32, right)] {
+        let x = a.x + 22.0f32 + side * 366.0f32
+        for k in 0..all.len() {
+            let (key, what) = all[k]
+            let y = a.y + 52.0f32 + k.to_f32() * 25.0f32
+            e.ui.say(mut g, key, games.area(x, y, 150.0, 24.0), strong: what == "")
+            e.ui.say(mut g, what, games.area(x + 144.0f32, y, 214.0, 24.0), tint: e.ui.tone.quiet)
+        }
+    }
+    if e.ui.button(mut g, "Close", games.area(a.x + a.w - 112.0f32, a.y + a.h - 46.0f32, 90.0, 30.0), red: true, name: "Close it") || shut { e.ask = .None }
+}

@@ -1,0 +1,246 @@
+/// Fields to write in, numbers to drag, sliders and boxes to tick. See `scene_ui.blood`.
+///
+///     if ui.text(mut g, "name", a, mut name) { ... }                                 // true when it was written: Enter, Tab or a click elsewhere
+///     if ui.number(mut g, "x", a, mut x, step: 0.05, lead: "X") { ... }              // true in every picture in which it changes
+///     if ui.slider(mut g, "loud", a, mut loud, 0.0, 1.0) { ... }
+///     if ui.tick(mut g, "Shadows", a, mut shadows) { ... }
+namespace games
+
+/// The field that is written in.
+struct UiEdit { text: str = "", caret: u64 = 0, mark: u64 = 0, at: Area = Area {}, leave: bool = false, seen: bool = false, roll: f32 = 0.0, blink: f32 = 0.0, clip: str = "" }
+/// The number that is dragged.
+@derive(Copy)
+struct UiPull { id: u64 = 0, x: f32 = 0.0, from: f32 = 0.0, moved: bool = false }
+
+/// The letters of the keys that went down, as on an English keyboard, also those a held key repeats.
+/// STAND-IN: Windows can tell the real letters of any keyboard (WM_CHAR); the part "sound" is making that with its text field.
+priv fn scene_ui_typed(g: Game) -> str {
+    let s: str = ""
+    if g.held(KEY_CONTROL) || g.held(KEY_ALT) { return s }
+    let shift = g.held(KEY_SHIFT)
+    for k in g.keys.changed { if g.keys.pressed(k) { scene_ui_letter(mut s, k, shift) } }
+    if g.key != 0u32 && !g.keys.pressed(g.key) { scene_ui_letter(mut s, g.key, shift) }
+    s
+}
+const UI_SIGNS: str = ";:=+,<-_.>/?`~"
+const UI_SIGNS_2: str = "[{\\|]}'\""
+const UI_DIGITS: str = ")!@#$$%^&*("
+priv fn scene_ui_letter(mut s: str, key: u32, shift: bool) {
+    let b: u8 = 0
+    let more: u64 = if shift { 1 } else { 0 }
+    if key >= 0x41u32 && key <= 0x5Au32 { b = key.to_u8() + if shift { 0u8 } else { 32u8 } }
+    else if key >= 0x30u32 && key <= 0x39u32 { b = if shift { UI_DIGITS.byte((key - 0x30u32).to_u64()) } else { key.to_u8() } }
+    else if key >= 0x60u32 && key <= 0x69u32 { b = (key - 0x30u32).to_u8() }
+    else if key >= 0xBAu32 && key <= 0xC0u32 { b = UI_SIGNS.byte((key - 0xBAu32).to_u64() * 2 + more) }
+    else if key >= 0xDBu32 && key <= 0xDEu32 { b = UI_SIGNS_2.byte((key - 0xDBu32).to_u64() * 2 + more) }
+    else { b = match key { 0x20u32 => 32u8, 0x6Au32 => 42u8, 0x6Bu32 => 43u8, 0x6Du32 => 45u8, 0x6Eu32 => 46u8, 0x6Fu32 => 47u8, _ => 0u8 } }
+    if b != 0u8 { s.push_scalar(b.to_u32()) }
+}
+
+/// Whether a key went down, or is held and repeats itself.
+priv fn scene_ui_again(g: Game, key: u32) -> bool { g.pressed(key) || g.key == key }
+
+/// Begins to write in a field, with all of it marked.
+priv fn scene_ui_write(mut u: Ui, id: u64, text: str) {
+    u.focus = id
+    u.edit = UiEdit { text: text.clone(), caret: text.len(), seen: true, clip: u.edit.clip.clone() }
+}
+
+/// The keys of a field that is written in. True when it is done, `keep` false when it was given up.
+priv fn scene_ui_keys(mut u: Ui, g: Game, mut keep: bool) -> bool {
+    let e = std.mem.replace(mut u.edit, UiEdit {})
+    let (shift, control) = (g.held(KEY_SHIFT), g.held(KEY_CONTROL))
+    let (from, to) = (std.num.min(e.caret, e.mark), std.num.max(e.caret, e.mark))
+    let (put, gone): (str, bool) = ("", false)
+    if control && g.pressed(KEY_A) { e.mark = 0; e.caret = e.text.len() }
+    if control && (g.pressed(0x43u32) || g.pressed(0x58u32)) && from < to { e.clip = e.text[from..to].clone(); gone = g.pressed(0x58u32) }
+    if control && g.pressed(0x56u32) { put = e.clip.clone() }
+    if u.typed != "" { put = u.typed.clone() }
+    if scene_ui_again(g, KEY_BACKSPACE) { gone = true; if from == to && from > 0 { e.mark = std.text.char_start_before(e.text, from) } }
+    if scene_ui_again(g, KEY_DELETE) { gone = true; if from == to && to < e.text.len() { e.mark = to + std.text.decode_char(e.text, to).len } }
+    if put != "" || gone {
+        let (from, to) = (std.num.min(e.caret, e.mark), std.num.max(e.caret, e.mark))
+        e.text = "${e.text[0..from]}$put${e.text[to..e.text.len()]}"
+        e.caret = from + put.len()
+        e.mark = e.caret
+        e.blink = 0.0
+    }
+    let was = e.caret
+    if scene_ui_again(g, KEY_LEFT) { e.caret = if !shift && e.caret != e.mark { std.num.min(e.caret, e.mark) } else if e.caret > 0 { std.text.char_start_before(e.text, e.caret) } else { 0 } }
+    if scene_ui_again(g, KEY_RIGHT) { e.caret = if !shift && e.caret != e.mark { std.num.max(e.caret, e.mark) } else if e.caret < e.text.len() { e.caret + std.text.decode_char(e.text, e.caret).len } else { e.caret } }
+    if g.pressed(0x24u32) { e.caret = 0 }
+    if g.pressed(0x23u32) { e.caret = e.text.len() }
+    let steered = g.pressed(0x24u32) || g.pressed(0x23u32) || scene_ui_again(g, KEY_LEFT) || scene_ui_again(g, KEY_RIGHT)
+    if steered && !shift { e.mark = e.caret }
+    if e.caret != was { e.blink = 0.0 }
+    let done = e.leave || g.pressed(KEY_ENTER) || g.pressed(KEY_TAB) || g.pressed(KEY_ESCAPE)
+    keep = !g.pressed(KEY_ESCAPE)
+    e.leave = false
+    e.seen = true
+    e.blink += g.step
+    u.edit = e
+    if done { u.focus = 0 }
+    done
+}
+
+/// The words of the field that is written in, its mark and its caret.
+priv fn scene_ui_line(mut u: Ui, mut g: Game, a: Area) {
+    u.edit.at = a
+    let (from, to) = (std.num.min(u.edit.caret, u.edit.mark), std.num.max(u.edit.caret, u.edit.mark))
+    let caret = u.wide(mut g, u.edit.text[0..u.edit.caret])
+    // The caret is always seen.
+    if caret - u.edit.roll > a.w - 2.0f32 { u.edit.roll = caret - a.w + 2.0f32 }
+    if caret < u.edit.roll { u.edit.roll = caret }
+    let x = a.x - u.edit.roll
+    if u.reaches(a) && (u.began || u.down) {
+        // The place between two letters that is nearest to the mouse.
+        let (best, near, at): (u64, f32, u64) = (0, 1000000.0, 0)
+        while true {
+            let far = (x + u.wide(mut g, u.edit.text[0..at]) - u.x).abs()
+            if far < near { near = far; best = at }
+            if at >= u.edit.text.len() { break }
+            at += std.text.decode_char(u.edit.text, at).len
+        }
+        u.edit.caret = best
+        if u.began { u.edit.mark = best }
+    }
+    u.cut(g, area(a.x - 1.0f32, a.y, a.w + 2.0f32, a.h))
+    if from < to {
+        let (l, r) = (u.wide(mut g, u.edit.text[0..from]), u.wide(mut g, u.edit.text[0..to]))
+        u.fill(mut g, area(x + l, a.y + 4.0f32, r - l, a.h - 8.0f32), tint(0.45, 0.13, 0.18))
+    }
+    let words = u.edit.text.clone()
+    u.say(mut g, words, area(x, a.y, 0.0, a.h))
+    if std.f32.fract(u.edit.blink) < 0.55f32 { u.fill(mut g, area(std.f32.round(x + caret), a.y + 5.0f32, 1.0, a.h - 10.0f32), u.tone.text) }
+    u.cut_end(mut g)
+}
+
+priv fn scene_ui_box(u: Ui, mut g: Game, a: Area, active: bool) {
+    u.fill(mut g, a, if u.reaches(a) && !active { u.tone.over } else { u.tone.field }, 4.0)
+    if active { u.frame(mut g, a, u.tone.red, 4.0) }
+}
+
+/// A line to write. True when it was written and differs.
+pub fn Ui.text(mut u: Ui, mut g: Game, name: str, a: Area, mut text: str, hint: str = "") -> bool {
+    let id = scene_ui_id(name)
+    let active = u.focus == id
+    scene_ui_box(u, mut g, a, active)
+    let inside = area(a.x + 8.0f32, a.y, a.w - 16.0f32, a.h)
+    if u.click(name, a) && !active { scene_ui_write(mut u, id, text); scene_ui_line(mut u, mut g, inside); u.edit.at = a; return false }
+    if !active { if text == "" { u.say(mut g, hint, inside, tint: u.tone.quiet) } else { u.say(mut g, text, inside) }; return false }
+    let keep = true
+    let done = scene_ui_keys(mut u, g, mut keep)
+    scene_ui_line(mut u, mut g, inside)
+    if !done || !keep || u.edit.text == text { return false }
+    text = u.edit.text.clone()
+    true
+}
+/// Begins to write in the field of this name, as if it had been clicked. Before the field itself; again and again does no harm.
+pub fn Ui.write_in(mut u: Ui, name: str, text: str) { let id = scene_ui_id(name); if u.focus != id { scene_ui_write(mut u, id, text); u.edit.at = area(-10000.0, -10000.0, 0.0, 0.0); u.edit.mark = 0 } }
+/// What stands in a field that is written in right now, for searching while somebody types.
+pub fn Ui.text_now(u: Ui, name: str) -> Option<str> { if u.focus == scene_ui_id(name) { .Some(u.edit.text.clone()) } else { .None } }
+
+pub struct UiNumber {
+    /// What it changes by when the mouse goes one dot to the side.
+    pub step: f32 = 0.05
+    pub least: f32 = -1000000.0
+    pub most: f32 = 1000000.0
+    /// A letter before it, and its colour.
+    pub lead: str = ""
+    pub lead_tint: u32 = 0
+    pub unit: str = ""
+    pub digits: u64 = 3
+    /// The chosen things differ here.
+    pub mixed: bool = false
+}
+
+/// A number that is dragged to the side, or clicked and written. Shift goes finer, Ctrl coarser. True when it changed.
+pub fn Ui.number(mut u: Ui, mut g: Game, name: str, a: Area, mut v: f32, how: UiNumber = UiNumber {}) -> bool {
+    let id = scene_ui_id(name)
+    let active = u.focus == id
+    scene_ui_box(u, mut g, a, active)
+    let before = v
+    let lead: f32 = if how.lead == "" { 8.0 } else { std.f32.max(u.wide(mut g, how.lead) + 13.0f32, 20.0) }
+    if how.lead != "" { u.say(mut g, how.lead, area(a.x + 7.0f32, a.y, 0.0, a.h), tint: if how.lead_tint == 0u32 { u.tone.quiet } else { how.lead_tint }) }
+    let inside = area(a.x + lead, a.y, a.w - lead - 6.0f32, a.h)
+    let shown: str = ""
+    shown.push_f64_trimmed(v.to_f64(), std.num.min(how.digits, 6).to_u8())
+    if shown == "-0" { shown = "0" }
+    if active {
+        let keep = true
+        let done = scene_ui_keys(mut u, g, mut keep)
+        scene_ui_line(mut u, mut g, inside)
+        u.edit.at = a
+        if done && keep { if scene_ui_sum(u.edit.text) is .Some(n) { if u.edit.text != shown || how.mixed { v = std.f32.clamp(n, how.least, how.most) } } }
+        return v != before
+    }
+    if u.reaches(a) && u.began { u.pull = UiPull { id, x: u.x, from: v } }
+    let clicked = u.click(name, a)
+    if u.pull.id == id {
+        let way = u.x - u.pull.x
+        if way.abs() > 3.0f32 { u.pull.moved = true }
+        if u.pull.moved && u.down {
+            let step = how.step * if g.held(KEY_SHIFT) { 0.1f32 } else if g.held(KEY_CONTROL) { 10.0f32 } else { 1.0f32 }
+            // On whole steps, so that round numbers are met.
+            v = std.f32.clamp(std.f32.round((u.pull.from + way * step) / step) * step, how.least, how.most)
+        }
+        if !u.down { u.pull.id = 0; if !u.pull.moved && clicked { scene_ui_write(mut u, id, shown); u.edit.at = a } }
+    }
+    if how.mixed { u.say(mut g, "\u{2013}", inside, tint: u.tone.quiet) } else {
+        u.say(mut g, shown, inside)
+        if how.unit != "" { let w = u.wide(mut g, shown); if inside.w > w + 24.0f32 { u.say(mut g, how.unit, inside, tint: u.tone.quiet, side: .Right) } }
+    }
+    v != before
+}
+
+/// A number, or a short sum such as `2+0.5` or `90/4`.
+priv fn scene_ui_sum(text: str) -> Option<f32> {
+    let s = text.trim().replace(",", ".")
+    if (std.num.parse_f32(s) catch { _ => std.f32.NAN }).is_finite() { return .Some(std.num.parse_f32(s) ?? 0.0f32) }
+    let i = s.len()
+    // From the right, first plus and minus, then times and by: so 1+2*3 is 7.
+    for round in 0..2 {
+        i = s.len()
+        while i > 1 {
+            i -= 1
+            let c = s.byte(i)
+            if if round == 0 { c == 43u8 || c == 45u8 } else { c == 42u8 || c == 47u8 } {
+                let (l, r) = (scene_ui_sum(s[0..i]), scene_ui_sum(s[i + 1..s.len()]))
+                if l is .Some(l) { if r is .Some(r) {
+                    let n = if c == 43u8 { l + r } else if c == 45u8 { l - r } else if c == 42u8 { l * r } else { l / r }
+                    return if n.is_finite() { .Some(n) } else { .None }
+                } }
+            }
+        }
+    }
+    .None
+}
+
+/// A number between two ends, on a line, and written out behind it. True when it changed.
+pub fn Ui.slider(mut u: Ui, mut g: Game, name: str, a: Area, mut v: f32, least: f32, most: f32, mixed: bool = false) -> bool {
+    let fine: f32 = if most - least < 0.5f32 { 1000.0 } else { 100.0 }
+    let before = v
+    let line = area(a.x + 6.0f32, a.y, a.w - 70.0f32, a.h)
+    let _ = u.click("$name line", line)
+    if u.sunk("$name line") && u.down { v = std.f32.clamp(least + (u.x - line.x) / line.w * (most - least), least, most); v = std.f32.round(v * fine) / fine }
+    let part = std.f32.clamp((v - least) / (most - least), 0.0, 1.0)
+    let y = a.y + a.h / 2.0f32
+    u.fill(mut g, area(line.x, y - 1.5f32, line.w, 3.0), u.tone.over, 1.5)
+    u.fill(mut g, area(line.x, y - 1.5f32, line.w * part, 3.0), u.tone.quiet, 1.5)
+    g.circle(line.x + line.w * part, y, if u.reaches(line) || u.sunk("$name line") { 6.0f32 } else { 5.0f32 }, u.tone.text)
+    let changed = v != before
+    if u.number(mut g, name, area(a.x + a.w - 52.0f32, a.y, 52.0, a.h), mut v, step: (most - least) / 200.0f32, least: least, most: most, digits: if fine > 100.0f32 { 3 } else { 2 }, mixed: mixed) { changed = true }
+    changed
+}
+
+/// A box to tick, with its words. True when it changed.
+pub fn Ui.tick(mut u: Ui, mut g: Game, words: str, a: Area, mut on: bool, name: str = "") -> bool {
+    let changed = u.click(if name == "" { words } else { name }, a)
+    if changed { on = !on }
+    let b = area(a.x, std.f32.round(a.y + a.h / 2.0f32 - 8.0f32), 16.0, 16.0)
+    u.fill(mut g, b, if on { u.tone.red } else if u.reaches(a) { u.tone.over } else { u.tone.field }, 3.0)
+    if !on { u.frame(mut g, b, u.tone.over, 3.0) }
+    if on { let t = u.tone.text; g.line(b.x + 4.0f32, b.y + 8.5f32, b.x + 7.0f32, b.y + 11.5f32, 1.6, t); g.line(b.x + 7.0f32, b.y + 11.5f32, b.x + 12.0f32, b.y + 5.0f32, 1.6, t) }
+    u.say(mut g, words, area(a.x + 24.0f32, a.y, a.w - 24.0f32, a.h))
+    changed
+}

@@ -1,0 +1,154 @@
+/// What is under the mouse, and choosing by click and by frame.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum DragKind { None, Look, Around, Along, Frame, Handle, Body, Paint, Row, File }
+
+/// Where a thing stood when the drag began.
+@derive(Copy)
+struct Start { i: u64, at: games.V3, turn: games.V3, size: games.V3, zoom: f32, reach: f32, stood: games.ScenePlace, up: games.ScenePlace }
+
+pub struct Drag {
+    kind: DragKind = .None
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Which handle, and what the mouse meant when it began.
+    axis: u32 = 0
+    from: f32 = 0.0
+    from_at: games.V3 = games.V3 {}
+    moved: bool = false
+    starts: Vec<Start> = []
+    /// What the values are now, for the words beside the mouse.
+    told: str = ""
+}
+
+fn begin_drag(mut e: Edit, kind: DragKind, g: games.Game) { e.drag = Drag { kind, x: g.touch.x, y: g.touch.y } }
+
+/// Remembers how the chosen things stand.
+fn remember(mut e: Edit) {
+    e.drag.starts.clear()
+    for i in tops(e) {
+        if e.doc.things[i].locked || e.doc.things[i].kind.flat() != e.flat { continue }
+        let (stood, up) = (stands(e, i), stands_up(e, i))
+        let t = e.doc.things[i]
+        let s = Start { i, at: t.at, turn: t.turn, size: t.size, zoom: t.zoom, reach: t.reach, stood, up }
+        e.drag.starts.push(s)
+    }
+}
+
+/// The box of a flat thing around its own place, before its zoom counts: where its middle is and how large it is. In dots of the page.
+fn flat_box(e: Edit, i: u64) -> (f32, f32, f32, f32) {
+    let .Some(k) = shown(e, i) else { return (0.0, 0.0, 0.0, 0.0) }
+    let s = e.level.places[k].spot.size
+    let (w, h) = e.level.flat_size(k)
+    let kind = e.doc.things[i].kind
+    if kind is .Group2 | .Inner2 { return (0.0, 0.0, 32.0f32 / e.page.zoom, 32.0f32 / e.page.zoom) }
+    if kind == .Camera2 { return (0.0, 0.0, e.doc.world.page_w * s, e.doc.world.page_h * s) }
+    // A map lies with its corner at its place, words begin there.
+    if kind == .Tiles { return (w * s / 2.0f32, h * s / 2.0f32, w * s, h * s) }
+    if kind == .Words {
+        let wide = (std.text.char_count(e.doc.things[i].words)).to_f32() * h * 0.5f32
+        let x = match e.doc.things[i].side { .Left => wide / 2.0f32, .Middle => 0.0f32, .Right => -wide / 2.0f32 }
+        return (x * s, 0.0, wide * s, h * 1.3f32 * s)
+    }
+    (0.0, 0.0, w * s, h * s)
+}
+
+/// The things under a place of the window, the nearest first.
+fn under(e: Edit, g: games.Game, x: f32, y: f32) -> Option<u64> {
+    if e.flat {
+        let (wx, wy) = page_camera(e, g).to_world(x, y)
+        let (best, best_z): (Option<u64>, f32) = (.None, 0.0)
+        for i in 0..e.doc.things.len() {
+            let t = e.doc.things[i]
+            if !t.kind.flat() || t.locked || e.doc.unseen(i) { continue }
+            let (bx, by, w, h) = flat_box(e, i)
+            let s = stands(e, i).spot
+            let (sin, cos) = std.f32.sin_cos(-s.turn)
+            let (dx, dy) = (wx - s.x, wy - s.y)
+            let (px, py) = (dx * cos - dy * sin - bx, dx * sin + dy * cos - by)
+            if t.kind == .Camera2 {
+                // Only its edge, or nothing on the page could be chosen.
+                let (ax, ay) = ((px.abs() - w / 2.0f32).abs() * e.page.zoom, (py.abs() - h / 2.0f32).abs() * e.page.zoom)
+                if !((ax < 5.0f32 && py.abs() < h / 2.0f32) || (ay < 5.0f32 && px.abs() < w / 2.0f32)) { continue }
+            } else if t.kind == .Tiles {
+                if px.abs() > w / 2.0f32 || py.abs() > h / 2.0f32 { continue }
+                let (c, r) = (((px / w + 0.5f32) * t.cols.to_f32()).to_u64(), ((py / h + 0.5f32) * t.rows.to_f32()).to_u64())
+                // Through its holes the mouse reaches what lies behind.
+                if c >= t.cols || r >= t.rows || t.cells[r * t.cols + c] == 0u32 { continue }
+            } else if px.abs() > std.f32.max(w / 2.0f32, 3.0) || py.abs() > std.f32.max(h / 2.0f32, 3.0) { continue }
+            if best is .None || t.at.z >= best_z { best = .Some(i); best_z = t.at.z }
+        }
+        return best
+    }
+    // Things without a shape are chosen by their sign.
+    let (sign, sign_far): (Option<u64>, f32) = (.None, 14.0)
+    for i in 0..e.doc.things.len() {
+        let kind = e.doc.things[i].kind
+        if !(kind is .Lamp | .Camera | .Group | .Inner) || e.doc.things[i].locked || e.doc.unseen(i) || !has_sign(e, i) { continue }
+        if on_page(g, stands(e, i).place) is .Some((px, py, _)) { let d = std.f32.hypot(px - x, py - y); if d < sign_far { sign_far = d; sign = .Some(i) } }
+    }
+    if sign is .Some(_) { return sign }
+    let (from, way) = ray(g, x, y)
+    let (best, near): (Option<u64>, f32) = (.None, 100000.0)
+    for k in 0..e.level.things.len() {
+        if !e.level.things[k].kind.solid() || !e.level.seen(k) || e.doc.things[e.level.from[k]].locked { continue }
+        if e.level.hit(k, from, way) is .Some(t) { if t < near { near = t; best = .Some(e.level.from[k]) } }
+    }
+    best
+}
+
+/// A click into the view, and the frame that begins on nothing.
+fn pick(mut e: Edit, g: games.Game) {
+    if e.drag.kind == .None && e.ui.free() && g.touch.began && !g.held(games.KEY_ALT) && !(e.flat && g.held(games.KEY_SPACE)) {
+        let hit = under(e, g, g.touch.x, g.touch.y)
+        let more = g.held(games.KEY_SHIFT) || g.held(games.KEY_CONTROL)
+        if hit is .Some(i) {
+            // On the page a thing is moved by itself, without its handles.
+            if e.flat && !more {
+                if !is_chosen(e, i) { choose(mut e, i) }
+                begin_drag(mut e, .Body, g)
+                remember(mut e)
+                e.drag.from_at = page_point(e, g)
+                return
+            }
+        }
+        begin_drag(mut e, .Frame, g)
+    }
+    if e.drag.kind == .Body {
+        if (g.touch.x - e.drag.x).abs() + (g.touch.y - e.drag.y).abs() > 4.0f32 { e.drag.moved = true }
+        if e.drag.moved { let by = page_point(e, g).minus(e.drag.from_at); move_all(mut e, g, by, 0u32) }
+        if !g.touch.down { if !e.drag.moved { if under(e, g, g.touch.x, g.touch.y) is .Some(i) { choose(mut e, i) } }; e.drag.kind = .None }
+        return
+    }
+    if e.drag.kind != .Frame { return }
+    let (x, y) = (g.touch.x, g.touch.y)
+    if (x - e.drag.x).abs() + (y - e.drag.y).abs() > 6.0f32 { e.drag.moved = true }
+    if g.touch.down { return }
+    e.drag.kind = .None
+    let more = g.held(games.KEY_SHIFT) || g.held(games.KEY_CONTROL)
+    if !e.drag.moved {
+        let hit = under(e, g, x, y)
+        if hit is .Some(i) { if more { choose_too(mut e, i) } else { choose(mut e, i) } } else if !more { choose_none(mut e) }
+        return
+    }
+    if !more { choose_none(mut e) }
+    let a = frame_area(e, g)
+    for i in 0..e.doc.things.len() {
+        let kind = e.doc.things[i].kind
+        if kind.flat() != e.flat || e.doc.things[i].locked || e.doc.unseen(i) || is_chosen(e, i) { continue }
+        let at: Option<(f32, f32)> = if e.flat {
+            let (bx, by, _, _) = flat_box(e, i)
+            let s = stands(e, i).spot
+            let (sin, cos) = std.f32.sin_cos(s.turn)
+            .Some(page_camera(e, g).to_page(s.x + bx * cos - by * sin, s.y + bx * sin + by * cos))
+        } else if on_page(g, stands(e, i).place) is .Some((px, py, _)) { .Some((px, py)) } else { .None }
+        if at is .Some((px, py)) { if a.holds(px, py) { e.chosen.push(i) } }
+    }
+}
+fn frame_area(e: Edit, g: games.Game) -> games.Area {
+    let (x, y) = (std.f32.min(e.drag.x, g.touch.x), std.f32.min(e.drag.y, g.touch.y))
+    games.area(x, y, (e.drag.x - g.touch.x).abs(), (e.drag.y - g.touch.y).abs())
+}
+/// Where on the page the mouse is.
+fn page_point(e: Edit, g: games.Game) -> games.V3 { let (x, y) = page_camera(e, g).to_world(g.touch.x, g.touch.y); games.v3(x, y, 0.0) }

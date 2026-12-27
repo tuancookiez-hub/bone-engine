@@ -1,0 +1,185 @@
+/// The state of the editor: the scene that is open, what is chosen, and what can be undone.
+///
+/// Whoever changes `doc` says so with `touch(mut e, "Move")`. When the mouse is let go, all that happened since becomes one step to undo.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum Tool { Move, Turn, Size, Paint }
+
+/// One step back: the scene and the choice as they were before.
+struct Step { what: str, doc: games.Scene, chosen: Vec<u64> }
+
+@derive(Copy, Eq)
+pub enum Ask { None, Leave, Name, Open, Fresh, Help }
+/// What was asked for, while the question about unsaved work stands.
+@derive(Copy, Eq)
+pub enum Then { None, Close, Scene, NewScene, Project, Fresh }
+
+pub struct Edit {
+    ui: games.Ui
+    /// The folder of the project, and where its files for the game lie.
+    project: str = ""
+    assets: str = ""
+    /// The open file, from `assets`. Empty: never saved.
+    file: str = ""
+    doc: games.Scene = games.Scene.new()
+    level: games.Level = games.Level.new("")
+    /// The level has to be made again from the scene.
+    stale: bool = true
+    /// The last one is the first among them: its values are shown and the handles stand at it.
+    chosen: Vec<u64> = []
+    /// The row "World" is chosen.
+    world: bool = false
+
+    tool: Tool = .Move
+    flat: bool = false
+    snap: bool = true
+    /// Metres, degrees and dots.
+    snap_move: f32 = 0.25
+    snap_turn: f32 = 15.0
+    snap_dots: f32 = 8.0
+    /// The handles stand as the thing stands, not as the world.
+    own: bool = false
+    grid: bool = true
+
+    // The camera in 3D goes around `middle`, that far from it.
+    middle: games.V3 = games.V3 {}
+    round: f32 = 0.6
+    high: f32 = 0.45
+    far: f32 = 12.0
+    page: games.Camera = games.Camera.new(1280.0, 720.0)
+    fitted: bool = false
+    /// Where the scene is seen, between the panels.
+    view: games.Area = games.Area {}
+    drag: Drag = Drag {}
+    /// The handle under the mouse.
+    near: u32 = 0
+
+    undo: Vec<Step> = []
+    redo: Vec<Step> = []
+    before: games.Scene = games.Scene.new()
+    before_chosen: Vec<u64> = []
+    touched: str = ""
+    /// The text of the file as it was last saved or opened, to know whether something is unsaved.
+    saved: str = ""
+    unsaved: bool = false
+    clip: Vec<Vec<games.SceneThing>> = []
+
+    playing: bool = false
+    paused: bool = false
+    alone: games.Level = games.Level.new("")
+
+    note: str = ""
+    note_bad: bool = false
+    note_time: f32 = 0.0
+    ask: Ask = .None
+    then: Then = .None
+    then_file: str = ""
+    quit: bool = false
+
+    tree: Tree = Tree {}
+    files: Files = Files {}
+    tiles: Brush
+    fresh: Fresh = Fresh {}
+    recent: Vec<str> = []
+    /// It runs by a script: what it was opened with is not remembered.
+    tried: bool = false
+    /// For a second click soon after the first.
+    clicked: str = ""
+    clicked_at: f64 = 0.0
+}
+
+/// Says what was changed. Several changes until the mouse is let go are one step.
+fn touch(mut e: Edit, what: str) { e.touched = what.clone(); e.stale = true }
+
+/// At the end of each picture: makes a step of what was changed.
+fn settle(mut e: Edit, down: bool) {
+    if e.touched == "" { e.before_chosen = e.chosen.clone(); return }
+    if down || e.ui.choosing() || e.playing { return }
+    let old = std.mem.replace(mut e.before, e.doc.clone())
+    e.undo.push(Step { what: e.touched.clone(), doc: old, chosen: e.before_chosen.clone() })
+    if e.undo.len() > 200 { let _ = e.undo.try_remove(0) }
+    e.redo.clear()
+    e.touched = ""
+    e.before_chosen = e.chosen.clone()
+    e.unsaved = e.doc.text() != e.saved
+}
+
+/// The scene was opened or made anew: nothing to undo.
+fn settle_fresh(mut e: Edit) {
+    e.before = e.doc.clone()
+    e.saved = e.doc.text()
+    e.unsaved = false
+    e.undo.clear()
+    e.redo.clear()
+    e.touched = ""
+    e.chosen.clear()
+    e.before_chosen.clear()
+    e.world = false
+    e.stale = true
+}
+
+fn go_back(mut e: Edit) {
+    let n = e.undo.len()
+    if n == 0 { say(mut e, "Nothing to undo"); return }
+    let s = std.Vec.pop(mut e.undo) catch { _ => return }
+    let now = std.mem.replace(mut e.doc, s.doc.clone())
+    e.redo.push(Step { what: s.what.clone(), doc: now, chosen: e.chosen.clone() })
+    e.chosen = s.chosen.clone()
+    say(mut e, "Undone: ${s.what}")
+    settled_again(mut e)
+}
+fn go_on(mut e: Edit) {
+    if e.redo.len() == 0 { say(mut e, "Nothing to redo"); return }
+    let s = std.Vec.pop(mut e.redo) catch { _ => return }
+    let now = std.mem.replace(mut e.doc, s.doc.clone())
+    e.undo.push(Step { what: s.what.clone(), doc: now, chosen: e.chosen.clone() })
+    e.chosen = s.chosen.clone()
+    say(mut e, "Done again: ${s.what}")
+    settled_again(mut e)
+}
+priv fn settled_again(mut e: Edit) {
+    e.before = e.doc.clone()
+    e.before_chosen = e.chosen.clone()
+    e.touched = ""
+    e.stale = true
+    e.unsaved = e.doc.text() != e.saved
+}
+
+/// A short word at the lower edge of the view.
+fn say(mut e: Edit, words: str, bad: bool = false) { e.note = words.clone(); e.note_bad = bad; e.note_time = if bad { 8.0 } else { 3.0 } }
+
+/// Whether this click came soon after one on the same thing.
+fn twice(mut e: Edit, g: games.Game, what: str) -> bool {
+    let yes = e.clicked == what && g.time - e.clicked_at < 0.4
+    e.clicked = if yes { "" } else { what.clone() }
+    e.clicked_at = g.time
+    yes
+}
+
+// ---- what is chosen
+
+fn first(e: Edit) -> Option<u64> { if e.chosen.len() == 0 { .None } else { .Some(e.chosen[e.chosen.len() - 1]) } }
+fn is_chosen(e: Edit, i: u64) -> bool { e.chosen.contains(i) }
+fn choose(mut e: Edit, i: u64) { e.chosen.clear(); e.chosen.push(i); e.world = false }
+fn choose_none(mut e: Edit) { e.chosen.clear(); e.world = false }
+/// Adds one to the choice, or takes it out.
+fn choose_too(mut e: Edit, i: u64) {
+    e.world = false
+    if e.chosen.find_index({ c => c == i }) is .Some(k) { let _ = e.chosen.try_remove(k) } else { e.chosen.push(i) }
+}
+/// Those that hang on nothing else that is chosen, in the order of the tree: what happens to them happens to the others too.
+fn tops(e: Edit) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..e.doc.things.len() {
+        if !e.chosen.contains(i) { continue }
+        if !(e.chosen.any { c => e.doc.under(i, c) }) { out.push(i) }
+    }
+    out
+}
+/// The number in the level of a thing of the scene: inner scenes bring things of their own in between.
+fn shown(e: Edit, i: u64) -> Option<u64> { e.level.from.find_index { f => f == i } }
+/// Where a thing of the scene stands.
+fn stands(e: Edit, i: u64) -> games.ScenePlace { if shown(e, i) is .Some(k) { if k < e.level.places.len() { return e.level.places[k] } }; games.ScenePlace {} }
+/// Where that stands on which it hangs.
+fn stands_up(e: Edit, i: u64) -> games.ScenePlace { if e.doc.things[i].parent is .Some(p) { stands(e, p) } else { games.ScenePlace {} } }

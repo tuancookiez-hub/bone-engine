@@ -1,0 +1,264 @@
+/// A scene that is shown: `Scene` with its models, pictures and maps on the card.
+///
+///     let level = g.scene("level1.scene")
+///     while g.next() {
+///         if level.find("Door") is .Some(door) { level.things[door].turn.y += 90.0f32 * g.step }
+///         level.play(g.step)                      // its bodies fall and push each other: games/scene_play.blood
+///         g.show_scene(mut level)
+///         g.write("Hello", 40.0, 40.0)
+///         g.show()
+///     }
+///
+/// `level.load(mut g, "level2.scene")` goes on to another one and keeps what is on the card already. A broken file is written out with its line, stands in
+/// `level.trouble`, and gives an empty level.
+///
+/// Things of a scene inside a scene have the names of both: `level.find("Tree 2/Leaves")`.
+namespace games
+
+/// What a thing needs from the card.
+@derive(Copy)
+struct SceneLook { model: Option<u64> = .None, cut: Option<Cut> = .None }
+priv struct SceneOnCard { key: str, model: Model, mesh: Mesh }
+priv struct SceneCut { key: str, cut: Cut, found: bool }
+
+pub struct Level {
+    pub things: Vec<SceneThing> = []
+    pub world: SceneWorld = SceneWorld {}
+    /// Why the file could not be used, or "".
+    pub trouble: str = ""
+    /// Where files lie. Empty: as for `g.image`.
+    pub folder: str = ""
+    /// Where each thing stands, as of the last `follow` or `show_scene`.
+    pub places: Vec<ScenePlace> = []
+    /// For each thing, which one of the scene's own it came from: for all things of an inner scene the thing that brought it in.
+    pub from: Vec<u64> = []
+    /// Asks for `show_scene` without a camera of the scene: the camera of the game stays.
+    pub own_eye: bool = false
+    priv looks: Vec<SceneLook> = []
+    priv models: Vec<SceneOnCard> = []
+    priv cuts: Vec<SceneCut> = []
+    priv styles: Vec<(f32, TextStyle)> = []
+    priv order: Vec<u64> = []
+    priv stage: SceneStage = SceneStage {}
+}
+
+pub fn Level.new(folder: str = "") -> Level { Level { folder: folder.clone() } }
+
+/// Loads a scene file, from where `g.image` finds its files.
+pub fn Game.scene(mut g: Game, name: str) -> Level needs { Machine } {
+    let l = Level.new()
+    let _ = l.load(mut g, name)
+    l
+}
+
+/// Another scene in place of this one. False when the file is missing or broken.
+pub fn Level.load(mut l: Level, mut g: Game, name: str) -> bool needs { Machine } {
+    let read = scene_file(l.folder, name)
+    l.trouble = ""
+    match read {
+        .Ok(s) => { l.take(mut g, s); true }
+        .Err(why) => {
+            std.sys.Stdio.eprintln("$name: $why")
+            l.take(mut g, Scene {})
+            l.trouble = "$name: $why"
+            false
+        }
+    }
+}
+
+priv fn scene_path(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "$folder/$name" } }
+
+/// A scene from its file, or why not.
+pub fn scene_file(folder: str, name: str) -> Result<Scene, str> needs { Machine } {
+    let .Some(bytes) = start_file(scene_path(folder, name)) else { return .Err("not found") }
+    let text = bytes.to_str() catch { _ => return .Err("this is not a text") }
+    let s = Scene.read(text) catch { e => return .Err("$e") }
+    .Ok(s)
+}
+
+/// Shows `s` from now on. Models and pictures that are there already are used again.
+pub fn Level.take(mut l: Level, mut g: Game, s: Scene) needs { Machine } {
+    l.things.clear()
+    l.from.clear()
+    l.looks.clear()
+    l.stage = SceneStage {}
+    l.world = s.world.clone()
+    let path: Vec<str> = []
+    scene_expand(mut l, s, .None, "", .None, mut path)
+    for i in 0..l.things.len() {
+        let look = scene_dress(mut l, mut g, i)
+        l.looks.push(look)
+    }
+    l.follow()
+}
+
+/// Puts the things of a scene in, and after each scene inside it those of that one.
+priv fn scene_expand(mut l: Level, s: Scene, parent: Option<u64>, before: str, from: Option<u64>, mut path: Vec<str>) needs { Machine } {
+    // Things of inner scenes come in between, so numbers change.
+    let now: Vec<u64> = []
+    for i in 0..s.things.len() {
+        let t = s.things[i].clone()
+        t.parent = if t.parent is .Some(p) { Option.Some(now[p]) } else { parent }
+        if before != "" { t.name = "$before${t.name}" }
+        let at = l.things.len()
+        now.push(at)
+        let own = from ?? i
+        l.from.push(own)
+        let inner = (t.kind is .Inner | .Inner2) && t.file != ""
+        let (name, file) = (t.name.clone(), t.file.clone())
+        // An inner scene grows with its own size, and all of it follows.
+        if inner { t.zoom *= t.size.x }
+        l.things.push(t)
+        if !inner { continue }
+        if path.contains(file) || path.len() >= 16 { l.trouble = "$file: a scene cannot stand inside itself"; continue }
+        match scene_file(l.folder, file) {
+            .Ok(more) => {
+                path.push(file)
+                scene_expand(mut l, more, .Some(at), "$name/", .Some(own), mut path)
+                path.truncate(path.len() - 1)
+            }
+            .Err(why) => { l.trouble = "$file: $why" }
+        }
+    }
+}
+
+/// Brings what a thing needs to the card, or finds it there.
+priv fn scene_dress(mut l: Level, mut g: Game, i: u64) -> SceneLook needs { Machine } {
+    let (kind, file, crisp) = (l.things[i].kind, l.things[i].file.clone(), l.things[i].crisp)
+    if kind is .Picture | .Tiles { return if file == "" { SceneLook {} } else { SceneLook { cut: .Some(scene_cut(mut l, mut g, file, crisp)) } } }
+    if !kind.solid() { return SceneLook {} }
+    let key = "${kind.word()}|$file|$crisp"
+    if (l.models.find_index { m => m.key == key }) is .Some(n) { return SceneLook { model: .Some(n) } }
+    let sheet: Option<Sheet> = .None
+    if file != "" && kind != .Model { sheet = .Some(scene_cut(mut l, mut g, file, crisp).sheet) }
+    let mesh = kind.mesh()
+    let model = g.model(mesh, sheet)
+    l.models.push(SceneOnCard { key, model, mesh })
+    SceneLook { model: .Some(l.models.len() - 1) }
+}
+priv fn scene_cut(mut l: Level, mut g: Game, file: str, crisp: bool) -> Cut needs { Machine } {
+    let key = "$file|$crisp"
+    if (l.cuts.find_index { c => c.key == key }) is .Some(n) { return l.cuts[n].cut }
+    let cut = g.image(scene_path(l.folder, file), !crisp)
+    l.cuts.push(SceneCut { key, cut, found: true })
+    cut
+}
+
+/// Forgets a picture, so that a file that was changed is read again. The card keeps the old one until the end.
+pub fn Level.forget(mut l: Level, file: str) {
+    let kept: Vec<SceneCut> = []
+    for c in move std.mem.take(mut l.cuts) { if !c.key.starts_with("$file|") { kept.push(c) } }
+    l.cuts = kept
+    let models: Vec<SceneOnCard> = []
+    for m in move std.mem.take(mut l.models) { if m.key.contains("|$file|") && file != "" { models.push(SceneOnCard { key: "", model: m.model, mesh: m.mesh }) } else { models.push(m) } }
+    l.models = models
+}
+
+pub fn Level.find(l: Level, name: str) -> Option<u64> { l.things.find_index { t => t.name == name } }
+
+/// Works out where everything stands. `show_scene` does it too.
+pub fn Level.follow(mut l: Level) { scene_places(l.things.view_of(), mut l.places) }
+
+/// Whether a thing is seen: neither it nor what it hangs on is hidden.
+pub fn Level.seen(l: Level, i: u64) -> bool {
+    let at = i
+    while true {
+        if l.things[at].hidden { return false }
+        let .Some(p) = l.things[at].parent else { return true }
+        at = p
+    }
+    true
+}
+
+/// How large a flat thing is before its zoom: that of its file when it has none of its own.
+pub fn Level.flat_size(l: Level, i: u64) -> (f32, f32) {
+    let t = l.things[i]
+    if t.kind == .Tiles { return (t.size.x * t.cols.to_f32(), t.size.y * t.rows.to_f32()) }
+    if t.kind == .Circle { return (t.size.x, t.size.x) }
+    if t.kind == .Picture {
+        let (w, h): (f32, f32) = if l.looks[i].cut is .Some(c) { (c.w, c.h) } else { (64.0f32, 64.0f32) }
+        return (if t.size.x == 0.0f32 { w } else { t.size.x }, if t.size.y == 0.0f32 { h } else { t.size.y })
+    }
+    (t.size.x, t.size.y)
+}
+/// The mesh of a thing, for rays.
+pub fn Level.mesh(l: Level, i: u64) -> Option<Mesh> { if l.looks[i].model is .Some(n) { .Some(l.models[n].mesh.clone()) } else { .None } }
+/// How far along `way` a line first meets a thing.
+pub fn Level.hit(l: Level, i: u64, from: V3, way: V3) -> Option<f32> {
+    let .Some(n) = l.looks[i].model else { return .None }
+    let (p, size) = (l.places[i], l.solid_size(i))
+    if size.x == 0.0f32 || size.y == 0.0f32 || size.z == 0.0f32 { return .None }
+    // In the thing's own space, where its shape is one metre large.
+    let back = scene_back(p.spin)
+    let (f, w) = (back.turn(from.minus(p.place)), back.turn(way))
+    l.models[n].mesh.hit(v3(f.x / size.x, f.y / size.y, f.z / size.z), v3(w.x / size.x, w.y / size.y, w.z / size.z))
+}
+/// How large a solid thing is in the world.
+pub fn Level.solid_size(l: Level, i: u64) -> V3 {
+    let (s, k) = (l.things[i].size, l.places[i].zoom)
+    v3(s.x * k, if l.things[i].kind == .Floor { k } else { s.y * k }, s.z * k)
+}
+
+/// The first camera that is seen, in 3D.
+pub fn Level.eye(l: Level) -> Option<Eye> {
+    for i in 0..l.things.len() { if l.things[i].kind == .Camera && l.seen(i) { return .Some(l.eye_of(i)) } }
+    .None
+}
+pub fn Level.eye_of(l: Level, i: u64) -> Eye {
+    let p = l.places[i]
+    Eye { wide: std.f32.clamp(l.things[i].wide, 5.0, 150.0) * SCENE_DEGREE, ..Eye.at(p.place, p.place.plus(p.spin.turn(v3(0.0, 0.0, -10.0)))) }
+}
+
+/// The first camera in 2D, or one that shows the page of the scene.
+pub fn Level.camera(l: Level, wide: f32, high: f32) -> Camera {
+    let c = Camera.new(wide, high)
+    c.zoom = fit(wide, high, l.world.page_w, l.world.page_h)
+    c.x = l.world.page_w / 2.0f32
+    c.y = l.world.page_h / 2.0f32
+    for i in 0..l.things.len() {
+        if l.things[i].kind != .Camera2 || !l.seen(i) { continue }
+        let s = l.places[i].spot
+        c.x = s.x
+        c.y = s.y
+        c.turn = s.turn
+        c.zoom *= if s.size > 0.0001f32 { 1.0f32 / s.size } else { 1.0f32 }
+        break
+    }
+    c
+}
+
+/// Shows all of it, through its own cameras.
+pub fn Game.show_scene(mut g: Game, mut l: Level) needs { Machine } {
+    l.follow()
+    if !l.own_eye { if l.eye() is .Some(e) { g.space.eye = e } }
+    g.show_solids(mut l)
+    let c = l.camera(g.wide, g.high)
+    g.show_flats(mut l, c)
+}
+
+/// Light, air and all things in 3D, seen by `g.space.eye`.
+pub fn Game.show_solids(mut g: Game, mut l: Level) {
+    let w = l.world.clone()
+    g.back = scene_rgb(w.back)
+    g.space.sun = w.sun()
+    g.space.sun_colour = scene_light(w.sun_colour)
+    g.space.sun_power = w.sun_power
+    g.space.shadows = w.shadows
+    g.space.shadow_reach = w.shadow_reach
+    g.space.sky = scene_light(w.sky)
+    g.space.ground = scene_light(w.ground)
+    g.space.fog = w.fog
+    g.space.lamps.clear()
+    for i in 0..l.things.len() {
+        let (kind, p) = (l.things[i].kind, l.places[i])
+        if !(kind.solid() || kind == .Lamp) || !l.seen(i) { continue }
+        if kind == .Lamp {
+            g.space.lamps.push(Lamp { place: p.place, colour: scene_light(l.things[i].colour), power: l.things[i].power * p.zoom, reach: l.things[i].reach * p.zoom })
+            continue
+        }
+        let .Some(n) = l.looks[i].model else { continue }
+        let size = l.solid_size(i)
+        g.solid(l.models[n].model, Solid { place: p.place, spin: p.spin, size, tint: scene_tint(l.things[i].colour), kind: made(l.things[i].rough, l.things[i].metal, l.things[i].glow) })
+    }
+}
+priv fn scene_light(c: u32) -> V3 { let (r, g, b) = scene_rgb(c); v3(r, g, b) }

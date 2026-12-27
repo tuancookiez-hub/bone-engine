@@ -1,0 +1,52 @@
+/// Writes a picture as a PNG file, not made small: for tools that make pictures.
+///
+///     std.sys.Fs.write("tiles.png", image.to_png())?
+namespace games
+
+pub fn Image.to_png(i: Image) -> Vec<u8> {
+    // Each row begins with a 0, and its dots are red, green, blue and how solid, not multiplied by it.
+    let raw: Vec<u8> = []
+    for y in 0u32..i.h {
+        raw.push(0u8)
+        for x in 0u32..i.w {
+            let d = i.at(x, y)
+            let a = d >> 24u32
+            for k in [0u32, 8u32, 16u32] { let c = (d >> k) & 255u32; raw.push(if a == 0u32 { 0u8 } else { std.num.min(c * 255u32 / a, 255u32).to_u8() }) }
+            raw.push(a.to_u8())
+        }
+    }
+    let packed: Vec<u8> = [0x78u8, 0x01u8]
+    let at: u64 = 0
+    while at < raw.len() {
+        let n = std.num.min(raw.len() - at, 65535)
+        packed.push(if at + n == raw.len() { 1u8 } else { 0u8 })
+        for v in [n, 65535 - n] { packed.push((v & 255).to_u8()); packed.push((v >> 8u64).to_u8()) }
+        for k in at..at + n { packed.push(raw[k]) }
+        at += n
+    }
+    let (a, b): (u32, u32) = (1, 0)
+    for v in raw { a = (a + v.to_u32()) % 65521u32; b = (b + a) % 65521u32 }
+    scene_png_long(mut packed, (b << 16u32) | a)
+    let out: Vec<u8> = [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8]
+    let head: Vec<u8> = []
+    scene_png_long(mut head, i.w)
+    scene_png_long(mut head, i.h)
+    for v in [8u8, 6u8, 0u8, 0u8, 0u8] { head.push(v) }
+    scene_png_piece(mut out, "IHDR", head.view_of())
+    scene_png_piece(mut out, "IDAT", packed.view_of())
+    scene_png_piece(mut out, "IEND", [])
+    out
+}
+priv fn scene_png_long(mut out: Vec<u8>, v: u32) { for k in [24u32, 16u32, 8u32, 0u32] { out.push(((v >> k) & 255u32).to_u8()) } }
+priv fn scene_png_piece(mut out: Vec<u8>, name: str, bytes: [u8]) {
+    scene_png_long(mut out, bytes.len().to_u32())
+    let sum: u32 = 0xffffffff
+    for b in std.bytes.of_str(name) { out.push(b); sum = scene_png_sum(sum, b) }
+    for b in bytes { out.push(b); sum = scene_png_sum(sum, b) }
+    scene_png_long(mut out, ~sum)
+}
+priv fn scene_png_sum(before: u32, b: u8) -> u32 {
+    let c = before ^ b.to_u32()
+    for _ in 0..8 { c = if c & 1u32 == 1u32 { (c >> 1u32) ^ 0xEDB88320u32 } else { c >> 1u32 } }
+    c
+}

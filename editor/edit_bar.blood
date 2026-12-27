@@ -1,0 +1,68 @@
+/// The bar at the top: file, steps back, tools, snapping, playing, 2D and 3D.
+namespace editor
+
+const BAR: f32 = 44.0
+
+priv fn stroke(e: Edit, mut g: games.Game, x: f32) { e.ui.fill(mut g, games.area(x, 12.0, 1.0, 20.0), games.tint(0.24, 0.24, 0.255)) }
+
+fn bar(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.Process } {
+    e.ui.panel(mut g, games.area(0.0, 0.0, g.wide, BAR))
+    e.ui.fill(mut g, games.area(0.0, BAR - 1.0f32, g.wide, 1.0), e.ui.tone.line)
+    let y: f32 = 8.0
+    let h: f32 = 28.0
+    if e.ui.button(mut g, "File", games.area(8.0, y, 50.0, h), quiet: true) { e.ui.open("file", 8.0, y + h + 4.0f32, ["New scene|Ctrl N", "Save|Ctrl S", "Save as\u{2026}", "-", "New project\u{2026}", "Open project\u{2026}", "-", "All keys|F1", "Close the editor"], 200.0) }
+    if e.ui.picked("file") is .Some(n) { file_menu(mut e, n) }
+    if e.ui.button(mut g, "", games.area(62.0, y, 30.0, h), sign: 0xE74Eu32, quiet: true, off: !e.unsaved && e.file != "", name: "Save", hint: "Save  (Ctrl S)") { save(mut e) }
+    if e.ui.button(mut g, "", games.area(94.0, y, 30.0, h), sign: 0xE7A7u32, quiet: true, off: e.undo.len() == 0, name: "Undo", hint: if e.undo.len() > 0 { "Undo: ${e.undo[e.undo.len() - 1].what}  (Ctrl Z)" } else { "Undo  (Ctrl Z)" }) { go_back(mut e) }
+    if e.ui.button(mut g, "", games.area(126.0, y, 30.0, h), sign: 0xE7A6u32, quiet: true, off: e.redo.len() == 0, name: "Redo", hint: if e.redo.len() > 0 { "Redo: ${e.redo[e.redo.len() - 1].what}  (Ctrl Y)" } else { "Redo  (Ctrl Y)" }) { go_on(mut e) }
+    let x = 172.0f32
+    let name = if e.file == "" { "New scene" } else { file_stem(e.file) }
+    let w = std.f32.min(e.ui.wide(mut g, name, true), LEFT - 20.0f32 - (x - 8.0f32))
+    e.ui.say(mut g, name, games.area(x, y, w, h), strong: true)
+    if e.unsaved { g.circle(x + w + 9.0f32, y + h / 2.0f32 + 1.0f32, 3.5, e.ui.tone.red_over); e.ui.hint(games.area(x, y, w + 16.0f32, h), "There is something unsaved") }
+
+    x = LEFT + 12.0f32
+    let tools: [(Tool, u32, str, str); 4] = [(.Move, 0xE7C2, "Move", "Move  (W)"), (.Turn, 0xE7AD, "Turn", "Turn  (E)"), (.Size, 0xE740, "Resize", "Resize  (R)"), (.Paint, 0xE771, "Paint", "Paint tiles  (B)")]
+    for k in 0..tools.len() {
+        let (tool, sign, word, hint) = tools[k]
+        if tool == .Paint && !e.flat { continue }
+        let w = e.ui.wide(mut g, word) + 38.0f32
+        if e.ui.button(mut g, word, games.area(x, y, w, h), sign: sign, on: e.tool == tool, quiet: e.tool != tool, hint: hint.clone()) { e.tool = tool }
+        x += w + 4.0f32
+    }
+    if !e.flat && e.tool == .Paint { e.tool = .Move }
+    stroke(e, mut g, x + 4.0f32)
+    x += 13.0f32
+    if e.ui.button(mut g, "Snap", games.area(x, y, 70.0, h), sign: 0xE80Au32, on: e.snap, quiet: !e.snap, hint: "Move in whole steps. Ctrl does the opposite") { e.snap = !e.snap }
+    x += 74.0f32
+    let step = games.area(x, y + 1.0f32, 74.0, 26.0)
+    if e.tool == .Turn { let _ = e.ui.number(mut g, "snap turn", step, mut e.snap_turn, step: 0.5, least: 0.0, most: 180.0, digits: 1, unit: "\u{00b0}") }
+    else if e.flat { let _ = e.ui.number(mut g, "snap dots", step, mut e.snap_dots, step: 0.25, least: 1.0, most: 1000.0, digits: 0, unit: "dots") }
+    else { let _ = e.ui.number(mut g, "snap move", step, mut e.snap_move, step: 0.01, least: 0.01, most: 100.0, digits: 2, unit: "m") }
+    e.ui.hint(step, "How large one step is")
+    x += 84.0f32
+    if e.ui.button(mut g, if e.own { "Own axes" } else { "World axes" }, games.area(x, y, 82.0, h), quiet: true, name: "axes", hint: "Whether handles stand as the world or as the thing  (X)") { e.own = !e.own }
+    x += 88.0f32
+
+    let right = g.wide - 12.0f32
+    let two: u64 = if e.flat { 0 } else { 1 }
+    if e.ui.tabs(mut g, "view", games.area(right - 92.0f32, y + 1.0f32, 92.0, 26.0), ["2D", "3D"], mut two) { e.flat = two == 0; choose_none(mut e) }
+    let game = right - 92.0f32 - 14.0f32 - 104.0f32
+    if e.ui.button(mut g, "Start game", games.area(game, y, 104.0, h), sign: 0xE7FCu32, quiet: true, off: e.fresh.program == "", hint: if e.fresh.program == "" { "This project has no finished program yet: run its build.cmd" } else { "Starts ${e.fresh.program}" }) { start_program(mut e) }
+    // Play stands in the middle of the view, when there is room.
+    let middle = std.f32.max(e.view.x + e.view.w / 2.0f32 - 42.0f32, x + 10.0f32)
+    if e.ui.button(mut g, "Play", games.area(std.f32.min(middle, game - 94.0f32), y, 84.0, h), sign: 0xE768u32, red: true, hint: "Play this scene  (F5)") { play_begin(mut e, mut g) }
+}
+
+priv fn file_menu(mut e: Edit, n: u64) needs { games.Machine } {
+    match n {
+        0 => wish(mut e, .NewScene, "")
+        1 => save(mut e)
+        2 => { e.ask = .Name; e.fresh.name = file_stem(e.file) }
+        4 => wish(mut e, .Fresh, "")
+        5 => wish(mut e, .Project, "")
+        7 => { e.ask = .Help }
+        8 => wish(mut e, .Close, "")
+        _ => {}
+    }
+}

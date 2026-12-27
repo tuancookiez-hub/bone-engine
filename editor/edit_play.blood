@@ -1,0 +1,38 @@
+/// Playing a scene in the editor. The game gets a copy of the scene, so afterwards everything is exactly as it was.
+namespace editor
+
+fn play_begin(mut e: Edit, mut g: games.Game) needs { games.Machine } {
+    e.playing = true
+    e.paused = false
+    e.drag.kind = .None
+    e.alone.folder = e.assets.clone()
+    e.alone.take(mut g, e.doc)
+    e.alone.own_eye = e.alone.eye() is .None
+}
+fn play_end(mut e: Edit) { e.playing = false; e.stale = true; say(mut e, "Back as it was before") }
+
+/// One picture of the game, with a small bar over it.
+fn play(mut e: Edit, mut g: games.Game) needs { games.Machine } {
+    if g.pressed(games.KEY_ESCAPE) || g.pressed(0x74u32) { play_end(mut e); return }
+    if g.pressed(0x50u32) { e.paused = !e.paused }
+    let step = !e.paused || g.pressed(0xBEu32)
+    if step { e.alone.play(if e.paused { 1.0f32 / 60.0f32 } else { g.step }) }
+    if e.alone.own_eye { g.space.eye = games.Eye { aside: 0.0, below: 0.0, ..eye(e, g) } }
+    g.show_scene(mut e.alone)
+    if e.doc.world.flat && !has_solids(e) { page_edges(e, mut g) }
+    let a = games.area(std.f32.round(g.wide / 2.0f32) - 108.0f32, 10.0, 216.0, 40.0)
+    g.box(a.x + a.w / 2.0f32, a.y + a.h / 2.0f32, a.w, a.h, games.tint(0.07, 0.07, 0.08, 0.86), round: 8.0)
+    if e.ui.button(mut g, "Stop", games.area(a.x + 6.0f32, a.y + 6.0f32, 98.0, 28.0), sign: 0xE71Au32, red: true, hint: "Back to the editor  (Esc)") { play_end(mut e) }
+    if e.ui.button(mut g, if e.paused { "Go on" } else { "Pause" }, games.area(a.x + 110.0f32, a.y + 6.0f32, 100.0, 28.0), sign: if e.paused { 0xE768u32 } else { 0xE769u32 }, name: "Pause", hint: "Pause  (P). While paused, a point goes on by one picture") { e.paused = !e.paused }
+}
+priv fn has_solids(e: Edit) -> bool { e.doc.things.any { t => t.kind.solid() } }
+
+/// What lies beside the page of a 2D game is dark, as in a window of its shape.
+priv fn page_edges(e: Edit, mut g: games.Game) {
+    let w = e.doc.world.page_w * games.fit(g.wide, g.high, e.doc.world.page_w, e.doc.world.page_h)
+    let h = e.doc.world.page_h * games.fit(g.wide, g.high, e.doc.world.page_w, e.doc.world.page_h)
+    let (x, y) = ((g.wide - w) / 2.0f32, (g.high - h) / 2.0f32)
+    let dark = games.tint(0.03, 0.03, 0.034)
+    if x > 0.5f32 { e.ui.fill(mut g, games.area(0.0, 0.0, x, g.high), dark); e.ui.fill(mut g, games.area(g.wide - x, 0.0, x, g.high), dark) }
+    if y > 0.5f32 { e.ui.fill(mut g, games.area(0.0, 0.0, g.wide, y), dark); e.ui.fill(mut g, games.area(0.0, g.high - y, g.wide, y), dark) }
+}
