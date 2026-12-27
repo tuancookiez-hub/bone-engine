@@ -1,0 +1,12 @@
+Package {
+    name: "games"
+    version: "0.1.0"
+    // Only Windows' own libraries, and no C.
+    ffi: Ffi {
+        symbols: [
+            "@indirect", "games_window", "LoadLibraryA", "GetProcAddress", "calloc", "memcpy", "SetProcessDpiAwarenessContext", "GetModuleHandleW", "RegisterClassExW", "AdjustWindowRectEx",
+            "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetKeyState", "GetFocus",
+        ]
+        windows: Link { libs: ["user32", "kernel32"] }
+    }
+}

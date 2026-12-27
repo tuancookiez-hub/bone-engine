@@ -1,0 +1,117 @@
+/// Survivors: walk with WASD or the arrows, everything else happens by itself.
+/// survivors trial FOES SECONDS [IMAGE.bmp] keeps that many foes alive, walks in a circle, and tells how quick it was.
+namespace survivors
+
+const WIDE: f32 = 1280.0
+const HIGH: f32 = 720.0
+
+fn draw(w: World, mut out: Vec<games.Picture>) {
+    let (ox, oy) = (WIDE / 2.0f32 - w.x, HIGH / 2.0f32 - w.y)
+    // The ground: a pattern of squares that stands still while the view moves.
+    let size: f32 = 80.0
+    let (first_x, first_y) = (std.f32.floor(-ox / size), std.f32.floor(-oy / size))
+    for row in 0u64..11 { for col in 0u64..18 {
+        let (gx, gy) = (first_x + col.to_f32(), first_y + row.to_f32())
+        let odd = (gx + gy) - 2.0f32 * std.f32.floor((gx + gy) / 2.0f32) > 0.5f32
+        if odd { out.push(piece(TILE, ox + (gx + 0.5f32) * size, oy + (gy + 0.5f32) * size, size, size, 0.0, games.tint(0.085, 0.10, 0.105))) }
+    } }
+    for g in w.gems {
+        let (x, y) = (g.x + ox, g.y + oy)
+        if x > -20.0f32 && y > -20.0f32 && x < WIDE + 20.0f32 && y < HIGH + 20.0f32 {
+            out.push(piece(GEM, x, y, 16.0, 16.0, 0.0, if g.worth > 3 { games.tint(1.0, 0.45, 0.6) } else { games.tint(0.35, 0.85, 1.0) }))
+        }
+    }
+    // In the order of the grid, so that those further down stand in front.
+    let beat = w.time * 9.0f32
+    for k in w.grid.items {
+        let i = k.to_u64()
+        if i >= w.foes.len() { continue }
+        let f = w.foes[i]
+        let (x, y) = (f.x + ox, f.y + oy)
+        if x < -30.0f32 || y < -30.0f32 || x > WIDE + 30.0f32 || y > HIGH + 30.0f32 { continue }
+        let hop = std.f32.sin(beat + i.to_f32())
+        let big = 26.0f32 + f.kind.to_f32() * 3.0f32
+        let k = 1.0f32 - f.hurt * 0.55f32
+        out.push(piece(f.kind, x, y, big * (1.0f32 + hop * 0.05f32), big * (1.0f32 - hop * 0.07f32), 0.0, games.tint(1.0, k, k)))
+    }
+    out.push(piece(LIGHT, WIDE / 2.0f32, HIGH / 2.0f32, 130.0, 130.0, 0.0, games.tint(1.0, 0.85, 0.5, 0.35)))
+    for n in 0..w.blades() {
+        let (x, y) = w.blade(n)
+        out.push(piece(BLADE, x + ox, y + oy, 38.0, 38.0, w.time * 14.0f32, games.tint(0.85, 0.95, 1.0)))
+    }
+    for b in w.bolts { out.push(piece(BOLT, b.x + ox, b.y + oy, 20.0, 20.0, 0.0, games.tint(1.0, 0.86, 0.35))) }
+    // Above the bolts, or nobody finds the hero.
+    out.push(piece(HERO, WIDE / 2.0f32, HIGH / 2.0f32, 36.0, 36.0, 0.0, games.WHITE))
+    for s in w.sparks {
+        let (r, g, b) = COLOURS[s.kind.to_u64()]
+        let size = 5.0f32 + 11.0f32 * s.life
+        out.push(piece(LIGHT, s.x + ox, s.y + oy, size, size, 0.0, games.tint(r, g, b, s.life)))
+    }
+    for n in w.numbers { write_number(mut out, n.n, n.x + ox, n.y + oy, 15.0, games.tint(1.0, 1.0, 0.85, std.num.min(n.life * 3.0f32, 1.0f32))) }
+    // Above: what is learnt, below: the health.
+    out.push(piece(TILE, WIDE / 2.0f32, 6.0, WIDE, 12.0, 0.0, games.tint(0.03, 0.04, 0.07)))
+    let part = w.xp.to_f32() / w.next_level().to_f32()
+    out.push(piece(TILE, WIDE * part / 2.0f32, 6.0, WIDE * part, 8.0, 0.0, games.tint(0.35, 0.85, 1.0)))
+    write_number(mut out, w.level, WIDE - 40.0f32, 36.0, 32.0, games.tint(0.35, 0.85, 1.0))
+    write_number(mut out, w.kills, WIDE / 2.0f32, 40.0, 38.0, games.WHITE)
+    write_number(mut out, w.foes.len(), 70.0, 36.0, 26.0, games.tint(1.0, 0.55, 0.5))
+    let health = std.num.clamp(w.health / 100.0f32, 0.0f32, 1.0f32)
+    out.push(piece(TILE, WIDE / 2.0f32, HIGH / 2.0f32 + 30.0f32, 44.0, 6.0, 0.0, games.tint(0.03, 0.03, 0.05)))
+    out.push(piece(TILE, WIDE / 2.0f32 - 21.0f32 * (1.0f32 - health), HIGH / 2.0f32 + 30.0f32, 42.0f32 * health, 4.0, 0.0, games.tint(0.95, 0.28, 0.3)))
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = std.os.args()
+        let trial = a.len() > 2 && a[0] == "trial"
+        let count = if trial { a[1].parse_u64() ?? 1000 } else { 0 }
+        let seconds = if trial { (a[2].parse_u64() ?? 5).to_f64() } else { 0.0 }
+        provide { std.Unsafe } { provide { games.Os, games.Card } {
+            let g = games.Game.open("Bone Games: survivors", 1280u32, 720u32, !trial)
+            g.back = (0.065, 0.08, 0.085)
+            g.painter.sheet(sheet().view_of(), CELL * 16, CELL * 2)
+            let w = World { wanted: count, level: if trial { 40 } else { 1 }, dice: if trial { 5u32 } else { (std.perf.now_ns() / 1000 % 4000000000).to_u32() } }
+            let (frames, live, paint, warm, worst): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+            let last = std.perf.now_ns()
+            while g.next() {
+                let now = std.perf.now_ns()
+                if trial && warm == 0 && g.time > 6.0 { warm = now; frames = 0; live = 0; paint = 0; worst = 0 }
+                if warm != 0 { worst = std.num.max(worst, now - last) }
+                last = now
+                let (dx, dy): (f32, f32) = (0.0, 0.0)
+                if trial {
+                    let (s, c) = std.f32.sin_cos(w.time * 0.6f32)
+                    dx = c
+                    dy = s
+                    w.health = 100.0
+                } else {
+                    if g.held(0x41u32) || g.held(0x25u32) { dx -= 1.0f32 }
+                    if g.held(0x44u32) || g.held(0x27u32) { dx += 1.0f32 }
+                    if g.held(0x57u32) || g.held(0x26u32) { dy -= 1.0f32 }
+                    if g.held(0x53u32) || g.held(0x28u32) { dy += 1.0f32 }
+                    // Fewer sparks as soon as a picture takes too long, more again when there is time.
+                    w.plenty = std.num.clamp(w.plenty + if g.step > 0.0185f32 { -0.05f32 } else { 0.01f32 }, 0.05f32, 1.0f32)
+                    if w.health <= 0.0f32 { w = World { dice: w.dice } }
+                }
+                w.live(if trial { 1.0f32 / 60.0f32 } else { g.step }, dx, dy)
+                let done = std.perf.now_ns()
+                draw(w, mut g.pictures)
+                live += done - now
+                paint += std.perf.now_ns() - done
+                if trial && warm != 0 && (now - warm).to_f64() / 1000000000.0 >= seconds {
+                    let spent = (now - warm).to_f64() / 1000000.0 / frames.to_f64()
+                    let one = 1000000.0 * (frames + 1).to_f64()
+                    std.sys.Stdio.eprintln("survivors|$count|${std.text.fmt_f64_fixed(1000.0 / spent, 1)}|${std.text.fmt_f64_fixed(live.to_f64() / one, 2)} rules|${std.text.fmt_f64_fixed(paint.to_f64() / one, 2)} pictures|${std.text.fmt_f64_fixed(worst.to_f64() / 1000000.0, 1)} worst|${w.bolts.len()} bolts, ${w.sparks.len()} sparks, ${w.kills} kills, ${g.pictures.len()} drawn")
+                    if a.len() > 3 {
+                        if g.shot() is .Some(shot) { std.sys.Fs.write(a[3], shot.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
+                    }
+                    break
+                }
+                g.show()
+                frames += 1
+            }
+            g.close()
+        } }
+    }
+    0u8
+}

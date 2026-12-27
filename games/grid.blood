@@ -1,0 +1,66 @@
+/// Who is near whom, for very many things that move. The page is cut into squares, and each thing only looks at its own square and the eight
+/// around it. Made anew for every picture, which takes two walks over all things and no memory once it has grown.
+///
+///     grid.build(places.view_of(), middle_x, middle_y)
+///     for row in 0u64..3 {
+///         let (from, to) = grid.near(x, y, row)
+///         for k in from..to { let other = grid.items[k] ... }
+///     }
+namespace games
+
+@derive(Copy)
+pub struct Place { pub x: f32, pub y: f32 }
+
+pub struct Grid {
+    pub cell: f32
+    pub cols: u64
+    pub rows: u64
+    /// The numbers of all things, those of one square next to each other.
+    pub items: Vec<u32> = []
+    priv starts: Vec<u32> = []
+    priv squares: Vec<u32> = []
+    priv left: f32 = 0.0
+    priv top: f32 = 0.0
+}
+
+/// `cell`: at least as far as two things can reach each other. What lies outside of `cols` by `rows` squares counts to the ones at the edge.
+pub fn Grid.new(cell: f32, cols: u64, rows: u64) -> Grid { Grid { cell, cols, rows } }
+
+priv fn column(v: f32, start: f32, cell: f32, count: u64) -> u64 { std.num.clamp((v - start) / cell, 0.0f32, count.to_f32() - 1.0f32).to_u64() }
+
+/// Sorts all things into squares, around a middle that may move with the player.
+pub fn Grid.build(mut g: Grid, all: [Place], x: f32, y: f32) {
+    g.left = x - g.cols.to_f32() * g.cell / 2.0f32
+    g.top = y - g.rows.to_f32() * g.cell / 2.0f32
+    let count = g.cols * g.rows
+    g.starts.clear()
+    for _ in 0..count + 1 { g.starts.push(0u32) }
+    g.squares.clear()
+    for p in all {
+        let s = column(p.y, g.top, g.cell, g.rows) * g.cols + column(p.x, g.left, g.cell, g.cols)
+        g.squares.push(s.to_u32())
+        g.starts[s] += 1u32
+    }
+    // Where each square ends; filling it from behind turns that into where it starts.
+    let sum = 0u32
+    for s in 0..count + 1 { sum += g.starts[s]; g.starts[s] = sum }
+    if g.items.len() > all.len() { g.items.truncate(all.len()) }
+    while g.items.len() < all.len() { g.items.push(0u32) }
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let s = g.squares[i].to_u64()
+        g.starts[s] -= 1u32
+        g.items[g.starts[s].to_u64()] = i.to_u32()
+    }
+}
+
+/// The part of `items` in one of the three rows of squares around a place: `row` is 0, 1 or 2.
+pub fn Grid.near(g: Grid, x: f32, y: f32, row: u64) -> (u64, u64) {
+    let (col, line) = (column(x, g.left, g.cell, g.cols), column(y, g.top, g.cell, g.rows) + row)
+    if line < 1 || line > g.rows { return (0, 0) }
+    let first = (line - 1) * g.cols
+    let from = if col > 0 { col - 1 } else { 0 }
+    let to = std.num.min(col + 2, g.cols)
+    (g.starts[first + from].to_u64(), g.starts[first + to].to_u64())
+}

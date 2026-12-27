@@ -1,0 +1,51 @@
+namespace games
+
+/// The same row of numbers each time, from 0 to `most`.
+@overflow(wrap)
+priv fn grid_roll(n: u32) -> u32 { n * 1664525u32 + 1013904223u32 }
+
+priv fn grid_places(count: u64, most: f32) -> Vec<Place> {
+    let all: Vec<Place> = []
+    let n = 9u32
+    for _ in 0..count {
+        n = grid_roll(n)
+        let x = (n >> 8u32).to_f32() / 16777216.0f32 * most
+        n = grid_roll(n)
+        all.push(Place { x, y: (n >> 8u32).to_f32() / 16777216.0f32 * most })
+    }
+    all
+}
+
+test "the grid finds every neighbour that a look at all of them finds" {
+    let all = grid_places(300, 400.0)
+    let g = Grid.new(20.0, 16, 16)
+    // Smaller than the page, so that some lie outside.
+    g.build(all.view_of(), 200.0, 200.0)
+    let pairs: u64 = 0
+    for i in 0..all.len() {
+        let (a, slow, quick): (Place, u64, u64) = (all[i], 0, 0)
+        for b in all { if (a.x - b.x).abs() < 20.0f32 && (a.y - b.y).abs() < 20.0f32 { slow += 1 } }
+        for row in 0u64..3 {
+            let (from, to) = g.near(a.x, a.y, row)
+            for k in from..to {
+                let b = all[g.items[k].to_u64()]
+                if (a.x - b.x).abs() < 20.0f32 && (a.y - b.y).abs() < 20.0f32 { quick += 1 }
+            }
+        }
+        assert slow == quick
+        pairs += quick
+    }
+    assert pairs > 300
+}
+
+test "each thing is in the grid once, also after there are fewer" {
+    let g = Grid.new(20.0, 8, 8)
+    for count in [200u64, 50, 0, 120] {
+        let all = grid_places(count, 160.0)
+        g.build(all.view_of(), 80.0, 80.0)
+        assert g.items.len() == count
+        let seen: Vec<bool> = []
+        for _ in 0..count { seen.push(false) }
+        for i in g.items { assert !seen[i.to_u64()]; seen[i.to_u64()] = true }
+    }
+}

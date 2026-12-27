@@ -1,0 +1,79 @@
+/// The pictures, worked out instead of loaded: 16 in a row, 64 dots each, two rows.
+namespace survivors
+
+const CELL: u32 = 64
+const HERO: u32 = 4
+const BOLT: u32 = 5
+const GEM: u32 = 6
+const LIGHT: u32 = 7
+const TILE: u32 = 8
+const BLADE: u32 = 9
+const ZERO: u32 = 16
+
+const COLOURS: [(f32, f32, f32); 4] = [(0.45, 0.80, 0.38), (0.85, 0.33, 0.36), (0.55, 0.42, 0.92), (0.96, 0.62, 0.22)]
+const DIGITS: [[u32; 7]; 10] = [
+    [14, 17, 17, 17, 17, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2],
+    [31, 16, 30, 1, 1, 17, 14], [14, 16, 16, 30, 17, 17, 14], [31, 1, 2, 4, 4, 4, 4], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 1, 14],
+]
+
+fn far(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+fn cover(d: f32) -> f32 { std.num.clamp(0.5f32 - d * 30.0f32, 0.0f32, 1.0f32) }
+
+/// A round creature with feet and two eyes. `horns` for the stronger ones.
+fn creature(x: f32, y: f32, r: f32, g: f32, b: f32, horns: bool) -> u32 {
+    let body = far(x, y * 1.08f32 + 0.02f32) - 0.78f32
+    let feet = far(x.abs() - 0.36f32, (y - 0.74f32) * 1.3f32) - 0.22f32
+    let d = std.num.min(body, feet)
+    if horns { d = std.num.min(d, std.num.max((x.abs() - 0.50f32).abs() * 1.6f32 + (y + 0.98f32) * -0.35f32 - 0.16f32, -y - 0.98f32)) }
+    let shade = 0.92f32 - 0.28f32 * y - 0.45f32 * std.num.clamp(1.0f32 + d * 6.0f32, 0.0f32, 1.0f32)
+    let eye = cover(far(x.abs() - 0.28f32, y + 0.10f32) - 0.19f32)
+    let dot = cover(far(x.abs() - 0.25f32, y + 0.06f32) - 0.09f32)
+    let solid = cover(d)
+    games.tint(tone(r * shade, eye, dot), tone(g * shade, eye, dot), tone(b * shade, eye, dot), solid)
+}
+fn tone(v: f32, eye: f32, dot: f32) -> f32 { (v + (0.97f32 - v) * eye) * (1.0f32 - dot * 0.9f32) }
+
+fn dot_of(what: u32, x: f32, y: f32) -> u32 {
+    if what < 4u32 { let (r, g, b) = COLOURS[what.to_u64()]; return creature(x, y, r, g, b, what >= 2u32) }
+    if what == HERO { return creature(x, y, 0.95, 0.90, 0.80, false) }
+    if what == BOLT || what == LIGHT {
+        let s = std.num.clamp(1.0f32 - far(x, y), 0.0f32, 1.0f32)
+        return games.tint(1.0, 1.0, 1.0, if what == BOLT { std.num.min(s * 2.4f32, 1.0f32) } else { s * s })
+    }
+    if what == GEM { let d = x.abs() * 1.25f32 + y.abs() - 0.86f32; let k = 0.72f32 - 0.28f32 * y + 0.2f32 * x; return games.tint(k, k, k, cover(d * 0.7f32)) }
+    if what == TILE { return games.WHITE }
+    if what == BLADE { let d = std.num.max(far(x, y - 0.55f32) - 0.98f32, 0.80f32 - far(x, y - 0.95f32)); return games.tint(1.0, 1.0, 1.0, cover(d)) }
+    if what >= ZERO && what < ZERO + 10u32 {
+        // Beads of 8 dots, with a dark rim so that they can be read on anything.
+        let (px, py) = ((x + 1.0f32) * 32.0f32, (y + 1.0f32) * 32.0f32)
+        let near: f32 = 100.0
+        for row in 0u64..7 { for col in 0u64..5 {
+            if (DIGITS[(what - ZERO).to_u64()][row] >> (4 - col).to_u32()) & 1u32 == 0u32 { continue }
+            let (cx, cy) = (16.0f32 + col.to_f32() * 8.0f32, 8.0f32 + row.to_f32() * 8.0f32)
+            near = std.num.min(near, std.num.max((px - cx).abs(), (py - cy).abs()) - 4.0f32)
+        } }
+        let inside = std.num.clamp(0.5f32 - near, 0.0f32, 1.0f32)
+        return games.tint(inside, inside, inside, std.num.clamp(3.5f32 - near, 0.0f32, 1.0f32))
+    }
+    0u32
+}
+
+fn sheet() -> Vec<u32> {
+    let dots: Vec<u32> = []
+    for py in 0u32..CELL * 2 { for px in 0u32..CELL * 16 {
+        dots.push(dot_of(px / CELL + py / CELL * 16u32, ((px % CELL).to_f32() - 31.5f32) / 30.0f32, ((py % CELL).to_f32() - 31.5f32) / 30.0f32))
+    } }
+    dots
+}
+
+fn piece(what: u32, x: f32, y: f32, w: f32, h: f32, turn: f32, tint: u32) -> games.Picture {
+    let (from, to) = games.part(what % 16u32 * CELL, what / 16u32 * CELL, CELL, CELL, CELL * 16, CELL * 2)
+    games.Picture { x, y, w, h, turn, tint, from, to }
+}
+
+fn write_number(mut out: Vec<games.Picture>, n: u64, x: f32, y: f32, size: f32, tint: u32) {
+    let s = std.text.show(n)
+    let left = x - (s.len().to_f32() - 1.0f32) * size * 0.36f32
+    let at: f32 = 0.0
+    for c in std.bytes.of_str(s) { out.push(piece(ZERO + c.to_u32() - 48u32, left + at * size * 0.72f32, y, size, size, 0.0, tint)); at += 1.0f32 }
+}

@@ -1,0 +1,45 @@
+/// The window, asked for straight from Windows.
+namespace games
+
+pub shareable extern service Os {
+    priv fn aware(how: i64) -> i32 = "SetProcessDpiAwarenessContext";
+    priv fn module(name: u64) -> u64 = "GetModuleHandleW";
+    priv fn class(c: u64) -> u16 = "RegisterClassExW";
+    priv fn around(box: u64, style: u32, menu: i32, ex: u32) -> i32 = "AdjustWindowRectEx";
+    priv fn window(ex: u32, class: u64, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, module: u64, extra: u64) -> u64 = "CreateWindowExW";
+    priv fn reveal(h: u64, how: i32) -> i32 = "ShowWindow";
+    priv fn destroy(h: u64) -> i32 = "DestroyWindow";
+    priv fn inside(h: u64, out: u64) -> i32 = "GetClientRect";
+    priv fn peek(m: u64, h: u64, a: u32, b: u32, how: u32) -> i32 = "PeekMessageW";
+    priv fn dispatch(m: u64) -> i64 = "DispatchMessageW";
+    priv fn pointer_load(module: u64, name: u64) -> u64 = "LoadCursorW";
+    priv fn capture(h: u64) -> u64 = "SetCapture";
+    priv fn capture_end() -> i32 = "ReleaseCapture";
+    priv fn pause(ms: u32) = "Sleep";
+    priv fn key_state(key: i32) -> i16 = "GetKeyState";
+    priv fn focus() -> u64 = "GetFocus";
+    @c_symbol("games_window") priv fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
+}
+
+/// What the window procedure may use: it runs inside Windows, where nothing else is at hand.
+pub shareable extern service Inside {
+    priv fn plain(h: u64, m: u32, w: u64, l: i64) -> i64 = "DefWindowProcW";
+    priv fn quit(code: i32) = "PostQuitMessage";
+}
+
+@c_fn("games_window")
+pub fn window_procedure(h: u64, m: u32, w: u64, l: i64) -> i64 {
+    provide { Inside } {
+        if m == 0x10u32 || m == 0x2u32 { Inside.quit(0i32); return 0i64 }
+        // The card paints everything.
+        if m == 0x14u32 { return 1i64 }
+        Inside.plain(h, m, w, l)
+    }
+}
+
+priv fn put_text(at: u64, s: str) needs { std.Unsafe } {
+    let i: u64 = 0
+    for b in std.bytes.of_str(s) { std.ffi.MutPtr.from_raw<u16>(at + i * 2).write(b.to_u16()); i += 1 }
+    std.ffi.MutPtr.from_raw<u16>(at + i * 2).write(0u16)
+}
+priv fn get_int(at: u64) -> i32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<i32>(at).read() }

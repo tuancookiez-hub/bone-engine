@@ -1,0 +1,7 @@
+out/
+target/
+*.log
+*.bmp
+*.png
+rival-bevy-own/
+.godot/

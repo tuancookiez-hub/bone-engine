@@ -1,0 +1,89 @@
+/// Many pictures that move and bounce, as quickly as they can be drawn: bench COUNT SECONDS [IMAGE.bmp]
+/// The same is made with Bevy in ../rival-bevy: the same places, speeds, size of picture and window.
+namespace bench
+
+@derive(Copy)
+struct Body { x: f32, y: f32, dx: f32, dy: f32 }
+
+const WIDE: f32 = 1280.0
+const HIGH: f32 = 720.0
+const SIZE: f32 = 24.0
+
+/// The same row of numbers in both programs.
+struct Dice { n: u32 }
+@overflow(wrap)
+fn Dice.next(mut d: Dice) -> f32 {
+    d.n = d.n * 1664525u32 + 1013904223u32
+    (d.n >> 8u32).to_f32() / 16777216.0f32
+}
+
+/// A round bead with a light spot, 64 by 64.
+pub fn bead() -> Vec<u32> {
+    let dots: Vec<u32> = []
+    for y in 0u32..64 { for x in 0u32..64 {
+        let (dx, dy) = (x.to_f32() - 31.5f32, y.to_f32() - 31.5f32)
+        let far = std.f32.sqrt(dx * dx + dy * dy)
+        let solid = std.num.clamp(30.5f32 - far, 0.0f32, 1.0f32)
+        let (lx, ly) = (dx + 9.0f32, dy + 10.0f32)
+        let light = 0.72f32 + 0.28f32 * std.num.clamp(1.0f32 - std.f32.sqrt(lx * lx + ly * ly) / 26.0f32, 0.0f32, 1.0f32)
+        dots.push(games.tint(light, light, light, solid))
+    } }
+    dots
+}
+
+fn number(a: [str], n: u64, or_: u64) -> u64 { if n < a.len() { a[n].parse_u64() ?? or_ } else { or_ } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = std.os.args()
+        let count = number(a.view_of(), 0, 1000)
+        let seconds = number(a.view_of(), 1, 5).to_f64()
+        provide { std.Unsafe } { provide { games.Os, games.Card } {
+            let g = games.Game.open("Bone Games: $count pictures", 1280u32, 720u32, false)
+            g.painter.sheet(bead().view_of(), 64u32, 64u32)
+            let (from, to) = games.part(0u32, 0u32, 64u32, 64u32, 64u32, 64u32)
+            let dice = Dice { n: 7u32 }
+            let bodies: Vec<Body> = Vec.with_capacity(count)
+            let tints: Vec<u32> = Vec.with_capacity(count)
+            for _ in 0..count {
+                let (x, y, dx, dy) = (dice.next(), dice.next(), dice.next(), dice.next())
+                bodies.push(Body { x: x * WIDE, y: y * HIGH, dx: (dx - 0.5f32) * 400.0f32, dy: (dy - 0.5f32) * 400.0f32 })
+                let (r, green, b) = (dice.next(), dice.next(), dice.next())
+                tints.push(games.tint(0.35f32 + 0.65f32 * r, 0.35f32 + 0.65f32 * green, 0.35f32 + 0.65f32 * b))
+            }
+            let (frames, warm): (u64, u64) = (0, 0)
+            let work: u64 = 0
+            let spent: f64 = 1.0
+            while g.next() {
+                let now = std.perf.now_ns()
+                // The first second does not count.
+                if warm == 0 && g.time > 1.0 { warm = now; frames = 0; work = 0 }
+                let last = warm != 0 && (now - warm).to_f64() / 1000000000.0 >= seconds
+                if last { spent = (now - warm).to_f64() / 1000000000.0 }
+                for i in 0..count {
+                    let b = bodies[i]
+                    b.x += b.dx / 60.0f32
+                    b.y += b.dy / 60.0f32
+                    if (b.x < 0.0f32 && b.dx < 0.0f32) || (b.x > WIDE && b.dx > 0.0f32) { b.dx = -b.dx }
+                    if (b.y < 0.0f32 && b.dy < 0.0f32) || (b.y > HIGH && b.dy > 0.0f32) { b.dy = -b.dy }
+                    bodies[i] = b
+                    g.pictures.push(games.Picture { x: b.x, y: b.y, w: SIZE, h: SIZE, turn: 0.0, tint: tints[i], from, to })
+                }
+                if last {
+                    // The image has the same pictures that were measured, drawn the same way.
+                    if a.len() > 2 {
+                        if g.shot() is .Some(shot) { std.sys.Fs.write(a[2], shot.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
+                    }
+                    break
+                }
+                work += std.perf.now_ns() - now
+                g.show()
+                frames += 1
+            }
+            let rate = frames.to_f64() / spent
+            std.sys.Stdio.eprintln("blood|$count|${std.text.fmt_f64_fixed(rate, 1)}|${std.text.fmt_f64_fixed(1000.0 / rate, 3)}|${std.text.fmt_f64_fixed(work.to_f64() / 1000000.0 / frames.to_f64(), 3)}|${g.painter.name}")
+            g.close()
+        } }
+    }
+    0u8
+}

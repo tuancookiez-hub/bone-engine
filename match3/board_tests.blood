@@ -1,0 +1,91 @@
+namespace match3
+
+/// A board from letters: a to f are gems, a dot is empty.
+priv fn board(rows: [str]) -> Board {
+    let b = Board { gems: [], dice: 5u32 }
+    for r in rows { for c in std.bytes.of_str(r) { b.gems.push(if c == 0x2Eu8 { NONE } else { c.to_u32() - 97u32 }) } }
+    b
+}
+
+const CALM: [str; 8] = ["abcabcab", "bcabcabc", "cabcabca", "defdefde", "efdefdef", "fdefdefd", "abcabcab", "bcabcabc"]
+
+test "a new board matches nothing and has a move" {
+    for seed in 1u32..60 {
+        let b = Board.new(seed)
+        assert b.gems.len() == 64
+        assert !b.any_match()
+        assert b.can_move()
+        for g in b.gems { assert g < KINDS }
+    }
+}
+
+test "three in a row and three in a column match, two do not" {
+    let b = board(CALM)
+    assert !b.any_match()
+    b.gems[1] = 0u32
+    assert !b.any_match()
+    b.gems[2] = 0u32
+    let hit = b.matches()
+    // The fourth was an a already.
+    assert hit[0] && hit[1] && hit[2] && hit[3] && !hit[4]
+    let c = board(CALM)
+    c.gems[8] = 0u32
+    c.gems[16] = 0u32
+    let down = c.matches()
+    assert down[0] && down[8] && down[16] && !down[24]
+}
+
+test "a row does not go on over the edge" {
+    let b = board(CALM)
+    b.gems[6] = 5u32
+    b.gems[7] = 5u32
+    b.gems[8] = 5u32
+    assert !b.any_match()
+}
+
+test "an exchange without a match goes back" {
+    let b = Board.new(3u32)
+    let before = b.gems.clone()
+    let (good, bad): (u64, u64) = (0, 0)
+    for i in 0..64 {
+        if i % 8 == 7 { continue }
+        let c = Board { gems: before.clone(), dice: 1u32 }
+        if c.swap(i, i + 1) { good += 1; assert c.any_match() } else { bad += 1; assert c.gems == before }
+    }
+    assert good + bad == 56 && bad > 0
+    assert !b.swap(0, 2)
+    assert !b.swap(7, 8)
+    assert !b.swap(63, 71)
+}
+
+test "gems fall into the empty places and keep their order" {
+    let b = board(CALM)
+    let hit: Vec<bool> = []
+    for i in 0..64 { hit.push(i == 16 || i == 24 || i == 32) }
+    assert b.clear(hit.view_of()) == 3
+    let fell = b.fall()
+    assert b.gems[24] == 0u32 && b.gems[32] == 1u32
+    assert b.gems[40] == 5u32
+    assert fell[24] == 3 && fell[32] == 3 && fell[0] == 3 && fell[40] == 0 && fell[1] == 0
+    for g in b.gems { assert g < KINDS }
+}
+
+test "many moves in a row always end on a whole, calm board" {
+    let b = Board.new(11u32)
+    let moves: u64 = 0
+    for _ in 0..200 {
+        for i in 0..64 {
+            if b.swap(i, i + 1) || b.swap(i, i + 8) { moves += 1; break }
+        }
+        let rounds: u64 = 0
+        while b.any_match() {
+            let _ = b.clear(b.matches().view_of())
+            let _ = b.fall()
+            rounds += 1
+            assert rounds < 1000
+        }
+        let _ = b.rescue()
+        assert b.can_move()
+    }
+    assert moves == 200
+}

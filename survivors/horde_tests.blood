@@ -1,0 +1,34 @@
+namespace survivors
+
+test "a crowd at one place moves apart" {
+    provide { std.tasks.PoolTasks } {
+        let w = World { wanted: 60 }
+        w.live(0.016, 0.0, 0.0)
+        for i in 0..w.foes.len() { w.foes[i].x = 500.0; w.foes[i].y = 0.0; w.foes[i].life = 1000000.0; w.foes[i].speed = 0.0 }
+        for _ in 0..200 { w.live(0.016, 0.0, 0.0) }
+        let close: u64 = 0
+        for i in 0..w.foes.len() { for k in 0..i {
+            if (w.foes[i].x - w.foes[k].x).abs() < 6.0f32 && (w.foes[i].y - w.foes[k].y).abs() < 6.0f32 { close += 1 }
+        } }
+        assert close < 6
+    }
+}
+
+test "the horde comes nearer, dies, and the player gains levels" {
+    provide { std.tasks.PoolTasks } {
+        let w = World { wanted: 300 }
+        for _ in 0..1500 { w.live(0.016, 0.0, 0.0); w.health = 100.0 }
+        assert w.kills > 20
+        assert w.level > 1
+        assert w.foes.len() <= 300
+        for f in w.foes { assert f.life > 0.0f32 }
+    }
+}
+
+test "sparks, numbers and gems stay within their limits" {
+    provide { std.tasks.PoolTasks } {
+        let w = World { wanted: 1200, level: 60 }
+        for _ in 0..300 { w.live(0.016, 1.0, 0.0) }
+        assert w.sparks.len() <= MOST_SPARKS && w.numbers.len() <= MOST_NUMBERS && w.gems.len() <= MOST_GEMS
+    }
+}

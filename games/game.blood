@@ -1,0 +1,162 @@
+/// A window with moving pictures in it: what a game sees.
+///
+///     let g = games.Game.open("My game", 1280, 720)
+///     while g.next() {
+///         g.pictures.push(games.Picture { x: 100.0, y: 100.0, w: 64.0, h: 64.0, turn: 0.0, tint: games.WHITE, from, to })
+///         g.show()
+///     }
+namespace games
+
+/// One picture on the page. The card reads these 32 bytes as they are.
+@repr(C)
+@derive(Copy)
+pub struct Picture {
+    /// Its middle.
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    /// Turned to the right, in radians.
+    pub turn: f32
+    /// Red in the lowest byte, then green, blue and how solid it is; colours multiplied by that.
+    pub tint: u32
+    /// Which part of the sheet: left and top, then right and bottom, from 0 to 65535, the first of each in the lower half.
+    pub from: u32
+    pub to: u32
+}
+
+/// A finished image: blue in the lowest byte, then green and red.
+pub struct Shot { pub w: u32, pub h: u32, pub dots: Vec<u32> }
+
+/// How much a page grows or shrinks to fit into a window.
+pub fn fit(w: f32, h: f32, wide: f32, high: f32) -> f32 {
+    let (a, b) = (w / wide, h / high)
+    if a < b { a } else { b }
+}
+
+/// A part of a sheet of `w` by `h` dots, for `Picture.from` and `to`.
+pub fn part(x: u32, y: u32, wide: u32, high: u32, w: u32, h: u32) -> (u32, u32) {
+    (short(x, w) | (short(y, h) << 16u32), short(x + wide, w) | (short(y + high, h) << 16u32))
+}
+priv fn short(n: u32, of: u32) -> u32 { (n.to_u64() * 65535 / of.to_u64()).to_u32() }
+
+pub const WHITE: u32 = 0xffffffff
+
+/// A tint from red, green, blue and how solid, each from 0 to 1.
+pub fn tint(r: f32, g: f32, b: f32, solid: f32 = 1.0) -> u32 {
+    byte(r * solid) | (byte(g * solid) << 8u32) | (byte(b * solid) << 16u32) | (byte(solid) << 24u32)
+}
+priv fn byte(v: f32) -> u32 { (std.num.clamp(v, 0.0, 1.0) * 255.0f32 + 0.5f32).to_u32() }
+
+/// What the finger or the mouse does, in places on the page.
+@derive(Copy)
+pub struct Touch { pub x: f32 = 0.0, pub y: f32 = 0.0, pub down: bool = false, pub began: bool = false, pub ended: bool = false }
+
+pub struct Game {
+    pub wide: f32
+    pub high: f32
+    /// Seconds since the last picture, and since the start.
+    pub step: f32 = 0.0
+    pub time: f64 = 0.0
+    pub touch: Touch = Touch {}
+    /// The key that was pressed since the last picture, as Windows counts them, or 0.
+    pub key: u32 = 0
+    /// Draw into this, then `show`.
+    pub pictures: Vec<Picture> = []
+    pub back: (f32, f32, f32)
+    pub painter: Painter
+    priv window: u64
+    priv note: u64
+    priv began: u64
+    priv last: u64
+}
+
+/// Opens a window whose inside is `w` by `h` dots, on a page of the same size. `waits` as in `Painter.open`. It does not take the keyboard away.
+pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs { Os, Card, std.Unsafe } {
+    let _ = Os.aware(-4i64)
+    let note = Card.room(1, 8192)
+    let module = Os.module(0)
+    put_text(note + 1024, "BoneGames")
+    put(note, 80u32)
+    put_long(note + 8, Os.procedure().raw())
+    put_long(note + 24, module)
+    put_long(note + 40, Os.pointer_load(0, 32512))
+    put_long(note + 64, note + 1024)
+    let _ = Os.class(note)
+    put_text(note + 2048, title)
+    // The window is larger than its inside by its frame.
+    put(note + 512, 0u32)
+    put(note + 516, 0u32)
+    put(note + 520, w)
+    put(note + 524, h)
+    let _ = Os.around(note + 512, 0xCF0000u32, 0i32, 0u32)
+    let left = get_int(note + 512)
+    let top = get_int(note + 516)
+    let (ww, hh) = (get_int(note + 520) - left, get_int(note + 524) - top)
+    let window = Os.window(0u32, note + 1024, note + 2048, 0xCF0000u32, 80i32, 60i32, ww, hh, 0, 0, module, 0)
+    assert window != 0
+    let _ = Os.reveal(window, 4i32)
+    let now = std.perf.now_ns()
+    Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter: Painter.open(window, module, waits), window, note, began: now, last: now }
+}
+
+/// Reads what happened, and starts the next picture. False once the window is closed.
+pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
+    g.touch.began = false
+    g.touch.ended = false
+    g.key = 0u32
+    let m = g.note
+    while Os.peek(m, 0, 0u32, 0u32, 1u32) != 0i32 {
+        let (what, w, l) = (get(m + 8), get_long(m + 16), get(m + 24))
+        if what == 0x12u32 { return false }
+        if what == 0x200u32 || what == 0x201u32 || what == 0x202u32 {
+            let _ = Os.inside(g.window, m + 512)
+            let (iw, ih) = (get(m + 520).to_f32(), get(m + 524).to_f32())
+            let k = fit(iw, ih, g.wide, g.high)
+            let (x, y) = ((l & 0xffffu32).to_u16().to_i16().to_f32(), (l >> 16u32).to_u16().to_i16().to_f32())
+            g.touch.x = (x - (iw - g.wide * k) / 2.0f32) / k
+            g.touch.y = (y - (ih - g.high * k) / 2.0f32) / k
+            if what == 0x201u32 { g.touch.down = true; g.touch.began = true; let _ = Os.capture(g.window) }
+            if what == 0x202u32 { g.touch.down = false; g.touch.ended = true; let _ = Os.capture_end() }
+        }
+        if what == 0x100u32 { g.key = w.to_u32() }
+        let _ = Os.dispatch(m)
+    }
+    let now = std.perf.now_ns()
+    g.step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
+    g.time = (now - g.began).to_f64() / 1000000000.0
+    g.last = now
+    g.pictures.clear()
+    true
+}
+
+/// Whether a key is held down now, as Windows counts them. Never while another window has the keyboard.
+pub fn Game.held(g: Game, key: u32) -> bool needs { Os } { Os.focus() == g.window && Os.key_state(key.to_i32()) < 0i16 }
+
+/// Shows everything that was drawn since `next`.
+pub fn Game.show(mut g: Game) needs { Os, Card, std.Unsafe } {
+    if g.painter.show(g.pictures.view_of(), g.wide, g.high, g.back, false) is .None { Os.pause(5u32) }
+}
+
+/// Shows it and gives the image back, for checking.
+pub fn Game.shot(mut g: Game) -> Option<Shot> needs { Card, std.Unsafe } { g.painter.show(g.pictures.view_of(), g.wide, g.high, g.back, true) }
+
+pub fn Game.close(g: Game) needs { Os, Card } {
+    g.painter.rest()
+    let _ = Os.destroy(g.window)
+}
+
+/// The image as a BMP file.
+pub fn Shot.bmp(s: Shot) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    let n = s.w * s.h * 4u32
+    b.push_byte(0x42u8)
+    b.push_byte(0x4Du8)
+    for v in [54u32 + n, 0u32, 54u32, 40u32, s.w] { b.push_u32_le(v) }
+    // From the top down.
+    b.push_u32_le(0u32.wrapping_sub(s.h))
+    b.push_u32_le(0x200001u32)
+    for _ in 0..6 { b.push_u32_le(0u32) }
+    for d in s.dots { b.push_u32_le(d | 0xff000000u32) }
+    b
+}

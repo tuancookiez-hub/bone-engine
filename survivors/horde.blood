@@ -1,0 +1,246 @@
+/// The rules, without any pictures: a player, a horde that chases and pushes itself apart, bolts, blades, gems and levels.
+namespace survivors
+
+pub const REACH: f32 = 24.0
+/// Further away than this, a foe comes back on the other side.
+pub const EDGE: f32 = 1150.0
+pub const MOST_SPARKS: u64 = 12000
+pub const MOST_NUMBERS: u64 = 400
+pub const MOST_GEMS: u64 = 4000
+
+@derive(Copy)
+pub struct Foe { pub x: f32, pub y: f32, pub life: f32, pub hurt: f32, pub speed: f32, pub kind: u32 }
+@derive(Copy)
+pub struct Bolt { pub x: f32, pub y: f32, pub dx: f32, pub dy: f32, pub life: f32, pub left: u32 }
+@derive(Copy)
+pub struct Gem { pub x: f32, pub y: f32, pub worth: u64 }
+@derive(Copy)
+pub struct Spark { pub x: f32, pub y: f32, pub dx: f32, pub dy: f32, pub life: f32, pub kind: u32 }
+@derive(Copy)
+pub struct Number { pub x: f32, pub y: f32, pub life: f32, pub n: u64 }
+
+pub struct World {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub health: f32 = 100.0
+    pub time: f32 = 0.0
+    pub level: u64 = 1
+    pub xp: u64 = 0
+    pub kills: u64 = 0
+    /// How many foes there shall be. 0: more and more with time.
+    pub wanted: u64 = 0
+    pub foes: Vec<Foe> = []
+    pub bolts: Vec<Bolt> = []
+    pub gems: Vec<Gem> = []
+    pub sparks: Vec<Spark> = []
+    pub numbers: Vec<Number> = []
+    pub places: Vec<games.Place> = []
+    pub grid: games.Grid = games.Grid.new(REACH, 100, 100)
+    pub dice: u32 = 1
+    reload: f32 = 0.0
+    /// 1 while there is time for everything, less when sparks have to be left out.
+    pub plenty: f32 = 1.0
+}
+
+@overflow(wrap)
+pub fn World.roll(mut w: World) -> f32 {
+    w.dice = w.dice * 1664525u32 + 1013904223u32
+    (w.dice >> 8u32).to_f32() / 16777216.0f32
+}
+
+pub fn World.next_level(w: World) -> u64 { 5 + w.level * w.level * 3 }
+pub fn World.power(w: World) -> f32 { 10.0f32 + w.level.to_f32() * 2.0f32 }
+pub fn World.blades(w: World) -> u64 { std.num.min(1 + w.level / 2, 14) }
+
+/// Where a blade is now.
+pub fn World.blade(w: World, n: u64) -> (f32, f32) {
+    let ring = 90.0f32 + (n % 2).to_f32() * 60.0f32
+    let (s, c) = std.f32.sin_cos(w.time * 3.2f32 + n.to_f32() * 6.28318f32 / w.blades().to_f32())
+    (w.x + c * ring, w.y + s * ring)
+}
+
+pub fn World.crowd(w: World) -> u64 { if w.wanted > 0 { w.wanted } else { 40 + (w.time * 6.0f32 + w.time * w.time * 0.35f32).to_u64() } }
+
+priv fn World.spawn(mut w: World, step: f32) {
+    let crowd = w.crowd()
+    // Not all at once, except for a trial.
+    let room = if w.wanted > 0 { crowd } else { 20 + (crowd.to_f32() * step * 2.0f32).to_u64() }
+    while w.foes.len() < crowd && room > 0 {
+        room -= 1
+        let (s, c) = std.f32.sin_cos(w.roll() * 6.28318f32)
+        let far = 760.0f32 + w.roll() * (EDGE - 760.0f32)
+        let kind = std.num.min((w.roll() * (1.0f32 + w.time / 25.0f32)).to_u32(), 3u32)
+        w.foes.push(Foe { x: w.x + c * far, y: w.y + s * far, life: 8.0f32 + kind.to_f32() * 14.0f32 + w.time * 0.25f32, hurt: 0.0, speed: 46.0f32 + w.roll() * 40.0f32, kind })
+    }
+}
+
+/// One foe a moment later: towards the player, and away from those that are too near.
+pub fn step_foe(before: Foe, me: u64, places: [games.Place], grid: games.Grid, x: f32, y: f32, step: f32) -> Foe {
+    let f = before
+    let (px, py): (f32, f32) = (0.0, 0.0)
+    let seen: u64 = 0
+    for row in 0u64..3 {
+        let (from, to) = grid.near(f.x, f.y, row)
+        for k in from..to {
+            let other = grid.items[k].to_u64()
+            if other == me { continue }
+            let (dx, dy) = (f.x - places[other].x, f.y - places[other].y)
+            let d = dx * dx + dy * dy
+            if d >= REACH * REACH { continue }
+            // Two at the very same place part by their numbers.
+            if d < 0.01f32 { px += if me > other { 1.0f32 } else { -1.0f32 }; continue }
+            let far = std.f32.sqrt(d)
+            let push = (REACH - far) / far
+            px += dx * push
+            py += dy * push
+            seen += 1
+            // In a crush a few are enough, or everybody would look at everybody.
+            if seen >= 24 { break }
+        }
+    }
+    let (dx, dy) = (x - f.x, y - f.y)
+    let far = std.num.max(std.f32.sqrt(dx * dx + dy * dy), 1.0f32)
+    let most = 5.0f32
+    f.x += dx / far * f.speed * step + std.num.clamp(px * 0.22f32, -most, most)
+    f.y += dy / far * f.speed * step + std.num.clamp(py * 0.22f32, -most, most)
+    // The page has no end: who falls behind comes from the other side.
+    if f.x < x - EDGE { f.x += EDGE * 2.0f32 }
+    if f.x > x + EDGE { f.x -= EDGE * 2.0f32 }
+    if f.y < y - EDGE { f.y += EDGE * 2.0f32 }
+    if f.y > y + EDGE { f.y -= EDGE * 2.0f32 }
+    f.hurt = std.num.max(f.hurt - step * 6.0f32, 0.0f32)
+    f
+}
+
+priv fn move_foes(mut foes: [Foe], places: [games.Place], grid: games.Grid, x: f32, y: f32, step: f32) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut foes, 512) { part, mut some =>
+        for i in 0..some.len() { some[i] = step_foe(some[i], part * 512 + i, places, grid, x, y, step) }
+    }
+}
+
+/// Hurts foes around a place, `most` of them at most. How many.
+priv fn World.strike(mut w: World, x: f32, y: f32, reach: f32, power: f32, most: u32) -> u32 {
+    let hit = 0u32
+    for row in 0u64..3 {
+        let (from, to) = w.grid.near(x, y, row)
+        for k in from..to {
+            if hit >= most { return hit }
+            let i = w.grid.items[k].to_u64()
+            let f = w.foes[i]
+            let (dx, dy) = (f.x - x, f.y - y)
+            if f.life <= 0.0f32 || dx * dx + dy * dy > reach * reach { continue }
+            f.life -= power
+            f.hurt = 1.0
+            w.foes[i] = f
+            hit += 1u32
+            if w.numbers.len() < (MOST_NUMBERS.to_f32() * w.plenty).to_u64() { w.numbers.push(Number { x: f.x, y: f.y - 14.0f32, life: 0.6, n: power.to_u64() }) }
+        }
+    }
+    hit
+}
+
+priv fn World.shoot(mut w: World, step: f32) {
+    w.reload -= step
+    if w.reload > 0.0f32 { return }
+    w.reload = 0.5f32 / (1.0f32 + w.level.to_f32() * 0.12f32)
+    let count = std.num.min(3 + w.level, 72)
+    let turn = w.roll() * 6.28318f32
+    for n in 0..count {
+        let (s, c) = std.f32.sin_cos(turn + n.to_f32() * 6.28318f32 / count.to_f32())
+        w.bolts.push(Bolt { x: w.x, y: w.y, dx: c * 420.0f32, dy: s * 420.0f32, life: 1.6, left: 2u32 + (w.level / 5).to_u32() })
+    }
+}
+
+/// The dead leave gems and sparks; those that still live move up.
+priv fn World.bury(mut w: World) {
+    let kept: u64 = 0
+    let sparks = (MOST_SPARKS.to_f32() * w.plenty).to_u64()
+    for i in 0..w.foes.len() {
+        let f = w.foes[i]
+        if f.life > 0.0f32 { w.foes[kept] = f; kept += 1; continue }
+        w.kills += 1
+        let worth = 1 + f.kind.to_u64()
+        if w.gems.len() < MOST_GEMS { w.gems.push(Gem { x: f.x, y: f.y, worth }) } else {
+            // No more gems than that: another one gets its worth.
+            let to = w.kills % MOST_GEMS
+            w.gems[to].worth += worth
+        }
+        for _ in 0..6 {
+            if w.sparks.len() >= sparks { break }
+            let (s, c) = std.f32.sin_cos(w.roll() * 6.28318f32)
+            let speed = 60.0f32 + w.roll() * 170.0f32
+            w.sparks.push(Spark { x: f.x, y: f.y, dx: c * speed, dy: s * speed, life: 1.0, kind: f.kind })
+        }
+    }
+    w.foes.truncate(kept)
+}
+
+/// Everything a moment later. `dx`, `dy`: where the player walks, each from -1 to 1.
+pub fn World.live(mut w: World, step: f32, dx: f32, dy: f32) needs { std.tasks.Tasks } {
+    w.time += step
+    let far = std.num.max(std.f32.sqrt(dx * dx + dy * dy), 1.0f32)
+    w.x += dx / far * 170.0f32 * step
+    w.y += dy / far * 170.0f32 * step
+    w.spawn(step)
+    w.places.clear()
+    for f in w.foes { w.places.push(games.Place { x: f.x, y: f.y }) }
+    w.grid.build(w.places.view_of(), w.x, w.y)
+    // On all cores: each changes only its own foes, and reads where the others were.
+    let (x, y) = (w.x, w.y)
+    move_foes(mut w.foes, w.places.view_of(), w.grid, x, y, step)
+
+    w.shoot(step)
+    let power = w.power()
+    let kept: u64 = 0
+    for i in 0..w.bolts.len() {
+        let b = w.bolts[i]
+        b.x += b.dx * step
+        b.y += b.dy * step
+        b.life -= step
+        let hit = w.strike(b.x, b.y, 18.0, power, 1u32)
+        if hit >= b.left { continue }
+        b.left -= hit
+        if b.life > 0.0f32 { w.bolts[kept] = b; kept += 1 }
+    }
+    w.bolts.truncate(kept)
+    for n in 0..w.blades() {
+        let (x, y) = w.blade(n)
+        let _ = w.strike(x, y, 24.0, power * 0.5f32, 12u32)
+    }
+    w.bury()
+
+    let touching = 0u32
+    for f in w.foes { if (f.x - w.x).abs() < 20.0f32 && (f.y - w.y).abs() < 20.0f32 { touching += 1u32 } }
+    w.health -= std.num.min(touching.to_f32(), 6.0f32) * 4.0f32 * step
+
+    let left: u64 = 0
+    for i in 0..w.gems.len() {
+        let g = w.gems[i]
+        let (gx, gy) = (w.x - g.x, w.y - g.y)
+        let d = gx * gx + gy * gy
+        if d < 18.0f32 * 18.0f32 { w.xp += g.worth; continue }
+        if d < 130.0f32 * 130.0f32 { let k = 420.0f32 * step / std.f32.sqrt(d); g.x += gx * k; g.y += gy * k }
+        w.gems[left] = g
+        left += 1
+    }
+    w.gems.truncate(left)
+    while w.xp >= w.next_level() { w.xp -= w.next_level(); w.level += 1; w.health = std.num.min(w.health + 20.0f32, 100.0f32) }
+
+    let lit: u64 = 0
+    for i in 0..w.sparks.len() {
+        let s = w.sparks[i]
+        s.x += s.dx * step
+        s.y += s.dy * step
+        s.life -= step * 2.4f32
+        if s.life > 0.0f32 { w.sparks[lit] = s; lit += 1 }
+    }
+    w.sparks.truncate(lit)
+    let shown: u64 = 0
+    for i in 0..w.numbers.len() {
+        let n = w.numbers[i]
+        n.y -= 40.0f32 * step
+        n.life -= step
+        if n.life > 0.0f32 { w.numbers[shown] = n; shown += 1 }
+    }
+    w.numbers.truncate(shown)
+}

@@ -1,0 +1,73 @@
+/// The pictures, worked out instead of loaded: six gems, a bead of light and a tile, next to each other, 96 dots each.
+namespace match3
+
+const CELL: u32 = 96
+const LIGHT: u32 = 6
+const TILE: u32 = 7
+const SHEET: u32 = 768
+
+const COLOURS: [(f32, f32, f32); 6] = [(0.93, 0.20, 0.26), (1.0, 0.66, 0.14), (0.20, 0.74, 0.42), (0.22, 0.55, 0.96), (0.67, 0.36, 0.93), (0.95, 0.93, 0.88)]
+
+fn far(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// How far a place is outside of a shape; less than 0 is inside. The shape goes from about -1 to 1.
+fn outside(shape: u32, x: f32, y: f32) -> f32 {
+    let (ax, ay) = (x.abs(), y.abs())
+    if shape == 0u32 { return far(x, y) - 0.84f32 }
+    if shape == 1u32 { return (ax + ay - 0.98f32) * 0.72f32 }
+    if shape == 2u32 { return far(std.num.max(ax - 0.48f32, 0.0f32), std.num.max(ay - 0.48f32, 0.0f32)) - 0.26f32 }
+    if shape == 3u32 { return std.num.max(y - 0.62f32, 0.866f32 * ax - 0.5f32 * y - 0.46f32) }
+    if shape == 4u32 { return std.num.max(ax * 0.866f32 + ay * 0.5f32, ay) - 0.80f32 }
+    if shape == 5u32 { return (std.f32.pow(ax, 0.72f32) + std.f32.pow(ay, 0.72f32) - 1.0f32) * 0.62f32 }
+    far(std.num.max(ax - 0.72f32, 0.0f32), std.num.max(ay - 0.72f32, 0.0f32)) - 0.24f32
+}
+
+fn sheet() -> Vec<u32> {
+    let dots: Vec<u32> = []
+    for py in 0u32..CELL { for px in 0u32..SHEET {
+        let shape = px / CELL
+        let x = ((px % CELL).to_f32() - 47.5f32) / 45.0f32
+        let y = (py.to_f32() - 47.5f32) / 45.0f32
+        if shape == LIGHT {
+            let s = std.num.clamp(1.0f32 - far(x, y), 0.0f32, 1.0f32)
+            dots.push(games.tint(1.0, 1.0, 1.0, s * s))
+            continue
+        }
+        let d = outside(if shape == TILE { 6u32 } else { shape }, x, y)
+        let solid = std.num.clamp(0.5f32 - d * 45.0f32, 0.0f32, 1.0f32)
+        if shape == TILE { dots.push(games.tint(1.0, 1.0, 1.0, solid)); continue }
+        let (r, g, b) = COLOURS[shape.to_u64()]
+        // Lighter above, a dark rim, and a soft spot of light.
+        let shade = 0.86f32 - 0.22f32 * y - 0.30f32 * std.num.clamp(1.0f32 + d * 8.0f32, 0.0f32, 1.0f32)
+        let spot = 0.55f32 * std.num.clamp(1.0f32 - far((x + 0.20f32) * 2.2f32, (y + 0.34f32) * 3.4f32), 0.0f32, 1.0f32)
+        dots.push(games.tint(r * shade + spot, g * shade + spot, b * shade + spot, solid))
+    } }
+    dots
+}
+
+fn piece(what: u32, x: f32, y: f32, size: f32, tint: u32) -> games.Picture {
+    let (from, to) = games.part(what * CELL, 0u32, CELL, CELL, SHEET, CELL)
+    games.Picture { x, y, w: size, h: size, turn: 0.0, tint, from, to }
+}
+
+/// Numbers, five beads wide and seven high: each row is a number, its bits are the beads.
+const DIGITS: [[u32; 7]; 10] = [
+    [14, 17, 17, 17, 17, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [14, 17, 1, 6, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2],
+    [31, 16, 30, 1, 1, 17, 14], [14, 16, 16, 30, 17, 17, 14], [31, 1, 2, 4, 4, 4, 4], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 1, 14],
+]
+
+/// A number in beads, its middle at `x`.
+fn write_number(mut out: Vec<games.Picture>, n: u64, x: f32, y: f32, bead: f32, tint: u32) {
+    let s = std.text.show(n)
+    let left = x - (s.len().to_f32() * 6.0f32 - 1.0f32) * bead / 2.0f32
+    let at: u64 = 0
+    for c in std.bytes.of_str(s) {
+        let shape = DIGITS[(c - 48u8).to_u64()]
+        for row in 0u64..7 { for col in 0u64..5 {
+            if (shape[row] >> (4 - col).to_u32()) & 1u32 == 1u32 {
+                out.push(piece(0u32 + TILE, left + (at.to_f32() * 6.0f32 + col.to_f32() + 0.5f32) * bead, y + (row.to_f32() + 0.5f32) * bead, bead * 1.02f32, tint))
+            }
+        } }
+        at += 1
+    }
+}

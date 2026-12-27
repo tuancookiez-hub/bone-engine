@@ -1,0 +1,132 @@
+/// The rules of the game, without any pictures: a square of gems, three or more of a kind in a row go away, the ones above fall down.
+namespace match3
+
+pub const SIDE: u64 = 8
+pub const KINDS: u32 = 6
+/// An empty place, only between `clear` and `fall`.
+pub const NONE: u32 = 99
+
+/// Gems from the top left, row by row.
+pub struct Board { pub gems: Vec<u32>, pub dice: u32 }
+
+@overflow(wrap)
+priv fn Board.roll(mut b: Board) -> u32 {
+    b.dice = b.dice * 1664525u32 + 1013904223u32
+    (b.dice >> 16u32) % KINDS
+}
+
+/// A new board: nothing matches yet, and at least one move is possible.
+pub fn Board.new(seed: u32) -> Board {
+    let b = Board { gems: [], dice: seed }
+    b.fill()
+    b
+}
+
+priv fn Board.fill(mut b: Board) {
+    while true {
+        b.gems.clear()
+        for i in 0..SIDE * SIDE {
+            let gem = b.roll()
+            while b.would_match(i, gem) { gem = b.roll() }
+            b.gems.push(gem)
+        }
+        if b.can_move() { return }
+    }
+}
+
+/// Whether `gem` at `i` makes three with the two to its left or the two above.
+priv fn Board.would_match(b: Board, i: u64, gem: u32) -> bool {
+    let (x, y) = (i % SIDE, i / SIDE)
+    if x >= 2 && b.gems[i - 1] == gem && b.gems[i - 2] == gem { return true }
+    y >= 2 && b.gems[i - SIDE] == gem && b.gems[i - SIDE * 2] == gem
+}
+
+/// Which gems are part of three or more in a row.
+pub fn Board.matches(b: Board) -> Vec<bool> {
+    let hit: Vec<bool> = []
+    for _ in 0..SIDE * SIDE { hit.push(false) }
+    for y in 0..SIDE { for x in 0..SIDE {
+        let i = y * SIDE + x
+        let gem = b.gems[i]
+        if gem == NONE { continue }
+        if x + 2 < SIDE && b.gems[i + 1] == gem && b.gems[i + 2] == gem { hit[i] = true; hit[i + 1] = true; hit[i + 2] = true }
+        if y + 2 < SIDE && b.gems[i + SIDE] == gem && b.gems[i + SIDE * 2] == gem { hit[i] = true; hit[i + SIDE] = true; hit[i + SIDE * 2] = true }
+    } }
+    hit
+}
+
+pub fn Board.any_match(b: Board) -> bool {
+    for h in b.matches() { if h { return true } }
+    false
+}
+
+pub fn neighbours(a: u64, c: u64) -> bool {
+    let (ax, ay, cx, cy) = (a % SIDE, a / SIDE, c % SIDE, c / SIDE)
+    (ay == cy && (ax + 1 == cx || cx + 1 == ax)) || (ax == cx && (ay + 1 == cy || cy + 1 == ay))
+}
+
+priv fn Board.exchange(mut b: Board, a: u64, c: u64) {
+    let gem = b.gems[a]
+    b.gems[a] = b.gems[c]
+    b.gems[c] = gem
+}
+
+/// Exchanges two neighbours. When nothing matches afterwards they go back, and it is false.
+pub fn Board.swap(mut b: Board, a: u64, c: u64) -> bool {
+    if a >= SIDE * SIDE || c >= SIDE * SIDE || !neighbours(a, c) { return false }
+    b.exchange(a, c)
+    if b.any_match() { return true }
+    b.exchange(a, c)
+    false
+}
+
+/// Whether any exchange would match.
+pub fn Board.can_move(mut b: Board) -> bool {
+    for i in 0..SIDE * SIDE {
+        for c in [i + 1, i + SIDE] {
+            if c >= SIDE * SIDE || !neighbours(i, c) { continue }
+            b.exchange(i, c)
+            let good = b.any_match()
+            b.exchange(i, c)
+            if good { return true }
+        }
+    }
+    false
+}
+
+/// Takes the matching gems away. How many there were.
+pub fn Board.clear(mut b: Board, hit: [bool]) -> u64 {
+    let n: u64 = 0
+    for i in 0..SIDE * SIDE { if hit[i] { b.gems[i] = NONE; n += 1 } }
+    n
+}
+
+/// Gems fall into the empty places and new ones come from above. For each place, how many rows its gem fell.
+pub fn Board.fall(mut b: Board) -> Vec<u64> {
+    let fell: Vec<u64> = []
+    for _ in 0..SIDE * SIDE { fell.push(0) }
+    for x in 0..SIDE {
+        let empty: u64 = 0
+        for up in 0..SIDE {
+            let i = (SIDE - 1 - up) * SIDE + x
+            if b.gems[i] == NONE { empty += 1; continue }
+            if empty > 0 {
+                b.gems[i + empty * SIDE] = b.gems[i]
+                b.gems[i] = NONE
+                fell[i + empty * SIDE] = empty
+            }
+        }
+        for y in 0..empty {
+            b.gems[y * SIDE + x] = b.roll()
+            fell[y * SIDE + x] = empty
+        }
+    }
+    fell
+}
+
+/// When no move is left, a new board.
+pub fn Board.rescue(mut b: Board) -> bool {
+    if b.can_move() { return false }
+    b.fill()
+    true
+}

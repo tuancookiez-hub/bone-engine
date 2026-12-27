@@ -1,0 +1,199 @@
+/// Match three, the first real game of Bone Games. Drag a gem onto its neighbour, or tap one and then the other.
+/// match3 demo SECONDS [IMAGE.bmp] plays by itself.
+namespace match3
+
+const WIDE: f32 = 720.0
+const HIGH: f32 = 900.0
+const PLACE: f32 = 82.0
+const LEFT: f32 = 32.0
+const TOP: f32 = 206.0
+
+@derive(Copy)
+enum Phase { Still, Swap, Back, Vanish, Fall }
+
+@derive(Copy)
+struct Spark { x: f32, y: f32, dx: f32, dy: f32, life: f32, kind: u32 }
+
+struct Play {
+    board: Board
+    phase: Phase = .Still
+    /// Seconds since this phase began.
+    t: f32 = 0.0
+    a: u64 = 0
+    c: u64 = 0
+    /// The gem that was tapped, or 64.
+    held: u64 = 64
+    hit: Vec<bool> = []
+    fell: Vec<u64> = []
+    sparks: Vec<Spark> = []
+    score: u64 = 0
+    shown: f32 = 0.0
+    chain: u64 = 0
+}
+
+fn middle(i: u64) -> (f32, f32) { (LEFT + ((i % SIDE).to_f32() + 0.5f32) * PLACE, TOP + ((i / SIDE).to_f32() + 0.5f32) * PLACE) }
+
+/// The place under the finger, or 64.
+fn place(x: f32, y: f32) -> u64 {
+    let (px, py) = ((x - LEFT) / PLACE, (y - TOP) / PLACE)
+    if px < 0.0f32 || py < 0.0f32 || px >= 8.0f32 || py >= 8.0f32 { return 64 }
+    py.to_u64() * SIDE + px.to_u64()
+}
+
+fn ease(t: f32) -> f32 { let k = std.num.clamp(t, 0.0f32, 1.0f32); k * k * (3.0f32 - 2.0f32 * k) }
+
+fn Play.go(mut p: Play, phase: Phase) { p.phase = phase; p.t = 0.0 }
+
+fn Play.try_swap(mut p: Play, a: u64, c: u64) {
+    p.a = a
+    p.c = c
+    p.held = 64
+    p.chain = 0
+    if p.board.swap(a, c) { p.go(.Swap) } else { p.go(.Back) }
+}
+
+/// Looks for matches: either they vanish, or it is the player's turn again.
+fn Play.look(mut p: Play) {
+    if !p.board.any_match() { let _ = p.board.rescue(); p.go(.Still); return }
+    p.hit = p.board.matches()
+    p.chain += 1
+    let n: u64 = 0
+    for i in 0..SIDE * SIDE {
+        if !p.hit[i] { continue }
+        n += 1
+        let (x, y) = middle(i)
+        for k in 0u64..9 {
+            let (s, c) = std.f32.sin_cos(k.to_f32() * 0.698f32 + i.to_f32())
+            let speed = 120.0f32 + 34.0f32 * ((k * 7 + i) % 5).to_f32()
+            p.sparks.push(Spark { x, y, dx: c * speed, dy: s * speed - 60.0f32, life: 1.0, kind: p.board.gems[i] })
+        }
+    }
+    p.score += n * 10 * p.chain
+    p.go(.Vanish)
+}
+
+fn Play.live(mut p: Play, step: f32, touch: games.Touch) {
+    p.t += step
+    p.shown += (p.score.to_f32() - p.shown) * std.num.min(step * 9.0f32, 1.0f32)
+    for i in 0..p.sparks.len() {
+        let s = p.sparks[i]
+        s.x += s.dx * step
+        s.y += s.dy * step
+        s.dy += 520.0f32 * step
+        s.life -= step * 1.7f32
+        p.sparks[i] = s
+    }
+    let kept: Vec<Spark> = []
+    for s in p.sparks { if s.life > 0.0f32 { kept.push(s) } }
+    p.sparks = kept
+    match p.phase {
+        .Still => {
+            let at = place(touch.x, touch.y)
+            if touch.began {
+                if p.held < 64 && at < 64 && neighbours(p.held, at) { p.try_swap(p.held, at) } else { p.held = at }
+            } else if touch.down && p.held < 64 && at < 64 && neighbours(p.held, at) { p.try_swap(p.held, at) }
+        }
+        .Swap => { if p.t > 0.16f32 { p.look() } }
+        .Back => { if p.t > 0.28f32 { p.go(.Still) } }
+        .Vanish => {
+            if p.t > 0.20f32 {
+                let _ = p.board.clear(p.hit.view_of())
+                p.fell = p.board.fall()
+                p.go(.Fall)
+            }
+        }
+        .Fall => { if p.t > 0.42f32 { p.look() } }
+    }
+}
+
+fn Play.draw(p: Play, mut out: Vec<games.Picture>) {
+    for i in 0..SIDE * SIDE {
+        let (x, y) = middle(i)
+        let k = if (i % SIDE + i / SIDE) % 2 == 0 { 0.115f32 } else { 0.135f32 }
+        out.push(piece(TILE, x, y, PLACE + 1.0f32, games.tint(k, k * 0.92f32, k * 1.25f32)))
+    }
+    if p.held < 64 {
+        let (x, y) = middle(p.held)
+        out.push(piece(LIGHT, x, y, PLACE * 1.7f32, games.tint(1.0, 0.9, 0.7, 0.55)))
+    }
+    for i in 0..SIDE * SIDE {
+        let (x, y) = middle(i)
+        let size = PLACE * 0.86f32
+        match p.phase {
+            .Swap => {
+                // The board has them exchanged already: they come from the other place.
+                let from = if i == p.a { p.c } else if i == p.c { p.a } else { i }
+                let (fx, fy) = middle(from)
+                let k = ease(p.t / 0.16f32)
+                x = fx + (x - fx) * k
+                y = fy + (y - fy) * k
+            }
+            .Back => {
+                let to = if i == p.a { p.c } else if i == p.c { p.a } else { i }
+                let (tx, ty) = middle(to)
+                let k = std.f32.sin(std.num.clamp(p.t / 0.28f32, 0.0f32, 1.0f32) * 3.14159f32) * 0.45f32
+                x += (tx - x) * k
+                y += (ty - y) * k
+            }
+            .Vanish => { if p.hit[i] { size *= 1.0f32 - ease(p.t / 0.20f32) } }
+            .Fall => {
+                // All fall equally fast, so those from further up arrive later.
+                let above = std.num.max(p.fell[i].to_f32() - 26.0f32 * p.t * p.t * 2.0f32 - 3.0f32 * p.t, 0.0f32)
+                y -= above * PLACE
+            }
+            .Still => {}
+        }
+        if y < TOP { size *= std.num.clamp(1.0f32 - (TOP - y) / PLACE, 0.0f32, 1.0f32) }
+        if size > 1.0f32 { out.push(piece(p.board.gems[i], x, y, size, games.WHITE)) }
+    }
+    for s in p.sparks {
+        let (r, g, b) = COLOURS[s.kind.to_u64()]
+        out.push(piece(LIGHT, s.x, s.y, 26.0f32 * s.life + 4.0f32, games.tint(r, g, b, s.life)))
+    }
+    write_number(mut out, (p.shown + 0.5f32).to_u64(), WIDE / 2.0f32, 62.0, 11.0, games.tint(1.0, 0.95, 0.86))
+}
+
+/// A move that matches, for playing by itself.
+fn Play.idea(p: Play) -> (u64, u64) {
+    for n in 0..SIDE * SIDE {
+        // Not always from the top.
+        let i = (n * 29 + p.score / 10) % (SIDE * SIDE)
+        for c in [i + 1, i + SIDE] {
+            let b = Board { gems: p.board.gems.clone(), dice: 1u32 }
+            if b.swap(i, c) { return (i, c) }
+        }
+    }
+    (0, 0)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = std.os.args()
+        let demo = a.len() > 1 && a[0] == "demo"
+        let until = if demo { (a[1].parse_u64() ?? 5).to_f64() } else { 0.0 }
+        provide { std.Unsafe } { provide { games.Os, games.Card } {
+            let g = games.Game.open("Bone Games: match three", 720u32, 900u32)
+            g.back = (0.055, 0.045, 0.075)
+            g.painter.sheet(sheet().view_of(), SHEET, CELL)
+            let p = Play { board: Board.new(if demo { 7u32 } else { (std.perf.now_ns() / 1000 % 4000000000).to_u32() }) }
+            while g.next() {
+                if demo && p.phase is .Still && p.t > 0.35f32 {
+                    let (from, to) = p.idea()
+                    p.try_swap(from, to)
+                }
+                p.live(g.step, g.touch)
+                p.draw(mut g.pictures)
+                if demo && g.time > until {
+                    if a.len() > 2 {
+                        if g.shot() is .Some(shot) { std.sys.Fs.write(a[2], shot.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
+                    }
+                    std.sys.Stdio.eprintln("score ${p.score}")
+                    break
+                }
+                g.show()
+            }
+            g.close()
+        } }
+    }
+    0u8
+}
