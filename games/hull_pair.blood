@@ -117,7 +117,9 @@ priv fn hull_do_meet(mut w: Hulls, one: u64, two: u64, step: f32) {
 
 /// Fills `d.spots`. What is still apart counts only when it gets there within the step.
 priv fn hull_meet_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, most: f32, sharp: u32, mut d: HullDesk) {
-    if hull_gap(a, b, shapes, most) is .Some(found) {
+    // Farther than it can go in this step: nothing to do, as for most pairs.
+    let .Some(found) = hull_gap(a, b, shapes, most + way.long()) else { return }
+    if found.far <= most {
         let g = if a.form == .Ground { hull_smooth(a, sharp, b, shapes, found) } else { found }
         if g.far <= most { hull_spots(a, b, shapes, g, mut d) }
         return

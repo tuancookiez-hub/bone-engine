@@ -88,7 +88,8 @@ Each file has a sample on top.
 | Equal steps, timers, curves, tweens | `clock`, `clock_ease` |
 | Menu, play and pause; news between systems | `state`, `messages` |
 | Things that hang on other things | `family` |
-| Physics, rays, touches | `body`, `body_ask` |
+| Physics in 2D: things that fall, tip and roll, rays, touches; hinges, ropes, springs | `body`, `body_ask`, `body_joint` |
+| Physics in 3D: bodies, ground from a mesh, rays; joints, cars, rag dolls; a character that walks | `hull`, `hull_shape`, `hull_ground`, `hull_ask`, `hull_joint`, `hull_walk` |
 | Sparks, smoke and rain, fewer when the PC is too slow | `particles` |
 | Buttons, saved progress | `button`, `save` |
 
@@ -109,11 +110,11 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 ## Not yet
 
 - Phones, Mac and Linux. Other graphics cards than the one above were not tried.
-- 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, physics in 3D, see-through things,
+- 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, see-through things,
   and leaving out what the camera does not see. It has not been raced against Bevy.
 - A visual editor.
 - Music from Ogg or MP3. Sound stops while the window is dragged.
-- Physics: things do not tip over or roll, and there are no joints.
+- Physics runs on one core, and a body is one shape, not several.
 - Text: writing from right to left, letters that join, fonts in `.otf`.
 
 ## Build

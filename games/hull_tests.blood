@@ -45,7 +45,7 @@ test "nothing quick passes a wall, a thin floor or ground" {
 
 test "a convex shape weighs like the box it is, and rests on ground of many triangles" {
     let (all, w) = hull_room()
-    let n = w.points(mesh_points(Mesh.box(2.0, 1.0, 1.0)).view_of())
+    let n = w.points(mesh_points(Mesh.box(2.0, 1.0, 1.0)))
     let s = w.shapes[n.to_u64()].mass
     assert (s.xx - 2.0f32 / 12.0f32).abs() < 0.001f32 && (s.yy - 5.0f32 / 12.0f32).abs() < 0.001f32 && w.shapes[n.to_u64()].sides.len() == 6 && w.shapes[n.to_u64()].edges.len() == 3
     let land = w.ground(hills(Vec.filled(41 * 41, 0.0f32).view_of(), 41, 0.5))
@@ -122,4 +122,27 @@ test "rays and shapes find what is there, and touches tell of it" {
     let (told, held) = (false, false)
     for t in w.touches { if t.a == coin || t.b == coin { told = true } else { held = true; force = t.force } }
     assert told && held && (force - 196.0f32).abs() < 8.0f32
+}
+
+test "a walker stands on a slope, slides down a steep one, pushes light things and not heavy ones" {
+    let (all, w) = hull_room()
+    let axis = v3(0.0, 0.0, 1.0)
+    w.list.put(all.spawn(), Hull.wall(v3(-10.0, 0.0, 0.0), v3(20.0, 1.0, 4.0), Spin.around(axis, 0.5)))
+    w.list.put(all.spawn(), Hull.wall(v3(-10.0, 0.0, 10.0), v3(20.0, 1.0, 4.0), Spin.around(axis, 1.1)))
+    let (stands, slides, light, heavy, one, two) = (all.spawn(), all.spawn(), all.spawn(), all.spawn(), all.spawn(), all.spawn())
+    w.walker(stands, v3(-6.0, 4.0, 0.0))
+    w.walker(slides, v3(-7.5, 8.0, 10.0))
+    w.list.put(light, Hull.box(v3(11.5, 0.5, 0.0), v3(1.0, 1.0, 1.0), 20.0))
+    w.list.put(heavy, Hull.box(v3(11.5, 0.5, 10.0), v3(1.0, 1.0, 1.0), 400.0))
+    w.walker(one, v3(10.0, 0.0, 0.0))
+    w.walker(two, v3(10.0, 0.0, 10.0))
+    hull_go(mut w, 60)
+    let (a, b) = (w.feet(stands), w.feet(slides))
+    w.walk(one, v3(2.0, 0.0, 0.0))
+    w.walk(two, v3(2.0, 0.0, 0.0))
+    w.walk(slides, v3(3.0, 0.0, 0.0))
+    hull_go(mut w, 120)
+    let (c, d) = (w.feet(stands), w.feet(slides))
+    assert c.minus(a).long() < 0.02f32 && (w.walkers.get(stands) ?? Walker {}).stands && d.y < b.y - 0.5f32
+    assert hull_of(w, light).place.x > 13.0f32 && (hull_of(w, heavy).place.x - 11.5f32).abs() < 0.01f32 && w.feet(two).x < 10.7f32
 }
