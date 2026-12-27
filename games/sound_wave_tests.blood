@@ -1,0 +1,94 @@
+namespace games
+
+/// A WAV file around samples that are given as bytes.
+priv fn sound_file(kind: u16, sides: u16, rate: u32, bits: u16, samples: Vec<u8>) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_str("RIFF")
+    b.push_u32_le(samples.len().to_u32() + 46u32)
+    // A part nobody knows, of odd length, comes first.
+    b.push_str("WAVELIST")
+    b.push_u32_le(1u32)
+    b.push_u16_le(0u16)
+    b.push_str("fmt ")
+    b.push_u32_le(16u32)
+    b.push_u16_le(kind)
+    b.push_u16_le(sides)
+    b.push_u32_le(rate)
+    b.push_u32_le(rate * sides.to_u32() * bits.to_u32() / 8u32)
+    b.push_u16_le(sides * bits / 8u16)
+    b.push_u16_le(bits)
+    b.push_str("data")
+    b.push_u32_le(samples.len().to_u32())
+    for v in samples { b.push(v) }
+    b
+}
+/// Why a file is refused, or nothing when it is not.
+priv fn sound_refused(b: Vec<u8>) -> str { try { let _ = Sound.read(b.view_of())?; "" } catch { BadSound { why } => why } }
+
+test "every kind of samples is read, for one side and two" {
+    let want: Vec<i16> = [16384, -32768, 0, 8192]
+    let bytes: Vec<u8> = [192, 0, 128, 160]
+    let short: Vec<u8> = []
+    let wide: Vec<u8> = []
+    let float: Vec<u8> = []
+    for v in want {
+        short.push_u16_le(v.to_u16())
+        wide.push(0u8)
+        wide.push_u16_le(v.to_u16())
+        float.push_u32_le(std.f32.to_bits(v.to_f32() / 32768.0f32))
+    }
+    for sides in [1u16, 2u16] {
+        // First the left side, then the right one.
+        let lies: Vec<i16> = if sides == 2u16 { [want[0], want[2], want[1], want[3]] } else { want.clone() }
+        assert Sound.read(sound_file(1u16, sides, 48000u32, 8u16, bytes).view_of())?.dots == lies
+        assert Sound.read(sound_file(1u16, sides, 48000u32, 16u16, short).view_of())?.dots == lies
+        assert Sound.read(sound_file(1u16, sides, 48000u32, 24u16, wide).view_of())?.dots == lies
+        let s = Sound.read(sound_file(3u16, sides, 48000u32, 32u16, float).view_of())?
+        assert s.dots == lies && s.sides == sides.to_u64()
+    }
+}
+
+test "broken files are refused wherever they end, and with the reason" {
+    let samples: Vec<u8> = [1, 2, 3, 4, 5, 6, 7, 8]
+    let good = sound_file(1u16, 2u16, 48000u32, 16u16, samples)
+    assert sound_refused(good) == ""
+    for n in 0..good.len() { let part = good.clone(); part.truncate(n); assert sound_refused(part) != "" }
+    // Any single byte may be wrong: refused or read, but it never ends the program.
+    for n in 0..good.len() { for v in [0u8, 1u8, 127u8, 255u8] { let other = good.clone(); other[n] = v; let _ = sound_refused(other) } }
+    assert sound_refused(sound_file(2u16, 2u16, 48000u32, 16u16, samples)).contains("packed")
+    assert sound_refused(sound_file(1u16, 3u16, 48000u32, 16u16, samples)).contains("sides")
+    assert sound_refused(sound_file(1u16, 2u16, 0u32, 16u16, samples)) != ""
+    assert sound_refused(sound_file(1u16, 1u16, 48000u32, 12u16, samples)) != ""
+}
+
+test "another rate keeps the height, the length and the loudness" {
+    for rate in [22050u32, 44100u32, 96000u32] {
+        let samples: Vec<u8> = []
+        for i in 0u32..rate / 4u32 { samples.push_u16_le(sound_short(std.f32.sin((i * 1000u32 % rate).to_f32() / rate.to_f32() * std.f32.TAU) * 0.5f32).to_u16()) }
+        let s = Sound.read(sound_file(1u16, 1u16, rate, 16u16, samples).view_of())?
+        assert s.len() >= 11999 && s.len() <= 12000
+        for i in 100u64..11900 {
+            let want = std.f32.sin((i * 1000 % 48000).to_f32() / 48000.0f32 * std.f32.TAU) * 16384.0f32
+            assert (s.dots[i].to_f32() - want).abs() < 12.0f32
+        }
+    }
+}
+
+test "notes too high for 48,000 samples a second vanish instead of coming back as wrong ones" {
+    let samples: Vec<u8> = []
+    for i in 0u32..24000u32 { samples.push_u16_le(sound_short(std.f32.sin((i * 30000u32 % 96000u32).to_f32() / 96000.0f32 * std.f32.TAU) * 0.5f32).to_u16()) }
+    let s = Sound.read(sound_file(1u16, 1u16, 96000u32, 16u16, samples).view_of())?
+    for i in 100u64..11900 { assert s.dots[i].to_i32().abs() < 40i32 }
+}
+
+test "made sounds begin and end in silence and glide to where they should" {
+    let s = Sound.make(400.0, 1.0, to: 800.0, wave: .Sine, rise: 0.01, end: 0.1)
+    assert s.len() == 48000 && s.dots[0] == 0i16 && s.dots[47999].to_i32().abs() < 20i32
+    // How often it goes up through zero in the first and in the last tenth of a second.
+    let (first, last) = (0u64, 0u64)
+    for i in 1u64..4800 { if s.dots[i - 1] < 0i16 && s.dots[i] >= 0i16 { first += 1 } }
+    for i in 40000u64..44800 { if s.dots[i - 1] < 0i16 && s.dots[i] >= 0i16 { last += 1 } }
+    assert first >= 40 && first <= 42 && last >= 71 && last <= 76
+    let both = s.over(Sound.make(0.0, 0.5, wave: .Noise, dark: 800.0), 0.75)
+    assert both.len() == 60000 && both.dots[100] == s.dots[100]
+}

@@ -1,0 +1,170 @@
+namespace games
+
+/// `count` samples of one height: 16384 is half as loud as can be.
+priv fn sound_flat(count: u64, v: i16) -> Sound { Sound.of(Vec.filled<i16>(count, v), 1) }
+priv fn sound_loudest(m: Mixer) -> i32 {
+    let top = 0i32
+    for d in m.out { top = std.num.max(top, d.to_i32().abs()) }
+    top
+}
+
+test "a sound comes out as it is, for its length, and then its voice is free" {
+    let m = Mixer.new()
+    let id = m.add(Sound.of([100i16, -200i16, 300i16], 1))
+    let p = m.play(id)
+    m.mix(5)
+    let want: Vec<i16> = [100, 100, -200, -200, 300, 300, 0, 0, 0, 0]
+    assert m.out == want
+    assert !m.playing(p) && m.count() == 0
+}
+
+test "sounds add up, with volume, group and side" {
+    let m = Mixer.new()
+    let a = m.add(sound_flat(4000, 8000i16))
+    let b = m.add(sound_flat(4000, 1000i16))
+    let _ = m.play(a, volume: 0.5)
+    let _ = m.play(b, side: 1.0)
+    m.mix(256)
+    assert m.out[20] == 4000i16 && m.out[21] == 5000i16
+    m.set_group(EFFECTS, 0.5)
+    m.mix(512)
+    assert m.out[1020] == 2000i16 && m.out[1021] == 2500i16
+    // On the way there without a jump.
+    for i in 1u64..512 { assert (m.out[i * 2].to_i32() - m.out[i * 2 - 2].to_i32()).abs() <= 9i32 }
+}
+
+test "a loop goes on without a seam until it is stopped, and stops without a click" {
+    let m = Mixer.new()
+    let id = m.add(Sound.of([1000i16, 2000i16, 3000i16], 1))
+    let p = m.play(id, again: true)
+    m.mix(3000)
+    for i in 0u64..3000 { assert m.out[i * 2] == (i % 3 + 1).to_i16() * 1000i16 }
+    let steady = m.add(sound_flat(9000, 20000i16))
+    m.stop(p)
+    m.mix(256)
+    assert !m.playing(p)
+    let q = m.play(steady)
+    m.mix(256)
+    m.stop(q)
+    m.mix(512)
+    for i in 1u64..512 { assert (m.out[i * 2].to_i32() - m.out[i * 2 - 2].to_i32()).abs() < 100i32 }
+    assert m.out[1022] == 0i16 && m.count() == 0
+}
+
+test "twice the pitch is twice as fast, and a wave keeps its shape" {
+    let m = Mixer.new()
+    let id = m.add(Sound.make(500.0, 0.5, volume: 0.5, rise: 0.0, fall: 0.0, level: 1.0, end: 0.0))
+    let p = m.play(id, pitch: 1.5)
+    m.mix(15000)
+    for i in 10u64..14990 {
+        let want = std.f32.sin((i * 750 % 48000).to_f32() / 48000.0f32 * std.f32.TAU) * 16384.0f32
+        assert (m.out[i * 2].to_f32() - want).abs() < 40.0f32
+    }
+    assert m.playing(p)
+    m.mix(1100)
+    assert !m.playing(p)
+}
+
+test "a thousand hits in one picture are one hit, as loud as the loudest" {
+    let m = Mixer.new()
+    let id = m.add(sound_flat(9000, 10000i16))
+    for i in 0u64..1000 { let _ = m.play(id, volume: if i == 700 { 0.8f32 } else { 0.1f32 }) }
+    assert m.count() == 1
+    m.mix(512)
+    assert m.out[1000] == 8000i16
+    // Not again before 30 ms, and never more than eight.
+    assert m.play(id) == NOT_PLAYING
+    for _ in 0u64..40 { m.mix(1500); let _ = m.play(id); assert m.count() <= 8 }
+}
+
+test "when all voices are taken the quietest gives way, and music never" {
+    let m = Mixer.new(4)
+    let song = m.add(sound_flat(90000, 50i16))
+    let music = m.music(song, 0.0)
+    let had: Vec<Playing> = []
+    for k in 1u64..4 { let id = m.add(sound_flat(90000, (k * 1000).to_i16())); had.push(m.play(id)) }
+    m.mix(256)
+    let quiet = m.add(sound_flat(90000, 500i16))
+    assert m.play(quiet) == NOT_PLAYING
+    let loud = m.add(sound_flat(90000, 5000i16))
+    let p = m.play(loud)
+    assert m.playing(p) && !m.playing(had[0]) && m.playing(had[1]) && m.playing(music) && m.count() == 4
+    // Far more different sounds than voices, all at once.
+    for k in 0u64..200 { let id = m.add(sound_flat(9000, (6000 + k).to_i16())); let _ = m.play(id); assert m.count() <= 4 }
+    m.mix(256)
+    assert m.playing(music)
+}
+
+test "an old handle does not touch the sound that has its voice now" {
+    let m = Mixer.new(1)
+    let a = m.add(sound_flat(100, 1000i16))
+    let b = m.add(sound_flat(9000, 1000i16))
+    let old = m.play(a)
+    m.mix(256)
+    let new = m.play(b)
+    m.stop(old)
+    m.set_volume(old, 0.0)
+    m.mix(256)
+    assert m.playing(new) && m.out[0] == 1000i16
+}
+
+test "too loud is turned down, never cut off, and comes back" {
+    let m = Mixer.new()
+    for k in 0u64..30 { let id = m.add(Sound.make(200.0 + k.to_f32() * 31.0f32, 0.5, volume: 0.9)); let _ = m.play(id) }
+    let (top, flat) = (0i32, 0u64)
+    for _ in 0u64..40 {
+        m.mix(512)
+        top = std.num.max(top, sound_loudest(m))
+        for i in 1u64..512 { if m.out[i * 2].to_i32().abs() > 32000i32 && m.out[i * 2] == m.out[i * 2 - 2] { flat += 1 } }
+    }
+    assert top > 25000i32 && top < 32768i32 && flat < 20
+    assert m.limited() < 0.5f32
+    m.stop_group(EFFECTS)
+    m.mix(96000)
+    assert m.limited() == 1.0f32
+}
+
+test "music comes, crosses over at even loudness, pauses, and goes" {
+    let m = Mixer.new()
+    let a = m.add(sound_flat(4800, 10000i16))
+    let b = m.add(Sound.of([0i16, 10000i16], 2))
+    let first = m.music(a, 1.0)
+    m.mix(256)
+    assert m.out[0] == 0i16
+    m.mix(48000)
+    assert m.out[95998] == 10000i16
+    assert m.music(a, 1.0) == first
+    // Only the left side has the old one, so left and right are the two volumes.
+    m.set_side(first, -1.0)
+    m.mix(256)
+    let second = m.music(b, 2.0)
+    m.mix(48128)
+    let (l, r) = (m.out[96254].to_f32() / 10000.0f32, m.out[96255].to_f32() / 10000.0f32)
+    assert (l * l + r * r - 1.0f32).abs() < 0.02f32 && (l - r).abs() < 0.03f32
+    m.mix(48128)
+    assert !m.playing(first) && m.playing(second) && m.out[96255] == 10000i16
+    m.pause(MUSIC, true)
+    m.mix(256)
+    m.mix(9000)
+    assert sound_loudest(m) == 0i32 && m.playing(second)
+    m.pause(MUSIC, false)
+    m.mix(512)
+    assert m.out[1023] == 10000i16
+    m.music_end(0.5)
+    m.mix(24576)
+    assert !m.playing(second)
+    for _ in 0u64..50 { let _ = m.music(a, 5.0); m.mix(256); let _ = m.music(b, 5.0); m.mix(256); assert m.count() <= 6 }
+}
+
+test "nonsense from the game does no harm" {
+    let m = Mixer.new()
+    let id = m.add(sound_flat(1000, 9000i16))
+    let none = m.add(Sound.of([], 1))
+    assert m.play(77u32) == NOT_PLAYING && m.play(none) == NOT_PLAYING && m.music(none) == NOT_PLAYING
+    let _ = m.play(id, volume: std.f32.NAN, side: std.f32.INFINITY, pitch: std.f32.NAN, again: true, rise: std.f32.NAN, group: 99u32)
+    let _ = m.play(id, volume: std.f32.INFINITY, pitch: -5.0, again: true)
+    m.mix(5000)
+    m.forget(id)
+    m.mix(100)
+    assert sound_loudest(m) == 0i32 && m.count() == 0
+}

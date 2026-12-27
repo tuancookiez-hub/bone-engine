@@ -1,0 +1,89 @@
+/// Simple effects, worked out instead of loaded.
+///
+///     let shot = games.Sound.make(900.0, 0.18, to: 140.0, wave: .Square, volume: 0.4)
+///     let boom = games.Sound.make(90.0, 0.9, to: 35.0).over(games.Sound.make(0.0, 0.7, wave: .Noise, dark: 900.0), 0.0)
+namespace games
+
+pub enum Tone { Sine, Triangle, Saw, Square, Noise }
+
+pub struct Making {
+    pub wave: Tone = .Sine
+    /// The height it glides to, 0 for none.
+    pub to: f32 = 0.0
+    pub volume: f32 = 0.7
+    /// Seconds: until it is loudest, from there to `level`, and until it is silent at its end.
+    pub rise: f32 = 0.003
+    pub fall: f32 = 0.08
+    pub level: f32 = 0.5
+    pub end: f32 = 0.08
+    /// Takes away what is higher than this, 0 for nothing.
+    pub dark: f32 = 0.0
+    /// Another number gives another noise.
+    pub seed: u32 = 1
+}
+
+/// A sound of `hz` waves a second, `seconds` long.
+pub fn Sound.make(hz: f32, seconds: f32, how: Making = Making {}) -> Sound {
+    let count = (sound_sane(seconds, 0.0, 600.0, 0.0) * 48000.0f32).to_u64()
+    let dots: Vec<i16> = Vec.with_capacity<i16>(count)
+    let first = sound_sane(hz, 0.0, 20000.0, 0.0)
+    let last = if how.to > 0.0f32 { std.f32.min(how.to, 20000.0f32) } else { first }
+    // The same step up or down in every moment, as an ear hears it.
+    let glide = if first > 0.0f32 && count > 0 { std.f32.pow(last / first, 1.0f32 / count.to_f32()) } else { 1.0f32 }
+    let step = first / 48000.0f32
+    let soft = if how.dark > 0.0f32 { 1.0f32 - std.f32.exp(0.0f32 - std.f32.TAU * how.dark / 48000.0f32) } else { 1.0f32 }
+    let (at, before) = (0.0f32, 0.0f32)
+    let dice = how.seed | 1u32
+    let total = count.to_f32() / 48000.0f32
+    let end = std.f32.min(how.end, total)
+    for i in 0..count {
+        dice = sound_dice(dice)
+        let v = match how.wave {
+            .Sine => std.f32.sin(at * std.f32.TAU),
+            .Triangle => 1.0f32 - (at - 0.5f32).abs() * 4.0f32,
+            .Saw => at * 2.0f32 - 1.0f32 - sound_corner(at, step),
+            .Square => (if at < 0.5f32 { 1.0f32 } else { -1.0f32 }) + sound_corner(at, step) - sound_corner(std.f32.fract(at + 0.5f32), step),
+            .Noise => (dice >> 8u32).to_f32() / 8388608.0f32 - 1.0f32,
+        }
+        before += (v - before) * soft
+        let t = i.to_f32() / 48000.0f32
+        let loud = if t < how.rise { t / how.rise } else if t - how.rise < how.fall {
+            let k = 1.0f32 - (t - how.rise) / how.fall
+            how.level + (1.0f32 - how.level) * k * k
+        } else { how.level }
+        let left = total - t
+        if left < end { let k = left / end; loud *= k * k }
+        dots.push(sound_short(before * loud * how.volume))
+        at = std.f32.fract(at + step)
+        step *= glide
+    }
+    Sound.of(dots, 1)
+}
+@overflow(wrap)
+priv fn sound_dice(n: u32) -> u32 { let a = n ^ (n << 13u32); let b = a ^ (a >> 17u32); b ^ (b << 5u32) }
+
+/// Rounds the corner of a wave that jumps up at 0, which otherwise whistles.
+priv fn sound_corner(at: f32, step: f32) -> f32 {
+    if step <= 0.0f32 { return 0.0f32 }
+    if at < step { let t = at / step; return t + t - t * t - 1.0f32 }
+    if at > 1.0f32 - step { let t = (at - 1.0f32) / step; return t * t + t + t + 1.0f32 }
+    0.0f32
+}
+
+/// Lays another sound over this one, from `at` seconds on.
+pub fn Sound.over(a: Sound, other: Sound, at: f32, volume: f32 = 1.0) -> Sound {
+    let from = (sound_sane(at, 0.0, 1800.0, 0.0) * 48000.0f32).to_u64()
+    let sides = std.num.max(a.sides, other.sides)
+    let long = std.num.max(a.len(), from + other.len())
+    let dots: Vec<i16> = Vec.with_capacity<i16>(long * sides)
+    for s in 0..sides { for i in 0..long {
+        let v = 0.0f32
+        if i < a.len() { v = a.dots[std.num.min(s, a.sides - 1) * a.len() + i].to_f32() }
+        if i >= from && i - from < other.len() { v += other.dots[std.num.min(s, other.sides - 1) * other.len() + i - from].to_f32() * volume }
+        dots.push(sound_short(v / 32768.0f32))
+    } }
+    let r = Sound.of(dots, sides)
+    r.gap = a.gap
+    r.most = a.most
+    r
+}
