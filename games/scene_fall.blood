@@ -3,8 +3,17 @@
 namespace games
 
 @derive(Copy)
-struct SceneFaller { thing: u64, place: V3, half: V3, speed: V3 = V3 {}, moves: bool, hollow: bool, bounce: f32, grip: f32, at: V3 }
-struct SceneFall { pull: f32 = 9.81, list: Vec<SceneFaller> = [] }
+struct SceneFaller { thing: u64, place: V3, half: V3, speed: V3 = V3 {}, moves: bool, hollow: bool, stands: bool = false, bounce: f32, grip: f32, at: V3 }
+struct SceneFall { pull: f32 = 9.81, list: Vec<SceneFaller> = [], met: Vec<SceneTouch> = [], met_before: Vec<SceneTouch> = [] }
+
+priv fn scene_fall_empty(f: SceneFall) -> bool { f.list.len() == 0 }
+priv fn scene_fall_push(mut l: Level, i: u64, by: V3) { for k in 0..l.stage.solids.list.len() { if l.stage.solids.list[k].thing == i { l.stage.solids.list[k].speed = l.stage.solids.list[k].speed.plus(by) } } }
+priv fn scene_fall_stands(l: Level, i: u64) -> bool { l.stage.solids.list.any { f => f.thing == i && f.stands } }
+priv fn scene_fall_touches(l: Level, mut out: Vec<SceneTouch>) { for t in l.stage.solids.met { out.push(t) } }
+priv fn scene_fall_meet(mut f: SceneFall, a: u64, b: u64) {
+    let (a, b) = if a < b { (a, b) } else { (b, a) }
+    if !(f.met.any { t => t.a == a && t.b == b }) { let fresh = !(f.met_before.any { t => t.a == a && t.b == b }); f.met.push(SceneTouch { a, b, fresh }) }
+}
 
 priv fn scene_fall_add(mut l: Level, i: u64) {
     let (p, size) = (l.places[i], l.solid_size(i))
@@ -15,21 +24,27 @@ priv fn scene_fall_add(mut l: Level, i: u64) {
 }
 
 priv fn scene_fall_step(mut f: SceneFall, step: f32) {
+    std.mem.swap(mut f.met, mut f.met_before)
+    f.met.clear()
     for i in 0..f.list.len() {
         let a = f.list[i]
+        a.stands = false
         if !a.moves || a.hollow { continue }
         a.speed.y -= f.pull * step
         a.place = a.place.plus(a.speed.times(step))
         for k in 0..f.list.len() {
             let b = f.list[k]
-            if k == i || b.hollow { continue }
+            if k == i { continue }
             let (d, r) = (a.place.minus(b.place), a.half.plus(b.half))
             let (x, y, z) = (r.x - d.x.abs(), r.y - d.y.abs(), r.z - d.z.abs())
             if x <= 0.0f32 || y <= 0.0f32 || z <= 0.0f32 { continue }
+            scene_fall_meet(mut f, a.thing, b.thing)
+            if b.hollow { continue }
             // Out by the shortest way.
             if y <= x && y <= z {
                 let side = if d.y < 0.0f32 { -1.0f32 } else { 1.0f32 }
                 a.place.y += side * y
+                if side > 0.0f32 { a.stands = true }
                 if a.speed.y * side < 0.0f32 { let back = -a.speed.y * std.f32.max(a.bounce, b.bounce); a.speed.y = if back.abs() < f.pull * step * 4.0f32 { 0.0f32 } else { back } }
                 let keep = 1.0f32 / (1.0f32 + std.f32.max(a.grip, 0.0) * 10.0f32 * step)
                 a.speed.x *= keep

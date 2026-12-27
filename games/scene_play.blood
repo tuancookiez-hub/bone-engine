@@ -2,7 +2,7 @@
 ///
 ///     level.play(g.step)                          // once for each picture; the rules go 60 times a second whatever the screen does
 ///     level.push(ball, games.v3(0.0, 5.0, 0.0))   // its speed, added
-///     for t in level.touches { if t.fresh && level.things[t.a].name == "Hero" { ... } }
+///     for t in level.touches() { if t.fresh && level.things[t.a].name == "Hero" { ... } }
 ///
 /// A thing may be put somewhere else at any time by changing its `at`.
 namespace games
@@ -79,7 +79,7 @@ priv fn scene_stage_walls(mut l: Level, i: u64) {
 pub fn Level.play(mut l: Level, step: f32) {
     if !l.stage.begun { scene_stage_begin(mut l) }
     l.stage.clock.add(step)
-    if l.stage.actors.len() == 0 && l.stage.solids.list.len() == 0 { return }
+    if l.stage.actors.len() == 0 && scene_fall_empty(l.stage.solids) { return }
     l.follow()
     // What the game put somewhere else goes there.
     for k in 0..l.stage.actors.len() {
@@ -108,19 +108,20 @@ pub fn Level.play(mut l: Level, step: f32) {
 /// Adds to the speed of a body: metres a second, or dots in 2D.
 pub fn Level.push(mut l: Level, i: u64, by: V3) {
     if !l.stage.begun { scene_stage_begin(mut l) }
-    for a in l.stage.actors { if a.thing == i { if l.stage.flats.list.find(a.who) is .Some(n) { l.stage.flats.list.items[n].dx += by.x; l.stage.flats.list.items[n].dy += by.y } } }
-    for k in 0..l.stage.solids.list.len() { if l.stage.solids.list[k].thing == i { l.stage.solids.list[k].speed = l.stage.solids.list[k].speed.plus(by) } }
+    for k in 0..l.stage.actors.len() { let a = l.stage.actors[k]; if a.thing == i { if l.stage.flats.list.find(a.who) is .Some(n) { l.stage.flats.list.items[n].dx += by.x; l.stage.flats.list.items[n].dy += by.y } } }
+    scene_fall_push(mut l, i, by)
 }
 
-/// Whether a 2D body stood on something after the last step.
+/// Whether a body stood on something after the last step.
 pub fn Level.stands(l: Level, i: u64) -> bool {
     for a in l.stage.actors { if a.thing == i { if l.stage.flats.list.get(a.who) is .Some(b) { return b.stands } } }
-    false
+    scene_fall_stands(l, i)
 }
 
-/// Who touched whom in the last step, in 2D.
+/// Who touched whom in the last step.
 pub fn Level.touches(l: Level) -> Vec<SceneTouch> {
     let out: Vec<SceneTouch> = []
     for t in l.stage.flats.touches { out.push(SceneTouch { a: l.stage.things[t.a.n.to_u64()], b: l.stage.things[t.b.n.to_u64()], fresh: t.fresh }) }
+    scene_fall_touches(l, mut out)
     out
 }
