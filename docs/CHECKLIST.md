@@ -4,9 +4,10 @@
 
 ## Decided
 - All in Blood, straight to the graphics card. Natively on the PC first, phones later, no simulators for now (owner).
+- **The engine is the product: "dont make game .. make bevy lol bone native bevy edition" (owner, 28 December).** Games here are only examples and measurements.
 - 2D only. An add-on on top of Bone Native, which never needs it.
 - Rivals: Bevy and Godot. No Unity (owner).
-- The game that leads the work: a survivors game "with infinite scaling that doesnt lag when crazy things happen on screen" (owner).
+- The measure for speed: a survivors game "with infinite scaling that doesnt lag when crazy things happen on screen" (owner).
   Target: 50,000 enemies that chase, push each other apart and are hit, at 60 pictures a second on the owner's PC (RTX 3070, 12 threads).
   Beyond the limit, sparks are left out before the speed drops.
 - After each part the bead race (`bench/race.py`) runs again, so that a lost lead is seen at once.
@@ -29,16 +30,27 @@
 First trial, 28 December, three rounds, PC 60 % busy with other programs, pictures a second: 10,000 foes 639 to 835, 50,000 39 to 166 (214 in a run just before),
 100,000 32 to 90, 200,000 14 to 29. The last round was much slower in all sizes, so something else took the processor.
 
-## Wave 2: what every 2D game needs
+## Wave 2: what Bevy gives, in Blood (2D)
+Each part: written, tested, one small example of its own, and the horde race again.
+- [x] Entities and components (`games/entities.blood`): 100,000 walked in 0.20 ms, plain arrays 0.03
+- [ ] Systems and their order: start, every picture, fixed steps; on all cores where they do not touch the same parts
+- [ ] Resources, messages between systems
+- [ ] App and plugins: a game is a list of parts, each of which can be left out
+- [ ] Parents and children, transforms
+- [ ] Sprites: files, sheets, flipping, order in depth, several sheets at once
+- [ ] Camera: follow, zoom, turn, shake
 - [ ] Text with real fonts
 - [ ] Sound: effects and music
-- [ ] Pictures from files, several on one sheet
-- [ ] Animation from frames, easing
-- [ ] Things, their properties and the rules that move them, in the manner of Bevy
-- [ ] Scenes: start, play, pause, over
-- [ ] Shapes that collide, simple physics
-- [ ] Saved progress
+- [ ] Input: keys, mouse, touch, game pads
+- [ ] States: menu, play, pause
+- [ ] Animation from frames, easing, timers
+- [ ] Shapes and lines, tile maps
+- [ ] Collisions, simple physics
+- [ ] Particles with a limit that protects the speed
+- [ ] Buttons and panels in the game; saved progress
+- [ ] The horde written with the engine's own entities, raced against Bevy again
+- [ ] README and one example for each part
 
 ## Wave 3
-- [ ] Match three: sound, start screen; the same in Bevy, compared in size, memory and start time
 - [ ] Phones, inside a Bone Native screen
+- [-] Upgrades, menus and sounds for the survivors game, match three as a finished game: the engine comes first (owner)

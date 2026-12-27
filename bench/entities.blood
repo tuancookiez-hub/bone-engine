@@ -1,0 +1,30 @@
+/// What entities cost: the same step for 100,000 bodies as plain arrays, and with places and speeds as parts. blood bench -k walk
+namespace bench
+
+@derive(Copy)
+struct Spot { x: f32, y: f32 }
+
+pub fn bench_walk_plain(mut b: std.perf.Bencher) -> u64 {
+    let (spots, speeds): (Vec<Spot>, Vec<Spot>) = ([], [])
+    for i in 0u64..100000 { spots.push(Spot { x: i.to_f32(), y: 0.0 }); speeds.push(Spot { x: 0.5, y: 0.25 }) }
+    while b.step() {
+        for i in 0..spots.len() { spots[i].x += speeds[i].x * 0.016f32; spots[i].y += speeds[i].y * 0.016f32 }
+    }
+    spots[7].x.to_u64()
+}
+
+pub fn bench_walk_parts(mut b: std.perf.Bencher) -> u64 {
+    let all = games.Entities.new()
+    let (spots, speeds): (games.Parts<Spot>, games.Parts<Spot>) = (games.Parts.new(), games.Parts.new())
+    for i in 0u64..100000 {
+        let e = all.spawn()
+        spots.put(e, Spot { x: i.to_f32(), y: 0.0 })
+        speeds.put(e, Spot { x: 0.5, y: 0.25 })
+    }
+    while b.step() {
+        for i in 0..speeds.len() {
+            if spots.find(speeds.owners[i]) is .Some(k) { spots.items[k].x += speeds.items[i].x * 0.016f32; spots.items[k].y += speeds.items[i].y * 0.016f32 }
+        }
+    }
+    spots.items[7].x.to_u64()
+}

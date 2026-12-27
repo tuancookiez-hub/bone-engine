@@ -1,0 +1,122 @@
+/// Things and what they have, in the manner of Bevy: an `Entity` is only a number, and everything it has lies in `Parts`, one for each kind.
+/// The world of a game is a struct of its own, so that the compiler knows every kind:
+///
+///     struct World { all: games.Entities = games.Entities.new(), places: games.Parts<Place> = games.Parts.new(), speeds: games.Parts<Speed> = games.Parts.new() }
+///
+///     let e = w.all.spawn()
+///     w.places.put(e, Place { x: 0.0, y: 0.0 })
+///
+/// A system is a function. It goes through the rarest kind and asks the others:
+///
+///     fn walk(mut places: games.Parts<Place>, speeds: games.Parts<Speed>, step: f32) {
+///         for i in 0..speeds.len() {
+///             if places.find(speeds.owners[i]) is .Some(k) { places.items[k].x += speeds.items[i].x * step }
+///         }
+///     }
+namespace games
+
+/// `n` is used again after its owner is gone; `life` tells the old one from the new one.
+@derive(Copy, Eq, Show)
+pub struct Entity { pub n: u32, pub life: u32 }
+
+pub struct Entities {
+    /// How often each number was given out. Even while nobody has it.
+    priv lives: Vec<u32>
+    priv free: Vec<u32>
+    pub count: u64
+}
+
+pub fn Entities.new() -> Entities { Entities { lives: [], free: [], count: 0 } }
+
+pub fn Entities.spawn(mut a: Entities) -> Entity {
+    a.count += 1
+    if a.free.len() > 0 {
+        let n = a.free[a.free.len() - 1]
+        a.free.truncate(a.free.len() - 1)
+        a.lives[n.to_u64()] += 1u32
+        return Entity { n, life: a.lives[n.to_u64()] }
+    }
+    a.lives.push(1u32)
+    Entity { n: (a.lives.len() - 1).to_u32(), life: 1u32 }
+}
+
+pub fn Entities.alive(a: Entities, e: Entity) -> bool { e.n.to_u64() < a.lives.len() && a.lives[e.n.to_u64()] == e.life }
+
+/// Ends an entity. What it had goes with the next `Parts.sweep`. False when it was gone already.
+pub fn Entities.remove(mut a: Entities, e: Entity) -> bool {
+    if !a.alive(e) { return false }
+    a.lives[e.n.to_u64()] += 1u32
+    a.free.push(e.n)
+    a.count -= 1
+    true
+}
+
+const NOWHERE: u32 = 0xffffffff
+
+/// Everything of one kind, without gaps, so that going through all of it is as quick as memory allows. `owners[i]` has `items[i]`.
+pub struct Parts<T: std.Copy> {
+    pub items: Vec<T>
+    pub owners: Vec<Entity>
+    /// For each number of an entity, where its part lies.
+    priv places: Vec<u32>
+}
+
+pub fn Parts.new<T: std.Copy>() -> Parts<T> { Parts { items: [], owners: [], places: [] } }
+pub fn Parts.len<T: std.Copy>(p: Parts<T>) -> u64 { p.items.len() }
+
+/// Where in `items` the part of an entity lies.
+pub fn Parts.find<T: std.Copy>(p: Parts<T>, e: Entity) -> Option<u64> {
+    let n = e.n.to_u64()
+    if n >= p.places.len() { return .None }
+    let at = p.places[n]
+    if at == NOWHERE || p.owners[at.to_u64()].life != e.life { return .None }
+    .Some(at.to_u64())
+}
+
+pub fn Parts.has<T: std.Copy>(p: Parts<T>, e: Entity) -> bool { p.find(e) is .Some(_) }
+pub fn Parts.get<T: std.Copy>(p: Parts<T>, e: Entity) -> Option<T> { if p.find(e) is .Some(i) { .Some(p.items[i]) } else { .None } }
+
+/// Gives an entity a part, or another one in place of the one it has.
+pub fn Parts.put<T: std.Copy>(mut p: Parts<T>, e: Entity, item: T) {
+    let n = e.n.to_u64()
+    while p.places.len() <= n { p.places.push(NOWHERE) }
+    let at = p.places[n]
+    if at != NOWHERE {
+        // Its own, or that of a former owner of the same number.
+        p.items[at.to_u64()] = item
+        p.owners[at.to_u64()] = e
+        return
+    }
+    p.places[n] = p.items.len().to_u32()
+    p.items.push(item.clone())
+    p.owners.push(e)
+}
+
+/// The last one moves into the gap.
+priv fn Parts.drop_at<T: std.Copy>(mut p: Parts<T>, at: u64) {
+    let last = p.items.len() - 1
+    p.places[p.owners[at].n.to_u64()] = NOWHERE
+    if at != last {
+        let moved = p.items[last].clone()
+        p.items[at] = moved
+        p.owners[at] = p.owners[last]
+        p.places[p.owners[at].n.to_u64()] = at.to_u32()
+    }
+    p.items.truncate(last)
+    p.owners.truncate(last)
+}
+
+/// Takes a part away. False when there was none.
+pub fn Parts.take<T: std.Copy>(mut p: Parts<T>, e: Entity) -> bool {
+    if p.find(e) is .Some(at) { p.drop_at(at); return true }
+    false
+}
+
+/// Forgets the parts of all entities that are gone. Once for each picture is enough.
+pub fn Parts.sweep<T: std.Copy>(mut p: Parts<T>, all: Entities) {
+    let i = p.items.len()
+    while i > 0 {
+        i -= 1
+        if !all.alive(p.owners[i]) { p.drop_at(i) }
+    }
+}

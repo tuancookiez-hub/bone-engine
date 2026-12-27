@@ -1,1 +1,1 @@
-Workspace { members: ["games", "bench", "match3", "survivors"] }
+Workspace { members: ["games", "bench", "match3", "survivors", "examples/text", "examples/sound", "examples/sprites", "examples/rules"] }

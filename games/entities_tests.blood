@@ -1,0 +1,64 @@
+namespace games
+
+@derive(Copy)
+priv struct Weight { kg: u64 }
+
+test "an entity that is gone is not mistaken for the next one with its number" {
+    let all = Entities.new()
+    let weights: Parts<Weight> = Parts.new()
+    let old = all.spawn()
+    weights.put(old, Weight { kg: 5 })
+    assert all.remove(old)
+    assert !all.remove(old)
+    let young = all.spawn()
+    assert young.n == old.n && young != old
+    assert !all.alive(old) && all.alive(young)
+    assert !weights.has(young)
+    weights.put(young, Weight { kg: 7 })
+    assert !weights.has(old)
+    if weights.get(young) is .Some(w) { assert w.kg == 7 } else { assert false }
+    assert weights.len() == 1 && all.count == 1
+}
+
+test "parts can be given, changed and taken" {
+    let all = Entities.new()
+    let weights: Parts<Weight> = Parts.new()
+    let (a, b, c) = (all.spawn(), all.spawn(), all.spawn())
+    weights.put(a, Weight { kg: 1 })
+    weights.put(c, Weight { kg: 3 })
+    weights.put(a, Weight { kg: 10 })
+    assert weights.len() == 2 && !weights.has(b)
+    assert weights.take(a) && !weights.take(a) && !weights.take(b)
+    if weights.get(c) is .Some(w) { assert w.kg == 3 } else { assert false }
+}
+
+/// Many random changes, compared with a slow list that cannot be wrong.
+@overflow(wrap)
+priv fn entities_roll(n: u32) -> u32 { n * 1664525u32 + 1013904223u32 }
+
+test "many random changes agree with a plain list" {
+    let all = Entities.new()
+    let weights: Parts<Weight> = Parts.new()
+    let plain: Vec<(Entity, u64)> = []
+    let n = 3u32
+    for round in 0u64..3000 {
+        n = entities_roll(n)
+        let what = (n >> 16u32) % 5u32
+        n = entities_roll(n)
+        if what < 3u32 || plain.len() == 0 {
+            let e = all.spawn()
+            weights.put(e, Weight { kg: round })
+            plain.push((e, round))
+        } else {
+            let i = (n >> 12u32).to_u64() % plain.len()
+            let (e, _) = plain[i]
+            assert all.remove(e)
+            plain[i] = plain[plain.len() - 1]
+            plain.truncate(plain.len() - 1)
+        }
+        if round % 7 == 0 { weights.sweep(all) }
+    }
+    weights.sweep(all)
+    assert weights.len() == plain.len() && all.count == plain.len()
+    for p in plain { if weights.get(p.0) is .Some(w) { assert w.kg == p.1 } else { assert false } }
+}
