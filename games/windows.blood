@@ -19,6 +19,7 @@ pub shareable extern service Os {
     /// XInputGetState at its address: which pad, and where to write its 16 bytes.
     @indirect priv fn pad(f: u64, n: u32, out: u64) -> u32;
     priv fn focus() -> u64 = "GetFocus";
+    priv fn inch() -> u32 = "GetDpiForSystem";
     priv fn myself() -> u64 = "GetCurrentProcess";
     priv fn rank(process: u64, how: u32) -> i32 = "SetPriorityClass";
     @c_symbol("games_window") priv fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;

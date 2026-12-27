@@ -1,0 +1,94 @@
+/// The round shapes a scene can have besides box, ball and floor. All fit into a box of one metre.
+namespace games
+
+/// A body turned around the upright axis from a line of points (how far out, how high, and where the surface looks), from the top down.
+priv fn scene_mesh_turned(line: [(f32, f32, f32, f32)], round: u32) -> Mesh {
+    let m = Mesh {}
+    let rows = line.len().to_u32()
+    for i in 0u32..rows {
+        let (r, y, nr, ny) = line[i.to_u64()]
+        for j in 0u32..round + 1u32 {
+            let part = j.to_f32() / round.to_f32()
+            let (s, c) = std.f32.sin_cos(6.2831855f32 * part)
+            m.corners.push(mesh_corner(v3(r * c, y, r * s), v3(nr * c, ny, nr * s), 1.0f32 - part, i.to_f32() / (rows - 1u32).to_f32()))
+        }
+    }
+    for i in 0u32..rows - 1u32 {
+        let (above, _, _, _) = line[i.to_u64()]
+        let (below, _, _, _) = line[i.to_u64() + 1]
+        for j in 0u32..round {
+            let a = i * (round + 1u32) + j
+            let b = a + round + 1u32
+            if above > 0.0f32 { for k in [a, a + 1u32, b] { m.order.push(k) } }
+            if below > 0.0f32 { for k in [b, a + 1u32, b + 1u32] { m.order.push(k) } }
+        }
+    }
+    m
+}
+
+priv fn scene_mesh_cylinder() -> Mesh {
+    scene_mesh_turned([(0.0f32, 0.5f32, 0.0f32, 1.0f32), (0.5f32, 0.5f32, 0.0f32, 1.0f32), (0.5f32, 0.5f32, 1.0f32, 0.0f32), (0.5f32, -0.5f32, 1.0f32, 0.0f32), (0.5f32, -0.5f32, 0.0f32, -1.0f32), (0.0f32, -0.5f32, 0.0f32, -1.0f32)], 32u32)
+}
+priv fn scene_mesh_cone() -> Mesh {
+    let line: Vec<(f32, f32, f32, f32)> = []
+    // Several rings, or the light would run crooked over the long triangles.
+    for i in 0..9 { let t = i.to_f32() / 8.0f32; line.push((0.5f32 * t, 0.5f32 - t, 0.8944272f32, 0.4472136f32)) }
+    line.push((0.5f32, -0.5f32, 0.0f32, -1.0f32))
+    line.push((0.0f32, -0.5f32, 0.0f32, -1.0f32))
+    scene_mesh_turned(line.view_of(), 32u32)
+}
+/// Half as wide as it is high.
+priv fn scene_mesh_capsule() -> Mesh {
+    let line: Vec<(f32, f32, f32, f32)> = []
+    for i in 0..9 { let (s, c) = std.f32.sin_cos(1.5707964f32 * i.to_f32() / 8.0f32); line.push((0.25f32 * s, 0.25f32 + 0.25f32 * c, s, c)) }
+    for i in 0..9 { let (s, c) = std.f32.sin_cos(1.5707964f32 * i.to_f32() / 8.0f32); line.push((if i == 8 { 0.0f32 } else { 0.25f32 * c }, -0.25f32 - 0.25f32 * s, c, -s)) }
+    scene_mesh_turned(line.view_of(), 32u32)
+}
+
+/// The shape of a kind. A model has its own; until it is there a box stands for it.
+pub fn SceneKind.mesh(k: SceneKind) -> Mesh {
+    match k {
+        .Ball => Mesh.ball(0.5, 24u32)
+        .Floor => Mesh.floor(1.0, 1.0)
+        .Cylinder => scene_mesh_cylinder()
+        .Cone => scene_mesh_cone()
+        .Capsule => scene_mesh_capsule()
+        _ => Mesh.box(1.0, 1.0, 1.0)
+    }
+}
+
+/// The box around a mesh: its lowest and its highest corner.
+pub fn Mesh.room(m: Mesh) -> (V3, V3) {
+    if m.corners.len() == 0 { return (V3 {}, V3 {}) }
+    let c = m.corners[0]
+    let (a, b) = (v3(c.x, c.y, c.z), v3(c.x, c.y, c.z))
+    for c in m.corners {
+        a = v3(std.f32.min(a.x, c.x), std.f32.min(a.y, c.y), std.f32.min(a.z, c.z))
+        b = v3(std.f32.max(b.x, c.x), std.f32.max(b.y, c.y), std.f32.max(b.z, c.z))
+    }
+    (a, b)
+}
+
+/// How far along `way` a line from `from` first meets the front of a triangle. In lengths of `way`.
+pub fn Mesh.hit(m: Mesh, from: V3, way: V3) -> Option<f32> {
+    let best: Option<f32> = .None
+    let i: u64 = 0
+    while i + 2 < m.order.len() {
+        let (p, q, r) = (m.corners[m.order[i].to_u64()], m.corners[m.order[i + 1].to_u64()], m.corners[m.order[i + 2].to_u64()])
+        i += 3
+        let a = v3(p.x, p.y, p.z)
+        let (e, f) = (v3(q.x, q.y, q.z).minus(a), v3(r.x, r.y, r.z).minus(a))
+        let h = way.cross(f)
+        let d = e.dot(h)
+        if d < 0.0000001f32 { continue }
+        let s = from.minus(a)
+        let u = s.dot(h)
+        if u < 0.0f32 || u > d { continue }
+        let n = s.cross(e)
+        let v = way.dot(n)
+        if v < 0.0f32 || u + v > d { continue }
+        let t = f.dot(n) / d
+        if t > 0.0f32 && (best is .None || t < (best ?? 0.0f32)) { best = .Some(t) }
+    }
+    best
+}

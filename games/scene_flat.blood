@@ -1,0 +1,94 @@
+/// The 2D things of a scene: pictures, shapes, words and maps, in the order of their `z` and then of the tree.
+namespace games
+
+/// Draws them as `c` sees them. Afterwards places are places on the page again.
+pub fn Game.show_flats(mut g: Game, mut l: Level, c: Camera) needs { Machine } {
+    l.order.clear()
+    for i in 0..l.things.len() { if l.things[i].kind.flat() && l.seen(i) { l.order.push(i) } }
+    if l.order.len() == 0 { return }
+    // Mostly in order already, and then this is one walk.
+    for k in 1..l.order.len() {
+        let (at, i) = (k, l.order[k])
+        let z = l.things[i].at.z
+        while at > 0 && l.things[l.order[at - 1]].at.z > z { l.order[at] = l.order[at - 1]; at -= 1 }
+        l.order[at] = i
+    }
+    g.look(c)
+    for k in 0..l.order.len() {
+        let i = l.order[k]
+        let s = l.places[i].spot
+        let t = l.things[i]
+        let (kind, tint, round, side) = (t.kind, scene_tint(t.colour), t.round, t.side)
+        let (flip_x, flip_y) = (t.flip_x, t.flip_y)
+        let (w, h) = l.flat_size(i)
+        match kind {
+            .Square => g.box(s.x, s.y, w * s.size, h * s.size, tint, round: round * s.size, turn: s.turn)
+            .Circle => g.circle(s.x, s.y, w * s.size / 2.0f32, tint)
+            .Picture => {
+                if l.looks[i].cut is .Some(cut) { g.draw(Sprite { cut, x: s.x, y: s.y, w: w * s.size, h: h * s.size, turn: s.turn, tint, flip_x, flip_y }) }
+                else { g.box(s.x, s.y, w * s.size, h * s.size, tint, turn: s.turn, rim: 2.0) }
+            }
+            .Words => {
+                let size = h * s.size
+                if size < 1.0f32 { continue }
+                if scene_style(mut l, mut g, h) is .Some(style) { g.write_in(style, l.things[i].words, s.x, s.y, TextLook { tint, size, side, stand: .Middle, turn: s.turn, still: false }) }
+            }
+            .Tiles => {
+                scene_tiles(mut g, l, i, c, s, tint)
+                g.look(c)
+            }
+            _ => {}
+        }
+    }
+    g.look_page()
+}
+
+/// Letters come in a few sizes, and the nearest larger one is shown smaller: a scene with twenty sizes would fill the sheet of letters otherwise.
+priv fn scene_style(mut l: Level, mut g: Game, size: f32) -> Option<TextStyle> needs { Machine } {
+    let want: f32 = 120.0
+    for s in [72.0f32, 48.0, 32.0, 20.0] { if size <= s { want = s } }
+    for (s, style) in l.styles { if s == want { return .Some(style) } }
+    if g.kit.texts.len() == 0 { let _ = g.font(START_FONT, 28.0) }
+    if g.kit.texts.len() == 0 { return .None }
+    let style = g.kit.texts[0].style(0, want)
+    l.styles.push((want, style))
+    .Some(style)
+}
+
+/// From places in something that stands at `s` to the page, seen by `v`.
+priv fn scene_view_in(v: View, s: Spot) -> View {
+    let (sin, cos) = std.f32.sin_cos(s.turn)
+    let (ax, ay, bx, by) = (cos * s.size, sin * s.size, -sin * s.size, cos * s.size)
+    let (x, y) = v.place(s.x, s.y)
+    View { ax: v.ax * ax + v.bx * ay, ay: v.ay * ax + v.by * ay, bx: v.ax * bx + v.bx * by, by: v.ay * bx + v.by * by, x, y }
+}
+
+/// A map. Its left upper corner stands at its place.
+priv fn scene_tiles(mut g: Game, l: Level, i: u64, c: Camera, s: Spot, tint: u32) {
+    let .Some(cut) = l.looks[i].cut else { return }
+    let view = scene_view_in(c.view(), s)
+    g.look_page()
+    let seen = view.seen(g.seen)
+    g.views.push(view)
+    g.seen = seen
+    run_change(mut g.runs, g.pictures.len(), cut.sheet.n, (g.views.len() - 1).to_u32())
+    let t = l.things[i]
+    let (w, h) = (t.size.x, t.size.y)
+    if w <= 0.0f32 || h <= 0.0f32 { return }
+    let count = scene_tile_count(cut, t.tile_w, t.tile_h)
+    let (left, right) = tiles_range(seen.left, seen.right, 0.0, w, t.cols)
+    let (top, bottom) = tiles_range(seen.top, seen.bottom, 0.0, h, t.rows)
+    for row in top..bottom { for col in left..right {
+        let cell = t.cells[row * t.cols + col]
+        let n = (cell & 0x1fffffffu32).to_u64()
+        if n == 0 || n > count { continue }
+        let part = cut.sheet.cell(n - 1, t.tile_w, t.tile_h)
+        let (x, y) = ((col.to_f32() + 0.5f32) * w, (row.to_f32() + 0.5f32) * h)
+        g.pictures.push(if cell == n.to_u32() { Picture { x, y, w, h, turn: 0.0, tint, from: part.from, to: part.to } } else { tiles_marked(part, cell, x, y, w, h, tint) })
+    } }
+}
+/// How many tiles a picture holds.
+pub fn scene_tile_count(cut: Cut, w: u32, h: u32) -> u64 { (cut.sheet.w / w).to_u64() * (cut.sheet.h / h).to_u64() }
+
+/// The picture of a flat thing or a map, when it has one.
+pub fn Level.cut(l: Level, i: u64) -> Option<Cut> { l.looks[i].cut }

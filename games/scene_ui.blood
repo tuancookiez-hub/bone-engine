@@ -1,0 +1,337 @@
+/// Panels, buttons, fields and lists for tools and menus. Nothing is kept by the program: each picture it says again what is there, and hears what happened.
+///
+///     let ui = games.Ui.new(mut g)
+///     while g.next() {
+///         ui.begin(mut g)
+///         ui.panel(mut g, games.area(0.0, 0.0, 260.0, g.high))
+///         if ui.button(mut g, "Start", games.area(12.0, 12.0, 120.0, 28.0), red: true) { start() }
+///         if ui.number(mut g, "speed", games.area(12.0, 52.0, 120.0, 26.0), mut speed, step: 0.1) { ... }      // drag it, or click and type
+///         if ui.free() { shoot_at(g.touch) }       // the mouse is not on a panel
+///         ui.end(mut g)
+///         g.show()
+///     }
+///
+/// Fields are in `scene_ui_field.blood`, lists that roll, choices and menus in `scene_ui_list.blood`, colours in `scene_ui_colour.blood`.
+/// A name must not be given twice in one picture, or both are pressed at once.
+namespace games
+
+/// A rectangle by its left upper corner.
+@derive(Copy)
+pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+pub fn area(x: f32, y: f32, w: f32, h: f32) -> Area { Area { x, y, w, h } }
+pub fn Area.holds(a: Area, x: f32, y: f32) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
+/// Smaller by so much on each side.
+pub fn Area.inside(a: Area, by: f32) -> Area { Area { x: a.x + by, y: a.y + by, w: a.w - by * 2.0f32, h: a.h - by * 2.0f32 } }
+/// Part `n` of `of` equal ones side by side.
+pub fn Area.column(a: Area, n: u64, of: u64, gap: f32 = 6.0) -> Area {
+    let w = (a.w - gap * (of - 1).to_f32()) / of.to_f32()
+    Area { x: a.x + (w + gap) * n.to_f32(), y: a.y, w, h: a.h }
+}
+/// What both have in common.
+pub fn Area.and(a: Area, b: Area) -> Area {
+    let (x, y) = (std.f32.max(a.x, b.x), std.f32.max(a.y, b.y))
+    Area { x, y, w: std.f32.max(std.f32.min(a.x + a.w, b.x + b.w) - x, 0.0), h: std.f32.max(std.f32.min(a.y + a.h, b.y + b.h) - y, 0.0) }
+}
+
+/// The colours, all from `games.tint`.
+@derive(Copy)
+pub struct UiTone {
+    pub panel: u32
+    pub field: u32
+    pub over: u32
+    pub line: u32
+    pub text: u32
+    pub quiet: u32
+    pub red: u32
+    pub red_over: u32
+    /// Behind a chosen row.
+    pub chosen: u32
+}
+pub fn UiTone.bone() -> UiTone {
+    UiTone {
+        panel: tint(0.094, 0.094, 0.102), field: tint(0.145, 0.145, 0.157), over: tint(0.196, 0.192, 0.204), line: tint(0.169, 0.169, 0.184), text: tint(0.914, 0.890, 0.839)
+        quiet: tint(0.600, 0.580, 0.545), red: tint(0.753, 0.118, 0.173), red_over: tint(0.839, 0.176, 0.231), chosen: tint(0.263, 0.110, 0.137)
+    }
+}
+
+/// Signs of the font "Segoe MDL2 Assets", which every Windows since 10 has.
+pub const SIGN_ADD: u32 = 0xE710
+pub const SIGN_CLOSE: u32 = 0xE711
+pub const SIGN_CHECK: u32 = 0xE73E
+pub const SIGN_DOWN: u32 = 0xE70D
+pub const SIGN_RIGHT: u32 = 0xE76C
+pub const SIGN_SEARCH: u32 = 0xE721
+
+@derive(Copy)
+struct UiFonts { plain: TextStyle, strong: TextStyle, signs: TextStyle, has_signs: bool }
+/// Where something is that can be pressed, for a script of made-up clicks.
+priv struct UiSpot { name: str, at: Area }
+@derive(Copy)
+struct UiCut { at: Area, first: u64 }
+
+pub struct Ui {
+    pub tone: UiTone = UiTone.bone()
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub down: bool = false
+    pub began: bool = false
+    pub ended: bool = false
+    pub wheel: f32 = 0.0
+    /// While true, only what stands between `above` and `above_end` can be reached: for a question over everything.
+    pub question: bool = false
+    /// Letters that were typed since the last picture. `begin` fills it from the keys, as on an English keyboard.
+    pub typed: str = ""
+    /// Letters from elsewhere, for the next `begin`.
+    pub given: str = ""
+    priv above: bool = false
+    priv fonts: Vec<UiFonts> = []
+    /// What the mouse went down on, and what the keys write into. 0: nothing.
+    priv held: u64 = 0
+    priv focus: u64 = 0
+    priv panels: Vec<Area> = []
+    priv panels_now: Vec<Area> = []
+    priv cuts: Vec<UiCut> = []
+    priv spots: Vec<UiSpot> = []
+    priv edit: UiEdit = UiEdit {}
+    priv pull: UiPull = UiPull {}
+    priv pop: UiPop = UiPop {}
+    priv rolls: Map<u64, f32> = Map.new()
+    priv tip: str = ""
+    priv tip_at: Area = Area {}
+    priv tip_time: f32 = 0.0
+    priv tip_now: bool = false
+    priv last_x: f32 = 0.0
+    priv last_y: f32 = 0.0
+    priv clock: f32 = 0.0
+    priv sheets: Vec<Sheet> = []
+}
+
+/// Loads its fonts. `scale` is how many dots of the screen one unit has, `games.ui_scale()` for what Windows is set to.
+pub fn Ui.new(mut g: Game, scale: f32 = 1.0) -> Ui needs { Machine } {
+    let u = Ui {}
+    if g.kit.texts.len() == 0 {
+        g.kit.texts.push(Text.new(1024u32, 1024u32, scale))
+        g.kit.sheet = g.painter.add_image(Image.empty(1024u32, 1024u32), true)
+    }
+    let plain = g.font(START_FONT, 13.0)
+    let strong = g.font("C:/Windows/Fonts/seguisb.ttf", 13.0)
+    let signs = g.font("C:/Windows/Fonts/segmdl2.ttf", 14.0)
+    if plain is .Some(p) { u.fonts.push(UiFonts { plain: p, strong: strong ?? p, signs: signs ?? p, has_signs: signs is .Some(_) }) }
+    scene_ui_colours(mut u, mut g)
+    u
+}
+/// How large Windows shows things, 1.5 for 150 %.
+pub fn ui_scale() -> f32 needs { Os } { std.f32.max(Os.inch().to_f32() / 96.0f32, 1.0) }
+
+/// Makes the page as large as the inside of the window, so that a larger window shows more and not larger things.
+pub fn Game.fill_window(mut g: Game, scale: f32 = 1.0) {
+    let (w, h) = (g.painter.pages.w, g.painter.pages.h)
+    if w > 0u32 && h > 0u32 { g.wide = w.to_f32() / scale; g.high = h.to_f32() / scale; g.seen = run_page(g) }
+}
+
+/// The number of a name.
+priv fn scene_ui_id(name: str) -> u64 { std.hash.xxh64(std.bytes.of_str(name).view_of(), 7u64) | 1u64 }
+
+/// Before anything else of the picture.
+pub fn Ui.begin(mut u: Ui, mut g: Game) {
+    u.x = g.touch.x
+    u.y = g.touch.y
+    u.down = g.touch.down
+    u.began = g.touch.began
+    u.ended = g.touch.ended
+    u.wheel = g.wheel
+    u.clock += g.step
+    u.typed = scene_ui_typed(g)
+    u.typed.push(u.given)
+    u.given = ""
+    std.mem.swap(mut u.panels, mut u.panels_now)
+    u.panels_now.clear()
+    u.spots.clear()
+    u.cuts.clear()
+    u.tip_now = false
+    u.above = false
+    // A click somewhere else ends the writing. The field itself sees it and takes what was written.
+    if u.began && u.focus != 0 && !u.edit.at.holds(u.x, u.y) { u.edit.leave = true }
+    scene_ui_pop_begin(mut u, g)
+}
+
+/// After everything else: menus and hints lie over all.
+pub fn Ui.end(mut u: Ui, mut g: Game) {
+    scene_ui_pop_draw(mut u, mut g)
+    // A hint comes when the mouse rests.
+    let rests = (u.x - u.last_x).abs() + (u.y - u.last_y).abs() < 1.0f32
+    u.tip_time = if u.tip_now && !u.down && (rests || u.tip_time > 0.5f32) { u.tip_time + g.step } else { 0.0f32 }
+    u.last_x = u.x
+    u.last_y = u.y
+    if u.tip_time > 0.5f32 && u.tip != "" {
+        let w = u.wide(mut g, u.tip) + 16.0f32
+        let below = u.tip_at.y + u.tip_at.h + 6.0f32
+        let x = std.f32.clamp(u.tip_at.x + u.tip_at.w / 2.0f32 - w / 2.0f32, 4.0, std.f32.max(g.wide - w - 4.0f32, 4.0))
+        let a = area(x, if below + 26.0f32 > g.high { u.tip_at.y - 32.0f32 } else { below }, w, 26.0)
+        u.fill(mut g, a.inside(-1.0), u.tone.line, 5.0)
+        u.fill(mut g, a, u.tone.over, 4.0)
+        let words = u.tip.clone()
+        u.say(mut g, words, a, side: .Middle)
+    }
+    // What was held is let go when nobody took it.
+    if !u.down { u.held = 0 }
+    if u.edit.leave && !u.edit.seen { u.focus = 0; u.edit.leave = false }
+    u.edit.seen = false
+}
+
+/// Whether the mouse can reach something here: it is not under a menu, a question or outside of a rolling list.
+pub fn Ui.reaches(u: Ui, a: Area) -> bool {
+    if !a.holds(u.x, u.y) { return false }
+    if u.pop.id != 0 { if !u.pop.drawing { return false } } else if u.question && !u.above { return false }
+    for c in u.cuts { if !c.at.holds(u.x, u.y) { return false } }
+    true
+}
+/// Whether the mouse belongs to what lies behind the panels.
+pub fn Ui.free(u: Ui) -> bool {
+    if u.held != 0 || u.pop.id != 0 || u.question { return false }
+    for p in u.panels { if p.holds(u.x, u.y) { return false } }
+    true
+}
+/// Whether the keys write into a field now.
+pub fn Ui.writing(u: Ui) -> bool { u.focus != 0 }
+/// Whether a menu, a choice or a question is open.
+pub fn Ui.busy(u: Ui) -> bool { u.pop.id != 0 || u.question }
+
+/// What is drawn from here to `above_end` can be reached while there is a `question`.
+pub fn Ui.above(mut u: Ui) { u.above = true }
+pub fn Ui.above_end(mut u: Ui) { u.above = false }
+
+// ---- drawing
+
+pub fn Ui.fill(u: Ui, mut g: Game, a: Area, tint: u32, round: f32 = 0.0) { if a.w > 0.0f32 && a.h > 0.0f32 { g.box(a.x + a.w / 2.0f32, a.y + a.h / 2.0f32, a.w, a.h, tint, round: round) } }
+pub fn Ui.frame(u: Ui, mut g: Game, a: Area, tint: u32, round: f32 = 0.0, wide: f32 = 1.0) { g.box(a.x + a.w / 2.0f32, a.y + a.h / 2.0f32, a.w, a.h, tint, round: round, rim: wide) }
+
+/// A surface that the mouse does not go through.
+pub fn Ui.panel(mut u: Ui, mut g: Game, a: Area) { u.panels_now.push(a); let tone = u.tone.panel; u.fill(mut g, a, tone) }
+
+/// How wide words are.
+pub fn Ui.wide(u: Ui, mut g: Game, words: str, strong: bool = false) -> f32 {
+    if u.fonts.len() == 0 { return 0.0 }
+    g.kit.texts[0].measure(if strong { u.fonts[0].strong } else { u.fonts[0].plain }, words, TextLook {}).w
+}
+
+/// `tint` 0 is the usual one.
+pub struct UiSay { pub side: TextSide = .Left, pub strong: bool = false, pub tint: u32 = 0 }
+
+/// Words on one line in the middle of the height of `a`. What does not fit ends with three points.
+pub fn Ui.say(u: Ui, mut g: Game, words: str, a: Area, how: UiSay = UiSay {}) {
+    if u.fonts.len() == 0 || words == "" { return }
+    let style = if how.strong { u.fonts[0].strong } else { u.fonts[0].plain }
+    let tint = if how.tint == 0u32 { u.tone.text } else { how.tint }
+    let x = match how.side { .Left => a.x, .Middle => a.x + a.w / 2.0f32, .Right => a.x + a.w }
+    // A trace above the middle, because most letters have nothing below the line.
+    let y = std.f32.round(a.y + a.h / 2.0f32) - 1.0f32
+    let look = TextLook { tint, side: how.side, stand: .Middle }
+    if a.w <= 0.0f32 || g.kit.texts[0].measure(style, words, look).w <= a.w + 0.5f32 { g.write_in(style, words, x, y, look); return }
+    let (low, high): (u64, u64) = (0, words.len())
+    while low + 1 < high {
+        let half = words.floor_char_boundary((low + high) / 2)
+        if half <= low { break }
+        if g.kit.texts[0].measure(style, "${words[0..half]}\u{2026}", look).w <= a.w { low = half } else { high = half }
+    }
+    if low > 0 { g.write_in(style, "${words[0..low].trim_end()}\u{2026}", x, y, look) }
+}
+
+/// A sign in the middle of `a`.
+pub fn Ui.sign(u: Ui, mut g: Game, sign: u32, a: Area, tint: u32) {
+    if u.fonts.len() == 0 || !u.fonts[0].has_signs { return }
+    g.write_in(u.fonts[0].signs, std.text.from_scalar(sign), std.f32.round(a.x + a.w / 2.0f32), std.f32.round(a.y + a.h / 2.0f32), TextLook { tint, side: .Middle, stand: .Middle })
+}
+
+/// Everything drawn until `cut_end` is only seen within `a`, and only reached there.
+pub fn Ui.cut(mut u: Ui, g: Game, a: Area) {
+    let at = if u.cuts.len() > 0 { a.and(u.cuts[u.cuts.len() - 1].at) } else { a }
+    u.cuts.push(UiCut { at, first: g.pictures.len() })
+}
+pub fn Ui.cut_end(mut u: Ui, mut g: Game) {
+    let c = u.cuts[u.cuts.len() - 1]
+    u.cuts.truncate(u.cuts.len() - 1)
+    g.cut_since(c.first, c.at)
+}
+
+/// Cuts off what lies outside of `a`, of all pictures from number `first` on. Turned ones and thin lines vanish when their middle is outside.
+pub fn Game.cut_since(mut g: Game, first: u64, a: Area) {
+    let (run, right, bottom) = (0u64, a.x + a.w, a.y + a.h)
+    for i in first..g.pictures.len() {
+        while run + 1 < g.runs.len() && g.runs[run + 1].first <= i { run += 1 }
+        let p = g.pictures[i]
+        let (l, t, r, b) = (p.x - p.w / 2.0f32, p.y - p.h / 2.0f32, p.x + p.w / 2.0f32, p.y + p.h / 2.0f32)
+        if l >= a.x && t >= a.y && r <= right && b <= bottom { continue }
+        if r <= a.x || b <= a.y || l >= right || t >= bottom || (p.turn != 0.0f32 && !a.holds(p.x, p.y)) { g.pictures[i] = Picture { w: 0.0, h: 0.0, tint: 0u32, ..p }; continue }
+        if p.turn != 0.0f32 { continue }
+        let (nl, nt, nr, nb) = (std.f32.max(l, a.x), std.f32.max(t, a.y), std.f32.min(r, right), std.f32.min(b, bottom))
+        let q = Picture { x: (nl + nr) / 2.0f32, y: (nt + nb) / 2.0f32, w: nr - nl, h: nb - nt, ..p }
+        if g.runs[run].sheet == SHAPE_SHEET {
+            // Roundness and rim are shares of half the shorter side, which is another one now.
+            let k = std.f32.min(p.w, p.h) / std.f32.max(std.f32.min(q.w, q.h), 0.001)
+            q.from = scene_ui_share(p.from & 0xffffu32, k) | (scene_ui_share(p.from >> 16u32, k) << 16u32)
+        } else {
+            q.from = scene_ui_mix(p.from, p.to, (nl - l) / p.w, (nt - t) / p.h)
+            q.to = scene_ui_mix(p.from, p.to, (nr - l) / p.w, (nb - t) / p.h)
+        }
+        g.pictures[i] = q
+    }
+}
+priv fn scene_ui_share(v: u32, k: f32) -> u32 { std.num.min((v.to_f32() * k).to_u32(), 65535u32) }
+priv fn scene_ui_mix(from: u32, to: u32, x: f32, y: f32) -> u32 {
+    let (ax, ay, bx, by) = ((from & 0xffffu32).to_f32(), (from >> 16u32).to_f32(), (to & 0xffffu32).to_f32(), (to >> 16u32).to_f32())
+    (ax + (bx - ax) * x + 0.5f32).to_u32() | ((ay + (by - ay) * y + 0.5f32).to_u32() << 16u32)
+}
+
+// ---- pressing
+
+/// Whether `a` was clicked: the mouse went down on it and up on it. `name` tells it from others.
+pub fn Ui.click(mut u: Ui, name: str, a: Area) -> bool {
+    u.spots.push(UiSpot { name: name.clone(), at: a })
+    let (id, here) = (scene_ui_id(name), u.reaches(a))
+    if here && u.began { u.held = id }
+    here && u.ended && u.held == id
+}
+/// Whether the mouse is held on something that it went down on.
+pub fn Ui.sunk(u: Ui, name: str) -> bool { u.held == scene_ui_id(name) }
+/// Shows a hint when the mouse rests on `a`.
+pub fn Ui.hint(mut u: Ui, a: Area, words: str) { if words != "" && u.reaches(a) { u.tip = words.clone(); u.tip_at = a; u.tip_now = true } }
+
+/// The middle of the thing with this name, as of this picture.
+pub fn Ui.where_is(u: Ui, name: str) -> Option<(f32, f32)> {
+    for s in u.spots { if s.name == name { return .Some((s.at.x + s.at.w / 2.0f32, s.at.y + s.at.h / 2.0f32)) } }
+    .None
+}
+
+pub struct UiButton {
+    /// A sign before the words, or alone.
+    pub sign: u32 = 0
+    /// Chosen, as a tool that is in the hand.
+    pub on: bool = false
+    pub off: bool = false
+    pub red: bool = false
+    /// Without a surface until the mouse is on it.
+    pub quiet: bool = false
+    pub left: bool = false
+    pub hint: str = ""
+    /// When two buttons have the same words.
+    pub name: str = ""
+}
+
+pub fn Ui.button(mut u: Ui, mut g: Game, words: str, a: Area, how: UiButton = UiButton {}) -> bool {
+    let name = if how.name != "" { how.name.clone() } else if words != "" { words.clone() } else { how.hint.clone() }
+    let over = !how.off && u.reaches(a)
+    let pressed = u.click(name, a) && !how.off
+    let sunk = over && u.down && u.sunk(name)
+    let t = u.tone
+    let back = if how.red { if over && !sunk { t.red_over } else { t.red } } else if how.on { if over { t.over } else { t.chosen } } else if sunk { t.line } else if over { t.over } else if how.quiet { 0u32 } else { t.field }
+    if back != 0u32 { u.fill(mut g, a, back, 4.0) }
+    let ink = if how.off { tint(0.38, 0.37, 0.36) } else if how.quiet && !over && !how.on { t.quiet } else { t.text }
+    let words_wide: f32 = if words == "" { 0.0 } else { u.wide(mut g, words) }
+    let sign_wide: f32 = if how.sign == 0u32 { 0.0 } else if words == "" { 14.0 } else { 20.0 }
+    let x = if how.left { a.x + 8.0f32 } else { a.x + std.f32.max((a.w - words_wide - sign_wide) / 2.0f32, 4.0) }
+    if how.sign != 0u32 { u.sign(mut g, how.sign, area(x, a.y, 14.0, a.h), ink) }
+    if words != "" { u.say(mut g, words, area(x + sign_wide, a.y, a.x + a.w - x - sign_wide - 4.0f32, a.h), tint: ink) }
+    if how.hint != "" { u.hint(a, how.hint) }
+    pressed
+}

@@ -1,0 +1,120 @@
+/// The bodies of a level: what is `moving` falls, `still` stops it, `hollow` only tells who is inside.
+///
+///     level.play(g.step)                          // once for each picture; the rules go 60 times a second whatever the screen does
+///     level.push(ball, games.v3(0.0, 5.0, 0.0))   // its speed, added
+///     for t in level.touches { if t.fresh && level.things[t.a].name == "Hero" { ... } }
+///
+/// A thing may be put somewhere else at any time by changing its `at`.
+namespace games
+
+/// Two things of a level that touch.
+@derive(Copy)
+pub struct SceneTouch { pub a: u64, pub b: u64, pub fresh: bool }
+
+/// Which thing a body stands for, and where it put it last.
+@derive(Copy)
+struct SceneActor { thing: u64, who: Entity, at: V3, moves: bool }
+
+struct SceneStage {
+    begun: bool = false
+    clock: Clock = Clock.new(60.0)
+    all: Entities = Entities.new()
+    flats: Bodies = Bodies {}
+    actors: Vec<SceneActor> = []
+    /// For each number of an entity the thing it belongs to.
+    things: Vec<u64> = []
+    solids: SceneFall = SceneFall {}
+}
+
+priv fn scene_stage_begin(mut l: Level) {
+    l.stage = SceneStage {}
+    l.stage.begun = true
+    l.stage.flats.pull_y = l.world.pull2
+    l.stage.solids.pull = l.world.pull
+    l.follow()
+    for i in 0..l.things.len() {
+        let body = l.things[i].body
+        if body == .None || l.things[i].hidden { continue }
+        if !l.things[i].kind.flat() { if l.things[i].kind.solid() { scene_fall_add(mut l, i) }; continue }
+        let s = l.places[i].spot
+        let (w, h) = l.flat_size(i)
+        if l.things[i].kind == .Tiles { scene_stage_walls(mut l, i); continue }
+        let b = if l.things[i].kind == .Circle { Body.ball(s.x, s.y, w * s.size / 2.0f32) } else { Body { turn: s.turn, ..Body.box(s.x, s.y, w * s.size, h * s.size) } }
+        b.weight = if body == .Moving { std.f32.max(l.things[i].weight, 0.001) } else { 0.0f32 }
+        b.hollow = body == .Hollow
+        scene_stage_put(mut l, i, b, body == .Moving)
+    }
+}
+priv fn scene_stage_put(mut l: Level, i: u64, body: Body, moves: bool) {
+    let b = body
+    b.rough = l.things[i].grip
+    b.bounce = l.things[i].bounce
+    let e = l.stage.all.spawn()
+    l.stage.flats.list.put(e, b)
+    l.stage.things.push(i)
+    l.stage.actors.push(SceneActor { thing: i, who: e, at: l.things[i].at, moves })
+}
+
+/// Tiles that stop things, a row of them as one wall. A map lies straight, or its walls do not fit.
+priv fn scene_stage_walls(mut l: Level, i: u64) {
+    let s = l.places[i].spot
+    let (cols, rows) = (l.things[i].cols, l.things[i].rows)
+    let (w, h) = (l.things[i].size.x * s.size, l.things[i].size.y * s.size)
+    let walls = l.things[i].walls.clone()
+    for r in 0..rows {
+        let start = cols
+        for c in 0..cols + 1 {
+            let wall = c < cols && walls.contains(l.things[i].cells[r * cols + c] & 0x1fffffffu32)
+            if wall && start == cols { start = c }
+            if !wall && start < cols {
+                let n = (c - start).to_f32()
+                scene_stage_put(mut l, i, Body.wall(s.x + (start.to_f32() + n / 2.0f32) * w, s.y + (r.to_f32() + 0.5f32) * h, n * w, h), false)
+                start = cols
+            }
+        }
+    }
+}
+
+/// The rules go on by the time since the last picture.
+pub fn Level.play(mut l: Level, step: f32) {
+    if !l.stage.begun { scene_stage_begin(mut l) }
+    l.stage.clock.add(step)
+    if l.stage.actors.len() == 0 && l.stage.solids.list.len() == 0 { return }
+    l.follow()
+    // What the game put somewhere else goes there.
+    for k in 0..l.stage.actors.len() {
+        let a = l.stage.actors[k]
+        if l.things[a.thing].kind == .Tiles || scene_same(a.at, l.things[a.thing].at) { continue }
+        if l.stage.flats.list.find(a.who) is .Some(n) { let s = l.places[a.thing].spot; l.stage.flats.list.items[n].x = s.x; l.stage.flats.list.items[n].y = s.y }
+    }
+    while l.stage.clock.due() {
+        let size = l.stage.clock.size
+        l.stage.flats.step(size)
+        scene_fall_step(mut l.stage.solids, size)
+    }
+    for k in 0..l.stage.actors.len() {
+        let a = l.stage.actors[k]
+        if a.moves { if l.stage.flats.list.get(a.who) is .Some(b) {
+            let up = if l.things[a.thing].parent is .Some(p) { l.places[p].spot } else { Spot {} }
+            let s = Spot { x: b.x, y: b.y }.told_from(up)
+            l.things[a.thing].at.x = s.x
+            l.things[a.thing].at.y = s.y
+        } }
+        l.stage.actors[k].at = l.things[a.thing].at
+    }
+    scene_fall_back(mut l)
+}
+
+/// Adds to the speed of a body: metres a second, or dots in 2D.
+pub fn Level.push(mut l: Level, i: u64, by: V3) {
+    if !l.stage.begun { scene_stage_begin(mut l) }
+    for a in l.stage.actors { if a.thing == i { if l.stage.flats.list.find(a.who) is .Some(n) { l.stage.flats.list.items[n].dx += by.x; l.stage.flats.list.items[n].dy += by.y } } }
+    for k in 0..l.stage.solids.list.len() { if l.stage.solids.list[k].thing == i { l.stage.solids.list[k].speed = l.stage.solids.list[k].speed.plus(by) } }
+}
+
+/// Who touched whom in the last step, in 2D.
+pub fn Level.touches(l: Level) -> Vec<SceneTouch> {
+    let out: Vec<SceneTouch> = []
+    for t in l.stage.flats.touches { out.push(SceneTouch { a: l.stage.things[t.a.n.to_u64()], b: l.stage.things[t.b.n.to_u64()], fresh: t.fresh }) }
+    out
+}

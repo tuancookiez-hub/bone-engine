@@ -1,0 +1,151 @@
+/// Lists that roll, choices and menus. See `scene_ui.blood`.
+///
+///     let y = ui.roll(mut g, "files", a, rows.to_f32() * 24.0f32)                    // where the first row stands now
+///     for i in 0..rows { if ui.row(mut g, "file $i", games.area(a.x, y + i.to_f32() * 24.0f32, a.w, 24.0), i == chosen) { chosen = i } }
+///     ui.roll_end(mut g)
+///
+///     if ui.choice(mut g, "kind", a, ["Still", "Moving"], mut kind) { ... }          // `kind` is a number from 0
+///     if ui.button(mut g, "Add", b) { ui.open("add", b.x, b.y + b.h, ["Box", "Ball"]) }
+///     if ui.picked("add") is .Some(n) { ... }                                        // in the picture after it was chosen
+namespace games
+
+@derive(Copy, Eq)
+enum UiPopKind { Menu, Colour }
+
+/// What lies over everything: a menu, the list of a choice, or the colours. There is one at a time.
+struct UiPop {
+    id: u64 = 0
+    kind: UiPopKind = .Menu
+    at: Area = Area {}
+    lines: Vec<str> = []
+    now: Option<u64> = .None
+    /// The one with this number was chosen in the last picture.
+    answer: u64 = 0
+    picked: u64 = 0
+    drawing: bool = false
+    /// Opened in this picture: the click that did it does not close it.
+    fresh: bool = false
+    colour: UiColour = UiColour {}
+}
+
+/// Opens a menu. A line "-" is a stroke, "Undo|Ctrl Z" has its key at the right, and one that begins with "~" cannot be chosen.
+pub fn Ui.open(mut u: Ui, name: str, x: f32, y: f32, lines: [str], wide: f32 = 0.0, now: Option<u64> = .None) {
+    let all: Vec<str> = []
+    for l in lines { all.push(l.clone()) }
+    u.pop = UiPop { id: scene_ui_id(name), at: area(x, y, wide, 0.0), now, fresh: true, lines: all }
+    u.focus = 0
+}
+/// The line that was chosen, once.
+pub fn Ui.picked(mut u: Ui, name: str) -> Option<u64> {
+    if u.pop.answer != scene_ui_id(name) { return .None }
+    u.pop.answer = 0
+    .Some(u.pop.picked)
+}
+
+priv fn scene_ui_pop_begin(mut u: Ui, g: Game) {
+    if u.pop.id == 0 { return }
+    let away = g.pressed(KEY_ESCAPE) || ((u.began || g.pressed(MOUSE_RIGHT)) && !u.pop.at.holds(u.x, u.y))
+    if away && !u.pop.fresh { u.pop.id = 0; u.began = false; u.held = 0; if u.focus != 0 { u.edit.leave = true } }
+}
+
+priv fn scene_ui_line_high(l: str) -> f32 { if l == "-" { 9.0 } else { 26.0 } }
+
+priv fn scene_ui_pop_draw(mut u: Ui, mut g: Game) {
+    if u.pop.id == 0 { return }
+    if u.pop.fresh && u.pop.kind == .Menu {
+        // As wide as its longest line, and never beyond the window.
+        let (w, h): (f32, f32) = (std.f32.max(u.pop.at.w, 120.0), 8.0)
+        for i in 0..u.pop.lines.len() { let l = u.pop.lines[i].clone(); w = std.f32.max(w, u.wide(mut g, l) + if l.contains("|") { 64.0f32 } else { 40.0f32 }); h += scene_ui_line_high(l) }
+        let (x, y) = (u.pop.at.x, u.pop.at.y)
+        u.pop.at = area(std.f32.max(std.f32.min(x, g.wide - w - 4.0f32), 4.0), std.f32.max(std.f32.min(y, g.high - h - 4.0f32), 4.0), w, h)
+    }
+    u.pop.drawing = true
+    let a = u.pop.at
+    g.box(a.x + a.w / 2.0f32, a.y + a.h / 2.0f32 + 3.0f32, a.w + 14.0f32, a.h + 14.0f32, tint(0.0, 0.0, 0.0, 0.5), round: 12.0, soft: 18.0)
+    u.fill(mut g, a.inside(-1.0), tint(0.26, 0.255, 0.27), 6.0)
+    u.fill(mut g, a, tint(0.125, 0.125, 0.137), 5.0)
+    if u.pop.kind == .Colour { scene_ui_colour_draw(mut u, mut g, a) } else {
+        let y = a.y + 4.0f32
+        for i in 0..u.pop.lines.len() {
+            let l = u.pop.lines[i].clone()
+            let row = area(a.x + 4.0f32, y, a.w - 8.0f32, scene_ui_line_high(l))
+            y += row.h
+            if l == "-" { u.fill(mut g, area(row.x + 6.0f32, row.y + 4.0f32, row.w - 12.0f32, 1.0), tint(0.22, 0.22, 0.235)); continue }
+            let off = l.starts_with("~")
+            let whole = if off { l[1..l.len()].clone() } else { l }
+            let bar = whole.find("|") ?? whole.len()
+            let (words, key) = (whole[0..bar].clone(), if bar < whole.len() { whole[bar + 1..whole.len()].clone() } else { "" })
+            let chosen = u.click("$words", row) && !off
+            if u.reaches(row) && !off { u.fill(mut g, row, u.tone.red, 3.0) }
+            let ink = if off { tint(0.38, 0.37, 0.36) } else { u.tone.text }
+            if u.pop.now == .Some(i) { u.sign(mut g, SIGN_CHECK, area(row.x + 4.0f32, row.y, 14.0, row.h), ink) }
+            u.say(mut g, words, area(row.x + if u.pop.now is .Some(_) { 24.0f32 } else { 10.0f32 }, row.y, row.w - 20.0f32, row.h), tint: ink)
+            if key != "" { u.say(mut g, key, area(row.x, row.y, row.w - 10.0f32, row.h), tint: if u.reaches(row) && !off { ink } else { u.tone.quiet }, side: .Right) }
+            if chosen { u.pop.answer = u.pop.id; u.pop.picked = i; u.pop.id = 0 }
+        }
+    }
+    u.pop.drawing = false
+    u.pop.fresh = false
+}
+
+/// One of several. True when another one was chosen.
+pub fn Ui.choice(mut u: Ui, mut g: Game, name: str, a: Area, lines: [str], mut now: u64, mixed: bool = false) -> bool {
+    let changed = false
+    if u.picked(name) is .Some(n) { changed = n != now || mixed; now = n }
+    scene_ui_box(u, mut g, a, false)
+    if u.click(name, a) { u.open(name, a.x, a.y + a.h + 3.0f32, lines, a.w, .Some(now)) }
+    let words = if mixed || now >= lines.len() { "\u{2013}" } else { lines[now].clone() }
+    u.say(mut g, words, area(a.x + 8.0f32, a.y, a.w - 30.0f32, a.h))
+    let (x, y) = (a.x + a.w - 13.0f32, a.y + a.h / 2.0f32)
+    g.line(x - 4.0f32, y - 2.0f32, x, y + 2.0f32, 1.4, u.tone.quiet)
+    g.line(x, y + 2.0f32, x + 4.0f32, y - 2.0f32, 1.4, u.tone.quiet)
+    changed
+}
+
+/// Several buttons in one, of which one is on. True when another one was pressed.
+pub fn Ui.tabs(mut u: Ui, mut g: Game, name: str, a: Area, lines: [str], mut now: u64) -> bool {
+    let changed = false
+    u.fill(mut g, a, u.tone.field, 4.0)
+    for i in 0..lines.len() {
+        let b = a.column(i, lines.len(), 0.0)
+        if u.click("$name ${lines[i]}", b) && now != i { now = i; changed = true }
+        if now == i { u.fill(mut g, b.inside(2.0), tint(0.27, 0.262, 0.277), 3.0) }
+        u.say(mut g, lines[i], b, side: .Middle, tint: if now == i || u.reaches(b) { u.tone.text } else { u.tone.quiet })
+    }
+    changed
+}
+
+/// The surface of a row in a list. True when it was clicked.
+pub fn Ui.row(mut u: Ui, mut g: Game, name: str, a: Area, chosen: bool) -> bool {
+    if chosen { u.fill(mut g, a, u.tone.chosen) } else if u.reaches(a) { u.fill(mut g, a, tint(0.13, 0.13, 0.141)) }
+    u.click(name, a)
+}
+
+/// Begins a list that is `high` units high in all and rolls within `a`. Gives where its top stands.
+pub fn Ui.roll(mut u: Ui, mut g: Game, name: str, a: Area, high: f32) -> f32 {
+    let id = scene_ui_id(name)
+    let most = std.f32.max(high - a.h, 0.0)
+    let at = u.rolls.lookup(id) ?? 0.0f32
+    if u.reaches(a) && u.wheel != 0.0f32 { at -= u.wheel * 60.0f32; u.wheel = 0.0 }
+    if most > 0.0f32 {
+        let bar = std.f32.max(a.h * a.h / high, 24.0)
+        let lane = area(a.x + a.w - 9.0f32, a.y, 9.0, a.h)
+        let _ = u.click("$name bar", lane)
+        let held = u.sunk("$name bar") && u.down
+        if held { at = (u.y - a.y - bar / 2.0f32) / std.f32.max(a.h - bar, 1.0) * most }
+        at = std.f32.clamp(at, 0.0, most)
+        u.fill(mut g, area(lane.x + 3.0f32, a.y + at / most * (a.h - bar), 4.0, bar), if held || u.reaches(lane) { u.tone.quiet } else { u.tone.over }, 2.0)
+    } else { at = 0.0 }
+    at = std.f32.round(at)
+    u.rolls.insert(id, at)
+    u.cut(g, a)
+    a.y - at
+}
+pub fn Ui.roll_end(mut u: Ui, mut g: Game) { u.cut_end(mut g) }
+/// Rolls so that the part from `top` to `bottom` of the list is seen.
+pub fn Ui.roll_to(mut u: Ui, name: str, a: Area, top: f32, bottom: f32) {
+    let id = scene_ui_id(name)
+    let at = u.rolls.lookup(id) ?? 0.0f32
+    if top < at { at = top } else if bottom > at + a.h { at = bottom - a.h }
+    u.rolls.insert(id, at)
+}

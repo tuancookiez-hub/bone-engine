@@ -1,0 +1,125 @@
+/// Choosing a colour: a field with the colour in it, and a board with all of them. See `scene_ui.blood`.
+///
+///     if ui.colour(mut g, "paint", a, mut paint) { ... }         // `paint` as in a scene file: red in the lowest byte, not multiplied by how solid it is
+namespace games
+
+@derive(Copy)
+struct UiColour { h: f32 = 0.0, s: f32 = 0.0, v: f32 = 0.0, solid: f32 = 1.0, see: bool = false, changed: bool = false, held: bool = false }
+
+/// Hue, how strong and how bright, each from 0 to 1.
+pub fn ui_hsv(c: u32) -> (f32, f32, f32) {
+    let (r, g, b) = scene_rgb(c)
+    let (most, least) = (std.f32.max(r, std.f32.max(g, b)), std.f32.min(r, std.f32.min(g, b)))
+    let d = most - least
+    if d < 0.0001f32 { return (0.0, 0.0, most) }
+    let h = if most == r { (g - b) / d } else if most == g { (b - r) / d + 2.0f32 } else { (r - g) / d + 4.0f32 }
+    (std.f32.fract(h / 6.0f32 + 1.0f32), d / most, most)
+}
+pub fn ui_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+    (scene_ui_part(h, s, v, 5.0), scene_ui_part(h, s, v, 3.0), scene_ui_part(h, s, v, 1.0))
+}
+priv fn scene_ui_part(h: f32, s: f32, v: f32, n: f32) -> f32 {
+    let k = std.f32.fract((n + h * 6.0f32) / 6.0f32) * 6.0f32
+    v - v * s * std.f32.clamp(std.f32.min(k, 4.0f32 - k), 0.0, 1.0)
+}
+
+/// Three small pictures that are stretched over the board: white fading to the right, black fading upwards, and all hues.
+priv fn scene_ui_colours(mut u: Ui, mut g: Game) needs { Machine } {
+    let (white, black, hues): (Vec<u32>, Vec<u32>, Vec<u32>) = ([], [], [])
+    for i in 0..64 {
+        let t = i.to_f32() / 63.0f32
+        white.push(tint(1.0, 1.0, 1.0, 1.0f32 - t))
+        black.push(tint(0.0, 0.0, 0.0, t))
+        let (r, gr, b) = ui_rgb(t, 1.0, 1.0)
+        hues.push(tint(r, gr, b))
+    }
+    u.sheets.push(g.painter.add_sheet(white.view_of(), 64u32, 1u32))
+    u.sheets.push(g.painter.add_sheet(black.view_of(), 1u32, 64u32))
+    u.sheets.push(g.painter.add_sheet(hues.view_of(), 64u32, 1u32))
+}
+/// A sheet over an area, from the middle of its first dot to that of its last.
+priv fn scene_ui_wash(mut g: Game, s: Sheet, a: Area) {
+    let was = g.sheet_now()
+    g.on(s)
+    let (from, to): (u32, u32) = if s.w > 1u32 { (512u32, 65023u32 | 0xffff0000u32) } else { (512u32 << 16u32, 0xffffu32 | (65023u32 << 16u32)) }
+    g.pictures.push(Picture { x: a.x + a.w / 2.0f32, y: a.y + a.h / 2.0f32, w: a.w, h: a.h, turn: 0.0, tint: WHITE, from, to })
+    g.on(was)
+}
+/// Squares behind a colour that is not solid.
+priv fn scene_ui_squares(u: Ui, mut g: Game, a: Area, round: f32) {
+    u.fill(mut g, a, tint(0.55, 0.55, 0.55), round)
+    let n = (a.w / 6.0f32).to_u64()
+    for i in 0..n { for k in 0..(a.h / 6.0f32).to_u64() { if (i + k) % 2 == 0 { u.fill(mut g, area(a.x + i.to_f32() * 6.0f32, a.y + k.to_f32() * 6.0f32, 6.0, 6.0), tint(0.35, 0.35, 0.35)) } } }
+}
+
+/// A field with a colour. `solid` false: it has no say about how solid it is. True in every picture in which it changes.
+pub fn Ui.colour(mut u: Ui, mut g: Game, name: str, a: Area, mut c: u32, see: bool = false, mixed: bool = false) -> bool {
+    let id = scene_ui_id(name)
+    let before = c
+    if u.pop.id == id && u.pop.kind == .Colour {
+        if u.pop.colour.changed {
+            let o = u.pop.colour
+            let (r, gr, b) = ui_rgb(o.h, o.s, o.v)
+            c = scene_colour(r, gr, b, o.solid)
+            u.pop.colour.changed = false
+        }
+    }
+    scene_ui_box(u, mut g, a, u.pop.id == id)
+    let patch = area(a.x + 4.0f32, a.y + 4.0f32, 40.0, a.h - 8.0f32)
+    if c >> 24u32 != 255u32 { scene_ui_squares(u, mut g, patch, 0.0) }
+    u.fill(mut g, patch, scene_tint(c), 2.0)
+    u.say(mut g, if mixed { "\u{2013}" } else { scene_colour_text(c) }, area(a.x + 52.0f32, a.y, a.w - 56.0f32, a.h))
+    if u.click(name, a) {
+        let (h, s, v) = ui_hsv(c)
+        let high: f32 = if see { 232.0 } else { 210.0 }
+        let below = a.y + a.h + 4.0f32
+        let x = std.f32.max(std.f32.min(a.x + a.w - 228.0f32, g.wide - 232.0f32), 4.0)
+        u.pop = UiPop { id, kind: .Colour, at: area(x, if below + high > g.high { std.f32.max(a.y - high - 4.0f32, 4.0) } else { below }, 228.0, high), fresh: true, colour: UiColour { h, s, v, solid: (c >> 24u32).to_f32() / 255.0f32, see } }
+    }
+    c != before
+}
+/// Whether the board of a colour is open and held: a change is not over yet.
+pub fn Ui.choosing(u: Ui) -> bool { u.pop.id != 0 && u.pop.kind == .Colour }
+
+priv fn scene_ui_colour_draw(mut u: Ui, mut g: Game, a: Area) {
+    let o = u.pop.colour
+    let board = area(a.x + 10.0f32, a.y + 10.0f32, a.w - 20.0f32, 130.0)
+    let hue = area(board.x, board.y + board.h + 10.0f32, board.w, 12.0)
+    let clear = area(board.x, hue.y + 22.0f32, board.w, 12.0)
+    let _ = u.click("colour board", board)
+    if u.sunk("colour board") && u.down { o.s = std.f32.clamp((u.x - board.x) / board.w, 0.0, 1.0); o.v = 1.0f32 - std.f32.clamp((u.y - board.y) / board.h, 0.0, 1.0); o.changed = true }
+    let _ = u.click("colour hue", hue)
+    if u.sunk("colour hue") && u.down { o.h = std.f32.clamp((u.x - hue.x) / hue.w, 0.0, 0.9999); o.changed = true }
+    if o.see { let _ = u.click("colour solid", clear); if u.sunk("colour solid") && u.down { o.solid = std.f32.clamp((u.x - clear.x) / clear.w, 0.0, 1.0); o.changed = true } }
+    let (r, gr, b) = ui_rgb(o.h, 1.0, 1.0)
+    u.fill(mut g, board, tint(r, gr, b))
+    if u.sheets.len() == 3 { scene_ui_wash(mut g, u.sheets[0], board); scene_ui_wash(mut g, u.sheets[1], board); scene_ui_wash(mut g, u.sheets[2], hue) }
+    let (r, gr, b) = ui_rgb(o.h, o.s, o.v)
+    let (x, y) = (board.x + o.s * board.w, board.y + (1.0f32 - o.v) * board.h)
+    g.circle(x, y, 7.0, tint(0.0, 0.0, 0.0, 0.6))
+    g.circle(x, y, 6.0, WHITE)
+    g.circle(x, y, 4.0, tint(r, gr, b))
+    scene_ui_knob(u, mut g, hue, o.h)
+    if o.see {
+        scene_ui_squares(u, mut g, clear, 0.0)
+        for i in 0..32 { let t = i.to_f32() / 32.0f32; u.fill(mut g, area(clear.x + clear.w * t, clear.y, clear.w / 32.0f32 + 0.5f32, clear.h), tint(r, gr, b, t + 0.03f32)) }
+        scene_ui_knob(u, mut g, clear, o.solid)
+    }
+    let row = area(board.x, a.y + a.h - 36.0f32, board.w, 26.0)
+    u.fill(mut g, area(row.x, row.y, 60.0, row.h), tint(r, gr, b), 3.0)
+    let text = scene_colour_text(scene_colour(r, gr, b, if o.see { o.solid } else { 1.0f32 }))
+    if u.text(mut g, "colour text", area(row.x + 68.0f32, row.y, row.w - 68.0f32, row.h), mut text) {
+        if scene_colour_of(if text.starts_with("#") { text.clone() } else { "#$text" }) is .Some(c) {
+            let (h, s, v) = ui_hsv(c)
+            o.h = h; o.s = s; o.v = v
+            if o.see { o.solid = (c >> 24u32).to_f32() / 255.0f32 }
+            o.changed = true
+        }
+    }
+    u.pop.colour = o
+}
+priv fn scene_ui_knob(u: Ui, mut g: Game, a: Area, part: f32) {
+    let x = a.x + a.w * part
+    u.fill(mut g, area(x - 4.0f32, a.y - 3.0f32, 8.0, a.h + 6.0f32), tint(0.0, 0.0, 0.0, 0.6), 4.0)
+    u.fill(mut g, area(x - 3.0f32, a.y - 2.0f32, 6.0, a.h + 4.0f32), WHITE, 3.0)
+}
