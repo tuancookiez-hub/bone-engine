@@ -69,7 +69,7 @@ pub fn Level.load(mut l: Level, mut g: Game, name: str) -> bool needs { Machine 
 priv fn scene_path(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "$folder/$name" } }
 
 /// A scene from its file, or why not.
-pub fn scene_file(folder: str, name: str) -> Result<Scene, str> needs { std.sys.Fs, std.sys.Env } {
+pub fn scene_file(folder: str, name: str) -> Result<Scene, str> needs { Machine } {
     let .Some(bytes) = start_file(scene_path(folder, name)) else { return .Err("not found") }
     let text = bytes.to_str() catch { _ => return .Err("this is not a text") }
     let s = Scene.read(text) catch { e => return .Err("$e") }

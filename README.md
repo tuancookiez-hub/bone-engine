@@ -72,6 +72,37 @@ fn tidy(mut w: World) {                                    // once for each pict
 Every kind is known when the game is built, so a wrong one is a mistake at your desk and not in the player's hands. The price: you call your systems yourself, in the order you
 want, where Bevy works that out while the game runs.
 
+## The editor
+
+    blood build editor.main --release -o editor.exe
+    editor.exe                      # or: editor.exe MY-PROJECT
+
+Put shapes, pictures, lamps and a camera into a scene, move, turn and resize them with the mouse, paint tile maps, press Play, and go on where you were. `File`, `New project` makes
+a folder with a small game in 2D or 3D that builds as it is. F1 shows all keys. It is made with the engine itself.
+
+A scene is a text file that is easy to read and to compare:
+
+    box "Crate" in "Floor"
+        at 0 0.5 -2
+        turn 0 45 0
+        colour #b3543a
+        body moving
+        value "health" 100
+
+A game shows it, finds things by name and changes them:
+
+```blood
+let level = g.scene("level1.scene")
+while g.next() {
+    if level.find("Door") is .Some(door) { level.things[door].turn.y += 90.0f32 * g.step }
+    level.play(g.step)                      // what is `moving` falls and is pushed
+    g.show_scene(mut level)
+    g.show()
+}
+```
+
+A broken file names its line, and what a newer engine wrote is kept.
+
 ## What there is
 
 Each file has a sample on top.
@@ -91,6 +122,9 @@ Each file has a sample on top.
 | Physics, rays, touches | `body`, `body_ask` |
 | Sparks, smoke and rain, fewer when the PC is too slow | `particles` |
 | Buttons, saved progress | `button`, `save` |
+| Scenes from the editor: loading, showing, changing, bodies | `scene_level`, `scene_play`, `scene` |
+| Panels, fields, sliders, lists, menus, colours for tools | `scene_ui` and the files beside it |
+| Trying a program with made-up clicks and keys | `scene_act` |
 
 ## Speed
 
@@ -111,7 +145,6 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 - Phones, Mac and Linux. Other graphics cards than the one above were not tried.
 - 3D has just begun: shapes, a sun with shadows, lamps, metal and paint work. Missing are models from files (glTF), figures that move, physics in 3D, see-through things,
   and leaving out what the camera does not see. It has not been raced against Bevy.
-- A visual editor.
 - Music from Ogg or MP3. Sound stops while the window is dragged.
 - Physics: things do not tip over or roll, and there are no joints.
 - Text: writing from right to left, letters that join, fonts in `.otf`.
