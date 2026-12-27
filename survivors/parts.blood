@@ -1,0 +1,279 @@
+/// The same horde written as a user of the engine would: everything is an entity, and each rule is a function that goes through parts.
+/// survivors parts FOES STEPS [IMAGE.bmp]
+namespace survivors
+
+@derive(Copy)
+struct Life { left: f32, hurt: f32 }
+@derive(Copy)
+struct Walk { speed: f32, kind: u32 }
+@derive(Copy)
+struct Shot { dx: f32, dy: f32, life: f32, left: u32 }
+@derive(Copy)
+struct Worth { n: u64 }
+@derive(Copy)
+struct Glow { dx: f32, dy: f32, life: f32, kind: u32 }
+@derive(Copy)
+struct Rise { life: f32, n: u64 }
+
+struct Crowd {
+    all: games.Entities
+    /// Where everything is: foes, bolts, gems, sparks and numbers.
+    spots: games.Parts<games.Place>
+    lives: games.Parts<Life>
+    walks: games.Parts<Walk>
+    shots: games.Parts<Shot>
+    gems: games.Parts<Worth>
+    glows: games.Parts<Glow>
+    rises: games.Parts<Rise>
+    /// The hero, the level, the dice: what there is only one of.
+    hero: World
+    near: Vec<games.Place> = []
+    moved: Vec<games.Place> = []
+}
+
+fn Crowd.new(move hero: World) -> Crowd {
+    Crowd {
+        all: games.Entities.new(), spots: games.Parts.new(), lives: games.Parts.new(), walks: games.Parts.new(), shots: games.Parts.new()
+        gems: games.Parts.new(), glows: games.Parts.new(), rises: games.Parts.new(), hero
+    }
+}
+
+fn spawn_foes(mut c: Crowd) {
+    while c.walks.len() < c.hero.wanted {
+        let (s, k) = std.f32.sin_cos(c.hero.roll() * 6.28318f32)
+        let far = 760.0f32 + c.hero.roll() * (EDGE - 760.0f32)
+        let kind = std.num.min((c.hero.roll() * (1.0f32 + c.hero.time / 25.0f32)).to_u32(), 3u32)
+        let e = c.all.spawn()
+        c.spots.put(e, games.Place { x: c.hero.x + k * far, y: c.hero.y + s * far })
+        c.lives.put(e, Life { left: 8.0f32 + kind.to_f32() * 14.0f32 + c.hero.time * 0.25f32, hurt: 0.0 })
+        c.walks.put(e, Walk { speed: 46.0f32 + c.hero.roll() * 40.0f32, kind })
+    }
+}
+
+fn walk_all(mut moved: [games.Place], walks: [Walk], near: [games.Place], grid: games.Grid, x: f32, y: f32, step: f32) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut moved, 512) { part, mut some =>
+        for i in 0..some.len() {
+            let me = part * 512 + i
+            let f = step_foe(Foe { x: near[me].x, y: near[me].y, life: 1.0, hurt: 0.0, speed: walks[me].speed, kind: 0u32 }, me, near, grid, x, y, step)
+            some[i] = games.Place { x: f.x, y: f.y }
+        }
+    }
+}
+
+fn walk_foes(mut c: Crowd, step: f32) needs { std.tasks.Tasks } {
+    c.near.clear()
+    for i in 0..c.walks.len() { if c.spots.find(c.walks.owners[i]) is .Some(k) { c.near.push(c.spots.items[k]) } }
+    c.hero.grid.build(c.near.view_of(), c.hero.x, c.hero.y)
+    if c.moved.len() > c.near.len() { c.moved.truncate(c.near.len()) }
+    while c.moved.len() < c.near.len() { c.moved.push(games.Place { x: 0.0, y: 0.0 }) }
+    let (x, y) = (c.hero.x, c.hero.y)
+    walk_all(mut c.moved, c.walks.items.view_of(), c.near.view_of(), c.hero.grid, x, y, step)
+    for i in 0..c.walks.len() { if c.spots.find(c.walks.owners[i]) is .Some(k) { c.spots.items[k] = c.moved[i] } }
+    for i in 0..c.lives.len() { let h = c.lives.items[i].hurt - step * 6.0f32; c.lives.items[i].hurt = if h > 0.0f32 { h } else { 0.0f32 } }
+}
+
+fn strike_foes(mut c: Crowd, x: f32, y: f32, reach: f32, power: f32, most: u32) -> u32 {
+    let hit = 0u32
+    for row in 0u64..3 {
+        let (from, to) = c.hero.grid.near(x, y, row)
+        for k in from..to {
+            if hit >= most { return hit }
+            let i = c.hero.grid.items[k].to_u64()
+            let at = c.moved[i]
+            let (dx, dy) = (at.x - x, at.y - y)
+            if dx * dx + dy * dy > reach * reach { continue }
+            if c.lives.find(c.walks.owners[i]) is .Some(l) {
+                if c.lives.items[l].left <= 0.0f32 { continue }
+                c.lives.items[l].left -= power
+                c.lives.items[l].hurt = 1.0
+                hit += 1u32
+                if c.rises.len() < MOST_NUMBERS {
+                    let e = c.all.spawn()
+                    c.spots.put(e, games.Place { x: at.x, y: at.y - 14.0f32 })
+                    c.rises.put(e, Rise { life: 0.6, n: power.to_u64() })
+                }
+            }
+        }
+    }
+    hit
+}
+
+fn shoot_all(mut c: Crowd, step: f32) {
+    c.hero.reload -= step
+    if c.hero.reload <= 0.0f32 {
+        c.hero.reload = 0.5f32 / (1.0f32 + c.hero.level.to_f32() * 0.12f32)
+        let count = std.num.min(3 + c.hero.level, 72)
+        let turn = c.hero.roll() * 6.28318f32
+        for n in 0..count {
+            let (s, k) = std.f32.sin_cos(turn + n.to_f32() * 6.28318f32 / count.to_f32())
+            let e = c.all.spawn()
+            c.spots.put(e, games.Place { x: c.hero.x, y: c.hero.y })
+            c.shots.put(e, Shot { dx: k * 420.0f32, dy: s * 420.0f32, life: 1.6, left: 2u32 + (c.hero.level / 5).to_u32() })
+        }
+    }
+    let power = c.hero.power()
+    for i in 0..c.shots.len() {
+        let (e, b) = (c.shots.owners[i], c.shots.items[i])
+        if c.spots.find(e) is .Some(k) {
+            let p = c.spots.items[k]
+            p.x += b.dx * step
+            p.y += b.dy * step
+            c.spots.items[k] = p
+            b.life -= step
+            let hit = strike_foes(mut c, p.x, p.y, 18.0, power, 1u32)
+            if hit >= b.left || b.life <= 0.0f32 { let _ = c.all.remove(e); continue }
+            b.left -= hit
+            c.shots.items[i] = b
+        }
+    }
+    for n in 0..c.hero.blades() {
+        let (x, y) = c.hero.blade(n)
+        let _ = strike_foes(mut c, x, y, 24.0, power * 0.5f32, 12u32)
+    }
+}
+
+fn bury_foes(mut c: Crowd) {
+    for i in 0..c.lives.len() {
+        if c.lives.items[i].left > 0.0f32 { continue }
+        let e = c.lives.owners[i]
+        if c.spots.get(e) is .Some(at) { if c.walks.get(e) is .Some(w) {
+            c.hero.kills += 1
+            let worth = 1 + w.kind.to_u64()
+            if c.gems.len() < MOST_GEMS {
+                let g = c.all.spawn()
+                c.spots.put(g, at)
+                c.gems.put(g, Worth { n: worth })
+            } else { c.gems.items[c.hero.kills % MOST_GEMS].n += worth }
+            for _ in 0..6 {
+                if c.glows.len() >= MOST_SPARKS { break }
+                let (s, k) = std.f32.sin_cos(c.hero.roll() * 6.28318f32)
+                let speed = 60.0f32 + c.hero.roll() * 170.0f32
+                let g = c.all.spawn()
+                c.spots.put(g, at)
+                c.glows.put(g, Glow { dx: k * speed, dy: s * speed, life: 1.0, kind: w.kind })
+            }
+        } }
+        let _ = c.all.remove(e)
+    }
+}
+
+fn gather_gems(mut c: Crowd, step: f32) {
+    for i in 0..c.gems.len() {
+        let e = c.gems.owners[i]
+        if c.spots.find(e) is .Some(k) {
+            let p = c.spots.items[k]
+            let (gx, gy) = (c.hero.x - p.x, c.hero.y - p.y)
+            let d = gx * gx + gy * gy
+            if d < 18.0f32 * 18.0f32 { c.hero.xp += c.gems.items[i].n; let _ = c.all.remove(e); continue }
+            if d < 130.0f32 * 130.0f32 { let q = 420.0f32 * step / std.f32.sqrt(d); c.spots.items[k] = games.Place { x: p.x + gx * q, y: p.y + gy * q } }
+        }
+    }
+    while c.hero.xp >= c.hero.next_level() { c.hero.xp -= c.hero.next_level(); c.hero.level += 1 }
+}
+
+fn fade_all(mut c: Crowd, step: f32) {
+    for i in 0..c.glows.len() {
+        let (e, s) = (c.glows.owners[i], c.glows.items[i])
+        c.glows.items[i].life = s.life - step * 2.4f32
+        if s.life <= step * 2.4f32 { let _ = c.all.remove(e); continue }
+        if c.spots.find(e) is .Some(k) { c.spots.items[k].x += s.dx * step; c.spots.items[k].y += s.dy * step }
+    }
+    for i in 0..c.rises.len() {
+        let (e, n) = (c.rises.owners[i], c.rises.items[i])
+        c.rises.items[i].life = n.life - step
+        if n.life <= step { let _ = c.all.remove(e); continue }
+        if c.spots.find(e) is .Some(k) { c.spots.items[k].y -= 40.0f32 * step }
+    }
+}
+
+fn sweep_all(mut c: Crowd) {
+    c.spots.sweep(c.all)
+    c.lives.sweep(c.all)
+    c.walks.sweep(c.all)
+    c.shots.sweep(c.all)
+    c.gems.sweep(c.all)
+    c.glows.sweep(c.all)
+    c.rises.sweep(c.all)
+}
+
+fn Crowd.live(mut c: Crowd, step: f32, dx: f32, dy: f32) needs { std.tasks.Tasks } {
+    c.hero.time += step
+    c.hero.x += dx * 170.0f32 * step
+    c.hero.y += dy * 170.0f32 * step
+    spawn_foes(mut c)
+    walk_foes(mut c, step)
+    shoot_all(mut c, step)
+    bury_foes(mut c)
+    gather_gems(mut c, step)
+    fade_all(mut c, step)
+    sweep_all(mut c)
+}
+
+fn seen_at(p: games.Place, ox: f32, oy: f32, rim: f32) -> bool { p.x + ox > -rim && p.y + oy > -rim && p.x + ox < WIDE + rim && p.y + oy < HIGH + rim }
+
+fn draw_parts(c: Crowd, mut out: Vec<games.Picture>) {
+    let (ox, oy) = (WIDE / 2.0f32 - c.hero.x, HIGH / 2.0f32 - c.hero.y)
+    // Ground, hero, blades and numbers above, as in the other one: it has no foes, bolts or sparks of its own.
+    draw(c.hero, mut out)
+    for i in 0..c.gems.len() { if c.spots.get(c.gems.owners[i]) is .Some(p) { if seen_at(p, ox, oy, 20.0) {
+        out.push(piece(GEM, p.x + ox, p.y + oy, 16.0, 16.0, 0.0, if c.gems.items[i].n > 3 { games.tint(1.0, 0.45, 0.6) } else { games.tint(0.35, 0.85, 1.0) }))
+    } } }
+    let beat = c.hero.time * 9.0f32
+    for i in 0..c.walks.len() {
+        let e = c.walks.owners[i]
+        if c.spots.get(e) is .Some(p) {
+            if !seen_at(p, ox, oy, 30.0) { continue }
+            let hop = std.f32.sin(beat + i.to_f32())
+            let kind = c.walks.items[i].kind
+            let big = 26.0f32 + kind.to_f32() * 3.0f32
+            let k = if c.lives.get(e) is .Some(l) { 1.0f32 - l.hurt * 0.55f32 } else { 1.0f32 }
+            out.push(piece(kind, p.x + ox, p.y + oy, big * (1.0f32 + hop * 0.05f32), big * (1.0f32 - hop * 0.07f32), 0.0, games.tint(1.0, k, k)))
+        }
+    }
+    for e in c.shots.owners { if c.spots.get(e) is .Some(p) { out.push(piece(BOLT, p.x + ox, p.y + oy, 20.0, 20.0, 0.0, games.tint(1.0, 0.86, 0.35))) } }
+    out.push(piece(HERO, WIDE / 2.0f32, HIGH / 2.0f32, 36.0, 36.0, 0.0, games.WHITE))
+    for i in 0..c.glows.len() { if c.spots.get(c.glows.owners[i]) is .Some(p) {
+        let s = c.glows.items[i]
+        let (r, g, b) = COLOURS[s.kind.to_u64()]
+        let size = 5.0f32 + 11.0f32 * s.life
+        out.push(piece(LIGHT, p.x + ox, p.y + oy, size, size, 0.0, games.tint(r, g, b, s.life)))
+    } }
+    for i in 0..c.rises.len() { if c.spots.get(c.rises.owners[i]) is .Some(p) {
+        let n = c.rises.items[i]
+        write_number(mut out, n.n, p.x + ox, p.y + oy, 15.0, games.tint(1.0, 1.0, 0.85, std.num.min(n.life * 3.0f32, 1.0f32)))
+    } }
+}
+
+fn trial_parts(foes: u64, steps: u64, image: str) needs { std.Unsafe, games.Os, games.Card, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } {
+    let g = games.Game.open("Bone Games: the horde from entities", 1280u32, 720u32, false)
+    g.back = (0.065, 0.08, 0.085)
+    g.eager = true
+    g.painter.sheet(sheet().view_of(), CELL * 16, CELL * 2)
+    let c = Crowd.new(move World { wanted: foes, level: 40, dice: 5u32 })
+    let (n, live, paint, warm, worst, slows): (u64, u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0, 0)
+    let last = std.perf.now_ns()
+    while g.next() {
+        let now = std.perf.now_ns()
+        if n == steps { warm = now; live = 0; paint = 0; worst = 0; slows = 0 } else { worst = std.num.max(worst, now - last); if now - last > 16666667 { slows += 1 } }
+        last = now
+        let end = n == steps * 2
+        if !end {
+            let (s, k) = std.f32.sin_cos(c.hero.time * 0.6f32)
+            c.live(1.0f32 / 60.0f32, k, s)
+        }
+        let done = std.perf.now_ns()
+        live += done - now
+        draw_parts(c, mut g.pictures)
+        paint += std.perf.now_ns() - done
+        if end {
+            let spent = (now - warm).to_f64() / 1000000.0 / steps.to_f64()
+            let one = 1000000.0 * steps.to_f64()
+            std.sys.Stdio.eprintln("parts|$foes|${std.text.fmt_f64_fixed(1000.0 / spent, 1)}|${std.text.fmt_f64_fixed(live.to_f64() / one, 2)} rules|${std.text.fmt_f64_fixed(paint.to_f64() / one, 2)} pictures|${std.text.fmt_f64_fixed(worst.to_f64() / 1000000.0, 1)} worst, $slows of $steps too slow|${c.shots.len()} bolts, ${c.glows.len()} sparks, ${c.hero.kills} kills, ${g.pictures.len()} drawn, ${c.all.count} entities")
+            if image != "" { if g.shot() is .Some(shot) { std.sys.Fs.write(image, shot.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } } }
+            break
+        }
+        g.show()
+        n += 1
+    }
+    g.close()
+}

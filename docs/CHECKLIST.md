@@ -33,23 +33,25 @@ First trial, 28 December, three rounds, PC 60 % busy with other programs, pictur
 ## Wave 2: what Bevy gives, in Blood (2D)
 Each part: written, tested, one small example of its own, and the horde race again.
 - [x] Entities and components (`games/entities.blood`): 100,000 walked in 0.20 ms, plain arrays 0.03
-- [ ] Systems and their order: start, every picture, fixed steps; on all cores where they do not touch the same parts
-- [ ] Resources, messages between systems
-- [ ] App and plugins: a game is a list of parts, each of which can be left out
-- [ ] Parents and children, transforms
-- [ ] Sprites: files, sheets, flipping, order in depth, several sheets at once
-- [ ] Camera: follow, zoom, turn, shake
-- [ ] Text with real fonts
-- [ ] Sound: effects and music
-- [ ] Input: keys, mouse, touch, game pads
-- [ ] States: menu, play, pause
-- [ ] Animation from frames, easing, timers
-- [ ] Shapes and lines, tile maps
-- [ ] Collisions, simple physics
-- [ ] Particles with a limit that protects the speed
-- [ ] Buttons and panels in the game; saved progress
-- [ ] The horde written with the engine's own entities, raced against Bevy again
-- [ ] README and one example for each part
+- [~] Systems and their order: plain functions called in order, fixed steps (`clock.blood`). Missing: help for going through parts on all cores
+- [x] Resources (fields of the world), messages between systems (`messages.blood`)
+- [~] App and plugins: every part is a file of its own that can be left out. Missing: one short way to start a game with text, sound and camera together
+- [x] Parents and children, transforms (`family.blood`)
+- [x] Sprites: PNG files, sheets, flipping, order in depth, several sheets at once
+- [x] Camera: follow, zoom, turn, shake
+- [~] Text with real fonts: works. Missing: closer pairs from GPOS, right to left, joined scripts, .otf
+- [~] Sound: effects and music from WAV. Nobody has heard it yet. Missing: Ogg or MP3, a thread of its own (it stops while the window is dragged)
+- [~] Input: keys, mouse, game pads. No pad and no key tried by hand
+- [x] States: menu, play, pause
+- [x] Animation from frames, easing, timers
+- [x] Shapes and lines, tile maps. Missing: polygons, files of the Tiled editor
+- [~] Collisions, simple physics. Missing: things that tip and roll, joints, more than one core
+- [x] Particles with a limit that protects the speed
+- [~] Buttons and panels in the game; saved progress. Not clicked by hand yet
+- [~] The horde written with the engine's own entities (`survivors/parts.blood`), 28 December, whole engine joined, PC 71 % busy, three rounds, median pictures a second:
+  10,000: arrays 966, entities 555. 50,000: 211 and 104. 100,000: 92 and 51. Bevy at 50,000: 15, one run. To do: make entities cheaper, a full race with Bevy on a quiet PC,
+  and the foe count and level that lie behind the foes in this version
+- [~] README and one example for each part: examples for text, sound, sprites, rules (`examples/`). README missing
 
 ## Wave 3
 - [ ] Phones, inside a Bone Native screen

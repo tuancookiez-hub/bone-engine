@@ -7,17 +7,17 @@ sizes = sys.argv[3:] or ["1000", "10000", "50000", "100000"]
 sheet = str(here / "out/sheet.bin")
 subprocess.run([str(here / "out/survivors.exe"), "sheet", sheet], check=True)
 bevy = str(here / "rival-bevy/target/release/horde.exe")
-ways = {"blood": ([str(here / "out/survivors.exe"), "trial"], ""), "bevy": ([bevy], ""), "bevy-all": ([bevy], "all")}
+ways = {"blood": ([str(here / "out/survivors.exe"), "trial"], ""), "blood-entities": ([str(here / "out/survivors.exe"), "parts"], ""), "bevy": ([bevy], ""), "bevy-all": ([bevy], "all")}
 got = {}
 for r in range(rounds):
     names = list(ways)
     for n in sizes:
-        for name in names[r % 3:] + names[:r % 3]:
+        for name in names[r % len(names):] + names[:r % len(names)]:
             command, way = ways[name]
-            args = command + [n, steps] + ([] if name == "blood" else [sheet])
+            args = command + [n, steps] + ([] if name.startswith("blood") else [sheet])
             try:
                 p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, env=dict(os.environ, TRY=way), creationflags=subprocess.ABOVE_NORMAL_PRIORITY_CLASS)
-                line = [l for l in p.stderr.splitlines() if l.startswith(("survivors|", "bevy|"))][0]
+                line = [l for l in p.stderr.splitlines() if l.startswith(("survivors|", "parts|", "bevy|"))][0]
             except (subprocess.TimeoutExpired, IndexError):
                 line = "failed"
             print(r, name, line, flush=True)
