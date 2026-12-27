@@ -1,0 +1,317 @@
+/// The handles at what is chosen: arrows to move, rings to turn, and boxes to make larger. Ctrl does the opposite of the snap button while it is held.
+///
+/// Handles are numbers: 1, 2 and 3 are x, y and z; 4, 5 and 6 the planes across x, y and z; 7 is the middle, all at once.
+namespace editor
+
+const RED: u32 = 0xff5a4ee8
+const GREEN: u32 = 0xff62b26a
+const BLUE: u32 = 0xffee9558
+const LIT: u32 = 0xffa8f0ff
+
+fn axis_tint(axis: u32) -> u32 { match axis { 1u32 | 4u32 => RED, 2u32 | 5u32 => GREEN, 3u32 | 6u32 => BLUE, _ => 0xffd6e3e9u32 } }
+fn axis_way(axis: u32) -> games.V3 { match axis { 1u32 | 4u32 => games.v3(1.0, 0.0, 0.0), 2u32 | 5u32 => games.v3(0.0, 1.0, 0.0), _ => games.v3(0.0, 0.0, 1.0) } }
+
+fn snapping(e: Edit, g: games.Game) -> bool { e.snap != g.held(games.KEY_CONTROL) }
+fn to_step(v: f32, step: f32) -> f32 { if step > 0.0f32 { std.f32.round(v / step) * step } else { v } }
+
+/// The one the handles stand at. It must belong to what is looked at, 2D or 3D.
+fn handled(e: Edit) -> Option<u64> {
+    let .Some(i) = first(e) else { return .None }
+    if e.doc.things[i].kind.flat() != e.flat || e.doc.things[i].locked || e.tool == .Paint { return .None }
+    .Some(i)
+}
+
+/// How the handles are turned.
+fn handle_spin(e: Edit, i: u64) -> games.Spin { if e.own || e.tool == .Size { stands(e, i).spin } else { games.Spin {} } }
+fn has_size(k: games.SceneKind) -> bool { k.solid() || (k is .Square | .Picture | .Tiles) }
+
+priv fn far_from(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let (dx, dy) = (bx - ax, by - ay)
+    let all = dx * dx + dy * dy
+    let t = if all > 0.0f32 { std.f32.clamp(((x - ax) * dx + (y - ay) * dy) / all, 0.0, 1.0) } else { 0.0f32 }
+    std.f32.hypot(x - ax - dx * t, y - ay - dy * t)
+}
+
+/// Draws them, finds the one under the mouse, and does what is dragged.
+fn handles(mut e: Edit, mut g: games.Game) {
+    if e.drag.kind == .Handle { pull_handle(mut e, g) }
+    let .Some(i) = handled(e) else { e.near = 0u32; return }
+    if e.flat { handles_flat(mut e, mut g, i) } else { handles_solid(mut e, mut g, i) }
+    if e.drag.kind == .None && e.near != 0u32 && g.touch.began && e.ui.free() && !g.held(games.KEY_ALT) { begin_handle(mut e, g, i) }
+}
+
+priv fn handles_solid(mut e: Edit, mut g: games.Game, i: u64) {
+    let p = stands(e, i).place
+    let .Some((cx, cy, far)) = on_page(g, p) else { e.near = 0u32; return }
+    let spin = handle_spin(e, i)
+    let (s, c) = std.f32.sin_cos(g.space.eye.wide / 2.0f32)
+    let long = far * 2.0f32 * s / c * 88.0f32 / g.high
+    let (x, y) = (g.touch.x, g.touch.y)
+    let (near, near_far): (u32, f32) = (0, 9.0)
+    let busy = e.drag.kind == .Handle
+    let lit = if busy { e.drag.axis } else { e.near }
+    let (_, _, back) = g.space.eye.ways()
+    if e.tool == .Turn {
+        for axis in 1u32..4u32 {
+            let n = spin.turn(axis_way(axis))
+            let (u, v) = around(n)
+            let tint = if lit == axis { LIT } else { axis_tint(axis) }
+            let last = p.plus(u.times(long))
+            for k in 1..49 {
+                let (s, c) = std.f32.sin_cos(k.to_f32() / 48.0f32 * 6.2831855f32)
+                let out = u.times(c).plus(v.times(s))
+                let next = p.plus(out.times(long))
+                // The half that looks away is only hinted at.
+                let front = out.dot(back) > -0.12f32
+                if on_page(g, last) is .Some((ax, ay, _)) { if on_page(g, next) is .Some((bx, by, _)) {
+                    if front { let d = far_from(x, y, ax, ay, bx, by); if d < near_far { near_far = d; near = axis } }
+                    g.line(ax, ay, bx, by, if front { 2.2f32 } else { 1.0f32 }, if front { tint } else { fade(tint, 0.35) })
+                } }
+                last = next
+            }
+        }
+    } else {
+        let sizes = has_size(e.doc.things[i].kind)
+        if e.tool == .Move { for axis in 4u32..7u32 {
+            let (u, v) = (spin.turn(axis_way((axis - 3u32) % 3u32 + 1u32)), spin.turn(axis_way((axis - 2u32) % 3u32 + 1u32)))
+            // Seen from the edge, a plane cannot be pulled well.
+            if u.cross(v).dot(g.space.eye.place.minus(p).unit()).abs() < 0.2f32 { continue }
+            let (a, b) = (0.28f32 * long, 0.46f32 * long)
+            let tint = if lit == axis { LIT } else { axis_tint(axis) }
+            let q = [p.plus(u.times(a)).plus(v.times(a)), p.plus(u.times(b)).plus(v.times(a)), p.plus(u.times(b)).plus(v.times(b)), p.plus(u.times(a)).plus(v.times(b))]
+            for k in 0u64..4 { line(mut g, q[k], q[(k + 1) % 4], if lit == axis { 3.0f32 } else { 2.0f32 }, tint) }
+            if on_page(g, q[0].plus(q[2]).times(0.5)) is .Some((mx, my, _)) { let d = std.f32.hypot(mx - x, my - y) * 0.8f32; if d < near_far { near_far = d; near = axis } }
+        } }
+        if e.tool == .Move || sizes { for axis in 1u32..4u32 {
+            let way = spin.turn(axis_way(axis))
+            let end = p.plus(way.times(long))
+            let .Some((ex, ey, _)) = on_page(g, end) else { continue }
+            // An arrow that points at the eye is only in the way.
+            if std.f32.hypot(ex - cx, ey - cy) < 12.0f32 { continue }
+            let tint = if lit == axis { LIT } else { axis_tint(axis) }
+            g.line(cx, cy, ex, ey, if lit == axis { 3.4f32 } else { 2.4f32 }, tint)
+            if e.tool == .Move { arrow(mut g, cx, cy, ex, ey, tint) } else { g.box(ex, ey, 10.0, 10.0, tint, round: 2.0) }
+            let d = far_from(x, y, cx + (ex - cx) * 0.2f32, cy + (ey - cy) * 0.2f32, ex, ey)
+            if d < near_far { near_far = d; near = axis }
+        } }
+        let tint = if lit == 7u32 { LIT } else { axis_tint(7u32) }
+        if e.tool == .Move { g.circle(cx, cy, 5.5, tint) } else { g.box(cx, cy, 12.0, 12.0, tint, round: 2.0) }
+        if std.f32.hypot(cx - x, cy - y) < 9.0f32 { near = 7u32 }
+    }
+    e.near = if busy { e.drag.axis } else if e.ui.free() { near } else { 0u32 }
+}
+
+priv fn handles_flat(mut e: Edit, mut g: games.Game, i: u64) {
+    let s = stands(e, i).spot
+    let cam = page_camera(e, g)
+    let (cx, cy) = cam.to_page(s.x, s.y)
+    let (x, y) = (g.touch.x, g.touch.y)
+    let turn = if e.own || e.tool == .Size { s.turn } else { 0.0f32 }
+    let (near, near_far): (u32, f32) = (0, 9.0)
+    let busy = e.drag.kind == .Handle
+    let lit = if busy { e.drag.axis } else { e.near }
+    let long: f32 = 80.0
+    if e.tool == .Turn {
+        let tint = if lit == 3u32 { LIT } else { axis_tint(3u32) }
+        g.circle(cx, cy, long, tint, rim: if lit == 3u32 { 3.0f32 } else { 2.2f32 })
+        let (sin, cos) = std.f32.sin_cos(s.turn)
+        g.line(cx, cy, cx + cos * long, cy + sin * long, 1.4, fade(tint, 0.6))
+        if (std.f32.hypot(cx - x, cy - y) - long).abs() < 8.0f32 { near = 3u32 }
+    } else {
+        for axis in 1u32..3u32 {
+            if e.tool == .Size && !has_size(e.doc.things[i].kind) { break }
+            let (sin, cos) = std.f32.sin_cos(turn + if axis == 2u32 { 1.5707964f32 } else { 0.0f32 })
+            let (ex, ey) = (cx + cos * long, cy + sin * long)
+            let tint = if lit == axis { LIT } else { axis_tint(axis) }
+            g.line(cx, cy, ex, ey, if lit == axis { 3.4f32 } else { 2.4f32 }, tint)
+            if e.tool == .Move { arrow(mut g, cx, cy, ex, ey, tint) } else { g.box(ex, ey, 10.0, 10.0, tint, round: 2.0, turn: turn) }
+            let d = far_from(x, y, cx + (ex - cx) * 0.15f32, cy + (ey - cy) * 0.15f32, ex, ey)
+            if d < near_far { near_far = d; near = axis }
+        }
+        let tint = if lit == 7u32 { LIT } else { axis_tint(7u32) }
+        if e.tool == .Move { g.circle(cx, cy, 5.5, tint) } else { g.box(cx, cy, 12.0, 12.0, tint, round: 2.0) }
+        if std.f32.hypot(cx - x, cy - y) < 9.0f32 { near = 7u32 }
+    }
+    e.near = if busy { e.drag.axis } else if e.ui.free() { near } else { 0u32 }
+}
+
+fn fade(tint: u32, k: f32) -> u32 {
+    let (r, g, b) = games.scene_rgb(tint)
+    games.tint(r, g, b, (tint >> 24u32).to_f32() / 255.0f32 * k)
+}
+priv fn arrow(mut g: games.Game, ax: f32, ay: f32, bx: f32, by: f32, tint: u32) {
+    let long = std.f32.max(std.f32.hypot(bx - ax, by - ay), 0.001)
+    let (dx, dy) = ((bx - ax) / long, (by - ay) / long)
+    // A filled point, of strokes that get shorter.
+    for k in 0..7 {
+        let t = k.to_f32()
+        let (mx, my, w) = (bx + dx * (t * 1.8f32 - 2.0f32), by + dy * (t * 1.8f32 - 2.0f32), 5.2f32 - t * 0.8f32)
+        g.line(mx - dy * w, my + dx * w, mx + dy * w, my - dx * w, 2.4, tint)
+    }
+}
+/// Two ways that stand upright on `n` and on each other.
+priv fn around(n: games.V3) -> (games.V3, games.V3) {
+    let u = n.cross(if n.y.abs() < 0.9f32 { games.v3(0.0, 1.0, 0.0) } else { games.v3(1.0, 0.0, 0.0) }).unit()
+    (u, n.cross(u))
+}
+
+// ---- pulling
+
+/// What the mouse means for the handle that is held: along an axis how far, on a plane where, on a ring at which angle.
+priv fn meant(e: Edit, g: games.Game, i: u64) -> (f32, games.V3) {
+    let axis = e.drag.axis
+    let start = e.drag.starts[e.drag.starts.len() - 1].stood
+    if e.flat {
+        let p = page_point(e, g)
+        let (dx, dy) = (p.x - start.spot.x, p.y - start.spot.y)
+        if e.tool == .Turn { return (std.f32.atan2(dy, dx), p) }
+        let turn = if e.own || e.tool == .Size { start.spot.turn } else { 0.0f32 }
+        let (sin, cos) = std.f32.sin_cos(turn + if axis == 2u32 { 1.5707964f32 } else { 0.0f32 })
+        return (dx * cos + dy * sin, p)
+    }
+    let (from, way) = ray(g, g.touch.x, g.touch.y)
+    let spin = if e.own || e.tool == .Size { start.spin } else { games.Spin {} }
+    let n = spin.turn(axis_way(axis))
+    let p = start.place
+    let (_, _, back) = g.space.eye.ways()
+    if axis >= 1u32 && axis <= 3u32 && e.tool != .Turn {
+        // The place on the axis that is nearest to the line of sight.
+        let w = p.minus(from)
+        let (b, d, k) = (n.dot(way), n.dot(w), way.dot(w))
+        let all = 1.0f32 - b * b
+        return (if all < 0.0001f32 { 0.0f32 } else { (b * k - d) / all }, p)
+    }
+    let across = if axis == 7u32 { back } else { n }
+    let t = way.dot(across)
+    let at = if t.abs() < 0.0001f32 { p } else { from.plus(way.times(p.minus(from).dot(across) / t)) }
+    if e.tool != .Turn { return (0.0, at) }
+    let (u, v) = around(n)
+    let d = at.minus(p)
+    (std.f32.atan2(d.dot(v), d.dot(u)), at)
+}
+
+priv fn begin_handle(mut e: Edit, g: games.Game, i: u64) {
+    begin_drag(mut e, .Handle, g)
+    remember(mut e)
+    if e.drag.starts.len() == 0 { e.drag.kind = .None; return }
+    // The first of them comes last.
+    if e.drag.starts.find_index({ s => s.i == i }) is .Some(k) { let s = e.drag.starts[k]; let _ = e.drag.starts.try_remove(k); e.drag.starts.push(s) }
+    e.drag.axis = e.near
+    let (from, at) = meant(e, g, i)
+    e.drag.from = from
+    e.drag.from_at = at
+}
+
+priv fn pull_handle(mut e: Edit, g: games.Game) {
+    if !g.touch.down { e.drag.kind = .None; return }
+    if (g.touch.x - e.drag.x).abs() + (g.touch.y - e.drag.y).abs() > 2.0f32 { e.drag.moved = true }
+    if !e.drag.moved { return }
+    let axis = e.drag.axis
+    let first = e.drag.starts[e.drag.starts.len() - 1]
+    let (now, at) = meant(e, g, first.i)
+    if e.tool == .Move {
+        if axis >= 4u32 { let by = at.minus(e.drag.from_at); move_all(mut e, g, by, axis); return }
+        let far = now - e.drag.from
+        if e.flat {
+            let turn = if e.own { first.stood.spot.turn } else { 0.0f32 }
+            let (sin, cos) = std.f32.sin_cos(turn + if axis == 2u32 { 1.5707964f32 } else { 0.0f32 })
+            move_all(mut e, g, games.v3(cos * far, sin * far, 0.0), axis)
+        } else { let way = handle_spin_of(e, first).turn(axis_way(axis)); move_all(mut e, g, way.times(far), axis) }
+        return
+    }
+    if e.tool == .Turn { turn_all(mut e, g, now - e.drag.from, axis); return }
+    // Larger by the share the handle was pulled out.
+    let k: f32 = 1.0
+    if axis == 7u32 { k = std.f32.exp(((g.touch.x - e.drag.x) - (g.touch.y - e.drag.y)) * 0.006f32) } else if e.drag.from.abs() > 0.0001f32 { k = now / e.drag.from }
+    size_all(mut e, g, std.f32.max(k, 0.01), axis)
+}
+priv fn handle_spin_of(e: Edit, s: Start) -> games.Spin { if e.own { s.stood.spin } else { games.Spin {} } }
+
+/// Moves everything that is held by `by`, as seen in the world or on the page. The first one of them stands on whole steps afterwards.
+fn move_all(mut e: Edit, g: games.Game, way: games.V3, axis: u32) {
+    if e.drag.starts.len() == 0 { return }
+    let (by, first) = (way, e.drag.starts[e.drag.starts.len() - 1])
+    if snapping(e, g) {
+        if e.own && !e.flat { let far = by.long(); if far > 0.0f32 && axis < 4u32 { by = by.times(to_step(far, e.snap_move) / far) } }
+        else if e.flat {
+            let s = first.stood.spot
+            by = games.v3(if by.x.abs() > 0.0001f32 { to_step(s.x + by.x, e.snap_dots) - s.x } else { 0.0f32 }, if by.y.abs() > 0.0001f32 { to_step(s.y + by.y, e.snap_dots) - s.y } else { 0.0f32 }, 0.0)
+        } else {
+            let p = first.stood.place
+            by = games.v3(if by.x.abs() > 0.00001f32 { to_step(p.x + by.x, e.snap_move) - p.x } else { 0.0f32 }, if by.y.abs() > 0.00001f32 { to_step(p.y + by.y, e.snap_move) - p.y } else { 0.0f32 }, if by.z.abs() > 0.00001f32 { to_step(p.z + by.z, e.snap_move) - p.z } else { 0.0f32 })
+        }
+    }
+    for k in 0..e.drag.starts.len() {
+        let s = e.drag.starts[k]
+        let to = if e.flat {
+            let spot = games.Spot { x: s.stood.spot.x + by.x, y: s.stood.spot.y + by.y, ..s.stood.spot }.told_from(s.up.spot)
+            games.v3(spot.x, spot.y, s.at.z)
+        } else { s.up.told(s.stood.place.plus(by)) }
+        e.doc.things[s.i].at = tidy(to)
+    }
+    let to = e.doc.things[first.i].at
+    e.drag.told = if e.flat { "${games.scene_number(to.x)}  ${games.scene_number(to.y)}" } else { "${games.scene_number(to.x)}  ${games.scene_number(to.y)}  ${games.scene_number(to.z)}" }
+    touch(mut e, "Move")
+}
+
+priv fn turn_all(mut e: Edit, g: games.Game, by: f32, axis: u32) {
+    let k: f32 = 57.29578
+    let angle = std.f32.rem_euclid(by * k + 180.0f32, 360.0) - 180.0f32
+    if snapping(e, g) { angle = to_step(angle, e.snap_turn) }
+    let first = e.drag.starts[e.drag.starts.len() - 1]
+    let n = handle_spin_of(e, first).turn(axis_way(axis))
+    let q = games.Spin.around(n, angle / k)
+    let (sin, cos) = std.f32.sin_cos(angle / k)
+    for j in 0..e.drag.starts.len() {
+        let s = e.drag.starts[j]
+        let t = e.doc.things[s.i].clone()
+        if e.flat {
+            let (dx, dy) = (s.stood.spot.x - first.stood.spot.x, s.stood.spot.y - first.stood.spot.y)
+            let spot = games.Spot { x: first.stood.spot.x + dx * cos - dy * sin, y: first.stood.spot.y + dx * sin + dy * cos, turn: s.stood.spot.turn, size: s.stood.spot.size }.told_from(s.up.spot)
+            t.at = tidy(games.v3(spot.x, spot.y, s.at.z))
+            t.turn = tidy(games.v3(0.0, 0.0, std.f32.rem_euclid(s.turn.z + angle + 180.0f32, 360.0) - 180.0f32))
+        } else {
+            let place = first.stood.place.plus(q.turn(s.stood.place.minus(first.stood.place)))
+            t.at = tidy(s.up.told(place))
+            t.turn = tidy(games.scene_degrees(s.stood.spin.then(q).then(games.scene_back(s.up.spin))))
+        }
+        e.doc.things[s.i] = t
+    }
+    e.drag.told = "${games.scene_number(tidy_one(angle))}\u{00b0}"
+    touch(mut e, "Turn")
+}
+
+priv fn size_all(mut e: Edit, g: games.Game, by: f32, axis: u32) {
+    let step: f32 = if !snapping(e, g) { 0.0 } else if e.flat { e.snap_dots } else { e.snap_move }
+    for j in 0..e.drag.starts.len() {
+        let s = e.drag.starts[j]
+        let kind = e.doc.things[s.i].kind
+        let from = s.size
+        // A picture without a size of its own starts from that of its file.
+        if kind == .Picture { if shown(e, s.i) is .Some(k) { let (w, h) = e.level.flat_size(k); if from.x == 0.0f32 { from.x = w }; if from.y == 0.0f32 { from.y = h } } }
+        let least: f32 = if e.flat { 1.0 } else { 0.01 }
+        let (x, y, z) = (larger(from.x, by, step, least), larger(from.y, by, step, least), larger(from.z, by, step, least))
+        if axis == 1u32 { e.doc.things[s.i].size = games.v3(x, from.y, from.z) }
+        else if axis == 2u32 { e.doc.things[s.i].size = games.v3(from.x, y, from.z) }
+        else if axis == 3u32 { e.doc.things[s.i].size = games.v3(from.x, from.y, z) }
+        // From the middle: a lamp reaches farther, a shape grows in all ways, and what others hang on grows with them.
+        else if kind == .Lamp { e.doc.things[s.i].reach = larger(s.reach, by, step, 0.1) }
+        else if e.doc.end_of(s.i) > s.i + 1 || !(has_size(kind) || kind == .Circle || kind == .Words) { e.doc.things[s.i].zoom = tidy_one(std.f32.max(if step > 0.0f32 { to_step(s.zoom * by, 0.05) } else { s.zoom * by }, 0.01)) }
+        else {
+            // The shape stays as it is: the longest side stands on whole steps, the others follow.
+            let long = std.f32.max(from.x, std.f32.max(from.y, if e.flat { 0.0f32 } else { from.z }))
+            let k = if long > 0.0f32 { larger(long, by, step, least) / long } else { by }
+            e.doc.things[s.i].size = tidy(games.v3(from.x * k, from.y * k, if e.flat { 1.0f32 } else { from.z * k }))
+        }
+    }
+    let t = e.doc.things[e.drag.starts[e.drag.starts.len() - 1].i]
+    let words = if t.kind == .Lamp { "reach ${games.scene_number(t.reach)}" } else if t.zoom != e.drag.starts[e.drag.starts.len() - 1].zoom { "zoom ${games.scene_number(t.zoom)}" }
+        else if e.flat { "${games.scene_number(t.size.x)} \u{00d7} ${games.scene_number(t.size.y)}" } else { "${games.scene_number(t.size.x)} \u{00d7} ${games.scene_number(t.size.y)} \u{00d7} ${games.scene_number(t.size.z)}" }
+    e.drag.told = words
+    touch(mut e, "Resize")
+}
+priv fn larger(v: f32, by: f32, step: f32, least: f32) -> f32 { tidy_one(std.f32.max(if step > 0.0f32 { std.f32.max(to_step(v * by, step), std.f32.min(step, v)) } else { v * by }, least)) }
+
+/// Numbers as they stand in the file, so that nothing changes by saving and opening.
+fn tidy_one(v: f32) -> f32 { std.f32.round(v * 10000.0f32) / 10000.0f32 }
+fn tidy(v: games.V3) -> games.V3 { games.v3(tidy_one(v.x), tidy_one(v.y), tidy_one(v.z)) }

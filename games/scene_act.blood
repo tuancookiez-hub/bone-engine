@@ -35,6 +35,8 @@ pub struct Act {
     priv from_y: f32 = 0.0
     priv shot: str = ""
     priv last: str = ""
+    /// Names are known only after the first picture.
+    priv begun: bool = false
 }
 
 /// As `Game.start`, and also reads the script of `act FILE`.
@@ -72,7 +74,7 @@ pub fn Act.play(mut a: Act, mut g: Game, mut u: Ui) needs { std.sys.Stdio } {
     if !a.on { return }
     g.touch.began = false
     g.touch.ended = false
-    if a.at < a.lines.len() {
+    if !a.begun { a.begun = true } else if a.at < a.lines.len() {
         let words = a.lines[a.at].words.clone()
         if act_step(mut a, mut g, mut u, words.view_of()) { a.at += 1; a.part = 0 } else { a.part += 1 }
     } else if a.last != "" { a.shot = a.last.clone(); a.last = "" } else { g.kit.done = true }

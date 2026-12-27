@@ -1,0 +1,145 @@
+/// The list at the left: all things as a tree. A click chooses, a second one looks at it, dragging hangs it on something else, F2 or a slow way through the menu gives a name.
+namespace editor
+
+const ROW: f32 = 24.0
+
+pub struct Tree {
+    /// Those whose children are not shown, by name.
+    folded: Vec<str> = []
+    naming: Option<u64> = .None
+    find: str = ""
+    /// The one that is dragged, and where it would go.
+    held: Option<u64> = .None
+    from_y: f32 = 0.0
+    /// The last one that was chosen here, to roll the list only when it changes.
+    seen: Option<u64> = .None
+}
+
+/// Whether a row is shown: nothing above it is folded.
+priv fn row_shown(e: Edit, i: u64) -> bool {
+    let at = i
+    while e.doc.things[at].parent is .Some(p) { if e.tree.folded.contains(e.doc.things[p].name) { return false }; at = p }
+    true
+}
+
+fn tree_panel(mut e: Edit, mut g: games.Game, a: games.Area) {
+    e.ui.panel(mut g, a)
+    e.ui.say(mut g, "Scene", games.area(a.x + 14.0f32, a.y + 8.0f32, 100.0, 28.0), strong: true)
+    let b = games.area(a.x + a.w - 78.0f32, a.y + 9.0f32, 66.0, 26.0)
+    if e.ui.button(mut g, "Add", b, sign: games.SIGN_ADD, name: "Add", hint: "Put something new into the scene") { let lines = add_lines(e.flat); e.ui.open("add", b.x, b.y + b.h + 3.0f32, lines.view_of(), 150.0) }
+    if e.ui.picked("add") is .Some(n) { add_picked(mut e, n) }
+    let f = games.area(a.x + 12.0f32, a.y + 42.0f32, a.w - 24.0f32, 26.0)
+    let _ = e.ui.text(mut g, "find", f, mut e.tree.find, "Find by name")
+    let find = std.text.lower(if e.ui.text_now("find") is .Some(now) { now } else { e.tree.find.clone() })
+    if find != "" { let x = games.area(f.x + f.w - 24.0f32, f.y, 24.0, f.h); if e.ui.button(mut g, "", x, sign: games.SIGN_CLOSE, quiet: true, name: "find nothing") { e.tree.find = "" } }
+
+    let list = games.area(a.x, a.y + 76.0f32, a.w, a.h - 76.0f32)
+    let rows: Vec<u64> = []
+    for i in 0..e.doc.things.len() { if if find != "" { std.text.lower(e.doc.things[i].name).contains(find) } else { row_shown(e, i) } { rows.push(i) } }
+    if first(e) != e.tree.seen {
+        e.tree.seen = first(e)
+        if first(e) is .Some(i) { if rows.find_index({ r => r == i }) is .Some(k) { let y = (k + 1).to_f32() * ROW; e.ui.roll_to("tree", list, y, y + ROW) } }
+    }
+    let top = e.ui.roll(mut g, "tree", list, (rows.len() + 1).to_f32() * ROW + 12.0f32)
+    // The world itself is the first row.
+    let r = games.area(a.x, top, a.w - 10.0f32, ROW)
+    if e.ui.row(mut g, "World", r, e.world) { e.chosen.clear(); e.world = true }
+    e.ui.sign(mut g, 0xE706u32, games.area(r.x + 14.0f32, r.y, 14.0, ROW), e.ui.tone.quiet)
+    e.ui.say(mut g, "World", games.area(r.x + 34.0f32, r.y, r.w - 40.0f32, ROW))
+    let target: Option<(u64, u32)> = .None
+    for k in 0..rows.len() {
+        let i = rows[k]
+        let y = top + (k + 1).to_f32() * ROW
+        if y > list.y + list.h || y + ROW < list.y { continue }
+        if tree_row(mut e, mut g, i, games.area(a.x, y, a.w - 10.0f32, ROW), find != "") is .Some(where_) { target = .Some((i, where_)) }
+    }
+    if e.tree.held is .Some(i) { tree_drag(mut e, mut g, i, target, list, top + (rows.len() + 1).to_f32() * ROW) }
+    e.ui.roll_end(mut g)
+    if e.doc.things.len() == 0 { e.ui.say(mut g, "Nothing here yet. Press Add.", games.area(a.x + 14.0f32, list.y + ROW + 4.0f32, a.w - 28.0f32, ROW), tint: e.ui.tone.quiet) }
+    if e.ui.picked("thing") is .Some(n) { thing_menu(mut e, n) }
+}
+
+fn open_thing_menu(mut e: Edit, x: f32, y: f32) {
+    e.ui.open("thing", x, y, ["Look at it|F", "Rename|F2", "-", "Copy|Ctrl C", "Paste|Ctrl V", "Double|Ctrl D", "Group|Ctrl G", "-", "Hide or show|H", "Lock or free", "-", "Delete|Del"])
+}
+priv fn thing_menu(mut e: Edit, n: u64) {
+    match n {
+        0 => look_at_chosen(mut e)
+        1 => { e.tree.naming = first(e) }
+        3 => copy_chosen(mut e)
+        4 => paste(mut e)
+        5 => double_chosen(mut e)
+        6 => group_chosen(mut e)
+        8 => hide_chosen(mut e)
+        9 => { if first(e) is .Some(i) { let to = !e.doc.things[i].locked; for k in e.chosen.clone() { e.doc.things[k].locked = to }; touch(mut e, "Lock") } }
+        11 => delete_chosen(mut e)
+        _ => {}
+    }
+}
+
+/// One row. While something is dragged, gives where on it the mouse is: 0 above it, 1 on it.
+priv fn tree_row(mut e: Edit, mut g: games.Game, i: u64, a: games.Area, flat_list: bool) -> Option<u32> {
+    let t = e.doc.things[i].clone()
+    let x = a.x + 14.0f32 + if flat_list { 0.0f32 } else { e.doc.depth(i).to_f32() * 14.0f32 }
+    let dim = e.doc.unseen(i)
+    let on = is_chosen(e, i)
+    if e.tree.naming == .Some(i) {
+        let field = games.area(x + 14.0f32, a.y + 1.0f32, a.x + a.w - x - 20.0f32, ROW - 2.0f32)
+        e.ui.write_in("name of", t.name)
+        let name = t.name.clone()
+        let written = e.ui.text(mut g, "name of", field, mut name)
+        if written && name.trim() != "" { e.doc.rename(i, name.trim()); touch(mut e, "Rename") }
+        if !e.ui.writing() { e.tree.naming = .None }
+        return .None
+    }
+    let eye = games.area(a.x + a.w - 26.0f32, a.y, 24.0, ROW)
+    let over = e.ui.reaches(a)
+    if e.ui.reaches(a) && g.pressed(games.MOUSE_RIGHT) { if !on { choose(mut e, i) }; open_thing_menu(mut e, g.touch.x, g.touch.y) }
+    // The small signs at the right and left come before the row itself.
+    let parent = e.doc.end_of(i) > i + 1
+    let fold = games.area(x - 4.0f32, a.y, 16.0, ROW)
+    let on_sign = e.ui.reaches(eye) || (parent && !flat_list && e.ui.reaches(fold))
+    if e.ui.row(mut g, t.name, a, on) && !on_sign && e.tree.held is .None {
+        if g.held(games.KEY_CONTROL) { choose_too(mut e, i) }
+        else if g.held(games.KEY_SHIFT) && first(e) is .Some(_) { let from = first(e) ?? i; e.chosen.clear(); let (l, h) = (std.num.min(from, i), std.num.max(from, i)); for k in l..h + 1 { if k != i { e.chosen.push(k) } }; e.chosen.push(i) }
+        else { choose(mut e, i); if t.kind.flat() != e.flat { e.flat = t.kind.flat() }; if twice(mut e, g, t.name) { look_at_chosen(mut e) } }
+    }
+    if e.ui.sunk(t.name) && e.ui.began { e.tree.from_y = e.ui.y }
+    if e.ui.sunk(t.name) && e.ui.down && (e.ui.y - e.tree.from_y).abs() > 5.0f32 && !on_sign && e.tree.held is .None { e.tree.held = .Some(i) }
+    if parent && !flat_list {
+        let shut = e.tree.folded.contains(t.name)
+        if e.ui.click("fold ${t.name}", fold) { if shut { e.tree.folded.retain { f => f != t.name } } else { e.tree.folded.push(t.name.clone()) } }
+        let (cx, cy, tone) = (x + 3.0f32, a.y + ROW / 2.0f32, e.ui.tone.quiet)
+        if shut { g.line(cx - 1.5f32, cy - 3.5f32, cx + 2.0f32, cy, 1.4, tone); g.line(cx + 2.0f32, cy, cx - 1.5f32, cy + 3.5f32, 1.4, tone) }
+        else { g.line(cx - 3.5f32, cy - 1.5f32, cx, cy + 2.0f32, 1.4, tone); g.line(cx, cy + 2.0f32, cx + 3.5f32, cy - 1.5f32, 1.4, tone) }
+    }
+    let ink = if dim { games.tint(0.42, 0.41, 0.39) } else { e.ui.tone.text }
+    kind_mark(e.ui, mut g, t.kind, games.area(x + 12.0f32, a.y, 14.0, ROW), if dim { ink } else { e.ui.tone.quiet })
+    e.ui.say(mut g, t.name, games.area(x + 32.0f32, a.y, a.x + a.w - x - 32.0f32 - 48.0f32, ROW), tint: ink)
+    if t.locked { e.ui.sign(mut g, 0xE72Eu32, games.area(a.x + a.w - 44.0f32, a.y, 14.0, ROW), e.ui.tone.quiet) }
+    if over || t.hidden {
+        if e.ui.click("eye ${t.name}", eye) { e.doc.things[i].hidden = !t.hidden; touch(mut e, if t.hidden { "Show" } else { "Hide" }) }
+        e.ui.sign(mut g, if t.hidden { 0xED1Au32 } else { 0xE7B3u32 }, eye, if e.ui.reaches(eye) { e.ui.tone.text } else { e.ui.tone.quiet })
+        e.ui.hint(eye, if t.hidden { "Show" } else { "Hide" })
+    }
+    if e.tree.held is .Some(_) && over { return .Some(if e.ui.y < a.y + 7.0f32 { 0u32 } else { 1u32 }) }
+    .None
+}
+
+/// While a row is dragged: shows where it would go, and hangs it there when the mouse is let go.
+priv fn tree_drag(mut e: Edit, mut g: games.Game, i: u64, target: Option<(u64, u32)>, list: games.Area, end: f32) {
+    let last = e.ui.reaches(list) && e.ui.y > end
+    if target is .Some((to, how)) {
+        // The mark lies at the row under the mouse.
+        let y = std.f32.floor((e.ui.y - (end - 100000.0f32 * ROW)) / ROW) * ROW + (end - 100000.0f32 * ROW)
+        if to != i { if how == 0u32 { e.ui.fill(mut g, games.area(list.x + 12.0f32, y - 1.0f32, list.w - 24.0f32, 2.0), e.ui.tone.red) } else { e.ui.frame(mut g, games.area(list.x + 4.0f32, y, list.w - 16.0f32, ROW), e.ui.tone.red, 3.0, 1.5) } }
+    } else if last { e.ui.fill(mut g, games.area(list.x + 12.0f32, end, list.w - 24.0f32, 2.0), e.ui.tone.red) }
+    let name = e.doc.things[i].name.clone()
+    let words = games.area(e.ui.x + 12.0f32, e.ui.y + 8.0f32, e.ui.wide(mut g, name) + 16.0f32, 22.0)
+    e.ui.fill(mut g, words, e.ui.tone.over, 4.0)
+    e.ui.say(mut g, name, words, side: .Middle)
+    if e.ui.down { return }
+    e.tree.held = .None
+    if target is .Some((to, how)) { if to != i { if how == 0u32 { let up = e.doc.things[to].parent; hang(mut e, i, up, .Some(to)) } else { hang(mut e, i, .Some(to), .None) } } }
+    else if last { hang(mut e, i, .None, .None) }
+}

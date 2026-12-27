@@ -1,0 +1,179 @@
+/// The files of the project, below the view: folders and scenes to open, pictures and models to drag into the scene.
+namespace editor
+
+@derive(Copy, Eq)
+pub enum FileKind { Folder, Scene, Picture, Model, Sound, Code, Other }
+
+struct FileRow { name: str, kind: FileKind }
+priv struct Thumb { file: str, cut: games.Cut }
+
+pub struct Files {
+    /// The folder that is shown, from `assets`. Empty: `assets` itself.
+    at: str = ""
+    rows: Vec<FileRow> = []
+    read: bool = false
+    thumbs: Vec<Thumb> = []
+    chosen: str = ""
+    held: str = ""
+    /// All files of the project for the choices at the right.
+    all: Vec<FileRow> = []
+    naming: bool = false
+}
+
+fn file_kind(name: str) -> FileKind {
+    let n = std.text.lower(name)
+    if n.ends_with(".scene") { .Scene } else if n.ends_with(".png") || n.ends_with(".jpg") || n.ends_with(".jpeg") { .Picture } else if n.ends_with(".glb") || n.ends_with(".gltf") { .Model }
+    else if n.ends_with(".wav") { .Sound } else if n.ends_with(".blood") { .Code } else { .Other }
+}
+/// "pictures/red box.png" is "red box".
+fn file_stem(file: str) -> str {
+    let (from, to): (u64, u64) = (0, file.len())
+    for i in 0..file.len() { if file.byte(i) == 47u8 { from = i + 1 } }
+    for i in from..file.len() { if file.byte(i) == 46u8 { to = i } }
+    if to > from { file[from..to].clone() } else { file[from..file.len()].clone() }
+}
+fn in_folder(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "$folder/$name" } }
+
+/// What lies in a folder: folders first, then by name.
+priv fn list_folder(path: str) -> Vec<FileRow> needs { std.sys.Fs } {
+    let out: Vec<FileRow> = []
+    let some = std.sys.Fs.list(path) catch { _ => { let none: Vec<std.sys.DirEntry> = []; none } }
+    for d in some {
+        if d.hidden || d.name.starts_with(".") { continue }
+        out.push(FileRow { name: d.name.clone(), kind: if d.kind == .Dir { .Folder } else { file_kind(d.name) } })
+    }
+    out.sort_by({ (a: FileRow, b: FileRow) -> std.Ordering => std.text.cmp("${if a.kind == .Folder { "0" } else { "1" }}${std.text.lower(a.name)}", "${if b.kind == .Folder { "0" } else { "1" }}${std.text.lower(b.name)}") })
+    out
+}
+
+fn read_files(mut e: Edit) needs { std.sys.Fs } {
+    e.files.read = true
+    e.files.rows = list_folder(in_folder(e.assets, e.files.at))
+    // All of them, some folders deep.
+    e.files.all.clear()
+    let rest: Vec<str> = [""]
+    let n: u64 = 0
+    while n < rest.len() && n < 200 && e.files.all.len() < 2000 {
+        let at = rest[n].clone()
+        n += 1
+        for r in list_folder(in_folder(e.assets, at)) { let path = in_folder(at, r.name); if r.kind == .Folder { rest.push(path) } else { e.files.all.push(FileRow { name: path, kind: r.kind }) } }
+    }
+}
+
+/// A field that chooses one of the project's files.
+fn file_choice(mut e: Edit, mut g: games.Game, a: games.Area, kind: FileKind, mut file: str) -> bool {
+    let (lines, now): (Vec<str>, u64) = (["None"], 0)
+    for r in e.files.all { if r.kind == kind && !(kind == .Scene && r.name == e.file) { if r.name == file { now = lines.len() }; lines.push(r.name.clone()) } }
+    if now == 0 && file != "" { now = lines.len(); lines.push(file.clone()) }
+    if !e.ui.choice(mut g, "file of it", a, lines.view_of(), mut now) { return false }
+    file = if now == 0 { "" } else { lines[now].clone() }
+    true
+}
+
+priv fn thumb(mut e: Edit, mut g: games.Game, file: str) -> games.Cut needs { games.Machine } {
+    for t in e.files.thumbs { if t.file == file { return t.cut } }
+    let cut = g.image(in_folder(e.assets, file))
+    e.files.thumbs.push(Thumb { file: file.clone(), cut })
+    cut
+}
+
+fn files_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machine } {
+    e.ui.panel(mut g, a)
+    e.ui.fill(mut g, games.area(a.x, a.y, a.w, 1.0), e.ui.tone.line)
+    e.ui.say(mut g, "Files", games.area(a.x + 14.0f32, a.y + 6.0f32, 60.0, 26.0), strong: true)
+    if e.files.at != "" {
+        if e.ui.button(mut g, "Up", games.area(a.x + 60.0f32, a.y + 7.0f32, 58.0, 24.0), sign: 0xE74Au32, quiet: true, name: "folder up", hint: "To the folder above") { e.files.at = std.path.parent(e.files.at) ?? ""; e.files.read = false }
+        e.ui.say(mut g, e.files.at, games.area(a.x + 126.0f32, a.y + 6.0f32, 400.0, 26.0), tint: e.ui.tone.quiet)
+    }
+    let right = a.x + a.w - 12.0f32
+    if e.ui.button(mut g, "", games.area(right - 26.0f32, a.y + 7.0f32, 26.0, 24.0), sign: 0xE72Cu32, quiet: true, name: "read files", hint: "Look again what lies in the folder. Changed pictures are read anew") {
+        e.files.read = false
+        e.files.thumbs.clear()
+        for r in e.files.all { if r.kind == .Picture { e.level.forget(r.name) } }
+        e.stale = true
+    }
+    if e.ui.button(mut g, "Folder", games.area(right - 108.0f32, a.y + 7.0f32, 76.0, 24.0), sign: games.SIGN_ADD, quiet: true, name: "new folder", hint: "A new folder here") { e.files.naming = true }
+    if e.ui.button(mut g, "Scene", games.area(right - 186.0f32, a.y + 7.0f32, 74.0, 24.0), sign: games.SIGN_ADD, quiet: true, name: "new scene", hint: "A new, empty scene") { wish(mut e, .NewScene, "") }
+    if !e.files.read { read_files(mut e) }
+
+    let list = games.area(a.x + 8.0f32, a.y + 36.0f32, a.w - 12.0f32, a.h - 38.0f32)
+    let (cw, ch): (f32, f32) = (96.0, 98.0)
+    let across = std.f32.max(((list.w - 10.0f32) / cw).floor(), 1.0).to_u64()
+    let count = e.files.rows.len() + if e.files.naming { 1 } else { 0 }
+    let top = e.ui.roll(mut g, "files", list, ((count + across - 1) / across).to_f32() * ch)
+    let k: u64 = 0
+    if e.files.naming {
+        let c = games.area(list.x, top, cw, ch)
+        e.ui.write_in("new folder name", "New folder")
+        let name: str = ""
+        let written = e.ui.text(mut g, "new folder name", games.area(c.x + 4.0f32, c.y + 66.0f32, c.w - 8.0f32, 24.0), mut name)
+        if !e.ui.writing() { e.files.naming = false }
+        if written && name.trim() != "" { std.sys.Fs.create_dir(in_folder(in_folder(e.assets, e.files.at), name.trim())) catch { _ => say(mut e, "This folder could not be made", true) }; e.files.read = false }
+        k = 1
+    }
+    for n in 0..e.files.rows.len() {
+        let c = games.area(list.x + (k % across).to_f32() * cw, top + (k / across).to_f32() * ch, cw, ch)
+        k += 1
+        if c.y > list.y + list.h || c.y + ch < list.y { continue }
+        file_cell(mut e, mut g, n, c)
+        // A folder was opened: the rest is another list.
+        if !e.files.read { break }
+    }
+    e.ui.roll_end(mut g)
+    if e.files.rows.len() == 0 && e.files.read && !e.files.naming { e.ui.say(mut g, "This folder is empty. Put pictures and models into it with Windows.", games.area(a.x + 14.0f32, a.y + 44.0f32, a.w - 28.0f32, 24.0), tint: e.ui.tone.quiet) }
+    if e.files.held != "" { file_drag(mut e, mut g) }
+}
+
+priv fn file_cell(mut e: Edit, mut g: games.Game, n: u64, c: games.Area) needs { games.Machine } {
+    let (name, kind) = (e.files.rows[n].name.clone(), e.files.rows[n].kind)
+    let path = in_folder(e.files.at, name)
+    let a = c.inside(2.0)
+    let on = e.files.chosen == path
+    if on { e.ui.fill(mut g, a, e.ui.tone.chosen, 5.0) } else if e.ui.reaches(a) { e.ui.fill(mut g, a, games.tint(0.13, 0.13, 0.141), 5.0) }
+    let m = games.area(a.x + 18.0f32, a.y + 7.0f32, a.w - 36.0f32, 56.0)
+    if kind == .Picture && std.text.lower(name).ends_with(".png") {
+        let cut = thumb(mut e, mut g, path)
+        let k = games.fit(m.w, m.h, cut.w, cut.h)
+        if k > 1.0f32 { k = k.floor() }
+        g.draw(games.Sprite { cut, x: m.x + m.w / 2.0f32, y: m.y + m.h / 2.0f32, w: cut.w * k, h: cut.h * k })
+    } else { file_mark(e, mut g, kind, m) }
+    if path == e.file { e.ui.fill(mut g, games.area(a.x + a.w / 2.0f32 - 8.0f32, a.y + a.h - 3.0f32, 16.0, 2.0), e.ui.tone.red, 1.0) }
+    let shown = if kind is .Folder | .Other | .Code { name.clone() } else { file_stem(name) }
+    // Short names stand in the middle, long ones end with points.
+    let long = e.ui.wide(mut g, shown) > a.w - 8.0f32
+    e.ui.say(mut g, shown, games.area(a.x + 4.0f32, a.y + 66.0f32, a.w - 8.0f32, 22.0), side: if long { .Left } else { .Middle }, tint: if on { e.ui.tone.text } else { games.tint(0.78, 0.76, 0.72) })
+    e.ui.hint(a, match kind { .Scene => "$name: click twice to open, or drag it into another scene", .Picture => "$name: drag it into the scene, or on a shape", .Model => "$name: drag it into the scene", .Folder => "$name: click twice to open", _ => name })
+    if e.ui.click("file $path", a) {
+        e.files.chosen = path.clone()
+        if twice(mut e, g, path) { if kind == .Folder { e.files.at = path.clone(); e.files.read = false } else if kind == .Scene { wish(mut e, .Scene, path) } }
+    }
+    if e.ui.sunk("file $path") && e.ui.began { e.tree.from_y = e.ui.x + e.ui.y * 0.001f32 }
+    if e.ui.sunk("file $path") && e.ui.down && e.files.held == "" && !a.holds(e.ui.x, e.ui.y) && (kind is .Picture | .Model | .Scene) { e.files.held = path }
+}
+
+priv fn file_mark(e: Edit, mut g: games.Game, kind: FileKind, m: games.Area) {
+    let (x, y) = (std.f32.round(m.x + m.w / 2.0f32), std.f32.round(m.y + m.h / 2.0f32))
+    let (tone, back) = (e.ui.tone.quiet, games.tint(0.19, 0.187, 0.2))
+    if kind == .Folder {
+        e.ui.fill(mut g, games.area(x - 22.0f32, y - 17.0f32, 20.0, 10.0), games.tint(0.30, 0.29, 0.28), 3.0)
+        e.ui.fill(mut g, games.area(x - 22.0f32, y - 12.0f32, 44.0, 30.0), games.tint(0.36, 0.35, 0.335), 3.0)
+        return
+    }
+    // A sheet of paper, with a sign that says what is on it.
+    e.ui.fill(mut g, games.area(x - 18.0f32, y - 23.0f32, 36.0, 46.0), back, 3.0)
+    e.ui.sign(mut g, match kind { .Scene => 0xE81Eu32, .Picture => 0xEB9Fu32, .Model => 0xF158u32, .Sound => 0xE8D6u32, .Code => 0xE943u32, _ => 0xE8A5u32 }, games.area(x - 7.0f32, y - 7.0f32, 14.0, 14.0), if kind == .Scene { e.ui.tone.red_over } else { tone })
+}
+
+/// A file on its way into the view.
+priv fn file_drag(mut e: Edit, mut g: games.Game) {
+    let file = e.files.held.clone()
+    let words = file_stem(file)
+    let a = games.area(e.ui.x + 12.0f32, e.ui.y + 8.0f32, e.ui.wide(mut g, words) + 16.0f32, 24.0)
+    let inside = e.view.holds(e.ui.x, e.ui.y)
+    e.ui.fill(mut g, a, if inside { e.ui.tone.red } else { e.ui.tone.over }, 4.0)
+    e.ui.say(mut g, words, a, side: .Middle)
+    if g.pressed(games.KEY_ESCAPE) { e.files.held = ""; return }
+    if e.ui.down { return }
+    e.files.held = ""
+    if inside { add_file(mut e, g, file, e.ui.x, e.ui.y) }
+}

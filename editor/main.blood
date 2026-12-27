@@ -1,13 +1,92 @@
-/// Bone Engine. Any game takes a picture of itself: `shot FILE.bmp [SECONDS]`.
+/// The visual editor of Bone Engine, made with the engine itself.
+///
+///     editor.exe [FOLDER or FILE.scene]
+///     editor.exe act SCRIPT.txt [shot OUT.bmp] [FOLDER]      // tries it with made-up clicks, see games/scene_act.blood
 namespace editor
+
+const LEFT: f32 = 264.0
+const RIGHT: f32 = 316.0
+const LOW: f32 = 176.0
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-        let g = games.Game.start("Bone Engine")
-        while g.next() {
-            g.write("Bone Engine", 40.0, 30.0)
-            g.show()
+        let (g, act) = games.Game.start_act("Bone Engine", 1600, 940)
+        let scale: f32 = if act.on || g.posing() { 1.0 } else { games.ui_scale() }
+        let e = Edit { ui: games.Ui.new(mut g, scale), tiles: new_brush(), tried: act.on || g.posing() }
+        let floor = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+        begin(mut e)
+        while !e.quit {
+            // The window wants to close: first the question about unsaved work.
+            if !g.next() { if act.on || g.posing() || (e.ask == .Leave && e.then == .Close) { break }; e.playing = false; wish(mut e, .Close, ""); continue }
+            g.fill_window(scale)
+            act.play(mut g, mut e.ui)
+            picture(mut e, mut g, floor)
+            g.show_act(mut act)
         }
+        g.close()
     } }
     0u8
+}
+
+priv fn begin(mut e: Edit) needs { games.Machine } {
+    if !e.tried { read_recent(mut e) }
+    let words = games.act_words()
+    let opened = if words.len() > 0 { open_project(mut e, words[0]) } else if e.recent.len() > 0 { let last = e.recent[0].clone(); open_project(mut e, last) } else { false }
+    if opened { return }
+    e.fresh.where_ = std.path.parent(games.save_path("Bone Engine", "editor") ?? "") ?? "."
+    if std.sys.Env.var_non_empty("USERPROFILE") is .Some(home) { e.fresh.where_ = "${home.replace("\\", "/")}/Documents" }
+    e.level = games.Level.new(e.assets)
+    e.ask = .Fresh
+}
+
+/// One picture of the editor.
+priv fn picture(mut e: Edit, mut g: games.Game, floor: games.Model) needs { games.Machine, std.sys.Process } {
+    e.ui.question = e.ask != .None
+    e.ui.begin(mut g)
+    e.note_time -= g.step
+    if e.playing { play(mut e, mut g); note(e, mut g, games.area(0.0, 0.0, g.wide, g.high)); e.ui.end(mut g); return }
+    let tall = g.high - BAR
+    e.view = games.area(LEFT, BAR, g.wide - LEFT - RIGHT, tall - LOW)
+    if !e.fitted { e.fitted = true; fit_page(mut e) }
+    go_through(mut e)
+    if e.stale { e.stale = false; e.level.take(mut g, e.doc) }
+
+    keys(mut e, mut g)
+    steer_eye(mut e, g)
+    g.space.eye = eye(e, g)
+    if e.flat {
+        g.back = (0.063, 0.063, 0.070)
+        draw_page_grid(e, mut g)
+        g.show_flats(mut e.level, page_camera(e, g))
+    } else {
+        g.show_solids(mut e.level)
+        if e.grid { grid(mut g, floor, e.middle, e.far) }
+    }
+    draw_marks(mut e, mut g)
+    handles(mut e, mut g)
+    paint_map(mut e, mut g)
+    if e.near == 0u32 && !(e.tool == .Paint && e.flat) { pick(mut e, g) }
+    if g.pressed(games.MOUSE_RIGHT) && e.ui.free() && e.flat && e.tool != .Paint { e.clicked = "" }
+
+    values_panel(mut e, mut g, games.area(g.wide - RIGHT, BAR, RIGHT, tall))
+    tree_panel(mut e, mut g, games.area(0.0, BAR, LEFT, tall))
+    files_panel(mut e, mut g, games.area(LEFT, g.high - LOW, g.wide - LEFT - RIGHT, LOW))
+    e.ui.fill(mut g, games.area(LEFT - 1.0f32, BAR, 1.0, tall), e.ui.tone.line)
+    e.ui.fill(mut g, games.area(g.wide - RIGHT, BAR, 1.0, tall), e.ui.tone.line)
+    bar(mut e, mut g)
+    if e.level.trouble != "" && e.note_time <= 0.0f32 { let why = e.level.trouble.clone(); say(mut e, why, true) }
+    question(mut e, mut g)
+    note(e, mut g, e.view)
+    e.ui.end(mut g)
+    settle(mut e, g.touch.down)
+}
+
+/// The short word at the lower edge.
+priv fn note(e: Edit, mut g: games.Game, view: games.Area) {
+    if e.note_time <= 0.0f32 || e.note == "" { return }
+    let fade_ = std.f32.min(e.note_time * 3.0f32, 1.0)
+    let w = std.f32.min(e.ui.wide(mut g, e.note) + 28.0f32, view.w - 24.0f32)
+    let a = games.area(std.f32.round(view.x + (view.w - w) / 2.0f32), view.y + view.h - 46.0f32, w, 30.0)
+    e.ui.fill(mut g, a, if e.note_bad { games.tint(0.42, 0.07, 0.11, 0.96 * fade_) } else { games.tint(0.07, 0.07, 0.08, 0.9 * fade_) }, 6.0)
+    e.ui.say(mut g, e.note, games.area(a.x + 14.0f32, a.y, a.w - 28.0f32, a.h), side: .Middle, tint: games.tint(0.914, 0.89, 0.839, fade_))
 }

@@ -1,0 +1,109 @@
+/// How the scene is looked at. In 3D: right button looks around and WASD flies, middle button moves along, Alt and the left button goes around, the wheel comes nearer.
+/// In 2D: middle or right button moves along, the wheel makes larger.
+namespace editor
+
+fn eye(e: Edit, g: games.Game) -> games.Eye {
+    let (sr, cr) = std.f32.sin_cos(e.round)
+    let (sh, ch) = std.f32.sin_cos(e.high)
+    let v = e.view
+    games.Eye {
+        aside: (v.x + v.w / 2.0f32) / g.wide * 2.0f32 - 1.0f32, below: (v.y + v.h / 2.0f32) / g.high * 2.0f32 - 1.0f32,
+        ..games.Eye.at(e.middle.plus(games.v3(sr * ch, sh, cr * ch).times(e.far)), e.middle)
+    }
+}
+/// The camera of the page, in the middle of the view.
+fn page_camera(e: Edit, g: games.Game) -> games.Camera {
+    let c = e.page
+    c.wide = g.wide
+    c.high = g.high
+    let v = e.view
+    c.x -= (v.x + v.w / 2.0f32 - g.wide / 2.0f32) / c.zoom
+    c.y -= (v.y + v.h / 2.0f32 - g.high / 2.0f32) / c.zoom
+    c
+}
+
+/// Shows the whole page of the scene.
+fn fit_page(mut e: Edit) {
+    let w = e.doc.world.clone()
+    e.page.x = w.page_w / 2.0f32
+    e.page.y = w.page_h / 2.0f32
+    e.page.zoom = std.f32.max(games.fit(e.view.w - 60.0f32, e.view.h - 60.0f32, w.page_w, w.page_h), 0.01)
+}
+
+fn steer_eye(mut e: Edit, g: games.Game) {
+    let free = e.ui.free() && e.drag.kind == .None
+    if e.flat { steer_page(mut e, g, free); return }
+    let (dx, dy) = (g.touch.x - e.drag.x, g.touch.y - e.drag.y)
+    if free && e.ui.wheel != 0.0f32 { e.far = std.f32.clamp(e.far * std.f32.exp(-e.ui.wheel * 0.14f32), 0.3, 800.0) }
+    if free && g.pressed(games.MOUSE_RIGHT) { begin_drag(mut e, .Look, g) }
+    if free && g.pressed(games.MOUSE_MIDDLE) { begin_drag(mut e, .Along, g) }
+    if free && g.held(games.KEY_ALT) && g.touch.began { begin_drag(mut e, .Around, g) }
+    if e.drag.kind == .Look {
+        // The eye stays, and what it looks at goes around it.
+        let place = eye(e, g).place
+        e.round -= dx * 0.005f32
+        e.high = std.f32.clamp(e.high + dy * 0.005f32, -1.55, 1.55)
+        let quick = std.f32.max(e.far, 3.0) * g.step * if g.held(games.KEY_SHIFT) { 3.0f32 } else { 1.0f32 }
+        let (right, up, back) = eye(e, g).ways()
+        let go = games.V3 {}
+        if g.held(games.KEY_W) { go = go.minus(back) }
+        if g.held(games.KEY_S) { go = go.plus(back) }
+        if g.held(games.KEY_A) { go = go.minus(right) }
+        if g.held(games.KEY_D) { go = go.plus(right) }
+        if g.held(games.KEY_E) { go = go.plus(up) }
+        if g.held(games.KEY_Q) { go = go.minus(up) }
+        e.middle = place.plus(go.times(quick)).minus(back.times(e.far))
+        if g.released(games.MOUSE_RIGHT) { e.drag.kind = .None }
+    }
+    if e.drag.kind == .Around {
+        e.round -= dx * 0.008f32
+        e.high = std.f32.clamp(e.high + dy * 0.008f32, -1.55, 1.55)
+        if !g.touch.down { e.drag.kind = .None }
+    }
+    if e.drag.kind == .Along {
+        let (right, up, _) = eye(e, g).ways()
+        // What is under the mouse stays under it.
+        let k = e.far * 0.8284271f32 / g.high
+        e.middle = e.middle.minus(right.times(dx * k)).plus(up.times(dy * k))
+        if g.released(games.MOUSE_MIDDLE) { e.drag.kind = .None }
+    }
+    if e.drag.kind is .Look | .Around | .Along { e.drag.x = g.touch.x; e.drag.y = g.touch.y }
+}
+
+priv fn steer_page(mut e: Edit, g: games.Game, free: bool) {
+    if free && e.ui.wheel != 0.0f32 {
+        let (x, y) = page_camera(e, g).to_world(g.touch.x, g.touch.y)
+        e.page.zoom = std.f32.clamp(e.page.zoom * std.f32.exp(e.ui.wheel * 0.16f32), 0.02, 64.0)
+        let (nx, ny) = page_camera(e, g).to_world(g.touch.x, g.touch.y)
+        e.page.x += x - nx
+        e.page.y += y - ny
+    }
+    if free && (g.pressed(games.MOUSE_MIDDLE) || (g.pressed(games.MOUSE_RIGHT) && e.tool != .Paint) || (g.held(games.KEY_SPACE) && g.touch.began)) { begin_drag(mut e, .Along, g) }
+    if e.drag.kind == .Along {
+        e.page.x -= (g.touch.x - e.drag.x) / e.page.zoom
+        e.page.y -= (g.touch.y - e.drag.y) / e.page.zoom
+        e.drag.x = g.touch.x
+        e.drag.y = g.touch.y
+        if !g.held(games.MOUSE_MIDDLE) && !g.held(games.MOUSE_RIGHT) && !g.touch.down { e.drag.kind = .None }
+    }
+}
+
+/// Goes to what is chosen, so that it fills a good part of the view.
+fn look_at_chosen(mut e: Edit) {
+    let .Some(i) = first(e) else { if e.flat { fit_page(mut e) } else { e.middle = games.V3 {}; e.far = 12.0 }; return }
+    let p = stands(e, i)
+    if e.doc.things[i].kind.flat() {
+        if !e.flat { e.flat = true }
+        let (x, y, w, h) = flat_box(e, i)
+        let (sin, cos) = std.f32.sin_cos(p.spot.turn)
+        e.page.x = p.spot.x + x * cos - y * sin
+        e.page.y = p.spot.y + x * sin + y * cos
+        e.page.zoom = std.f32.clamp(games.fit(e.view.w * 0.6f32, e.view.h * 0.6f32, std.f32.max(w, 40.0), std.f32.max(h, 40.0)), 0.05, 8.0)
+        return
+    }
+    e.flat = false
+    let size: f32 = 1.0
+    if shown(e, i) is .Some(k) { if e.doc.things[i].kind.solid() { size = e.level.solid_size(k).long() } }
+    e.middle = p.place
+    e.far = std.f32.clamp(size * 1.9f32, 2.0, 400.0)
+}

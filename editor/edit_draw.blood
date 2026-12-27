@@ -1,0 +1,180 @@
+/// What the view shows besides the scene itself: floor, page, signs of lamps and cameras, frames around what is chosen.
+namespace editor
+
+const SIGN_LAMP: u32 = 0xEA80
+const SIGN_CAMERA: u32 = 0xE722
+const SIGN_GROUP: u32 = 0xE8B7
+const SIGN_INNER: u32 = 0xE8A7
+
+/// The twelve edges of a box.
+fn box_lines(mut g: games.Game, place: games.V3, spin: games.Spin, low: games.V3, high: games.V3, thick: f32, tint: u32) {
+    let at: Vec<games.V3> = []
+    for k in 0u32..8u32 {
+        at.push(place.plus(spin.turn(games.v3(if k & 1u32 == 0u32 { low.x } else { high.x }, if k & 2u32 == 0u32 { low.y } else { high.y }, if k & 4u32 == 0u32 { low.z } else { high.z }))))
+    }
+    for (a, b) in [(0u64, 1u64), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] { line(mut g, at[a], at[b], thick, tint) }
+}
+
+/// The frame around a thing in 3D.
+priv fn frame_solid(mut e: Edit, mut g: games.Game, i: u64, tint: u32, thick: f32) {
+    let .Some(k) = shown(e, i) else { return }
+    let p = e.level.places[k]
+    let kind = e.doc.things[i].kind
+    if kind.solid() {
+        let size = e.level.solid_size(k)
+        let (a, b) = if e.level.mesh(k) is .Some(m) { m.room() } else { (games.v3(-0.5, -0.5, -0.5), games.v3(0.5, 0.5, 0.5)) }
+        box_lines(mut g, p.place, p.spin, games.v3(a.x * size.x, a.y * size.y, a.z * size.z), games.v3(b.x * size.x, b.y * size.y, b.z * size.z), thick, tint)
+    } else if kind == .Camera { frame_camera(mut e, mut g, k, tint, thick) } else if kind == .Lamp {
+        let r = e.doc.things[i].reach * p.zoom
+        for (u, v) in [(games.v3(1.0, 0.0, 0.0), games.v3(0.0, 0.0, 1.0)), (games.v3(1.0, 0.0, 0.0), games.v3(0.0, 1.0, 0.0)), (games.v3(0.0, 0.0, 1.0), games.v3(0.0, 1.0, 0.0))] {
+            let last = p.place.plus(u.times(r))
+            for n in 1..49 {
+                let (s, c) = std.f32.sin_cos(n.to_f32() / 48.0f32 * 6.2831855f32)
+                let next = p.place.plus(u.times(c * r)).plus(v.times(s * r))
+                line(mut g, last, next, 1.0, fade(tint, 0.45))
+                last = next
+            }
+        }
+    } else {
+        // A group and an inner scene: around each of their things.
+        for n in 0..e.level.things.len() {
+            let from = e.level.from[n]
+            if !e.level.things[n].kind.solid() || !(from == i || e.doc.under(from, i)) { continue }
+            let (q, size) = (e.level.places[n], e.level.solid_size(n))
+            let half = games.v3(size.x / 2.0f32, if e.level.things[n].kind == .Floor { 0.0f32 } else { size.y / 2.0f32 }, size.z / 2.0f32)
+            box_lines(mut g, q.place, q.spin, half.times(-1.0), half, 1.0, fade(tint, 0.7))
+        }
+    }
+}
+/// A full group shows its things and needs no sign.
+fn has_sign(e: Edit, i: u64) -> bool { !(e.doc.things[i].kind is .Group | .Inner) || is_chosen(e, i) || (e.doc.end_of(i) == i + 1 && (e.doc.things[i].kind == .Group || e.doc.things[i].file == "")) }
+/// What a camera sees, as a pyramid.
+priv fn frame_camera(mut e: Edit, mut g: games.Game, k: u64, tint: u32, thick: f32) {
+    let eye = e.level.eye_of(k)
+    let (right, up, back) = eye.ways()
+    let far: f32 = 2.0
+    let (s, c) = std.f32.sin_cos(eye.wide / 2.0f32)
+    let (h, w) = (far * s / c, far * s / c * 16.0f32 / 9.0f32)
+    let m = eye.place.minus(back.times(far))
+    let q = [m.plus(right.times(w)).plus(up.times(h)), m.minus(right.times(w)).plus(up.times(h)), m.minus(right.times(w)).minus(up.times(h)), m.plus(right.times(w)).minus(up.times(h))]
+    for n in 0u64..4 { line(mut g, eye.place, q[n], thick, tint); line(mut g, q[n], q[(n + 1) % 4], thick, tint) }
+    // A roof on the side that is up.
+    let top = m.plus(up.times(h * 1.35f32))
+    line(mut g, m.plus(up.times(h * 1.05f32)).minus(right.times(w * 0.3f32)), top, thick, tint)
+    line(mut g, m.plus(up.times(h * 1.05f32)).plus(right.times(w * 0.3f32)), top, thick, tint)
+}
+
+fn kind_sign(k: games.SceneKind) -> u32 {
+    match k {
+        .Lamp => SIGN_LAMP, .Camera | .Camera2 => SIGN_CAMERA, .Group | .Group2 => SIGN_GROUP, .Inner | .Inner2 => SIGN_INNER, .Picture => 0xEB9Fu32, .Words => 0xE8D2u32, .Tiles => 0xE80Au32
+        .Model => 0xF158u32, .Later => 0xE9CEu32, _ => 0u32
+    }
+}
+/// A small sign for each kind of thing, for the tree and the menus.
+fn kind_mark(ui: games.Ui, mut g: games.Game, k: games.SceneKind, a: games.Area, tint: u32) {
+    let (x, y) = (a.x + a.w / 2.0f32, std.f32.round(a.y + a.h / 2.0f32))
+    match k {
+        .Box | .Model => {
+            g.box(x, y + 1.5f32, 9.0, 9.0, tint, round: 1.0, rim: 1.3)
+            g.line(x - 4.0f32, y - 3.0f32, x - 1.5f32, y - 5.5f32, 1.2, tint)
+            g.line(x + 4.0f32, y - 3.0f32, x + 6.5f32, y - 5.5f32, 1.2, tint)
+            g.line(x - 1.5f32, y - 5.5f32, x + 6.5f32, y - 5.5f32, 1.2, tint)
+            g.line(x + 6.5f32, y - 5.5f32, x + 6.5f32, y + 2.0f32, 1.2, tint)
+            g.line(x + 6.5f32, y + 2.0f32, x + 4.0f32, y + 5.0f32, 1.2, tint)
+        }
+        .Ball => { g.circle(x, y, 6.0, tint, rim: 1.3); g.line(x - 5.0f32, y + 1.0f32, x + 5.0f32, y + 1.0f32, 1.0, fade(tint, 0.6)) }
+        .Circle => g.circle(x, y, 6.0, tint)
+        .Square => g.box(x, y, 11.0, 11.0, tint, round: 1.5)
+        .Floor => { g.line(x - 6.0f32, y + 3.0f32, x + 3.0f32, y + 3.0f32, 1.3, tint); g.line(x + 3.0f32, y + 3.0f32, x + 6.0f32, y - 3.0f32, 1.3, tint); g.line(x + 6.0f32, y - 3.0f32, x - 3.0f32, y - 3.0f32, 1.3, tint); g.line(x - 3.0f32, y - 3.0f32, x - 6.0f32, y + 3.0f32, 1.3, tint) }
+        .Cylinder => { g.box(x, y, 9.0, 12.0, tint, round: 2.5, rim: 1.3); g.line(x - 4.0f32, y - 3.0f32, x + 4.0f32, y - 3.0f32, 1.0, fade(tint, 0.6)) }
+        .Capsule => g.box(x, y, 7.0, 13.0, tint, round: 3.5, rim: 1.3)
+        .Cone => { g.line(x, y - 6.0f32, x - 5.0f32, y + 5.0f32, 1.3, tint); g.line(x, y - 6.0f32, x + 5.0f32, y + 5.0f32, 1.3, tint); g.line(x - 5.0f32, y + 5.0f32, x + 5.0f32, y + 5.0f32, 1.3, tint) }
+        _ => ui.sign(mut g, kind_sign(k), a, tint)
+    }
+}
+
+/// Frames, signs and the frame of the mouse. Comes after the scene and before the panels.
+fn draw_marks(mut e: Edit, mut g: games.Game) {
+    if e.flat { draw_page(mut e, mut g) } else {
+        for i in 0..e.doc.things.len() {
+            let kind = e.doc.things[i].kind
+            if !(kind is .Lamp | .Camera | .Group | .Inner) || e.doc.unseen(i) || !has_sign(e, i) { continue }
+            let .Some((x, y, _)) = on_page(g, stands(e, i).place) else { continue }
+            if !e.view.holds(x, y) { continue }
+            let on = is_chosen(e, i)
+            g.circle(x, y, 12.0, if on { games.tint(0.753, 0.118, 0.173) } else { games.tint(0.07, 0.07, 0.08, 0.72) })
+            let (r, gr, b) = games.scene_rgb(e.doc.things[i].colour)
+            e.ui.sign(mut g, kind_sign(kind), games.area(x - 7.0f32, y - 7.0f32, 14.0, 14.0), if kind == .Lamp && !on { games.tint(r, gr, b) } else { games.tint(0.914, 0.89, 0.839) })
+        }
+        for i in e.chosen.clone() {
+            if e.doc.things[i].kind.flat() { continue }
+            let lead = first(e) == .Some(i)
+            frame_solid(mut e, mut g, i, if lead { games.tint(0.94, 0.27, 0.31) } else { games.tint(0.86, 0.62, 0.58) }, if lead { 1.8f32 } else { 1.2f32 })
+        }
+    }
+    if e.drag.kind == .Frame && e.drag.moved {
+        let a = frame_area(e, g)
+        e.ui.fill(mut g, a, games.tint(0.753, 0.118, 0.173, 0.14))
+        e.ui.frame(mut g, a, games.tint(0.94, 0.27, 0.31))
+    }
+    if e.drag.told != "" && (e.drag.kind is .Handle | .Body) {
+        let words = e.drag.told.clone()
+        let a = games.area(g.touch.x + 18.0f32, g.touch.y + 14.0f32, e.ui.wide(mut g, words) + 16.0f32, 24.0)
+        e.ui.fill(mut g, a, games.tint(0.07, 0.07, 0.08, 0.9), 4.0)
+        e.ui.say(mut g, words, a, side: .Middle)
+    }
+}
+
+/// The four edges of something flat.
+fn frame_flat(mut g: games.Game, c: games.Camera, s: games.Spot, x: f32, y: f32, w: f32, h: f32, thick: f32, tint: u32) {
+    let (sin, cos) = std.f32.sin_cos(s.turn)
+    let at: Vec<(f32, f32)> = []
+    for (kx, ky) in [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] { let (px, py) = (x + kx * w, y + ky * h); at.push(c.to_page(s.x + px * cos - py * sin, s.y + px * sin + py * cos)) }
+    for k in 0u64..4 { let ((ax, ay), (bx, by)) = (at[k], at[(k + 1) % 4]); g.line(ax, ay, bx, by, thick, tint) }
+}
+
+/// The grid lies under the things of the page, everything else over them.
+fn draw_page_grid(e: Edit, mut g: games.Game) {
+    let c = page_camera(e, g)
+    let (left, top) = c.to_world(e.view.x, e.view.y)
+    let (right, bottom) = c.to_world(e.view.x + e.view.w, e.view.y + e.view.h)
+    let (px, py) = c.to_page(0.0, 0.0)
+    let (qx, qy) = c.to_page(e.doc.world.page_w, e.doc.world.page_h)
+    e.ui.fill(mut g, games.area(px, py, qx - px, qy - py), games.scene_tint(e.doc.world.back))
+    if !e.grid { return }
+    let unit = std.f32.max(e.snap_dots, 1.0)
+    while unit * e.page.zoom < 14.0f32 { unit *= 4.0f32 }
+    for side in 0..2 {
+        let (from, to) = if side == 0 { (left, right) } else { (top, bottom) }
+        let k = std.f32.ceil(from / unit)
+        while k * unit < to {
+            let strong = (k / 4.0f32 - std.f32.round(k / 4.0f32)).abs() < 0.01f32
+            let tint = if strong { games.tint(1.0, 1.0, 1.0, 0.085) } else { games.tint(1.0, 1.0, 1.0, 0.035) }
+            if side == 0 { let (x, _) = c.to_page(k * unit, 0.0); g.box(std.f32.round(x) + 0.5f32, e.view.y + e.view.h / 2.0f32, 1.0, e.view.h, tint) }
+            else { let (_, y) = c.to_page(0.0, k * unit); g.box(e.view.x + e.view.w / 2.0f32, std.f32.round(y) + 0.5f32, e.view.w, 1.0, tint) }
+            k += 1.0f32
+        }
+    }
+}
+
+priv fn draw_page(mut e: Edit, mut g: games.Game) {
+    let c = page_camera(e, g)
+    let (px, py) = c.to_page(0.0, 0.0)
+    let (qx, qy) = c.to_page(e.doc.world.page_w, e.doc.world.page_h)
+    e.ui.frame(mut g, games.area(px - 1.0f32, py - 1.0f32, qx - px + 2.0f32, qy - py + 2.0f32), games.tint(0.55, 0.53, 0.5, 0.8))
+    for i in 0..e.doc.things.len() {
+        let t = e.doc.things[i]
+        if !t.kind.flat() || e.doc.unseen(i) { continue }
+        let on = is_chosen(e, i)
+        let marked = t.kind is .Group2 | .Inner2 | .Camera2
+        let empty = (t.kind is .Picture | .Tiles) && t.file == ""
+        if !on && !marked && !empty { continue }
+        let s = stands(e, i).spot
+        let (x, y, w, h) = flat_box(e, i)
+        let lead = first(e) == .Some(i)
+        let tint = if on { if lead { games.tint(0.94, 0.27, 0.31) } else { games.tint(0.86, 0.62, 0.58) } } else { games.tint(0.62, 0.6, 0.56, 0.7) }
+        frame_flat(mut g, c, s, x, y, w, h, if lead { 1.8f32 } else { 1.2f32 }, tint)
+        if marked { let (mx, my) = c.to_page(s.x, s.y); e.ui.sign(mut g, kind_sign(t.kind), games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }
+        if empty && !on { let (mx, my) = c.to_page(s.x + x, s.y + y); e.ui.sign(mut g, kind_sign(t.kind), games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }
+    }
+}

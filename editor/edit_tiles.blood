@@ -1,0 +1,206 @@
+/// Painting maps: the board of tiles in the values, and the brush in the view.
+namespace editor
+
+@derive(Copy, Eq)
+enum BrushKind { Pen, Box, Fill, Rubber, Take }
+
+pub struct Brush {
+    kind: BrushKind = .Pen
+    /// A part of the board: several tiles are painted as one stamp.
+    col: u64 = 0
+    row: u64 = 0
+    wide: u64 = 1
+    high: u64 = 1
+    marks: u32 = 0
+    from: (u64, u64)
+    last: (u64, u64)
+    choosing: bool = false
+}
+fn new_brush() -> Brush { Brush { from: (0, 0), last: (0, 0) } }
+
+/// The tile at a place of the stamp.
+priv fn stamp(b: Brush, cut: games.Cut, tile_w: u32, x: u64, y: u64) -> u32 {
+    let across = std.num.max((cut.sheet.w / tile_w).to_u64(), 1)
+    let (cx, cy) = (x % b.wide, y % b.high)
+    if b.marks & games.TILE_FLIP_X != 0u32 { cx = b.wide - 1 - cx }
+    if b.marks & games.TILE_FLIP_Y != 0u32 { cy = b.high - 1 - cy }
+    ((b.row + cy) * across + b.col + cx + 1).to_u32() | b.marks
+}
+
+/// The board of all tiles of a map.
+fn palette(mut e: Edit, mut g: games.Game, mut p: Pen, i: u64) {
+    head(e, mut g, mut p, "Tiles")
+    let t = e.doc.things[i].clone()
+    label(e, mut g, p, "In the file")
+    let a = field(mut p)
+    let (w, h) = (t.tile_w.to_f32(), t.tile_h.to_f32())
+    let c = false
+    if e.ui.number(mut g, "tile w", a.column(0, 2, 4.0), mut w, step: 0.1, least: 1.0, most: 4096.0, lead: "W", digits: 0) { c = true }
+    if e.ui.number(mut g, "tile h", a.column(1, 2, 4.0), mut h, step: 0.1, least: 1.0, most: 4096.0, lead: "H", digits: 0) { c = true }
+    if c { e.doc.things[i].tile_w = std.f32.max(std.f32.round(w), 1.0).to_u32(); e.doc.things[i].tile_h = std.f32.max(std.f32.round(h), 1.0).to_u32(); touch(mut e, "Tile size") }
+    label(e, mut g, p, "Map")
+    let a = field(mut p)
+    let (cols, rows) = (t.cols.to_f32(), t.rows.to_f32())
+    let c = false
+    if e.ui.number(mut g, "map w", a.column(0, 2, 4.0), mut cols, step: 0.2, least: 1.0, most: 4096.0, lead: "W", digits: 0) { c = true }
+    if e.ui.number(mut g, "map h", a.column(1, 2, 4.0), mut rows, step: 0.2, least: 1.0, most: 4096.0, lead: "H", digits: 0) { c = true }
+    if c { resize_map(mut e.doc.things[i], std.f32.round(cols).to_u64(), std.f32.round(rows).to_u64()); touch(mut e, "Map size") }
+    let cut: Option<games.Cut> = .None
+    if shown(e, i) is .Some(k) { cut = e.level.cut(k) }
+    let .Some(cut) = cut else {
+        e.ui.say(mut g, "Choose a picture with tiles above.", games.area(p.x, p.y, p.w, FIELD), tint: e.ui.tone.quiet)
+        p.y += LINE
+        return
+    }
+    let row = games.area(p.x, p.y, p.w, 28.0)
+    p.y += 36.0f32
+    let signs: [(BrushKind, u32, str); 5] = [(.Pen, 0xE70F, "Pen"), (.Box, 0xF407, "Fill a frame"), (.Fill, 0xE771, "Fill what is the same"), (.Rubber, 0xE75C, "Rubber. The right button rubs out too"), (.Take, 0xEF3C, "Take the tile from the map")]
+    for k in 0..signs.len() { let (kind, sign, hint) = signs[k]; if e.ui.button(mut g, "", games.area(row.x + k.to_f32() * 34.0f32, row.y, 30.0, 28.0), sign: sign, on: e.tiles.kind == kind && e.tool == .Paint, name: hint.clone(), hint: hint.clone()) { e.tiles.kind = kind; e.tool = .Paint } }
+    let marks: [(u32, str, str); 2] = [(games.TILE_FLIP_X, "\u{2194}", "Mirrored across"), (games.TILE_FLIP_Y, "\u{2195}", "Mirrored down")]
+    for k in 0..marks.len() { let (mark, words, hint) = marks[k]; if e.ui.button(mut g, words, games.area(row.x + 180.0f32 + k.to_f32() * 34.0f32, row.y, 30.0, 28.0), on: e.tiles.marks & mark != 0u32, name: hint.clone(), hint: hint.clone()) { e.tiles.marks = e.tiles.marks ^ mark } }
+
+    // As large as the panel is wide, in whole steps when the dots are large.
+    let k = p.w / cut.sheet.w.to_f32()
+    if k > 1.0f32 { k = std.f32.max(k.floor(), 1.0) }
+    let board = games.area(p.x, p.y, cut.sheet.w.to_f32() * k, cut.sheet.h.to_f32() * k)
+    p.y += board.h + 10.0f32
+    e.ui.fill(mut g, board.inside(-1.0), games.tint(0.06, 0.06, 0.065))
+    g.draw(games.Sprite { cut, x: board.x + board.w / 2.0f32, y: board.y + board.h / 2.0f32, w: board.w, h: board.h })
+    let (tw, th) = (t.tile_w.to_f32() * k, t.tile_h.to_f32() * k)
+    let (across, down) = ((cut.sheet.w / t.tile_w).to_u64(), (cut.sheet.h / t.tile_h).to_u64())
+    let _ = e.ui.click("tiles", board)
+    // Tiles that stop things have a mark in their corner.
+    for n in t.walls {
+        if n == 0u32 || across == 0 { continue }
+        let (cx, cy) = (((n - 1u32).to_u64() % across).to_f32() * tw + board.x, ((n - 1u32).to_u64() / across).to_f32() * th + board.y)
+        e.ui.fill(mut g, games.area(cx + 1.0f32, cy + 1.0f32, 6.0, 6.0), e.ui.tone.red_over)
+    }
+    if e.ui.sunk("tiles") && across > 0 && down > 0 {
+        let (c, r) = (std.num.min(std.f32.max((e.ui.x - board.x) / tw, 0.0).to_u64(), across - 1), std.num.min(std.f32.max((e.ui.y - board.y) / th, 0.0).to_u64(), down - 1))
+        if e.ui.began { e.tiles.from = (c, r) }
+        let (fc, fr) = e.tiles.from
+        e.tiles.col = std.num.min(c, fc)
+        e.tiles.row = std.num.min(r, fr)
+        e.tiles.wide = std.num.max(c, fc) - e.tiles.col + 1
+        e.tiles.high = std.num.max(r, fr) - e.tiles.row + 1
+        e.tool = .Paint
+        if e.tiles.kind is .Rubber | .Take { e.tiles.kind = .Pen }
+    }
+    e.ui.frame(mut g, games.area(board.x + e.tiles.col.to_f32() * tw - 1.0f32, board.y + e.tiles.row.to_f32() * th - 1.0f32, tw * e.tiles.wide.to_f32() + 2.0f32, th * e.tiles.high.to_f32() + 2.0f32), e.ui.tone.text, 1.0, 2.0)
+    // Whether the chosen ones are walls.
+    let all = across > 0
+    let some: Vec<u32> = []
+    for y in 0..e.tiles.high { for x in 0..e.tiles.wide { let n = ((e.tiles.row + y) * across + e.tiles.col + x + 1).to_u32(); some.push(n); if !t.walls.contains(n) { all = false } } }
+    let wall = all
+    if e.ui.tick(mut g, "Stops what falls on it", games.area(p.x, p.y, p.w, FIELD), mut wall) {
+        for n in some { e.doc.things[i].walls.retain { o => o != n }; if wall { e.doc.things[i].walls.push(n) } }
+        e.doc.things[i].walls.sort()
+        if wall && e.doc.things[i].body == .None { e.doc.things[i].body = .Still }
+        touch(mut e, "Walls")
+    }
+    p.y += LINE
+}
+
+fn resize_map(mut t: games.SceneThing, cols: u64, rows: u64) {
+    let cells: Vec<u32> = Vec.filled(cols * rows, 0u32)
+    for r in 0..std.num.min(rows, t.rows) { for c in 0..std.num.min(cols, t.cols) { cells[r * cols + c] = t.cells[r * t.cols + c] } }
+    t.cols = cols
+    t.rows = rows
+    t.cells = cells
+}
+
+/// The map that is painted: the first chosen one.
+fn painted(e: Edit) -> Option<u64> { if !e.flat || e.tool != .Paint { return .None }; let .Some(i) = first(e) else { return .None }; if e.doc.things[i].kind == .Tiles && !e.doc.things[i].locked { .Some(i) } else { .None } }
+
+/// The brush in the view.
+fn paint_map(mut e: Edit, mut g: games.Game) {
+    let .Some(i) = painted(e) else {
+        if e.tool == .Paint && e.ui.free() && g.touch.began && e.drag.kind == .None { say(mut e, "Choose a tile map first, or add one", true) }
+        return
+    }
+    let s = stands(e, i).spot
+    let at = page_point(e, g)
+    let here = games.Spot { x: at.x, y: at.y }.told_from(s)
+    let t = e.doc.things[i]
+    let (w, h, cols, rows, tile_w) = (t.size.x, t.size.y, t.cols, t.rows, t.tile_w)
+    let (cx, cy) = (here.x / w, here.y / h)
+    let c = page_camera(e, g)
+    // The frame of the whole map.
+    frame_flat(mut g, c, s, w * s.size * cols.to_f32() / 2.0f32, h * s.size * rows.to_f32() / 2.0f32, w * s.size * cols.to_f32(), h * s.size * rows.to_f32(), 1.4, games.tint(0.94, 0.27, 0.31))
+    let inside = cx >= 0.0f32 && cy >= 0.0f32 && cx < cols.to_f32() && cy < rows.to_f32()
+    let (col, row) = (std.f32.clamp(cx, 0.0, cols.to_f32() - 1.0f32).to_u64(), std.f32.clamp(cy, 0.0, rows.to_f32() - 1.0f32).to_u64())
+    let cut: Option<games.Cut> = .None
+    if shown(e, i) is .Some(k) { cut = e.level.cut(k) }
+    let rub = e.tiles.kind == .Rubber || g.held(games.MOUSE_RIGHT)
+    if e.drag.kind == .None && e.ui.free() && inside && (g.touch.began || g.pressed(games.MOUSE_RIGHT)) && !g.held(games.KEY_SPACE) {
+        begin_drag(mut e, .Paint, g)
+        e.drag.axis = if rub { 1u32 } else { 0u32 }
+        e.tiles.from = (col, row)
+        e.tiles.last = (col, row)
+    }
+    let painting = e.drag.kind == .Paint
+    let rubs = painting && e.drag.axis == 1u32
+    let area_ = if painting && e.tiles.kind == .Box { let (fc, fr) = e.tiles.from; (std.num.min(fc, col), std.num.min(fr, row), std.num.max(fc, col) + 1, std.num.max(fr, row) + 1) }
+        else { (col, row, std.num.min(col + if e.tiles.kind is .Pen && !rub { e.tiles.wide } else { 1 }, cols), std.num.min(row + if e.tiles.kind is .Pen && !rub { e.tiles.high } else { 1 }, rows)) }
+    if painting {
+        let down = g.touch.down || g.held(games.MOUSE_RIGHT)
+        if e.tiles.kind == .Take && !rubs {
+            let n = e.doc.things[i].cells[row * cols + col]
+            if n != 0u32 { if cut is .Some(cut) {
+                let across = std.num.max((cut.sheet.w / tile_w).to_u64(), 1)
+                let k = ((n & 0x1fffffffu32) - 1u32).to_u64()
+                e.tiles = Brush { kind: .Pen, col: k % across, row: k / across, marks: n & 0xE0000000u32, ..new_brush() }
+            } }
+            e.drag.kind = .None
+        } else if e.tiles.kind == .Box && !rubs {
+            if !down { let (a, b, c2, d) = area_; if cut is .Some(cut) { for r in b..d { for q in a..c2 { let n = stamp(e.tiles, cut, tile_w, q - a, r - b); e.doc.things[i].cells[r * cols + q] = n } } }; touch(mut e, "Paint") }
+        } else if e.tiles.kind == .Fill && !rubs {
+            if cut is .Some(cut) { fill_map(mut e, i, col, row, cut) }
+            e.drag.kind = .None
+        } else {
+            // All squares between the last place and this one, so that a quick hand leaves no holes.
+            let (lc, lr) = e.tiles.last
+            let steps = std.num.max(if col > lc { col - lc } else { lc - col }, if row > lr { row - lr } else { lr - row })
+            for k in 0..steps + 1 {
+                let u = if steps == 0 { 1.0f32 } else { k.to_f32() / steps.to_f32() }
+                let (q, r) = (std.f32.round(lc.to_f32() + (col.to_f32() - lc.to_f32()) * u).to_u64(), std.f32.round(lr.to_f32() + (row.to_f32() - lr.to_f32()) * u).to_u64())
+                if rubs { e.doc.things[i].cells[r * cols + q] = 0u32; continue }
+                let .Some(cut) = cut else { continue }
+                // Large stamps fall on the same raster from where the stroke began.
+                for y in 0..e.tiles.high { for x in 0..e.tiles.wide { if q + x < cols && r + y < rows {
+                    let (fc, fr) = e.tiles.from
+                    let n = stamp(e.tiles, cut, tile_w, q + x + e.tiles.wide * 4096 - fc % e.tiles.wide, r + y + e.tiles.high * 4096 - fr % e.tiles.high)
+                    e.doc.things[i].cells[(r + y) * cols + q + x] = n
+                } } }
+            }
+            e.tiles.last = (col, row)
+            touch(mut e, if rubs { "Rub out" } else { "Paint" })
+        }
+        if !down { e.drag.kind = .None }
+    }
+    if (inside && e.ui.free()) || painting {
+        let (a, b, c2, d) = area_
+        let (bw, bh) = ((c2 - a).to_f32() * w * s.size, (d - b).to_f32() * h * s.size)
+        frame_flat(mut g, c, s, a.to_f32() * w * s.size + bw / 2.0f32, b.to_f32() * h * s.size + bh / 2.0f32, bw, bh, 2.0, if rub || rubs { games.tint(0.94, 0.27, 0.31) } else { games.tint(0.914, 0.89, 0.839) })
+    }
+}
+
+priv fn fill_map(mut e: Edit, i: u64, col: u64, row: u64, cut: games.Cut) {
+    let (cols, rows, tile_w) = (e.doc.things[i].cols, e.doc.things[i].rows, e.doc.things[i].tile_w)
+    let was = e.doc.things[i].cells[row * cols + col]
+    let done: Vec<bool> = Vec.filled(cols * rows, false)
+    let rest: Vec<(u64, u64)> = []
+    rest.push((col, row))
+    while rest.len() > 0 {
+        let (c, r) = rest[rest.len() - 1]
+        rest.truncate(rest.len() - 1)
+        if done[r * cols + c] || e.doc.things[i].cells[r * cols + c] != was { continue }
+        done[r * cols + c] = true
+        if c > 0 { rest.push((c - 1, r)) }
+        if r > 0 { rest.push((c, r - 1)) }
+        if c + 1 < cols { rest.push((c + 1, r)) }
+        if r + 1 < rows { rest.push((c, r + 1)) }
+    }
+    for r in 0..rows { for c in 0..cols { if done[r * cols + c] { let n = stamp(e.tiles, cut, tile_w, c, r); e.doc.things[i].cells[r * cols + c] = n } } }
+    touch(mut e, "Fill")
+}

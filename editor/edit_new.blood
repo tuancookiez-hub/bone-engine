@@ -1,0 +1,192 @@
+/// Projects: opening one, making one with a game that is ready to build, and starting its program.
+///
+/// A project is a folder. Its scenes, pictures and models lie in `assets`; when there is no such folder, in the folder itself.
+namespace editor
+
+pub struct Fresh {
+    name: str = "My game"
+    where_: str = ""
+    flat: u64 = 1
+    trouble: str = ""
+    /// The folder whose content `dirs` holds.
+    listed: str = ""
+    dirs: Vec<str> = []
+    /// The program of the open project, or "".
+    program: str = ""
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+priv fn slashes(path: str) -> str { let s = path.trim().replace("\\", "/"); if s.len() > 3 && s.ends_with("/") { s[0..s.len() - 1].clone() } else { s } }
+
+/// Opens a project by its folder, or by one of its scenes.
+fn open_project(mut e: Edit, path: str) -> bool needs { games.Machine } {
+    let (folder, scene) = (slashes(path), "")
+    if folder.ends_with(".scene") { scene = std.path.file_name(folder) ?? ""; folder = std.path.parent(folder) ?? "." }
+    if !is_there(folder) { return false }
+    // A scene within `assets` belongs to the project above.
+    if scene != "" && folder.ends_with("/assets") { folder = folder[0..folder.len() - 7].clone() }
+    e.project = folder.clone()
+    e.assets = if is_there("$folder/assets") { "$folder/assets" } else { folder.clone() }
+    e.level = games.Level.new(e.assets)
+    e.alone = games.Level.new(e.assets)
+    e.files = Files {}
+    read_files(mut e)
+    if scene == "" { for r in e.files.all { if r.kind == .Scene && scene == "" { scene = r.name.clone() } } }
+    e.recent.retain { r => r != folder }
+    let lately: Vec<str> = [folder.clone()]
+    for r in e.recent { if lately.len() < 8 { lately.push(r.clone()) } }
+    e.recent = lately
+    keep_recent(e)
+    e.file = ""
+    if scene == "" { new_scene(mut e) } else { open_scene(mut e, scene) }
+    find_program(mut e)
+    true
+}
+
+priv fn find_program(mut e: Edit) needs { std.sys.Fs } {
+    e.fresh.program = ""
+    for place in [e.project.clone(), "${e.project}/out"] {
+        let some = std.sys.Fs.list(place) catch { _ => { let none: Vec<std.sys.DirEntry> = []; none } }
+        for d in some { if e.fresh.program == "" && d.kind == .File && std.text.lower(d.name).ends_with(".exe") { e.fresh.program = "$place/${d.name}" } }
+    }
+}
+/// Starts it by itself, so that it goes on when the editor ends.
+fn start_program(mut e: Edit) needs { games.Machine, std.sys.Process } {
+    if e.unsaved { save(mut e) }
+    let c = std.sys.command(e.fresh.program.replace("/", "\\"))
+    c.cwd = e.project.clone()
+    try {
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true })?
+        match move std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) } }
+        say(mut e, "Started ${file_stem(e.fresh.program)}")
+    } catch { _ => say(mut e, "${e.fresh.program} could not be started", true) }
+}
+
+fn read_recent(mut e: Edit) needs { games.Machine } {
+    let .Some(path) = games.save_path("Bone Engine", "editor") else { return }
+    let s = games.Save.read(path) catch { _ => return }
+    for k in 0..8 { if s.get_text("recent $k") is .Some(p) { if is_there(p) { e.recent.push(p) } } }
+}
+priv fn keep_recent(e: Edit) needs { games.Machine } {
+    if e.tried { return }
+    let .Some(path) = games.save_path("Bone Engine", "editor") else { return }
+    let s = games.Save.new(1u32)
+    for k in 0..e.recent.len() { s.text("recent $k", e.recent[k]) }
+    s.write(path) catch { _ => {} }
+}
+
+fn open_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine } {
+    let a = board(mut e, mut g, 640.0, 440.0, "Open a project")
+    let y = a.y + a.h - 46.0f32
+    let path = games.area(a.x + 22.0f32, a.y + 50.0f32, a.w - 44.0f32, 30.0)
+    let _ = e.ui.text(mut g, "project folder", path, mut e.fresh.where_, "Folder of the project")
+    let at = slashes(e.fresh.where_)
+    if e.fresh.listed != at {
+        e.fresh.listed = at.clone()
+        e.fresh.dirs.clear()
+        let some = std.sys.Fs.list(if at.ends_with(":") { "$at/" } else { at.clone() }) catch { _ => { let none: Vec<std.sys.DirEntry> = []; none } }
+        for d in some { if d.kind == .Dir && !d.hidden && !d.name.starts_with(".") && !d.name.starts_with("$$") { e.fresh.dirs.push(d.name.clone()) } }
+        e.fresh.dirs.sort()
+    }
+    let head_y = a.y + 90.0f32
+    let half = (a.w - 60.0f32) / 2.0f32
+    e.ui.say(mut g, "Folders in it", games.area(a.x + 22.0f32, head_y, half, 24.0), tint: e.ui.tone.quiet)
+    e.ui.say(mut g, "Opened lately", games.area(a.x + 38.0f32 + half, head_y, half, 24.0), tint: e.ui.tone.quiet)
+    let list = games.area(a.x + 22.0f32, head_y + 26.0f32, half, y - head_y - 40.0f32)
+    e.ui.fill(mut g, list, games.tint(0.086, 0.086, 0.094), 4.0)
+    let top = e.ui.roll(mut g, "folders", list, (e.fresh.dirs.len() + 1).to_f32() * ROW)
+    if e.ui.row(mut g, "folder above", games.area(list.x, top, list.w, ROW), false) { e.fresh.where_ = std.path.parent(at) ?? at.clone() }
+    e.ui.say(mut g, "..", games.area(list.x + 10.0f32, top, 60.0, ROW))
+    for k in 0..e.fresh.dirs.len() {
+        let r = games.area(list.x, top + (k + 1).to_f32() * ROW, list.w - 10.0f32, ROW)
+        if e.ui.row(mut g, "folder $k", r, false) { e.fresh.where_ = if at.ends_with("/") { "$at${e.fresh.dirs[k]}" } else { "$at/${e.fresh.dirs[k]}" } }
+        e.ui.sign(mut g, 0xE8B7u32, games.area(r.x + 8.0f32, r.y, 14.0, ROW), e.ui.tone.quiet)
+        e.ui.say(mut g, e.fresh.dirs[k], games.area(r.x + 30.0f32, r.y, r.w - 34.0f32, ROW))
+    }
+    e.ui.roll_end(mut g)
+    let chosen: str = ""
+    for k in 0..e.recent.len() {
+        let r = games.area(a.x + 38.0f32 + half, list.y + k.to_f32() * 40.0f32, half, 38.0)
+        if r.y + r.h > list.y + list.h { break }
+        if e.ui.reaches(r) { e.ui.fill(mut g, r, e.ui.tone.over, 4.0) }
+        if e.ui.click("recent $k", r) { chosen = e.recent[k].clone() }
+        e.ui.say(mut g, std.path.file_name(e.recent[k]) ?? e.recent[k].clone(), games.area(r.x + 10.0f32, r.y + 2.0f32, r.w - 20.0f32, 18.0))
+        e.ui.say(mut g, e.recent[k], games.area(r.x + 10.0f32, r.y + 19.0f32, r.w - 20.0f32, 16.0), tint: e.ui.tone.quiet)
+    }
+    if e.ui.button(mut g, "New project", games.area(a.x + 22.0f32, y, 110.0, 30.0), name: "New instead") { e.ask = .Fresh; e.fresh.trouble = "" }
+    if e.project != "" && (e.ui.button(mut g, "Cancel", games.area(a.x + a.w - 256.0f32, y, 86.0, 30.0)) || shut) { e.ask = .None; return }
+    if e.ui.button(mut g, "Open this folder", games.area(a.x + a.w - 162.0f32, y, 140.0, 30.0), red: true) { chosen = at }
+    if chosen != "" { if open_project(mut e, chosen) { e.ask = .None } else { say(mut e, "There is no folder $chosen", true) } }
+}
+
+fn fresh_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine } {
+    let a = board(mut e, mut g, 520.0, 290.0, "New project")
+    e.ui.say(mut g, "Name", games.area(a.x + 22.0f32, a.y + 54.0f32, 80.0, 28.0), tint: e.ui.tone.quiet)
+    let _ = e.ui.text(mut g, "project name", games.area(a.x + 100.0f32, a.y + 54.0f32, a.w - 122.0f32, 28.0), mut e.fresh.name)
+    e.ui.say(mut g, "In folder", games.area(a.x + 22.0f32, a.y + 90.0f32, 80.0, 28.0), tint: e.ui.tone.quiet)
+    let _ = e.ui.text(mut g, "project place", games.area(a.x + 100.0f32, a.y + 90.0f32, a.w - 122.0f32, 28.0), mut e.fresh.where_, "C:/Games")
+    e.ui.say(mut g, "Begin with", games.area(a.x + 22.0f32, a.y + 126.0f32, 80.0, 28.0), tint: e.ui.tone.quiet)
+    let _ = e.ui.tabs(mut g, "begin with", games.area(a.x + 100.0f32, a.y + 126.0f32, 220.0, 28.0), ["A 2D game", "A 3D game"], mut e.fresh.flat)
+    let words = if e.fresh.trouble != "" { e.fresh.trouble.clone() } else { "The folder gets a small game that can be played at once, and the engine." }
+    e.ui.say(mut g, words, games.area(a.x + 22.0f32, a.y + 172.0f32, a.w - 44.0f32, 24.0), tint: if e.fresh.trouble != "" { games.tint(0.95, 0.42, 0.42) } else { e.ui.tone.quiet })
+    let y = a.y + a.h - 46.0f32
+    if e.ui.button(mut g, "Open one instead", games.area(a.x + 22.0f32, y, 130.0, 30.0)) { e.ask = .Open }
+    if e.project != "" && (e.ui.button(mut g, "Cancel", games.area(a.x + a.w - 216.0f32, y, 86.0, 30.0)) || shut) { e.ask = .None; return }
+    if e.ui.button(mut g, "Make it", games.area(a.x + a.w - 122.0f32, y, 100.0, 30.0), red: true) {
+        let (name, home) = (good_name(e.fresh.name), slashes(e.fresh.where_))
+        if name == "" || home == "" { e.fresh.trouble = "It needs a name and a folder."; return }
+        match make_project("$home/$name", name, e.fresh.flat == 0) {
+            .Ok(folder) => { let _ = open_project(mut e, folder); e.ask = .None; say(mut e, "Made $folder") }
+            .Err(why) => { e.fresh.trouble = why.clone() }
+        }
+    }
+}
+
+// ---- making one
+
+/// Where the engine's own files lie: above the program or above the folder it was started from.
+priv fn find_engine() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let places: Vec<str> = ["."]
+    if std.os.argv0_bytes() is .Some(own) { places.push(slashes(own.to_str() ?? "")) }
+    for p in places {
+        let at = p.clone()
+        for _ in 0..6 {
+            if is_there("$at/games/package.blood") && is_there("$at/games/game.blood") { return .Some("$at/games") }
+            at = if at == "." || at.ends_with("..") { "$at/.." } else { std.path.parent(at) ?? "" }
+            if at == "" { break }
+        }
+    }
+    .None
+}
+
+/// A word that Blood takes as the name of a package.
+priv fn package_name(name: str) -> str {
+    let s: str = ""
+    for c in std.text.lower(name).chars() { let code: u32 = c; if (code >= 97u32 && code <= 122u32) || (code >= 48u32 && code <= 57u32 && s != "") { s.push_scalar(code) } else if s != "" && !s.ends_with("_") { s.push("_") } }
+    let s = if s.ends_with("_") { s[0..s.len() - 1].clone() } else { s }
+    if s == "" || s == "games" { "my_game" } else { s }
+}
+
+fn make_project(folder: str, name: str, flat: bool) -> Result<str, str> needs { games.Machine } {
+    if is_there(folder) { return .Err("There is already something at $folder") }
+    let .Some(engine) = find_engine() else { return .Err("The engine's folder \"games\" was not found beside the editor") }
+    let pack = package_name(name)
+    try {
+        std.sys.Fs.make_dir_all("$folder/assets")?
+        std.sys.Fs.make_dir_all("$folder/games")?
+        std.sys.Fs.make_dir_all("$folder/$pack")?
+        for d in std.sys.Fs.list(engine)? {
+            if d.kind == .File && d.name.ends_with(".blood") && !d.name.ends_with("_tests.blood") { let _ = std.sys.Fs.copy_file("$engine/${d.name}", "$folder/games/${d.name}")? }
+        }
+        std.sys.write_text("$folder/workspace.blood", "Workspace { members: [\"games\", \"$pack\"] }\n")?
+        std.sys.write_text("$folder/package.lock", "Lock {\n  deps: []\n}\n")?
+        std.sys.write_text("$folder/.gitignore", "target/\n*.exe\n")?
+        std.sys.write_text("$folder/build.cmd", "@echo off\r\nrem Needs Blood 0.0.24: https://blood-lang.org\r\ncd /d \"%~dp0\"\r\nblood build $pack.main --release -o \"$name.exe\" || pause\r\n")?
+        std.sys.write_text("$folder/$pack/package.blood", "Package {\n    name: \"$pack\"\n    version: \"0.1.0\"\n    entry: \"$pack.main\"\n    ffi: Ffi {}\n    deps: [Dep { name: \"games\", source: .Path { path: \"../games\" }, allow_ffi: true }]\n}\n")?
+        std.sys.write_text("$folder/$pack/main.blood", (if flat { START_CODE_FLAT } else { START_CODE_SOLID }).replace("PACK", pack).replace("NAME", scene_word(name)))?
+        std.sys.write_text("$folder/assets/level1.scene", (if flat { start_flat() } else { start_solid() }).text())?
+        std.sys.Fs.write("$folder/assets/tiles.png", start_tiles().to_png())?
+    } catch { _ => return .Err("$folder could not be written") }
+    .Ok(folder.clone())
+}
+priv fn scene_word(name: str) -> str { let q = games.scene_quoted(name); q[1..q.len() - 1].clone().replace("$$", "$$$$") }

@@ -141,6 +141,9 @@ pub fn Ui.roll(mut u: Ui, mut g: Game, name: str, a: Area, high: f32) -> f32 {
     u.cut(g, a)
     a.y - at
 }
+/// For a list whose height is only known after it was drawn: tell it then, and ask for it the next time.
+pub fn Ui.rolls_high(mut u: Ui, name: str, high: f32) { u.rolls.insert(scene_ui_id("$name high"), high) }
+pub fn Ui.rolled_high(u: Ui, name: str) -> f32 { u.rolls.lookup(scene_ui_id("$name high")) ?? 0.0f32 }
 pub fn Ui.roll_end(mut u: Ui, mut g: Game) { u.cut_end(mut g) }
 /// Rolls so that the part from `top` to `bottom` of the list is seen.
 pub fn Ui.roll_to(mut u: Ui, name: str, a: Area, top: f32, bottom: f32) {

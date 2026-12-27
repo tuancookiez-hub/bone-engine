@@ -135,6 +135,8 @@ pub fn Ui.text(mut u: Ui, mut g: Game, name: str, a: Area, mut text: str, hint: 
     text = u.edit.text.clone()
     true
 }
+/// Begins to write in the field of this name, as if it had been clicked. Before the field itself; again and again does no harm.
+pub fn Ui.write_in(mut u: Ui, name: str, text: str) { let id = scene_ui_id(name); if u.focus != id { scene_ui_write(mut u, id, text); u.edit.at = area(-10000.0, -10000.0, 0.0, 0.0); u.edit.mark = 0 } }
 /// What stands in a field that is written in right now, for searching while somebody types.
 pub fn Ui.text_now(u: Ui, name: str) -> Option<str> { if u.focus == scene_ui_id(name) { .Some(u.edit.text.clone()) } else { .None } }
 

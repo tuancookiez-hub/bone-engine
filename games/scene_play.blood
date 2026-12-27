@@ -112,6 +112,12 @@ pub fn Level.push(mut l: Level, i: u64, by: V3) {
     for k in 0..l.stage.solids.list.len() { if l.stage.solids.list[k].thing == i { l.stage.solids.list[k].speed = l.stage.solids.list[k].speed.plus(by) } }
 }
 
+/// Whether a 2D body stood on something after the last step.
+pub fn Level.stands(l: Level, i: u64) -> bool {
+    for a in l.stage.actors { if a.thing == i { if l.stage.flats.list.get(a.who) is .Some(b) { return b.stands } } }
+    false
+}
+
 /// Who touched whom in the last step, in 2D.
 pub fn Level.touches(l: Level) -> Vec<SceneTouch> {
     let out: Vec<SceneTouch> = []

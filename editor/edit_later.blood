@@ -1,0 +1,71 @@
+/// STAND-INS for what other parts of the engine are making. All of them are in this file, so that they are easy to replace once that work is joined:
+///
+/// - `grid` : thin glowing boxes; `g.line3` of the part "looks" draws real lines in 3D.
+/// - `ray`, `on_page` : the same as `g.ray` and `g.on_page` of "looks", but they know that the middle of the view lies beside the panels (`Eye.aside`).
+/// - Models (`scene_mesh.blood`, `SceneKind.mesh`) show a box until `g.load_model` of "models" is there.
+namespace editor
+
+/// From the eye through a place on the page: where it begins and its way, one metre long.
+fn ray(g: games.Game, x: f32, y: f32) -> (games.V3, games.V3) {
+    let e = g.space.eye
+    let (right, up, back) = e.ways()
+    let (s, c) = std.f32.sin_cos(e.wide / 2.0f32)
+    let t = s / c
+    let (nx, ny) = (x / g.wide * 2.0f32 - 1.0f32 - e.aside, y / g.high * 2.0f32 - 1.0f32 - e.below)
+    (e.place, right.times(nx * t * g.wide / g.high).minus(up.times(ny * t)).minus(back).unit())
+}
+
+/// Where a place of the world is seen, and how far before the eye. None behind it.
+fn on_page(g: games.Game, p: games.V3) -> Option<(f32, f32, f32)> {
+    let e = g.space.eye
+    let (right, up, back) = e.ways()
+    let d = p.minus(e.place)
+    let far = -d.dot(back)
+    if far < e.near { return .None }
+    let (s, c) = std.f32.sin_cos(e.wide / 2.0f32)
+    let k = c / s / far
+    .Some(((d.dot(right) * k * g.high / g.wide + e.aside + 1.0f32) / 2.0f32 * g.wide, (e.below + 1.0f32 - d.dot(up) * k) / 2.0f32 * g.high, far))
+}
+
+/// A line over everything between two places of the world.
+fn line(mut g: games.Game, a: games.V3, b: games.V3, thick: f32, tint: u32) {
+    let e = g.space.eye
+    let (_, _, back) = e.ways()
+    let (from, to) = (a, b)
+    let (fa, fb) = (-from.minus(e.place).dot(back), -to.minus(e.place).dot(back))
+    let near = e.near * 1.01f32
+    if fa < near && fb < near { return }
+    // The part behind the eye is left out.
+    if fa < near { from = from.plus(to.minus(from).times((near - fa) / (fb - fa))) }
+    if fb < near { to = to.plus(from.minus(to).times((near - fb) / (fa - fb))) }
+    let .Some((ax, ay, _)) = on_page(g, from) else { return }
+    let .Some((bx, by, _)) = on_page(g, to) else { return }
+    if ax.abs() + ay.abs() + bx.abs() + by.abs() > 100000.0f32 { return }
+    g.line(ax, ay, bx, by, thick, tint)
+}
+
+/// The floor of the world: a line for each metre, or for ten when the eye is far away.
+fn grid(mut g: games.Game, box: games.Model, middle: games.V3, far: f32) {
+    let unit: f32 = if far > 60.0f32 { 10.0 } else { 1.0 }
+    let (cx, cz) = ((middle.x / unit).floor() * unit, (middle.z / unit).floor() * unit)
+    let eye = g.space.eye.place
+    let n: u64 = 24
+    for i in 0..n * 2 + 1 {
+        let off = (i.to_f32() - n.to_f32()) * unit
+        for side in 0u64..2 {
+            let at = if side == 0 { cx + off } else { cz + off }
+            let long = 8.0f32 * unit
+            for part in 0u64..6 {
+                let along = (part.to_f32() - 2.5f32) * long
+                let p = if side == 0 { games.v3(at, 0.0, cz + along) } else { games.v3(cx + along, 0.0, at) }
+                let d = p.minus(eye).long()
+                let thick = std.f32.max(d * 0.0011f32, 0.002)
+                let axis = at.abs() < 0.01f32
+                let tenth = (at / unit / 10.0f32 - std.f32.round(at / unit / 10.0f32)).abs() < 0.01f32
+                let t = if axis { if side == 0 { games.tint(0.20, 0.32, 0.55) } else { games.tint(0.52, 0.20, 0.20) } } else if tenth { games.tint(0.30, 0.30, 0.32) } else { games.tint(0.215, 0.215, 0.23) }
+                let size = if side == 0 { games.v3(thick * if axis { 1.8f32 } else { 1.0f32 }, 0.001, long) } else { games.v3(long, 0.001, thick * if axis { 1.8f32 } else { 1.0f32 }) }
+                g.solid(box, games.Solid { place: p, size, tint: t, kind: games.made(1.0, 0.0, 1.0) })
+            }
+        }
+    }
+}
