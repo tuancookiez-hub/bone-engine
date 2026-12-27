@@ -113,9 +113,14 @@ pub fn Ui.new(mut g: Game, scale: f32 = 1.0) -> Ui needs { Machine } {
         g.kit.texts.push(Text.new(1024u32, 1024u32, scale))
         g.kit.sheet = g.painter.add_image(Image.empty(1024u32, 1024u32), true)
     }
-    let plain = g.font(START_FONT, 13.0)
+    let plain = g.font("C:/Windows/Fonts/segoeui.ttf", 13.0)
     let strong = g.font("C:/Windows/Fonts/seguisb.ttf", 13.0)
     let signs = g.font("C:/Windows/Fonts/segmdl2.ttf", 14.0)
+    if plain is .None {
+        // Another system: the engine's own font, and no signs.
+        g.write(" ", -10000.0, -10000.0)
+        if g.kit.style is .Some(_) { plain = .Some(g.kit.texts[0].style(0, 13.0)) }
+    }
     if plain is .Some(p) { u.fonts.push(UiFonts { plain: p, strong: strong ?? p, signs: signs ?? p, has_signs: signs is .Some(_) }) }
     scene_ui_colours(mut u, mut g)
     u
