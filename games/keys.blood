@@ -74,28 +74,6 @@ pub fn Keys.next(mut k: Keys) {
 /// Everything goes up, because another window has the keyboard now and nobody would tell.
 pub fn Keys.let_go(mut k: Keys) { for key in 0u32..256u32 { k.turn(key, false) } }
 
-/// Whether a message of Windows was about a key or a mouse button. `w` is the first number that came with it.
-priv fn keys_message(mut k: Keys, what: u32, w: u64) -> bool {
-    typed_message(mut k, what, w)
-    let key = w.to_u32() & 0xffffu32
-    // The two buttons at the side share one message.
-    let side = if (w >> 16u64) & 0xffff == 1 { MOUSE_BACK } else { MOUSE_FORWARD }
-    match what {
-        0x100u32 | 0x104u32 => k.turn(key, true)
-        0x101u32 | 0x105u32 => k.turn(key, false)
-        0x201u32 => k.turn(MOUSE_LEFT, true)
-        0x202u32 => k.turn(MOUSE_LEFT, false)
-        0x204u32 => k.turn(MOUSE_RIGHT, true)
-        0x205u32 => k.turn(MOUSE_RIGHT, false)
-        0x207u32 => k.turn(MOUSE_MIDDLE, true)
-        0x208u32 => k.turn(MOUSE_MIDDLE, false)
-        0x20Bu32 => k.turn(side, true)
-        0x20Cu32 => k.turn(side, false)
-        _ => { return false }
-    }
-    true
-}
-
 /// Whether a key or mouse button is held down now.
 pub fn Game.held(g: Game, key: u32) -> bool { g.keys.held(key) }
 /// Whether it went down since the last picture.

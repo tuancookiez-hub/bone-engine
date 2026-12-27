@@ -128,7 +128,8 @@ pub fn Game.model(mut g: Game, mesh: Mesh, sheet: Option<Sheet> = .None) -> Mode
 pub fn Game.model_in(mut g: Game, mesh: Mesh, paint: Paint) -> Model needs { Card, std.Unsafe } {
     g.solid_open()
     solid_model(mut g.painter, mesh, paint)
-    while g.space.things.len() < g.painter.solids.models.len() { g.space.things.push([]) }
+    let models = if std.os.target() is .MacOs { g.painter.metal.solid.models.len() } else { g.painter.solids.models.len() }
+    while g.space.things.len() < models { g.space.things.push([]) }
     Model { n: (g.space.things.len() - 1).to_u32() }
 }
 

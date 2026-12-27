@@ -34,6 +34,8 @@ pub fn Game.clear(mut g: Game) {
     g.views.clear()
     g.views.push(View {})
     g.seen = run_page(g)
+    g.screen = g.seen
+    g.safe = run_safe(g)
 }
 
 /// The sheet that pictures belong to now, to go back to it later with `on`.
@@ -44,11 +46,24 @@ priv fn run_sheet(g: Game) -> u32 { g.runs[g.runs.len() - 1].sheet }
 
 /// The page, and what a window of another shape shows beside it.
 priv fn run_page(g: Game) -> Sight {
-    let (w, h) = (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32())
+    let (w, h) = run_screen(g)
     if w == 0.0f32 || h == 0.0f32 { return Sight { right: g.wide, bottom: g.high } }
-    let k = fit(w, h, g.wide, g.high) * 2.0f32
+    let k = page_zoom(g.fit, w, h, g.wide, g.high) * 2.0f32
     let (x, y) = (g.wide / 2.0f32, g.high / 2.0f32)
     Sight { left: x - w / k, top: y - h / k, right: x + w / k, bottom: y + h / k }
+}
+
+/// The size of the window or screen in dots. A phone tells it before the first picture.
+priv fn run_screen(g: Game) -> (f32, f32) { if g.os.w > 0.0f32 { (g.os.w, g.os.h) } else { (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32()) } }
+
+/// What of the page is free of the camera's hole and the like.
+priv fn run_safe(g: Game) -> Sight {
+    let (w, h) = run_screen(g)
+    let s = run_page(g)
+    if w == 0.0f32 || h == 0.0f32 { return s }
+    let k = page_zoom(g.fit, w, h, g.wide, g.high)
+    let e = g.os.edges
+    Sight { left: s.left + e[0] / k, top: s.top + e[1] / k, right: s.right - e[2] / k, bottom: s.bottom - e[3] / k }
 }
 
 /// `first`: how many pictures there are already. `runs` has at least one.

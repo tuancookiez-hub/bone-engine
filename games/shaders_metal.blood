@@ -1,0 +1,393 @@
+// Written by shaders/build_metal.py from shaders/*.vert and *.frag: the same programs as in shaders.blood, as Apple's Metal wants them.
+namespace games
+
+pub const PICTURE_CORNERS_METAL: str = r#"#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Page
+{
+    float4 ways;
+    float2 shift;
+    float dot_size;
+};
+struct shader_out
+{
+    float2 at [[user(locn0)]];
+    float4 colour [[user(locn1)]];
+    float4 gl_Position [[position]];
+};
+struct shader_in
+{
+    float4 box [[attribute(0)]];
+    float turn [[attribute(1)]];
+    float4 tint [[attribute(2)]];
+    float4 part [[attribute(3)]];
+};
+vertex shader_out shader(shader_in in [[stage_in]], constant Page& page [[buffer(30)]], uint gl_VertexIndex [[vertex_id]])
+{
+    shader_out out = {};
+    float2 corner = float2(float(int(gl_VertexIndex) & 1), float(int(gl_VertexIndex) >> 1));
+    float2 d = (corner - float2(0.5)) * in.box.zw;
+    float s = sin(in.turn);
+    float c = cos(in.turn);
+    float2 place = in.box.xy + float2((d.x * c) - (d.y * s), (d.x * s) + (d.y * c));
+    out.gl_Position = float4(((page.ways.xy * place.x) + (page.ways.zw * place.y)) + page.shift, 0.0, 1.0);
+    out.at = mix(in.part.xy, in.part.zw, corner);
+    out.colour = in.tint;
+    out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
+    return out;
+}
+"#
+
+pub const PICTURE_DOTS_METAL: str = r#"#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct shader_out
+{
+    float4 dot_ [[color(0)]];
+};
+struct shader_in
+{
+    float2 at [[user(locn0)]];
+    float4 colour [[user(locn1)]];
+};
+fragment shader_out shader(shader_in in [[stage_in]], texture2d<float> sheet [[texture(0)]], sampler sheetSmplr [[sampler(0)]])
+{
+    shader_out out = {};
+    out.dot_ = sheet.sample(sheetSmplr, in.at) * in.colour;
+    return out;
+}
+"#
+
+pub const SHAPE_CORNERS_METAL: str = r#"#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Page
+{
+    float4 ways;
+    float2 shift;
+    float dot_size;
+};
+struct shader_out
+{
+    float2 at [[user(locn0)]];
+    float4 colour [[user(locn1)]];
+    float2 half_ [[user(locn2)]];
+    float4 sizes [[user(locn3)]];
+    float4 gl_Position [[position]];
+};
+struct shader_in
+{
+    float4 box [[attribute(0)]];
+    float turn [[attribute(1)]];
+    float4 tint [[attribute(2)]];
+    float4 kind [[attribute(3)]];
+};
+vertex shader_out shader(shader_in in [[stage_in]], constant Page& page [[buffer(30)]], uint gl_VertexIndex [[vertex_id]])
+{
+    shader_out out = {};
+    out.half_ = abs(in.box.zw) * 0.5;
+    float small = fast::min(out.half_.x, out.half_.y);
+    float edge = fast::max(page.dot_size, (in.kind.z * small) * 2.0);
+    out.sizes = float4(in.kind.x * small, in.kind.y * small, edge, float(in.kind.z > 0.0));
+    float2 corner = float2(float(int(gl_VertexIndex) & 1), float(int(gl_VertexIndex) >> 1));
+    out.at = ((corner * 2.0) - float2(1.0)) * ((out.half_ + float2(edge * 0.5)) + float2(page.dot_size));
+    float s = sin(in.turn);
+    float c = cos(in.turn);
+    float2 place = in.box.xy + float2((out.at.x * c) - (out.at.y * s), (out.at.x * s) + (out.at.y * c));
+    out.gl_Position = float4(((page.ways.xy * place.x) + (page.ways.zw * place.y)) + page.shift, 0.0, 1.0);
+    out.colour = in.tint;
+    out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
+    return out;
+}
+"#
+
+pub const SHAPE_DOTS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct shader_out
+{
+    float4 dot_ [[color(0)]];
+};
+struct shader_in
+{
+    float2 at [[user(locn0)]];
+    float4 colour [[user(locn1), flat]];
+    float2 half_ [[user(locn2), flat]];
+    float4 sizes [[user(locn3), flat]];
+};
+static inline __attribute__((always_inline))
+float cover(thread const float& d, thread float4& sizes)
+{
+    float s = fast::clamp(0.5 - (d / sizes.z), 0.0, 1.0);
+    float _33;
+    if (sizes.w > 0.0)
+    {
+        _33 = (s * s) * (3.0 - (2.0 * s));
+    }
+    else
+    {
+        _33 = s;
+    }
+    return _33;
+}
+fragment shader_out shader(shader_in in [[stage_in]])
+{
+    shader_out out = {};
+    float2 q = (abs(in.at) - in.half_) + float2(in.sizes.x);
+    float d = (length(fast::max(q, float2(0.0))) + fast::min(fast::max(q.x, q.y), 0.0)) - in.sizes.x;
+    float param = d;
+    float solid = cover(param, in.sizes);
+    if (in.sizes.y > 0.0)
+    {
+        float param_1 = d + in.sizes.y;
+        solid = fast::max(solid - cover(param_1, in.sizes), 0.0);
+    }
+    out.dot_ = in.colour * solid;
+    return out;
+}
+"#
+
+pub const SOLID_CORNERS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Lamp
+{
+    float4 place;
+    float4 tint;
+};
+struct Scene
+{
+    float4x4 see;
+    float4x4 sun_see;
+    float4 eye;
+    float4 sun;
+    float4 sun_tint;
+    float4 sky;
+    float4 ground;
+    float4 fog;
+    Lamp lamps[16];
+};
+struct shader_out
+{
+    float3 world [[user(locn0)]];
+    float3 normal [[user(locn1)]];
+    float2 at [[user(locn2)]];
+    float4 colour [[user(locn3)]];
+    float4 made [[user(locn4)]];
+    float4 gl_Position [[position]];
+};
+struct shader_in
+{
+    float3 corner [[attribute(0)]];
+    float3 looks [[attribute(1)]];
+    float2 on_sheet [[attribute(2)]];
+    float3 place [[attribute(3)]];
+    float4 tint [[attribute(4)]];
+    float4 spin [[attribute(5)]];
+    float3 size [[attribute(6)]];
+    float4 kind [[attribute(7)]];
+};
+static inline __attribute__((always_inline))
+float3 turned(thread const float3& p, thread float4& spin)
+{
+    float3 t = cross(spin.xyz, p) * 2.0;
+    return (p + (t * spin.w)) + cross(spin.xyz, t);
+}
+vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(0)]])
+{
+    shader_out out = {};
+    float3 param = in.corner * in.size;
+    out.world = in.place + turned(param, in.spin);
+    float3 param_1 = in.looks / in.size;
+    out.normal = turned(param_1, in.spin);
+    out.at = in.on_sheet;
+    out.colour = in.tint;
+    out.made = in.kind;
+    out.gl_Position = scene.see * float4(out.world, 1.0);
+    out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
+    return out;
+}
+"#
+
+pub const SOLID_DOTS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Lamp
+{
+    float4 place;
+    float4 tint;
+};
+struct Scene
+{
+    float4x4 see;
+    float4x4 sun_see;
+    float4 eye;
+    float4 sun;
+    float4 sun_tint;
+    float4 sky;
+    float4 ground;
+    float4 fog;
+    Lamp lamps[16];
+};
+struct shader_out
+{
+    float4 dot_ [[color(0)]];
+};
+struct shader_in
+{
+    float3 world [[user(locn0)]];
+    float3 normal [[user(locn1)]];
+    float2 at [[user(locn2)]];
+    float4 colour [[user(locn3), flat]];
+    float4 made [[user(locn4), flat]];
+};
+static inline __attribute__((always_inline))
+float3 lit(thread const float3& base, thread const float& rough, thread const float& metal, thread const float3& n, thread const float3& v, thread const float3& l)
+{
+    float nl = dot(n, l);
+    if (nl <= 0.0)
+    {
+        return float3(0.0);
+    }
+    float3 h = fast::normalize(v + l);
+    float nv = fast::max(dot(n, v), 0.001000000047497451305389404296875);
+    float nh = fast::max(dot(n, h), 0.0);
+    float vh = fast::max(dot(v, h), 0.0);
+    float a = rough * rough;
+    float a2 = a * a;
+    float d = ((nh * nh) * (a2 - 1.0)) + 1.0;
+    float shine = a2 / ((3.1415927410125732421875 * d) * d);
+    float hide = 0.5 / ((nl * sqrt(((nv * nv) * (1.0 - a2)) + a2)) + (nv * sqrt(((nl * nl) * (1.0 - a2)) + a2)));
+    float3 f0 = mix(float3(0.039999999105930328369140625), base, float3(metal));
+    float3 f = f0 + ((float3(1.0) - f0) * powr(fast::max(1.0 - vh, 0.0), 5.0));
+    return (((((float3(1.0) - f) * (1.0 - metal)) * base) / float3(3.1415927410125732421875)) + (f * (shine * hide))) * nl;
+}
+static inline __attribute__((always_inline))
+float sunlight(thread const float3& n, constant Scene& scene, thread float3& world, depth2d<float> shade, sampler shadeSmplr)
+{
+    if (scene.sun_tint.w == 0.0)
+    {
+        return 1.0;
+    }
+    float slope = sqrt(fast::max(1.0 - powr(fast::max(dot(n, scene.sun.xyz), 0.0), 2.0), 0.0));
+    float4 p = scene.sun_see * float4(world + ((n * scene.sun.w) * (1.0 + (2.5 * slope))), 1.0);
+    float2 uv = (p.xy * 0.5) + float2(0.5);
+    bool _215 = any(uv < float2(0.0));
+    bool _223;
+    if (!_215)
+    {
+        _223 = any(uv > float2(1.0));
+    }
+    else
+    {
+        _223 = _215;
+    }
+    if (_223)
+    {
+        return 1.0;
+    }
+    float2 step_ = float2(1.0) / float2(int2(shade.get_width(), shade.get_height()));
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float3 _275 = float3(uv + (float2(float(x), float(y)) * step_), fast::clamp(p.z, 0.0, 1.0));
+            sum += shade.sample_compare(shadeSmplr, _275.xy, _275.z);
+        }
+    }
+    return sum / 9.0;
+}
+fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(0)]], texture2d<float> sheet [[texture(0)]], depth2d<float> shade [[texture(1)]], sampler sheetSmplr [[sampler(0)]], sampler shadeSmplr [[sampler(1)]])
+{
+    shader_out out = {};
+    float4 paint = sheet.sample(sheetSmplr, in.at) * in.colour;
+    float3 base = powr(paint.xyz, float3(2.2000000476837158203125));
+    float rough = fast::max(in.made.x, 0.0500000007450580596923828125);
+    float metal = in.made.y;
+    float3 n = fast::normalize(in.normal);
+    float3 v = fast::normalize(scene.eye.xyz - in.world);
+    float3 param = base;
+    float param_1 = rough;
+    float param_2 = metal;
+    float3 param_3 = n;
+    float3 param_4 = v;
+    float3 param_5 = scene.sun.xyz;
+    float3 param_6 = n;
+    float3 light = (lit(param, param_1, param_2, param_3, param_4, param_5) * scene.sun_tint.xyz) * sunlight(param_6, scene, in.world, shade, shadeSmplr);
+    for (int i = 0; i < int(scene.eye.w); i++)
+    {
+        float3 way = scene.lamps[i].place.xyz - in.world;
+        float far = length(way);
+        float left = fast::clamp(1.0 - powr(far / scene.lamps[i].place.w, 4.0), 0.0, 1.0);
+        float3 param_7 = base;
+        float param_8 = rough;
+        float param_9 = metal;
+        float3 param_10 = n;
+        float3 param_11 = v;
+        float3 param_12 = way / float3(fast::max(far, 9.9999997473787516355514526367188e-05));
+        light += ((((lit(param_7, param_8, param_9, param_10, param_11, param_12) * scene.lamps[i].tint.xyz) * left) * left) / float3(fast::max(far * far, 0.00999999977648258209228515625)));
+    }
+    float3 around = mix(scene.ground.xyz, scene.sky.xyz, float3((n.y * 0.5) + 0.5));
+    float3 r = reflect(-v, n);
+    float3 mirrored = mix(scene.ground.xyz, scene.sky.xyz, float3(smoothstep((-rough) - 0.100000001490116119384765625, rough + 0.100000001490116119384765625, r.y)));
+    light += (((around * base) * (1.0 - metal)) + ((mirrored * mix(float3(0.039999999105930328369140625), base, float3(metal))) * (1.0 - (0.5 * rough))));
+    light += ((base * in.made.z) * 4.0);
+    light = fast::clamp((light * ((light * 2.5099999904632568359375) + float3(0.02999999932944774627685546875))) / ((light * ((light * 2.4300000667572021484375) + float3(0.589999973773956298828125))) + float3(0.14000000059604644775390625)), float3(0.0), float3(1.0));
+    light = mix(scene.fog.xyz, light, float3(exp((-scene.fog.w) * length(scene.eye.xyz - in.world))));
+    out.dot_ = float4(powr(light, float3(0.4545454680919647216796875)), 1.0);
+    return out;
+}
+"#
+
+pub const SHADE_CORNERS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Lamp
+{
+    float4 place;
+    float4 tint;
+};
+struct Scene
+{
+    float4x4 see;
+    float4x4 sun_see;
+    float4 eye;
+    float4 sun;
+    float4 sun_tint;
+    float4 sky;
+    float4 ground;
+    float4 fog;
+    Lamp lamps[16];
+};
+struct shader_out
+{
+    float4 gl_Position [[position]];
+};
+struct shader_in
+{
+    float3 corner [[attribute(0)]];
+    float3 place [[attribute(3)]];
+    float4 spin [[attribute(5)]];
+    float3 size [[attribute(6)]];
+};
+static inline __attribute__((always_inline))
+float3 turned(thread const float3& p, thread float4& spin)
+{
+    float3 t = cross(spin.xyz, p) * 2.0;
+    return (p + (t * spin.w)) + cross(spin.xyz, t);
+}
+vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(0)]])
+{
+    shader_out out = {};
+    float3 param = in.corner * in.size;
+    out.gl_Position = scene.sun_see * float4(in.place + turned(param, in.spin), 1.0);
+    out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
+    return out;
+}
+"#

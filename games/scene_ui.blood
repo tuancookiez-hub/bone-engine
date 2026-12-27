@@ -126,7 +126,7 @@ pub fn Ui.new(mut g: Game, scale: f32 = 1.0) -> Ui needs { Machine } {
     u
 }
 /// How large Windows shows things, 1.5 for 150 %.
-pub fn ui_scale() -> f32 needs { Os } { std.f32.max(Os.inch().to_f32() / 96.0f32, 1.0) }
+pub fn ui_scale() -> f32 needs { Os } { if std.os.target() is .Windows { std.f32.max(OsWindows.inch().to_f32() / 96.0f32, 1.0) } else { 1.0f32 } }
 
 /// Makes the page as large as the inside of the window, so that a larger window shows more and not larger things.
 pub fn Game.fill_window(mut g: Game, scale: f32 = 1.0) {

@@ -1,0 +1,180 @@
+/// Where Vulkan comes from and what it draws into, on Windows and on Android. A phone takes the window away when the game goes out of sight and gives
+/// another one later; everything else on the card stays.
+namespace games
+
+/// The address of the function that finds all others, or 0.
+priv fn card_door() -> u64 needs { Card } {
+    match std.os.target() {
+        .Windows => card_door_windows()
+        .Linux => Card.find_in_on_phone(Card.library_on_phone(c"libvulkan.so", 2i32), c"vkGetInstanceProcAddr")
+        _ => 0
+    }
+}
+priv fn card_door_windows() -> u64 needs { Card } {
+    let library = Card.library(c"vulkan-1.dll")
+    if library == 0 { 0 } else { Card.find_in(library, c"vkGetInstanceProcAddr") }
+}
+
+/// What a window is for the card.
+priv fn card_surface(mut d: Desk, v: Vk, window: u64, module: u64) -> u64 needs { Card, std.Unsafe } {
+    let out = d.block(8, 0u32)
+    if std.os.target() is .Windows {
+        let look = d.block(40, 1000009000u32)
+        put_long(look + 24, module)
+        put_long(look + 32, window)
+        good(Card.c4(vk(v, c"vkCreateWin32SurfaceKHR"), v.instance, look, 0, out))
+    } else {
+        let look = d.block(32, 1000008000u32)
+        put_long(look + 24, window)
+        good(Card.c4(vk(v, c"vkCreateAndroidSurfaceKHR"), v.instance, look, 0, out))
+    }
+    get_long(out)
+}
+
+/// Whether the window got another size without Vulkan saying so, as when a phone is turned.
+priv fn card_other_size(p: Painter) -> bool needs { Card } {
+    if std.os.target() is .Linux {
+        if p.pages.chain == 0 { return false }
+        return Card.window_wide(p.window).to_u32() != p.pages.w || Card.window_high(p.window).to_u32() != p.pages.h
+    }
+    false
+}
+
+/// The images of the window at its present size. False while it has none, such as when it is minimised.
+priv fn card_make_pages(mut p: Painter) -> bool needs { Card, std.Unsafe } {
+    let v = p.v
+    let _ = Card.c1(vk(v, c"vkDeviceWaitIdle"), v.device)
+    p.desk.used = 0
+    let facts = p.desk.block(56, 0u32)
+    good(Card.c3(vk(v, c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"), p.physical, p.surface, facts))
+    let (w, h) = (get(facts + 8), get(facts + 12))
+    if w == 0u32 || h == 0u32 { return false }
+    let count = p.desk.block(8, 0u32)
+    put(count, 16u32)
+    let ways = p.desk.block(64, 0u32)
+    let _ = Card.c4(vk(v, c"vkGetPhysicalDeviceSurfacePresentModesKHR"), p.physical, p.surface, count, ways)
+    // 2 waits for the screen, and every card has it. 0 never waits.
+    let way = 2u32
+    if !p.waits { for i in 0u64..get(count).to_u64() { if get(ways + i * 4) == 0u32 { way = 0u32 } } }
+    let old = p.pages.chain
+    let order = p.desk.block(104, 1000001000u32)
+    put_long(order + 24, p.surface)
+    let images = get(facts) + 1u32
+    let most = get(facts + 4)
+    put(order + 32, if most > 0u32 && images > most { most } else { images })
+    put(order + 36, p.format)
+    put(order + 40, p.space)
+    put(order + 44, w)
+    put(order + 48, h)
+    put(order + 52, 1u32)
+    put(order + 56, 0x11u32)
+    // Android turns the picture with the phone when it is told that it comes upright.
+    put(order + 80, if get(facts + 36) & 1u32 == 1u32 { 1u32 } else { get(facts + 40) })
+    // Not see-through, or whatever the window wants.
+    let covers = get(facts + 44)
+    put(order + 84, if covers & 1u32 == 1u32 { 1u32 } else if covers & 8u32 == 8u32 { 8u32 } else { covers & (~covers + 1u32) })
+    put(order + 88, way)
+    put(order + 92, 1u32)
+    put_long(order + 96, old)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(v, c"vkCreateSwapchainKHR"), v.device, order, 0, out))
+    let chain = get_long(out)
+    card_forget_pages(mut p)
+    put(count, 16u32)
+    let all = p.desk.block(128, 0u32)
+    good(Card.c4(vk(v, c"vkGetSwapchainImagesKHR"), v.device, chain, count, all))
+    let pages = Pages { chain, w, h }
+    for i in 0u64..get(count).to_u64() {
+        let image = get_long(all + i * 8)
+        let view = card_image_view(mut p, image, p.format)
+        let view_at = p.desk.long(view)
+        let frame = p.desk.block(64, 37u32)
+        put_long(frame + 24, p.pass)
+        put(frame + 32, 1u32)
+        put_long(frame + 40, view_at)
+        put(frame + 48, w)
+        put(frame + 52, h)
+        put(frame + 56, 1u32)
+        good(Card.c4(vk(v, c"vkCreateFramebuffer"), v.device, frame, 0, out))
+        pages.images.push(image)
+        pages.views.push(view)
+        pages.frames.push(get_long(out))
+        pages.done.push(card_semaphore(mut p))
+    }
+    p.pages = pages
+    true
+}
+
+priv fn card_forget_pages(mut p: Painter) needs { Card } {
+    let v = p.v
+    solid_forget(mut p)
+    for f in p.pages.frames { let _ = Card.c3(vk(v, c"vkDestroyFramebuffer"), v.device, f, 0) }
+    for i in p.pages.views { let _ = Card.c3(vk(v, c"vkDestroyImageView"), v.device, i, 0) }
+    for s in p.pages.done { let _ = Card.c3(vk(v, c"vkDestroySemaphore"), v.device, s, 0) }
+    if p.pages.chain != 0 { let _ = Card.c3(vk(v, c"vkDestroySwapchainKHR"), v.device, p.pages.chain, 0) }
+    p.pages = Pages {}
+}
+
+/// The three things that phones ask for: the window goes, another one comes, and the end.
+priv fn card_leave_window(mut p: Painter) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_leave_window(mut p), _ => card_window_goes(mut p) } }
+priv fn card_take_window(mut p: Painter, window: u64) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_take_window(mut p, window), _ => card_window_comes(mut p, window) } }
+priv fn card_end(mut p: Painter) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_end(mut p), _ => card_gives_back(mut p) } }
+
+/// The window goes. Until the next one, `show` draws nothing.
+priv fn card_window_goes(mut p: Painter) needs { Card, std.Unsafe } {
+    if p.surface == 0 { return }
+    p.rest()
+    card_forget_pages(mut p)
+    let _ = Card.c3(vk(p.v, c"vkDestroySurfaceKHR"), p.v.instance, p.surface, 0)
+    p.surface = 0
+    p.window = 0
+}
+
+priv fn card_window_comes(mut p: Painter, window: u64) needs { Card, std.Unsafe } {
+    p.desk.used = 0
+    p.surface = card_surface(mut p.desk, p.v, window, 0)
+    p.window = window
+    // Vulkan wants to be asked before a surface is drawn into.
+    p.desk.used = 0
+    let shows = p.desk.block(8, 0u32)
+    let _ = Card.c4(vk(p.v, c"vkGetPhysicalDeviceSurfaceSupportKHR"), p.physical, p.family.to_u64(), p.surface, shows)
+}
+
+/// Gives everything back. The painter is of no use after this.
+priv fn card_gives_back(mut p: Painter) needs { Card, std.Unsafe } {
+    p.rest()
+    for n in 0..p.sheets.len() { p.drop_sheet(Sheet { n: n.to_u32(), w: 0u32, h: 0u32 }) }
+    card_window_goes(mut p)
+    // What is left goes with the device.
+    let _ = Card.c2(vk(p.v, c"vkDestroyDevice"), p.v.device, 0)
+    let _ = Card.c2(vk(p.v, c"vkDestroyInstance"), p.v.instance, 0)
+}
+
+priv fn card_image_view(mut p: Painter, image: u64, format: u32) -> u64 needs { Card, std.Unsafe } {
+    let order = p.desk.block(80, 15u32)
+    put_long(order + 24, image)
+    put(order + 32, 1u32)
+    put(order + 36, format)
+    put(order + 56, 1u32)
+    put(order + 64, 1u32)
+    put(order + 72, 1u32)
+    let out = p.desk.block(8, 0u32)
+    good(Card.c4(vk(p.v, c"vkCreateImageView"), p.v.device, order, 0, out))
+    get_long(out)
+}
+
+/// An image goes over from one use to another.
+priv fn card_turn_image(mut p: Painter, orders: u64, image: u64, from: (u32, u32, u32), to: (u32, u32, u32)) needs { Card, std.Unsafe } {
+    let b = p.desk.block(72, 45u32)
+    put(b + 16, from.1)
+    put(b + 20, to.1)
+    put(b + 24, from.0)
+    put(b + 28, to.0)
+    put(b + 32, 0xffffffffu32)
+    put(b + 36, 0xffffffffu32)
+    put_long(b + 40, image)
+    put(b + 48, 1u32)
+    put(b + 56, 1u32)
+    put(b + 64, 1u32)
+    let _ = Card.c10(p.v.barrier, orders, from.2.to_u64(), to.2.to_u64(), 0, 0, 0, 0, 0, 1, b)
+}

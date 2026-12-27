@@ -5,3 +5,4 @@ target/
 *.png
 rival-bevy-own/
 .godot/
+__pycache__/

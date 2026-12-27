@@ -63,7 +63,8 @@ pub fn Game.start(title: str, w: u32 = 1280, h: u32 = 720) -> Game needs { Machi
 pub fn Game.posing(g: Game) -> bool { g.kit.shot_to != "" }
 
 /// The first place where a file lies.
-priv fn start_file(name: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env } {
+priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } {
+    if on_phone() { return os_file(name) }
     let places: Vec<str> = [name.clone(), "assets/$name"]
     if std.os.argv0_bytes() is .Some(own) {
         let path = own.to_str() ?? ""
@@ -78,6 +79,9 @@ priv fn start_file(name: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env
     }
     .None
 }
+
+/// A file of the game as it is, found in the same places as pictures and sounds. On a phone it comes out of the app.
+pub fn Game.file(g: Game, name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } { start_file(name) }
 
 /// A PNG file as a sheet of its own. `soft: false` as the second word keeps the dots of pixel art hard. Cut it with `cell` or `cut`, or draw all of it: `g.draw(hero.at(x, y))`.
 pub fn Game.image(mut g: Game, name: str, soft: bool = true) -> Cut needs { Machine } {
@@ -105,7 +109,7 @@ pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } {
 
 /// A sound that was worked out with `Sound.make`.
 pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
-    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() { .Nowhere } else { .Loudspeakers })) }
+    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() || on_phone() { .Nowhere } else { .Loudspeakers })) }
     g.kit.speakers[0].add(sound)
 }
 

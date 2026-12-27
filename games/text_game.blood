@@ -9,8 +9,6 @@
 /// no font of the game has, one of Windows is taken from the next picture on; a game that has to look the same everywhere names its own with `fallback`.
 namespace games
 
-/// The font of the words, as long as the game brings none.
-const START_FONT: str = "C:/Windows/Fonts/segoeui.ttf"
 const START_PAGE: u32 = 1024
 /// Fonts of Windows, and for which scripts (`UNI_WHAT`) each is asked: the first is for coloured emoji, the last for all other signs.
 const TEXT_SYSTEM: [str; 11] = ["seguiemj.ttf", "YuGothR.ttc", "msyh.ttc", "malgun.ttf", "LeelawUI.ttf", "Nirmala.ttc", "segoeui.ttf", "mmrtext.ttf", "ebrima.ttf", "himalaya.ttf", "seguisym.ttf"]
@@ -49,7 +47,7 @@ priv fn game_font(mut g: Game, name: str) -> Option<u64> needs { Machine } {
 
 /// The first font of the game, or else one of Windows.
 priv fn game_style(mut g: Game) -> Option<TextStyle> needs { Machine } {
-    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
+    if g.kit.style is .None && !g.kit.no_font { if g.font(os_font(), 28.0) is .None { g.kit.no_font = true } }
     g.kit.style
 }
 

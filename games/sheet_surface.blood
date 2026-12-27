@@ -69,6 +69,8 @@ pub fn Painter.add_surface(mut p: Painter, image: Image, wrap: Wrap = Wrap {}) -
 priv fn surface_edge(e: Edge) -> u32 { match e { .Again => 0u32, .Mirror => 1u32, .Stay => 2u32 } }
 
 priv fn surface_reads(mut p: Painter, wrap: Wrap) -> u64 needs { Card, std.Unsafe } {
+    // Not yet on the iPhone: there a surface is read as a sheet.
+    if std.os.target() is .MacOs { return if wrap.soft { p.smooth } else { p.crisp } }
     let key = surface_edge(wrap.across) | (surface_edge(wrap.down) << 2u32) | (if wrap.soft { 16u32 } else { 0u32 })
     for r in p.surfaces.reads { if r.0 == key { return r.1 } }
     p.desk.used = 0

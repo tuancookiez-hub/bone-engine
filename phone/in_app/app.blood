@@ -1,0 +1,38 @@
+/// A game inside a page of an app: the app's own title, points and buttons around the coins of examples/hello. See ../README.md.
+namespace app
+
+pub struct State { menu: bool = false, coins: str = "0", over: bool = false }
+
+pub enum Msg { Menu, Again, Game(bone.CanvasNews) }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: bone.Cmds<Msg>) {
+    match move msg {
+        .Menu => { s.menu = !s.menu }
+        .Again => {
+            cmds.canvas_say("page/game", "again")
+            s.menu = false
+        }
+        .Game(news) => match move news {
+            .Says { text } => { if text.starts_with("coins ") { s.coins = text[6..text.len()].clone() } }
+            .Ended => { s.over = true }
+            .Failed { why } => { s.coins = why.clone() }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: bone.View<Msg>) {
+    let button = bone.Style { padding: 14.0, radius: 12.0, background: bone.rgb(0xDC1F3A), color: bone.WHITE }
+    v.col("page", bone.Style { flex: 1.0, background: bone.rgb(0x14161C), gap: 12.0, padding: 16.0, padding_top: v.env.top + 12.0, padding_bottom: v.env.bottom + 12.0 }) { mut v =>
+        v.row("head", bone.Style { justify: .Between, align: .Center }) { mut v =>
+            v.text("coins", if s.over { "The game is over" } else { "Coins: ${s.coins}" }, bone.Style { font_size: 28.0, weight: .Bold, color: bone.WHITE })
+            v.button("menu", if s.menu { "Go on" } else { "Menu" }, .Menu, button)
+        }
+        v.canvas("game", !s.menu, bone.Style { flex: 1.0, radius: 16.0 }) { move news => .Game(move news) }
+        if s.menu { v.button("again", "Start again", .Again, button) }
+    }
+}
+
+/// The game makes its own sound.
+pub struct Sound {}
+pub fn Sound.new() -> Sound { Sound {} }
+pub fn Sound.step(mut s: Sound, knobs: [f32; 64]) -> (f32, f32) { (0.0, 0.0) }

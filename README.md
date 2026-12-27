@@ -3,7 +3,7 @@
 **A 2D and 3D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to Windows and to the graphics
 card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
-Early work. It runs on Windows with a Vulkan graphics card. Phones, inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) screen, are the plan and not there yet.
+Early work. It runs on Windows with a Vulkan graphics card. Phones, inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) screen, compile for Android and the iPhone but have not run on one yet: see [phone/README.md](phone/README.md).
 
 ## A whole game
 

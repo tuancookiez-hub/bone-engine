@@ -58,7 +58,7 @@ priv const DESK_ORDERS: u64 = 2048
 /// Opens the way to the loudspeakers. Does not wait for the device, which may take half a second.
 pub fn Speaker.open(to: SoundTo = .Loudspeakers, voices: u64 = 64) -> Speaker needs { Audio, std.Unsafe } {
     let s = Speaker { mixer: Mixer.new(voices), passed: std.perf.now_ns() }
-    if to == .Nowhere { return s }
+    if to == .Nowhere || !(std.os.target() is .Windows) { return s }
     s.room = s.mixer.slots()
     let at = Audio.sound_room(1, DESK_LIST + s.room * std.mem.size_of<SoundSeen>() + DESK_ORDERS * std.mem.size_of<SoundOrder>())
     if at == 0 { return s }
@@ -94,6 +94,7 @@ priv fn speaker_pack(mut s: Speaker) needs { Audio, std.Unsafe } {
 
 /// Once for each picture: hands over what the game asked for, and learns what plays. Hardly takes any time.
 pub fn Speaker.feed(mut s: Speaker) needs { Audio, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
     if s.desk == 0 { speaker_pass(mut s, std.perf.now_ns()); return }
     let d = s.desk
     if s.fresh.len() > 0 { speaker_pack(mut s) }
@@ -121,6 +122,7 @@ pub fn Speaker.feed(mut s: Speaker) needs { Audio, std.Unsafe } {
 
 /// Lets the sound fade within a few hundredths of a second, and ends the thread.
 pub fn Speaker.close(mut s: Speaker) needs { Audio, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
     let d = s.desk
     if d == 0 { return }
     s.desk = 0
@@ -242,6 +244,7 @@ struct SoundLine {
 priv fn sound_head(room: u64, n: u64) -> u64 { room + SOUND_HEADS + n * 48 }
 
 fn SoundLine.connect(mut s: SoundLine, now: u64) needs { Audio, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
     s.ask = now + 2000000000
     if s.room == 0 { s.room = Audio.sound_room(1, SOUND_DOTS + SOUND_BUFFERS * SOUND_BUFFER * 4) }
     let r = s.room
@@ -275,6 +278,7 @@ fn SoundLine.lose(mut s: SoundLine, now: u64) needs { Audio } {
 }
 
 fn SoundLine.hang_up(mut s: SoundLine) needs { Audio } {
+    if !(std.os.target() is .Windows) { return }
     if s.line == 0 { return }
     let _ = Audio.sound_reset(s.line)
     let good = true
@@ -292,6 +296,7 @@ fn SoundLine.busy(mut s: SoundLine) -> bool needs { std.Unsafe } {
 
 /// Sends what is due.
 fn SoundLine.feed(mut s: SoundLine, mut m: Mixer) needs { Audio, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return }
     let now = std.perf.now_ns()
     if s.line == 0 && now >= s.ask {
         s.connect(now)

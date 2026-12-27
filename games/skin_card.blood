@@ -104,6 +104,8 @@ struct SkinCard {
 
 /// Brings a part to the card and gives its number.
 priv fn skin_shape(mut p: Painter, part: ModelPart, paint: Paint) -> u64 needs { Card, std.Unsafe } {
+    // Figures with bones are not drawn on the iPhone yet.
+    if std.os.target() is .MacOs { return 0 }
     if !p.solids.ready { solid_begin(mut p) }
     if !p.solids.skins.ready { skin_begin(mut p) }
     let corners = card_room(mut p, Room {}, part.mesh.corners.len() * 32, 0x80u32)

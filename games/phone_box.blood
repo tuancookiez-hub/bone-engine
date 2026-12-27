@@ -1,0 +1,296 @@
+/// Phones: a game runs on a thread of its own, so that its loop can be the same as on the PC. The phone's own thread hears of fingers, of turning and of
+/// going to the background, and puts them into a box. The game takes them out in `next`.
+///
+/// This file is the box and the game's side of it. The phone's side is `android_door.blood` and `iphone_door.blood`. A game may also live in a view of an
+/// app; then both can send each other words:
+///
+///     for word in g.heard() { if word == "again" { restart(mut w) } }      // from the app, in the order they came
+///     g.say("score 120")                                                   // to the app
+namespace games
+
+/// What the phone's thread tells. `what` is one of the numbers below; `x` and `y` are dots of the screen.
+@derive(Copy)
+pub struct PhoneNews { pub what: u32, pub id: u32 = 0, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+pub const PHONE_DOWN: u32 = 0
+pub const PHONE_MOVE: u32 = 1
+pub const PHONE_UP: u32 = 2
+pub const PHONE_LOST: u32 = 3
+/// `id` is a key as in `keys.blood` or a button as in `pads.blood`, `x` is 1 when it goes down.
+pub const PHONE_KEY: u32 = 4
+pub const PHONE_PAD: u32 = 5
+/// `id` 0 is the left stick, 1 the right one, 2 both triggers.
+pub const PHONE_STICK: u32 = 6
+
+/// Taken as a whole by one thread at a time, never for longer than it takes to read or write it.
+pub struct PhoneBox {
+    /// What the card draws into: a window of Android, or a layer of the iPhone. 0 while there is none.
+    pub window: u64 = 0
+    /// The one that the game uses now. The phone may take a window away only when this is another one.
+    pub holds: u64 = 0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub edges: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// Seen, and not covered by something else.
+    pub front: bool = false
+    pub quit: bool = false
+    /// The game's thread is over.
+    pub ended: bool = false
+    /// The game is the whole app, and not a view in one.
+    pub alone: bool = false
+    pub news: Vec<PhoneNews> = []
+    pub to_game: Vec<str> = []
+    pub to_app: Vec<str> = []
+    /// Android: where the files of the game are.
+    pub files: u64 = 0
+    /// Android: the page of the whole app, to close it when the game ends by itself.
+    pub page: u64 = 0
+    /// The function of C that runs the game.
+    pub play: u64 = 0
+    /// A game in a view of an app: whom to call when there are words for the app, and what with. `heard` is the memory of the last words given out.
+    pub call: u64 = 0
+    pub call_with: u64 = 0
+    pub heard: u64 = 0
+    /// The view of the iPhone.
+    pub view: u64 = 0
+}
+
+pub fn phone_box_new(alone: bool) -> u64 { std.hot.box_new_shared<PhoneBox>(PhoneBox { alone }) }
+
+/// Waits until the other thread has put it back.
+pub fn phone_take(box: u64) -> PhoneBox needs { Os } {
+    loop {
+        if std.hot.try_box_take<PhoneBox>(box) is .Some(b) { return move b }
+        os_pause(1u32)
+    }
+}
+pub fn phone_put(box: u64, move b: PhoneBox) { std.hot.box_put<PhoneBox>(box, move b) }
+
+pub fn phone_tell(box: u64, news: PhoneNews) needs { Os } {
+    let b = phone_take(box)
+    // Nobody reads while the game loads. What a finger did then is of no use later.
+    if b.news.len() < 1024 { b.news.push(news) }
+    phone_put(box, move b)
+}
+pub fn phone_front(box: u64, on: bool) needs { Os } { let b = phone_take(box); b.front = on; phone_put(box, move b) }
+pub fn phone_size(box: u64, w: f32, h: f32) needs { Os } { let b = phone_take(box); b.w = w; b.h = h; phone_put(box, move b) }
+pub fn phone_edges(box: u64, edges: [f32; 4]) needs { Os } { let b = phone_take(box); b.edges = edges; phone_put(box, move b) }
+
+/// Gives the game something to draw into, or with 0 takes it away. Then it waits until the game has let go, two seconds at most.
+pub fn phone_window(box: u64, window: u64) needs { Os } {
+    let b = phone_take(box)
+    let before = b.holds
+    b.window = window
+    phone_put(box, move b)
+    if before == 0 || before == window { return }
+    for _ in 0..1000 {
+        let b = phone_take(box)
+        let free = b.holds != before || b.ended
+        phone_put(box, move b)
+        if free { return }
+        os_pause(2u32)
+    }
+}
+
+/// Words for the game, and what it said.
+pub fn phone_say(box: u64, words: str) needs { Os } { let b = phone_take(box); b.to_game.push(words.clone()); phone_put(box, move b) }
+pub fn phone_said(box: u64) -> Vec<str> needs { Os } {
+    let b = phone_take(box)
+    let out = std.mem.take(mut b.to_app)
+    phone_put(box, move b)
+    out
+}
+
+/// Ends the game: its `next` gives false. True once its thread is over and the box is gone, false when it takes longer than two seconds.
+pub fn phone_end(box: u64) -> bool needs { Os } {
+    let b = phone_take(box)
+    b.quit = true
+    b.window = 0
+    phone_put(box, move b)
+    for _ in 0..1000 {
+        let b = phone_take(box)
+        let over = b.ended
+        phone_put(box, move b)
+        if over { std.hot.box_drop<PhoneBox>(box); return true }
+        os_pause(2u32)
+    }
+    false
+}
+
+/// The last thing that a game's thread does.
+pub fn phone_ended(box: u64) needs { Os } {
+    let b = phone_take(box)
+    let page = if b.quit { 0 } else { b.page }
+    // Before the box is given back, because it may be gone right after that.
+    if page != 0 { if std.os.target() is .Linux { android_page_end(page) } }
+    // In an app: the sign 1 says that it is over. Not when the app ended it.
+    let (call, with) = if b.quit { (0u64, 0u64) } else { (b.call, b.call_with) }
+    if call != 0 { b.to_app.push("\u{1}") }
+    b.ended = true
+    b.holds = 0
+    phone_put(box, move b)
+    phone_calls(call, with)
+}
+
+/// A text as C wants it, with a zero at its end, and one from C.
+priv fn phone_text(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) { out.push(b) }
+    out.push(0u8)
+    out
+}
+priv fn phone_words(at: u64) -> str needs { std.Unsafe } {
+    let b = std.bytes.Bytes.new()
+    if at == 0 { return "" }
+    for i in 0u64..4096 {
+        let c = std.ffi.Ptr.from_raw<u8>(at + i).read()
+        if c == 0u8 { break }
+        b.push_byte(c)
+    }
+    b.to_str() ?? ""
+}
+
+/// The box of this game. The door writes its number into the program's settings before it starts the game's thread, so there is one game at a time.
+pub const PHONE_BOX_NAME: std.ffi.CStr = c"BONE_GAME"
+/// In the same way the folder for what a game keeps.
+const PHONE_HOME_NAME: std.ffi.CStr = c"BONE_HOME"
+pub fn phone_box() -> u64 needs { Os, std.Unsafe } {
+    let at: u64 = match std.os.target() { .Linux => android_setting(PHONE_BOX_NAME), .MacOs => iphone_setting(PHONE_BOX_NAME), _ => 0 }
+    let n: u64 = 0
+    if at == 0 { return 0 }
+    for i in 0u64..20 {
+        let c = std.ffi.Ptr.from_raw<u8>(at + i).read()
+        if c < 48u8 || c > 57u8 { break }
+        n = n * 10 + (c - 48u8).to_u64()
+    }
+    n
+}
+
+/// Waits for the first window. A game that is closed before that never begins.
+priv fn phone_open() -> OsState needs { Os, std.Unsafe } {
+    let box = phone_box()
+    assert box != 0
+    loop {
+        let b = phone_take(box)
+        let (window, w, h, edges, quit) = (b.window, b.w, b.h, b.edges, b.quit)
+        let ready = !quit && window != 0 && w > 0.0f32
+        if ready { b.holds = window }
+        phone_put(box, move b)
+        if ready { return OsState { box, window, w, h, edges } }
+        if quit { phone_ended(box); phone_leave() }
+        os_pause(4u32)
+    }
+}
+/// Ends this thread.
+priv fn phone_leave() needs { Os } { match std.os.target() { .Linux => android_leave(), .MacOs => iphone_leave(), _ => {} } }
+
+priv fn phone_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
+    let box = g.os.box
+    loop {
+        let b = phone_take(box)
+        let (window, front, quit) = (b.window, b.front, b.quit)
+        g.os.edges = b.edges
+        if b.w > 0.0f32 { g.os.w = b.w; g.os.h = b.h }
+        std.mem.swap(mut g.os.news, mut b.news)
+        for s in b.to_game { g.os.says.push(s.clone()) }
+        b.to_game.clear()
+        phone_put(box, move b)
+        if quit {
+            os_sound_end(mut g.os.sound)
+            card_end(mut g.painter)
+            g.kit.done = true
+            return false
+        }
+        if window != g.os.window {
+            // The phone waits for this before it takes the old window away.
+            card_leave_window(mut g.painter)
+            let b = phone_take(box)
+            // It may have changed once more in the meantime.
+            window = b.window
+            b.holds = window
+            phone_put(box, move b)
+            g.os.window = window
+            if window != 0 { card_take_window(mut g.painter, window) }
+        }
+        if front && window != 0 { break }
+        g.os.news.clear()
+        if !g.os.away {
+            g.os.away = true
+            g.os.away_at = std.perf.now_ns()
+            g.keys.let_go()
+            fingers_let_go(mut g)
+            os_sound_end(mut g.os.sound)
+            g.leaving = true
+            return true
+        }
+        os_pause(40u32)
+    }
+    if g.os.away {
+        g.os.away = false
+        g.came_back = true
+        // The time away does not count.
+        let gone = std.perf.now_ns() - g.os.away_at
+        g.began += gone
+        g.last += gone
+    }
+    // What the card draws on has the size of the screen; Android says so by itself.
+    if std.os.target() is .MacOs { metal_size(mut g.painter, g.os.w.to_u32(), g.os.h.to_u32()) }
+    pad_next(mut g.pads[0])
+    for i in 0..g.os.news.len() { phone_one(mut g, g.os.news[i]) }
+    g.os.news.clear()
+    true
+}
+
+priv fn phone_one(mut g: Game, n: PhoneNews) {
+    if n.what <= PHONE_LOST {
+        let (x, y) = page_place(g, n.x, n.y, g.os.w, g.os.h)
+        finger_news(mut g, n.id, n.what, x, y)
+        // The first finger is the left mouse button too.
+        if n.id == g.touch_id && n.what != PHONE_MOVE && !finger_taken(g, n.id) { g.keys.turn(MOUSE_LEFT, n.what == PHONE_DOWN) }
+    } else if n.what == PHONE_KEY {
+        g.keys.turn(n.id, n.x > 0.0f32)
+        if n.x > 0.0f32 { g.key = n.id }
+    } else if n.what == PHONE_PAD {
+        g.pad_in_hand = true
+        pad_turn(mut g.pads[0], n.id, n.x > 0.0f32)
+    } else {
+        g.pads[0].there = true
+        g.pad_in_hand = true
+        if n.id == 0u32 { g.pads[0].x = n.x; g.pads[0].y = n.y }
+        if n.id == 1u32 { g.pads[0].look_x = n.x; g.pads[0].look_y = n.y }
+        if n.id == 2u32 { g.pads[0].trigger_left = n.x; g.pads[0].trigger_right = n.y }
+    }
+}
+
+/// Words that the app around the game sent since they were last asked for. Always none on the PC.
+pub fn Game.heard(mut g: Game) -> Vec<str> { std.mem.take(mut g.os.says) }
+
+/// Words for the app around the game. On the PC, and when the game is the whole app, nobody hears them.
+pub fn Game.say(g: Game, words: str) needs { Os } {
+    if g.os.box == 0 { return }
+    let b = phone_take(g.os.box)
+    if !b.alone { b.to_app.push(words.clone()) }
+    let (call, with) = (b.call, b.call_with)
+    phone_put(g.os.box, move b)
+    phone_calls(call, with)
+}
+
+/// Tells the app that there is something to hear.
+priv fn phone_calls(call: u64, with: u64) needs { Os } {
+    if call == 0 { return }
+    match std.os.target() { .Linux => OsAndroid.tell_app(call, with), .MacOs => OsIphone.tell_app(call, with), _ => {} }
+}
+
+/// The line to a phone's loudspeaker. `ask`: when to try again after it broke.
+struct PhoneSound { line: u64 = 0, room: u64 = 0, sent: u64 = 0, ask: u64 = 0, depth: u64 = 2048, fed: u64 = 0 }
+/// Samples in one piece, and the most and the fewest that wait: 171 and 43 milliseconds.
+const PHONE_PIECE: u64 = 512
+const PHONE_MOST: u64 = 8192
+const PHONE_FEWEST: u64 = 2048
+/// How many samples should wait now: what a picture takes, twice, and one piece more. Quickly up, slowly down.
+priv fn phone_depth(mut s: PhoneSound, now: u64) -> u64 {
+    let step = if s.fed == 0 { 0 } else { (now - s.fed) * 48 / 1000000 }
+    s.fed = now
+    let need = std.num.clamp(step * 2 + PHONE_PIECE, PHONE_FEWEST, PHONE_MOST - PHONE_PIECE)
+    s.depth = if need > s.depth { need } else { s.depth - (s.depth - need) / 256 }
+    s.depth
+}

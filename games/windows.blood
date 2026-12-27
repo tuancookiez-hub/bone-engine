@@ -1,7 +1,7 @@
-/// The window, asked for straight from Windows.
+/// Windows' part of `os.blood`: the window, keys, mouse and game pads, asked for straight from Windows.
 namespace games
 
-pub shareable extern service Os {
+pub shareable extern service OsWindows {
     priv fn aware(how: i64) -> i32 = "SetProcessDpiAwarenessContext";
     priv fn module(name: u64) -> u64 = "GetModuleHandleW";
     priv fn class(c: u64) -> u16 = "RegisterClassExW";
@@ -28,6 +28,9 @@ pub shareable extern service Os {
     priv fn pause(ms: u32) = "Sleep";
     /// XInputGetState at its address: which pad, and where to write its 16 bytes.
     @indirect priv fn pad(f: u64, n: u32, out: u64) -> u32;
+    priv fn pad_library(name: std.ffi.CStr) -> u64 = "LoadLibraryA";
+    priv fn pad_find_in(library: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    priv fn desk(count: u64, size: u64) -> u64 = "calloc";
     priv fn focus() -> u64 = "GetFocus";
     priv fn inch() -> u32 = "GetDpiForSystem";
     priv fn myself() -> u64 = "GetCurrentProcess";
@@ -41,7 +44,7 @@ pub shareable extern service Inside {
     priv fn quit(code: i32) = "PostQuitMessage";
 }
 
-@c_fn("games_window")
+@c_fn("games_window") @target(os = "windows")
 pub fn window_procedure(h: u64, m: u32, w: u64, l: i64) -> i64 {
     provide { Inside } {
         if m == 0x10u32 || m == 0x2u32 { Inside.quit(0i32); return 0i64 }
@@ -57,3 +60,122 @@ priv fn put_text(at: u64, s: str) needs { std.Unsafe } {
     std.ffi.MutPtr.from_raw<u16>(at + i * 2).write(0u16)
 }
 priv fn get_int(at: u64) -> i32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<i32>(at).read() }
+
+priv fn windows_pause(ms: u32) needs { OsWindows } { OsWindows.pause(ms) }
+priv fn windows_close(o: OsState) needs { OsWindows } { let _ = OsWindows.destroy(o.window) }
+
+priv fn windows_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs { OsWindows, std.Unsafe } {
+    let _ = OsWindows.aware(-4i64)
+    let note = OsWindows.desk(1, 8192)
+    let module = OsWindows.module(0)
+    put_text(note + 1024, "BoneEngine")
+    put(note, 80u32)
+    put_long(note + 8, OsWindows.procedure().raw())
+    put_long(note + 24, module)
+    put_long(note + 40, OsWindows.pointer_load(0, 32512))
+    put_long(note + 64, note + 1024)
+    let _ = OsWindows.class(note)
+    put_text(note + 2048, title)
+    // The window is larger than its inside by its frame.
+    put(note + 512, 0u32)
+    put(note + 516, 0u32)
+    put(note + 520, w)
+    put(note + 524, h)
+    let _ = OsWindows.around(note + 512, 0xCF0000u32, 0i32, 0u32)
+    let left = get_int(note + 512)
+    let top = get_int(note + 516)
+    let (ww, hh) = (get_int(note + 520) - left, get_int(note + 524) - top)
+    let window = OsWindows.window(0u32, note + 1024, note + 2048, 0xCF0000u32, 80i32, 60i32, ww, hh, 0, 0, module, 0)
+    assert window != 0
+    let _ = OsWindows.reveal(window, if waits { 1i32 } else { 4i32 })
+    OsState { window, module, note, pads_ask: windows_pads_find() }
+}
+
+/// Everything that happened since the last picture. False once the window is closed.
+priv fn windows_news(mut g: Game) -> bool needs { OsWindows, std.Unsafe } {
+    let (m, window) = (g.os.note, g.os.window)
+    while OsWindows.peek(m, 0, 0u32, 0u32, 1u32) != 0i32 {
+        let (what, w, l) = (get(m + 8), get_long(m + 16), get(m + 24))
+        if what == 0x12u32 { return false }
+        let known = keys_message(mut g.keys, what, w)
+        // While any button is down, the mouse is followed beyond the window.
+        if known && what > 0x200u32 { if g.keys.buttons > 0u32 { let _ = OsWindows.capture(window) } else { let _ = OsWindows.capture_end() } }
+        if what == 0x20Au32 { g.wheel += (w >> 16u64).to_u16().to_i16().to_f32() / 120.0f32 }
+        if what == 0x200u32 || what == 0x201u32 || what == 0x202u32 {
+            let _ = OsWindows.inside(window, m + 512)
+            let (x, y) = ((l & 0xffffu32).to_u16().to_i16().to_f32(), (l >> 16u32).to_u16().to_i16().to_f32())
+            let (px, py) = page_place(g, x, y, get(m + 520).to_f32(), get(m + 524).to_f32())
+            finger_news(mut g, 0u32, if what == 0x201u32 { FINGER_DOWN } else if what == 0x202u32 { FINGER_UP } else { FINGER_MOVE }, px, py)
+        }
+        if what == 0x100u32 { g.key = w.to_u32() }
+        // Alt alone would open the window's menu, and everything would stand still. With F4 it closes the window.
+        if (what == 0x104u32 || what == 0x105u32) && w != 0x73 { continue }
+        // Makes letters of keys, accents included; they come as messages of their own.
+        let _ = OsWindows.letters(m)
+        let _ = OsWindows.dispatch(m)
+    }
+    let listens = OsWindows.focus() == window
+    if g.os.listens && !listens {
+        g.keys.let_go()
+        fingers_let_go(mut g)
+    }
+    g.os.listens = listens
+    // Before other programs while it is played. Otherwise one core that somebody else holds keeps the whole picture waiting: on a PC with 94 % load
+    // that was 256 instead of 136 pictures a second, and none too slow (bench/hitches.py).
+    let first = g.eager || listens
+    if first != g.os.ahead { g.os.ahead = first; let _ = OsWindows.rank(OsWindows.myself(), if first { 0x8000u32 } else { 0x20u32 }) }
+    true
+}
+
+/// Whether a message of Windows was about a key or a mouse button. `w` is the first number that came with it.
+priv fn keys_message(mut k: Keys, what: u32, w: u64) -> bool {
+    typed_message(mut k, what, w)
+    let key = w.to_u32() & 0xffffu32
+    // The two buttons at the side share one message.
+    let side = if (w >> 16u64) & 0xffff == 1 { MOUSE_BACK } else { MOUSE_FORWARD }
+    match what {
+        0x100u32 | 0x104u32 => k.turn(key, true)
+        0x101u32 | 0x105u32 => k.turn(key, false)
+        0x201u32 => k.turn(MOUSE_LEFT, true)
+        0x202u32 => k.turn(MOUSE_LEFT, false)
+        0x204u32 => k.turn(MOUSE_RIGHT, true)
+        0x205u32 => k.turn(MOUSE_RIGHT, false)
+        0x207u32 => k.turn(MOUSE_MIDDLE, true)
+        0x208u32 => k.turn(MOUSE_MIDDLE, false)
+        0x20Bu32 => k.turn(side, true)
+        0x20Cu32 => k.turn(side, false)
+        _ => { return false }
+    }
+    true
+}
+
+/// The address of XInput's question, or 0.
+priv fn windows_pads_find() -> u64 needs { OsWindows } {
+    let library = OsWindows.pad_library(c"xinput1_4.dll")
+    if library == 0 { library = OsWindows.pad_library(c"xinput9_1_0.dll") }
+    if library == 0 { return 0 }
+    OsWindows.pad_find_in(library, c"XInputGetState")
+}
+
+/// Asks all pads. Asking for one that is not there takes long, so that happens only once a second, and for one of them.
+priv fn windows_pads(mut g: Game) needs { OsWindows, std.Unsafe } {
+    let (ask, note, time) = (g.os.pads_ask, g.os.note + 768, g.time)
+    // Pads speak to every program at once: only the one that is played listens.
+    if !g.os.listens {
+        for n in 0u64..4 { g.pads[n] = pad_silent(g.pads[n]) }
+        return
+    }
+    if ask == 0 { return }
+    let due = time >= g.os.pads_next
+    if due { g.os.pads_next = time + 0.25 }
+    let turn = (time * 4.0).to_u64() % 4
+    for n in 0u64..4 {
+        if !g.pads[n].there && !(due && turn == n) { continue }
+        if OsWindows.pad(ask, n.to_u32(), note) != 0u32 {
+            // Pulled out: everything it held is released.
+            g.pads[n] = Pad { before: g.pads[n].now }
+            continue
+        }
+        g.pads[n] = pad_after(g.pads[n], get(note + 4), get(note + 8), get(note + 12))
+    }
+}

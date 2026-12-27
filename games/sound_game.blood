@@ -37,10 +37,10 @@ pub fn Game.doppler(mut g: Game, much: f32) { g.kit.ear.doppler = sound_sane(muc
 priv fn game_hear(mut g: Game) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].listen(g.kit.ear) } }
 
 /// Before each picture: without `listen`, whoever looks also listens.
-priv fn game_sound_next(mut g: Game) needs { Audio, std.Unsafe } {
+priv fn game_sound_next(mut g: Game) needs { Os, Audio, std.Unsafe } {
     if g.kit.speakers.len() == 0 { return }
     if !g.kit.heard { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
-    g.kit.speakers[0].feed()
+    if on_phone() { if !g.os.away { os_sound(mut g.os.sound, mut g.kit.speakers[0].mixer) } } else { g.kit.speakers[0].feed() }
 }
 /// The game is over: the sound fades and its thread ends.
 priv fn game_sound_end(mut g: Game) needs { Audio, std.Unsafe } { if g.kit.speakers.len() > 0 { g.kit.speakers[0].close() } }

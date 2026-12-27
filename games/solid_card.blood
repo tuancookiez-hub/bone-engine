@@ -110,6 +110,7 @@ priv fn solid_dress_again(mut p: Painter, before: Dress) -> Dress needs { Card, 
 }
 
 priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { let n = solid_sheet(p, paint.sheet); metal_model(mut p, mesh, n); return }
     assert mesh.corners.len() > 0 && mesh.order.len() > 0
     let corners = card_room(mut p, Room {}, mesh.corners.len() * 32, 0x80u32)
     let order = card_room(mut p, Room {}, mesh.order.len() * 4, 0x40u32)
@@ -144,6 +145,8 @@ priv fn solid_ball(mesh: Mesh) -> (V3, f32) {
 }
 
 priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
+    // The iPhone has its own way: `metal_solid.blood`.
+    if std.os.target() is .MacOs { p.solids.plain = p.add_sheet([0xffffffffu32], 1u32, 1u32); p.solids.ready = true; return }
     p.solids.bind_order = vk(p.v, c"vkCmdBindIndexBuffer")
     p.solids.draw = vk(p.v, c"vkCmdDrawIndexed")
     // The scene: 0 its numbers, 1 shadows, 2 lamps, 3 and 4 the sky, 5 shade in corners, 6 metres, 7 distances, 8 the raw shade.

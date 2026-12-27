@@ -1,0 +1,154 @@
+/// Android's part of `os.blood`, as far as the game's own thread asks: files from the app's package, sound through AAudio, a rest. No Java and no C.
+/// What Android tells by itself comes through `android_door.blood`.
+namespace games
+
+pub shareable extern service OsAndroid {
+    priv fn nap(us: u32) -> i32 = "usleep";
+    priv fn setting(name: std.ffi.CStr) -> u64 = "getenv";
+    priv fn set_setting(name: std.ffi.CStr, @ptr value: [u8], over: i32) -> i32 = "setenv";
+    priv fn thread_end(value: u64) = "pthread_exit";
+    priv fn thread_begin(mut thread: u64, how: u64, call: u64, with: u64) -> i32 = "pthread_create";
+    priv fn thread_how(how: u64) -> i32 = "pthread_attr_init";
+    priv fn thread_stack(how: u64, bytes: u64) -> i32 = "pthread_attr_setstacksize";
+    priv fn thread_free(how: u64, loose: i32) -> i32 = "pthread_attr_setdetachstate";
+    priv fn room(count: u64, size: u64) -> u64 = "calloc";
+    priv fn give_back(at: u64) = "free";
+    priv fn library(name: std.ffi.CStr, how: i32) -> u64 = "dlopen";
+    priv fn find_in(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+
+    priv fn file_open(files: u64, @ptr name: [u8], how: i32) -> u64 = "AAssetManager_open";
+    priv fn file_long(file: u64) -> i64 = "AAsset_getLength64";
+    priv fn file_read(file: u64, @ptr mut out: [u8], bytes: u64) -> i32 = "AAsset_read";
+    priv fn file_close(file: u64) = "AAsset_close";
+
+    priv fn window_of(env: u64, surface: u64) -> u64 = "ANativeWindow_fromSurface";
+    priv fn window_keep(window: u64) = "ANativeWindow_acquire";
+    priv fn window_drop(window: u64) = "ANativeWindow_release";
+    priv fn window_wide(window: u64) -> i32 = "ANativeWindow_getWidth";
+    priv fn window_high(window: u64) -> i32 = "ANativeWindow_getHeight";
+
+    priv fn page_end(activity: u64) = "ANativeActivity_finish";
+    priv fn my_looper() -> u64 = "ALooper_forThread";
+    priv fn queue_join(queue: u64, looper: u64, id: i32, call: u64, with: u64) = "AInputQueue_attachLooper";
+    priv fn queue_leave(queue: u64) = "AInputQueue_detachLooper";
+    priv fn queue_next(queue: u64, mut event: u64) -> i32 = "AInputQueue_getEvent";
+    priv fn queue_early(queue: u64, event: u64) -> i32 = "AInputQueue_preDispatchEvent";
+    priv fn queue_done(queue: u64, event: u64, used: i32) = "AInputQueue_finishEvent";
+    priv fn event_kind(event: u64) -> i32 = "AInputEvent_getType";
+    priv fn event_source(event: u64) -> i32 = "AInputEvent_getSource";
+    priv fn key_what(event: u64) -> i32 = "AKeyEvent_getAction";
+    priv fn key_code(event: u64) -> i32 = "AKeyEvent_getKeyCode";
+    priv fn move_what(event: u64) -> i32 = "AMotionEvent_getAction";
+    priv fn move_count(event: u64) -> u64 = "AMotionEvent_getPointerCount";
+    priv fn move_id(event: u64, i: u64) -> i32 = "AMotionEvent_getPointerId";
+    priv fn move_x(event: u64, i: u64) -> f32 = "AMotionEvent_getX";
+    priv fn move_y(event: u64, i: u64) -> f32 = "AMotionEvent_getY";
+    priv fn move_axis(event: u64, axis: i32, i: u64) -> f32 = "AMotionEvent_getAxisValue";
+
+    @indirect priv fn tell_app(f: u64, with: u64);
+    priv fn files_of(env: u64, files: u64) -> u64 = "AAssetManager_fromJava";
+
+    /// AAudio, at addresses from its library.
+    @indirect priv fn sound_builder(f: u64, mut out: u64) -> i32;
+    @indirect priv fn sound_set(f: u64, builder: u64, v: i32);
+    @indirect priv fn sound_open(f: u64, builder: u64, mut out: u64) -> i32;
+    @indirect priv fn sound_do(f: u64, stream: u64) -> i32;
+    @indirect priv fn sound_count(f: u64, stream: u64) -> i64;
+    @indirect priv fn sound_write(f: u64, stream: u64, @ptr dots: [i16], frames: i32, wait: i64) -> i32;
+
+    /// Java, through the table of functions that it gives to every thread it knows.
+    @indirect priv fn java1(f: u64, env: u64, a: u64) -> u64;
+    @indirect priv fn java_letters(f: u64, env: u64, text: u64, more: u64) -> u64;
+    @indirect priv fn java_find(f: u64, env: u64, class: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64;
+    @indirect priv fn java_call(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> u64;
+    @indirect priv fn java_float(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> f32;
+
+    @c_symbol("games_android_input") priv fn on_input() -> std.ffi.CFn<fn(i32, i32, u64) -> i32>;
+    @c_symbol("games_android_front") priv fn on_front() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("games_android_back") priv fn on_back() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("games_android_end") priv fn on_end() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("games_android_focus") priv fn on_focus() -> std.ffi.CFn<fn(u64, i32) -> ()>;
+    @c_symbol("games_android_window") priv fn on_window() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("games_android_window_end") priv fn on_window_end() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("games_android_queue") priv fn on_queue() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("games_android_queue_end") priv fn on_queue_end() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("games_android_turned") priv fn on_turned() -> std.ffi.CFn<fn(u64) -> ()>;
+}
+
+priv fn android_pause(ms: u32) needs { OsAndroid } { let _ = OsAndroid.nap(ms * 1000u32) }
+priv fn android_setting(name: std.ffi.CStr) -> u64 needs { OsAndroid } { OsAndroid.setting(name) }
+priv fn android_page_end(activity: u64) needs { OsAndroid } { OsAndroid.page_end(activity) }
+priv fn android_leave() needs { OsAndroid } { OsAndroid.thread_end(0) }
+
+priv fn android_file(name: str) -> Option<Vec<u8>> needs { Os, std.Unsafe } {
+    let box = phone_box()
+    if box == 0 { return .None }
+    let b = phone_take(box)
+    let files = b.files
+    phone_put(box, move b)
+    if files == 0 { return .None }
+    // 3: all of it at once.
+    let file = OsAndroid.file_open(files, phone_text(name).view_of(), 3i32)
+    if file == 0 { return .None }
+    let long = OsAndroid.file_long(file)
+    let out = Vec.filled<u8>(if long > 0i64 { long.to_u64() } else { 0 }, 0u8)
+    let got: u64 = 0
+    while got < out.len() {
+        let left = out.len() - got
+        let n = OsAndroid.file_read(file, mut out[got..], left)
+        if n <= 0i32 { break }
+        got += n.to_u64()
+    }
+    OsAndroid.file_close(file)
+    if got == out.len() { .Some(out) } else { .None }
+}
+
+priv fn android_audio(name: std.ffi.CStr) -> u64 needs { OsAndroid } { OsAndroid.find_in(OsAndroid.library(c"libaaudio.so", 2i32), name) }
+
+/// Pieces of 512 samples, written without waiting. When the headphones are pulled out the stream breaks, and a new one is opened.
+priv fn android_sound(mut s: PhoneSound, mut m: Mixer) needs { OsAndroid } {
+    let now = std.perf.now_ns()
+    let depth = phone_depth(mut s, now)
+    if s.line == 0 {
+        if now < s.ask { return }
+        s.ask = now + 1000000000
+        android_sound_open(mut s)
+        if s.line == 0 { return }
+    }
+    let waits = s.sent.to_i64() - OsAndroid.sound_count(android_audio(c"AAudioStream_getFramesRead"), s.line)
+    let write = android_audio(c"AAudioStream_write")
+    while waits + PHONE_PIECE.to_i64() <= depth.to_i64() {
+        m.mix(PHONE_PIECE)
+        let n = OsAndroid.sound_write(write, s.line, m.out.view_of(), PHONE_PIECE.to_i32(), 0i64)
+        if n < 0i32 { android_sound_end(mut s); return }
+        s.sent += n.to_u64()
+        // It holds less than was asked for.
+        if n < PHONE_PIECE.to_i32() { return }
+        waits += PHONE_PIECE.to_i64()
+    }
+}
+
+priv fn android_sound_open(mut s: PhoneSound) needs { OsAndroid } {
+    if OsAndroid.library(c"libaaudio.so", 2i32) == 0 { return }
+    let (builder, stream): (u64, u64) = (0, 0)
+    if OsAndroid.sound_builder(android_audio(c"AAudio_createStreamBuilder"), mut builder) != 0i32 { return }
+    // Whole numbers of 16 bits, two sides, for a game.
+    OsAndroid.sound_set(android_audio(c"AAudioStreamBuilder_setFormat"), builder, 1i32)
+    OsAndroid.sound_set(android_audio(c"AAudioStreamBuilder_setChannelCount"), builder, 2i32)
+    OsAndroid.sound_set(android_audio(c"AAudioStreamBuilder_setSampleRate"), builder, SOUND_RATE.to_i32())
+    OsAndroid.sound_set(android_audio(c"AAudioStreamBuilder_setUsage"), builder, 14i32)
+    OsAndroid.sound_set(android_audio(c"AAudioStreamBuilder_setBufferCapacityInFrames"), builder, PHONE_MOST.to_i32())
+    let ok = OsAndroid.sound_open(android_audio(c"AAudioStreamBuilder_openStream"), builder, mut stream) == 0i32
+    let _ = OsAndroid.sound_do(android_audio(c"AAudioStreamBuilder_delete"), builder)
+    if !ok { return }
+    OsAndroid.sound_set(android_audio(c"AAudioStream_setBufferSizeInFrames"), stream, PHONE_MOST.to_i32())
+    s.line = stream
+    s.sent = 0
+    if OsAndroid.sound_do(android_audio(c"AAudioStream_requestStart"), stream) != 0i32 { android_sound_end(mut s) }
+}
+
+priv fn android_sound_end(mut s: PhoneSound) needs { OsAndroid } {
+    if s.line != 0 { let _ = OsAndroid.sound_do(android_audio(c"AAudioStream_close"), s.line) }
+    s.line = 0
+    s.fed = 0
+}

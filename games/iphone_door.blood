@@ -1,0 +1,164 @@
+/// How a game begins on the iPhone, and what the iPhone's own thread tells it. `phone/iphone.sh` writes the few lines that call this; a game does not.
+///
+/// `iphone_begin` is for a game that is the whole app. A game inside an app gets a view from `iphone_view`, which that app places like any other: it
+/// hears its own size, its free edges and its fingers.
+namespace games
+
+/// The whole program. `play` is a function of C that runs the game and gets the number of its box.
+pub fn iphone_begin(argc: i32, argv: u64, play: u64) -> i32 needs { Os, std.Unsafe } {
+    let box = phone_box_new(true)
+    let b = phone_take(box)
+    b.play = play
+    phone_put(box, move b)
+    iphone_remember(box)
+    let app = OsIphone.new_class(OsIphone.class(c"UIResponder"), c"BoneGameApp", 0)
+    OsIphone.end_class(app)
+    let scene = OsIphone.new_class(OsIphone.class(c"UIResponder"), c"BoneGameScene", 0)
+    for name in [c"UISceneDelegate", c"UIWindowSceneDelegate"] {
+        let p = OsIphone.protocol(name)
+        if p != 0 { let _ = OsIphone.add_protocol(scene, p) }
+    }
+    iphone_method(scene, c"scene:willConnectToSession:options:", OsIphone.on_scene().raw(), c"v@:@@@")
+    iphone_method(scene, c"sceneDidBecomeActive:", OsIphone.on_front().raw(), c"v@:@")
+    iphone_method(scene, c"sceneWillResignActive:", OsIphone.on_back().raw(), c"v@:@")
+    OsIphone.end_class(scene)
+    // Only the game is on the screen, and a wipe from an edge belongs to the game first.
+    let page = OsIphone.new_class(OsIphone.class(c"UIViewController"), c"BoneGamePage", 0)
+    iphone_method(page, c"prefersStatusBarHidden", OsIphone.on_yes().raw(), c"B@:")
+    iphone_method(page, c"prefersHomeIndicatorAutoHidden", OsIphone.on_yes().raw(), c"B@:")
+    iphone_method(page, c"preferredScreenEdgesDeferringSystemGestures", OsIphone.on_edges().raw(), c"Q@:")
+    OsIphone.end_class(page)
+    let pool = OsIphone.pool()
+    let code = OsIphone.run(argc, argv, 0, iphone_text("BoneGameApp"))
+    OsIphone.pool_end(pool)
+    code
+}
+
+priv fn iphone_method(class: Apple, name: std.ffi.CStr, call: u64, types: std.ffi.CStr) needs { OsIphone } { let _ = OsIphone.add_method(class, OsIphone.word(name), call, types) }
+
+/// So that the game's thread finds its box.
+priv fn iphone_remember(box: u64) needs { OsIphone, std.Unsafe } {
+    let _ = OsIphone.set_setting(PHONE_BOX_NAME, phone_text("$box").view_of(), 1i32)
+    let _ = OsIphone.set_setting(PHONE_HOME_NAME, phone_text(iphone_home()).view_of(), 1i32)
+}
+
+/// Starts the thread that runs a game.
+pub fn iphone_run(box: u64, play: u64) -> bool needs { OsIphone, std.Unsafe } {
+    iphone_remember(box)
+    let how = OsIphone.room(1, 256)
+    let _ = OsIphone.thread_how(how)
+    let _ = OsIphone.thread_stack(how, 8388608)
+    // 2: nobody waits for its end.
+    let _ = OsIphone.thread_free(how, 2i32)
+    let thread: u64 = 0
+    let ok = OsIphone.thread_begin(mut thread, how, play, box) == 0i32
+    OsIphone.give_back(how)
+    ok
+}
+
+/// A view that a game draws into, as an address of a UIView that belongs to the caller. On the phone's main thread.
+pub fn iphone_view(box: u64) -> u64 needs { OsIphone } {
+    if OsIphone.class_if(c"BoneGameView") == 0 {
+        let view = OsIphone.new_class(OsIphone.class(c"UIView"), c"BoneGameView", 0)
+        // Its layer is one that Metal draws into.
+        iphone_method(OsIphone.class_of(view), c"layerClass", OsIphone.on_layer().raw(), c"#@:")
+        iphone_method(view, c"layoutSubviews", OsIphone.on_layout().raw(), c"v@:")
+        iphone_method(view, c"didMoveToWindow", OsIphone.on_layout().raw(), c"v@:")
+        iphone_method(view, c"safeAreaInsetsDidChange", OsIphone.on_layout().raw(), c"v@:")
+        iphone_method(view, c"touchesBegan:withEvent:", OsIphone.on_down().raw(), c"v@:@@")
+        iphone_method(view, c"touchesMoved:withEvent:", OsIphone.on_move().raw(), c"v@:@@")
+        iphone_method(view, c"touchesEnded:withEvent:", OsIphone.on_up().raw(), c"v@:@@")
+        iphone_method(view, c"touchesCancelled:withEvent:", OsIphone.on_lost().raw(), c"v@:@@")
+        OsIphone.end_class(view)
+    }
+    let view = OsIphone.make(OsIphone.class(c"BoneGameView"))
+    OsIphone.set_many(view, true)
+    OsIphone.set_note(view, box.to_i64())
+    view.raw
+}
+
+/// Before the box of a view goes away: what the view hears from now on is for nobody.
+pub fn iphone_view_ends(view: u64) needs { OsIphone } { OsIphone.set_note(Apple { raw: view }, 0i64) }
+
+@c_fn("games_iphone_scene") @target(os = "macos")
+pub fn iphone_on_scene(this: u64, word: u64, scene: u64, session: u64, options: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let box = phone_box()
+        let window = OsIphone.make(OsIphone.class(c"UIWindow"))
+        OsIphone.set_scene(window, Apple { raw: scene })
+        let page = OsIphone.make(OsIphone.class(c"BoneGamePage"))
+        OsIphone.set_view(page, Apple { raw: iphone_view(box) })
+        OsIphone.set_root(window, page)
+        // Beside the music of other apps, and silent when the switch at the side says so.
+        let session = OsIphone.session(OsIphone.class(c"AVAudioSession"))
+        let _ = OsIphone.session_kind(session, iphone_text("AVAudioSessionCategoryAmbient"), 0)
+        let _ = OsIphone.session_on(session, true, 0)
+        OsIphone.stay_awake(OsIphone.app(OsIphone.class(c"UIApplication")), true)
+        OsIphone.show(window)
+        let b = phone_take(box)
+        let play = b.play
+        phone_put(box, move b)
+        let _ = iphone_run(box, play)
+    } }
+}
+
+@c_fn("games_iphone_front") @target(os = "macos")
+pub fn iphone_on_front(this: u64, word: u64, scene: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        // A call may have switched the sound off.
+        let _ = OsIphone.session_on(OsIphone.session(OsIphone.class(c"AVAudioSession")), true, 0)
+        phone_front(phone_box(), true)
+    } }
+}
+@c_fn("games_iphone_back") @target(os = "macos")
+pub fn iphone_on_back(this: u64, word: u64, scene: u64) { provide { std.Unsafe } { provide { Os } { phone_front(phone_box(), false) } } }
+
+/// The view has a size now, or another one.
+@c_fn("games_iphone_layout") @target(os = "macos")
+pub fn iphone_on_layout(this: u64, word: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let view = Apple { raw: this }
+        let box = OsIphone.note(view).to_u64()
+        if box == 0 { return }
+        // Another page of the app lies over it: the game rests, because it has nothing to draw into.
+        if OsIphone.window_of(view) == 0 { phone_window(box, 0); return }
+        let k = OsIphone.sharp(OsIphone.traits(view))
+        if k < 1.0 { k = 1.0 }
+        OsIphone.set_sharp(view, k)
+        let (size, free) = (OsIphone.bounds(view), OsIphone.free_edges(view))
+        phone_size(box, (size.c * k).round().to_f32(), (size.d * k).round().to_f32())
+        phone_edges(box, [(free.b * k).to_f32(), (free.a * k).to_f32(), (free.d * k).to_f32(), (free.c * k).to_f32()])
+        phone_window(box, OsIphone.layer(view).raw)
+    } }
+}
+
+@c_fn("games_iphone_layer") @target(os = "macos")
+pub fn iphone_on_layer(this: u64, word: u64) -> u64 { provide { std.Unsafe } { provide { Os } { OsIphone.class(c"CAMetalLayer").raw } } }
+@c_fn("games_iphone_yes") @target(os = "macos")
+pub fn iphone_on_yes(this: u64, word: u64) -> u64 { 1 }
+/// All four of them.
+@c_fn("games_iphone_edges") @target(os = "macos")
+pub fn iphone_on_edges(this: u64, word: u64) -> u64 { 15 }
+
+@c_fn("games_iphone_down") @target(os = "macos")
+pub fn iphone_on_down(this: u64, word: u64, touches: u64, event: u64) { provide { std.Unsafe } { provide { Os } { iphone_touch(this, touches, PHONE_DOWN) } } }
+@c_fn("games_iphone_move") @target(os = "macos")
+pub fn iphone_on_move(this: u64, word: u64, touches: u64, event: u64) { provide { std.Unsafe } { provide { Os } { iphone_touch(this, touches, PHONE_MOVE) } } }
+@c_fn("games_iphone_up") @target(os = "macos")
+pub fn iphone_on_up(this: u64, word: u64, touches: u64, event: u64) { provide { std.Unsafe } { provide { Os } { iphone_touch(this, touches, PHONE_UP) } } }
+@c_fn("games_iphone_lost") @target(os = "macos")
+pub fn iphone_on_lost(this: u64, word: u64, touches: u64, event: u64) { provide { std.Unsafe } { provide { Os } { iphone_touch(this, touches, PHONE_LOST) } } }
+
+priv fn iphone_touch(this: u64, touches: u64, what: u32) needs { Os } {
+    let view = Apple { raw: this }
+    let box = OsIphone.note(view).to_u64()
+    if box == 0 { return }
+    let k = OsIphone.sharp(OsIphone.traits(view))
+    let all = OsIphone.list(Apple { raw: touches })
+    for i in 0..OsIphone.count(all) {
+        let t = OsIphone.item(all, i)
+        let at = OsIphone.place(t, view)
+        // A touch is the same object until it is lifted, so its address is a number for the finger.
+        phone_tell(box, PhoneNews { what, id: ((t.raw >> 4) & 0x7fffffff).to_u32(), x: (at.x * k).to_f32(), y: (at.y * k).to_f32() })
+    }
+}
