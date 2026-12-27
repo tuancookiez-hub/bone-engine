@@ -1,0 +1,224 @@
+/// Shows a `TextField` and gives it what the player does. The editing itself is in `games/text_field.blood`, the clipboard in `games/text_field_clip.blood`.
+namespace games
+
+/// Something typed since the last picture, in the order it came: a letter, or a key that was pressed or repeats itself because it is held.
+@derive(Copy, Eq, Show)
+pub struct Typed { pub letter: u32 = 0, pub key: u32 = 0, pub shift: bool = false, pub control: bool = false }
+
+const KEY_PAGE_UP: u32 = 0x21
+const KEY_PAGE_DOWN: u32 = 0x22
+const KEY_END: u32 = 0x23
+const KEY_HOME: u32 = 0x24
+
+/// From a message of Windows. A letter beyond the first 65,536, such as an emoji, comes in two halves.
+priv fn typed_message(mut k: Keys, what: u32, w: u64) {
+    if k.typed.len() > 1000 { return }
+    if what == 0x100u32 {
+        // With the right Alt key Windows says Control and Alt, and means neither.
+        k.typed.push(Typed { key: w.to_u32() & 0xffffu32, shift: k.held(KEY_SHIFT), control: k.held(KEY_CONTROL) && !k.held(KEY_ALT) })
+    }
+    if what == 0x102u32 {
+        let c = w.to_u32() & 0xffffu32
+        if c >= 0xd800u32 && c < 0xdc00u32 { k.half = c; return }
+        if c >= 0xdc00u32 && c < 0xe000u32 {
+            if k.half != 0u32 { k.typed.push(Typed { letter: 0x10000u32 + ((k.half - 0xd800u32) << 10u32) + c - 0xdc00u32 }) }
+            k.half = 0u32
+            return
+        }
+        k.half = 0u32
+        if c >= 32u32 && c != 127u32 { k.typed.push(Typed { letter: c }) }
+    }
+}
+
+/// Begins typing into this field, with everything in it selected.
+pub fn TextField.take(mut f: TextField, g: Game) {
+    f.active = true
+    f.choose_all()
+    f.moved = g.time
+}
+
+/// Draws the field, its left upper corner at `x`, `y` and `w` wide, and lets the player type. True when the words changed.
+pub fn TextField.show(mut f: TextField, mut g: Game, x: f32, y: f32, w: f32) -> bool needs { Machine } {
+    let found = field_style(mut g, f.look.style)
+    let .Some(style) = found else { return false }
+    let look = TextLook { size: f.look.size, tint: f.look.tint, wrap: if f.rules.many { w - f.look.inside * 2.0f32 } else { 0.0f32 } }
+    let line = g.kit.texts[0].caret(style, "", look, 0).h
+    let high = if f.look.high > 0.0f32 { f.look.high } else if f.rules.many { line * 4.0f32 + f.look.inside * 2.0f32 } else { line + f.look.inside }
+    let (inner_x, inner_w) = (x + f.look.inside, w - f.look.inside * 2.0f32)
+    let (inner_y, inner_h) = if f.rules.many { (y + f.look.inside, high - f.look.inside * 2.0f32) } else { (y + (high - line) / 2.0f32, line) }
+    f.changed = false
+    f.entered = false
+    f.tabbed = false
+    f.left = false
+
+    field_mouse(mut f, mut g, style, look, TextBox { x, y, w, h: high }, inner_x - f.slid_x, inner_y - f.slid_y)
+    if f.active {
+        let was = f.at
+        for n in 0..g.keys.typed.len() {
+            let t = g.keys.typed[n]
+            field_key(mut f, mut g, style, look, t, inner_h)
+            if !f.active { break }
+        }
+        if f.at != was || f.changed { f.moved = g.time }
+    }
+
+    let shown = field_shown(f)
+    let (at, from) = (field_there(f, f.at), field_there(f, f.from))
+    let c = g.kit.texts[0].caret(style, shown, look, at)
+    let end = g.kit.texts[0].measure(style, shown, look)
+    // The cursor stays in sight.
+    if !f.rules.many {
+        f.slid_x = field_seen(f.slid_x, c.x, c.x + 2.0f32, inner_w)
+        f.slid_x = std.num.min(f.slid_x, std.num.max(end.w + 2.0f32 - inner_w, 0.0f32))
+        f.slid_y = 0.0
+    } else {
+        if f.active && f.moved == g.time { f.slid_y = field_seen(f.slid_y, c.y, c.y + c.h, inner_h) }
+        let over = g.touch.x >= x && g.touch.x < x + w && g.touch.y >= y && g.touch.y < y + high
+        if over && g.wheel != 0.0f32 { f.slid_y -= g.wheel * line * 3.0f32 }
+        f.slid_y = std.num.clamp(f.slid_y, 0.0f32, std.num.max(end.h - inner_h, 0.0f32))
+    }
+    let (tx, ty) = (std.f32.floor(inner_x - f.slid_x + 0.5f32), std.f32.floor(inner_y - f.slid_y + 0.5f32))
+
+    g.box(x + w / 2.0f32, y + high / 2.0f32, w, high, f.look.back, round: f.look.round)
+    g.box(x + w / 2.0f32, y + high / 2.0f32, w, high, if f.active { f.look.rim_active } else { f.look.rim }, round: f.look.round, rim: 1.5)
+    let (left, top, right, bottom) = (inner_x - 1.0f32, inner_y, inner_x + inner_w + 1.0f32, inner_y + inner_h)
+    if f.active && at != from {
+        let boxes: Vec<TextBox> = []
+        g.kit.texts[0].boxes(style, shown, look, std.num.min(at, from), std.num.max(at, from), mut boxes)
+        for b in boxes {
+            let (x0, y0, x1, y1) = (std.num.max(b.x + tx, left), std.num.max(b.y + ty, top), std.num.min(b.x + b.w + tx, right), std.num.min(b.y + b.h + ty, bottom))
+            if x1 > x0 && y1 > y0 { g.box((x0 + x1) / 2.0f32, (y0 + y1) / 2.0f32, x1 - x0, y1 - y0, f.look.mark) }
+        }
+    }
+    let first = g.pictures.len()
+    if shown.len() > 0 { g.write_in(style, shown, tx, ty, look) } else if f.look.hint.len() > 0 {
+        g.write_in(style, f.look.hint, tx, ty, TextLook { tint: text_fade(f.look.tint, 110u32), ..look })
+    }
+    clip_pictures(mut g.pictures, first, left, top, right, bottom)
+    // Half a second on, half a second off, and on while it moves.
+    if f.active && !f.rules.locked && ((g.time - f.moved) * 2.0).to_u64() % 2 == 0 {
+        let (cx, cy) = (c.x + tx, c.y + ty)
+        if cy + c.h > top && cy < bottom { g.box(cx, cy + c.h / 2.0f32, 1.5, c.h * 0.86f32, f.look.tint) }
+    }
+    f.changed
+}
+
+/// Scrolled no further than it takes to see from `low` to `high`.
+priv fn field_seen(slid: f32, low: f32, high: f32, room: f32) -> f32 {
+    let s = slid
+    if s < high - room { s = high - room }
+    if s > low { s = low }
+    if s > 0.0f32 { s } else { 0.0f32 }
+}
+
+priv fn field_style(mut g: Game, wanted: Option<TextStyle>) -> Option<TextStyle> needs { Machine } {
+    if wanted is .Some(s) { return .Some(s) }
+    if g.kit.style is .None && !g.kit.no_font { if g.font(START_FONT, 28.0) is .None { g.kit.no_font = true } }
+    g.kit.style
+}
+
+/// A dot for each letter of a secret.
+priv fn field_shown(f: TextField) -> str {
+    if !f.rules.secret { return f.words.clone() }
+    std.text.repeat("•", std.text.char_count(f.words))
+}
+priv fn field_there(f: TextField, at: u64) -> u64 {
+    if !f.rules.secret { return at }
+    let (i, n): (u64, u64) = (0, 0)
+    while i < at { i += std.text.decode_char(f.words, i).len; n += 3 }
+    n
+}
+priv fn field_back(f: TextField, at: u64) -> u64 {
+    if !f.rules.secret { return at }
+    let i: u64 = 0
+    for _ in 0..at / 3 { if i < f.words.len() { i += std.text.decode_char(f.words, i).len } }
+    i
+}
+
+/// `x`, `y`: where the words begin.
+priv fn field_mouse(mut f: TextField, mut g: Game, style: TextStyle, look: TextLook, all: TextBox, x: f32, y: f32) {
+    let t = g.touch
+    if !t.began && !(f.dragging && t.down) { f.dragging = false; return }
+    if t.began && !(t.x >= all.x && t.x < all.x + all.w && t.y >= all.y && t.y < all.y + all.h) {
+        if f.active { f.active = false; f.left = true }
+        f.dragging = false
+        return
+    }
+    let shown = field_shown(f)
+    let at = field_back(f, g.kit.texts[0].hit(style, shown, look, t.x - x, t.y - y))
+    if !t.began {
+        if at != f.at { f.go(at, true); f.moved = g.time }
+        return
+    }
+    let (a, b) = f.span()
+    let again = f.active && g.time - f.clicked < 0.4 && at >= a && at <= b
+    f.clicks = if again { f.clicks + 1u32 } else { 1u32 }
+    f.clicked = g.time
+    f.active = true
+    f.moved = g.time
+    f.dragging = f.clicks == 1u32
+    f.column = -1.0
+    if f.clicks == 1u32 { f.go(at, g.held(KEY_SHIFT)); return }
+    // Twice: the word. Three times: the line.
+    let (from, to) = if f.clicks == 2u32 { field_word(f.words, at) } else { field_line(f.words, at) }
+    f.go(from)
+    f.go(to, true)
+}
+
+priv fn field_key(mut f: TextField, mut g: Game, style: TextStyle, look: TextLook, t: Typed, high: f32) needs { Machine } {
+    if t.letter != 0u32 {
+        let s = ""
+        s.push_scalar(t.letter)
+        field_put(mut f, s, true)
+        f.column = -1.0
+        return
+    }
+    let up = t.key == KEY_UP || t.key == KEY_PAGE_UP
+    if up || t.key == KEY_DOWN || t.key == KEY_PAGE_DOWN {
+        if !f.rules.many { f.go(if up { 0u64 } else { f.words.len() }, t.shift); return }
+        let c = g.kit.texts[0].caret(style, f.words, look, f.at)
+        if f.column < 0.0f32 { f.column = c.x }
+        let far = if t.key == KEY_UP || t.key == KEY_DOWN { c.h } else { high }
+        let y = c.y + c.h / 2.0f32 + if up { -far } else { far }
+        let x = f.column
+        f.go(if y < 0.0f32 { 0u64 } else { g.kit.texts[0].hit(style, f.words, look, x, y) }, t.shift)
+        f.column = x
+        return
+    }
+    f.column = -1.0
+    if t.key == KEY_LEFT || t.key == KEY_RIGHT {
+        let left = t.key == KEY_LEFT
+        // Without Shift, what is selected is left at that side of it.
+        if f.marked() && !t.shift { let (a, b) = f.span(); f.go(if left { a } else { b }); return }
+        f.go(if left { field_before(f.words, f.at, t.control) } else { field_after(f.words, f.at, t.control) }, t.shift)
+        return
+    }
+    if t.control {
+        match t.key {
+            0x41u32 => { f.choose_all(); return }
+            0x43u32 => { field_copy(mut f, false); return }
+            0x58u32 => { field_copy(mut f, true); return }
+            0x56u32 => { f.type(clip_read()); return }
+            0x5Au32 => { if t.shift { f.redo() } else { f.undo() }; return }
+            0x59u32 => { f.redo(); return }
+            _ => { }
+        }
+    }
+    let (a, b) = field_line(f.words, f.at)
+    match t.key {
+        0x24u32 => f.go(if t.control { 0u64 } else { a }, t.shift)
+        0x23u32 => f.go(if t.control { f.words.len() } else { b }, t.shift)
+        0x08u32 => f.erase(true, t.control)
+        0x2Eu32 => { if t.shift && f.marked() { field_copy(mut f, true) } else { f.erase(false, t.control) } }
+        0x0Du32 => { f.entered = true; if f.rules.many && !t.control { f.type("\n") } }
+        0x09u32 => { f.tabbed = true }
+        0x1Bu32 => { f.active = false; f.left = true }
+        _ => { }
+    }
+}
+
+priv fn field_copy(mut f: TextField, cut: bool) needs { Machine } {
+    if f.rules.secret || !f.marked() { return }
+    clip_write(f.chosen())
+    if cut { f.erase(true) }
+}

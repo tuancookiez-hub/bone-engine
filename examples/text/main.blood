@@ -1,103 +1,33 @@
-/// The example for text, with a font of Windows. A game brings its own font file.
-/// `example_text shot FILE.bmp` draws one second, writes the last picture and ends.
-/// `example_text shot FILE.bmp 5000` does it with that many damage numbers and tells how long writing them took.
-/// A fourth word names another font file.
-/// `example_text try FILE...` only tells which font files can be used.
+/// The example for text. F1 turns the pages; it uses the fonts of Windows, a game brings its own.
+/// `example_text shot FILE.bmp SECONDS PAGE` takes a picture of one page, the first is 0. `example_text try FILE...` only tells which font files can be used.
 namespace example_text
 
-const FONT: str = "C:/Windows/Fonts/segoeui.ttf"
-const STORY: str = "Long texts are broken into lines between words, as wide as the game wants. Names from anywhere: Zoë, Jürgen, Łukasz, Ελένη, Дмитрий.\nA new line starts where the text says so."
-/// Every letter this example writes beyond the plain ones.
-const MORE: str = "ëüŁΕλένηДмитрий"
-
-struct Styles { small: games.TextStyle, plain: games.TextStyle, big: games.TextStyle, hit: games.TextStyle }
-
-fn styles(mut t: games.Text, file: str) -> Styles needs { std.sys.Fs } fails { std.sys.IoError, games.FontError } {
-    let font = t.add(games.Font.read(std.sys.Fs.read(file)?)?)
-    let s = Styles { small: t.style(font, 15.0), plain: t.style(font, 22.0), big: t.style(font, 72.0, 3.0, games.tint(0.25, 0.05, 0.1)), hit: t.style(font, 34.0, 3.0) }
-    t.prepare(s.small, games.TEXT_LETTERS)?
-    t.prepare(s.plain, games.TEXT_LETTERS)?
-    t.prepare(s.plain, MORE)?
-    t.prepare(s.big, "Bone Engine")?
-    t.prepare(s.hit, "0123456789CRITKO!")?
-    s
-}
-
-fn draw(mut g: games.Game, mut t: games.Text, s: Styles, time: f32) {
-    let warm = games.tint(1.0, 0.85, 0.55)
-    t.write(mut g.pictures, s.big, "Bone Engine", 640.0, 20.0, games.TextLook { side: .Middle, tint: games.tint(1.0, 0.55, 0.45), shadow: 5.0 })
-
-    t.write(mut g.pictures, s.small, "Left, 340 wide", 40.0, 150.0, games.TextLook { tint: warm })
-    t.write(mut g.pictures, s.plain, STORY, 40.0, 175.0, games.TextLook { wrap: 340.0 })
-    t.write(mut g.pictures, s.small, "Middle, 340 wide", 640.0, 150.0, games.TextLook { tint: warm, side: .Middle })
-    t.write(mut g.pictures, s.plain, STORY, 640.0, 175.0, games.TextLook { side: .Middle, wrap: 340.0 })
-    t.write(mut g.pictures, s.small, "Right, 340 wide", 1240.0, 150.0, games.TextLook { tint: warm, side: .Right })
-    t.write(mut g.pictures, s.plain, STORY, 1240.0, 175.0, games.TextLook { side: .Right, wrap: 340.0 })
-
-    t.write(mut g.pictures, s.small, "Small text at size 15: the quick brown fox jumps over the lazy dog. 0123456789 (Il1| O0) {} [] @ # % & *", 40.0, 700.0, games.TextLook { tint: games.tint(0.62, 0.66, 0.72), stand: .Bottom })
-    t.write(mut g.pictures, s.hit, "CRIT!", 1100.0, 600.0, games.TextLook { side: .Middle, stand: .Middle, turn: -0.3, tint: games.tint(1.0, 0.8, 0.2) })
-    t.write(mut g.pictures, s.hit, "KO", 180.0, 610.0, games.TextLook { side: .Middle, stand: .Middle, size: 70.0f32 + 12.0f32 * std.f32.sin(time * 5.0f32), tint: games.tint(0.5, 0.85, 1.0) })
-}
-
-/// Numbers that rise and fade, anywhere in a box.
-fn hits(mut g: games.Game, mut t: games.Text, s: Styles, count: u64, time: f32) {
-    for i in 0..count {
-        let n = i.to_f32()
-        let life = std.f32.fract(time * 0.8f32 + n * 0.377f32)
-        let (x, y) = (340.0f32 + 620.0f32 * std.f32.fract(n * 0.618f32), 665.0f32 - 70.0f32 * std.f32.fract(n * 0.755f32) - 50.0f32 * life)
-        let tint = games.tint(1.0, 1.0f32 - 0.6f32 * std.f32.fract(n * 0.31f32), 0.4, 1.0f32 - life * life)
-        t.number(mut g.pictures, s.hit, 7 + i * 7919 % 9990, x, y, games.TextLook { side: .Middle, stand: .Middle, size: 34.0f32 - 14.0f32 * life, tint, still: false })
-    }
-}
+const PAGES: u64 = 1
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let a = std.os.args()
         if a.len() > 1 && a[0] == "try" {
             for i in 1..a.len() {
                 let t = games.Text.new(1024u32, 512u32)
-                let said = try { let _ = styles(mut t, a[i])?; "good" } catch { std.sys.IoError { .. } => "cannot be read", e => "$e" }
+                let said = try { let f = t.add(games.Font.read(std.sys.Fs.read(a[i])?)?); let s = t.style(f, 22.0); t.prepare(s, games.TEXT_LETTERS)?; "good" } catch { std.sys.IoError { .. } => "cannot be read", e => "$e" }
                 std.sys.Stdio.eprintln("${a[i]}: $said")
             }
             return 0u8
         }
-        let shot = a.len() > 1 && a[0] == "shot"
-        let count: u64 = if a.len() > 2 { a[2].parse_u64() ?? 24 } else { 24 }
-        let file = if a.len() > 3 { a[3].clone() } else { FONT.clone() }
-        let t = games.Text.new(1024u32, 512u32)
-        let began = std.perf.now_ns()
-        let got: Option<Styles> = try { .Some(styles(mut t, file)?) } catch {
-            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("the file $file cannot be read"); .None }
-            e => { std.sys.Stdio.eprintln("the font $file cannot be used: $e"); .None }
-        }
-        let .Some(s) = got else { return 1u8 }
-        if shot { std.sys.Stdio.eprintln("font read and letters drawn in ${(std.perf.now_ns() - began) / 1000} us, sheet filled down to row ${t.fresh_to} of ${t.h}") }
-        provide { std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-            let g = games.Game.open("Bone Engine: text", 1280u32, 720u32, !shot)
-            g.back = (0.09, 0.10, 0.13)
-            let (frames, spent, room, grown): (u64, u64, u64, u64) = (0, 0, 0, 0)
-            while g.next() {
-                let time = g.time.to_f32()
-                draw(mut g, mut t, s, time)
-                let from = std.perf.now_ns()
-                hits(mut g, mut t, s, count, time)
-                // The first pictures still take memory for the list.
-                if g.time > 0.3 {
-                    spent += std.perf.now_ns() - from
-                    frames += 1
-                    if room != 0 && g.pictures.cap() != room { grown += 1 }
-                    room = g.pictures.cap()
-                }
-                if t.changed { g.painter.sheet(t.dots.view_of(), t.w, t.h); t.handed_over() }
-                if shot && g.time > 1.0 {
-                    std.sys.Stdio.eprintln("$count numbers in ${spent / frames / 1000} us, ${g.pictures.len()} pictures, list grew $grown times, ${t.failed} letters failed")
-                    if g.shot() is .Some(image) { std.sys.Fs.write(a[1], image.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
-                    break
-                }
-                g.show()
+        let g = games.Game.start("Bone Engine: text")
+        g.back = (0.09, 0.10, 0.13)
+        let page: u64 = if a.len() > 3 { a[3].parse_u64() ?? 0 } else { 0 }
+        let fields = fields_new()
+        while g.next() {
+            if g.pressed(games.KEY_F1) { page = (page + 1) % PAGES }
+            match page {
+                _ => fields_page(mut fields, mut g, g.posing())
             }
-            g.close()
-        } }
-    }
+            g.write("Page ${page + 1} of $PAGES, F1 turns", 40.0, 690.0, size: 16.0, stand: .Bottom, tint: games.tint(0.5, 0.55, 0.6))
+            g.show()
+        }
+        g.close()
+    } }
     0u8
 }

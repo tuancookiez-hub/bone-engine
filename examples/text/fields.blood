@@ -1,0 +1,42 @@
+/// Fields to type into. When the example takes a picture of itself, it types by itself.
+namespace example_text
+
+struct Fields { name: games.TextField, age: games.TextField, word: games.TextField, story: games.TextField, empty: games.TextField, typed: u64 = 0 }
+
+fn fields_new() -> Fields {
+    let f = Fields { name: games.TextField.new("Tuna"), age: games.TextField.new("42"), word: games.TextField.new("secret"), story: games.TextField.new("Once upon a time there was a cat.\nIt liked to sleep in the sun, on the warm stones behind the house, and nobody ever saw it run."), empty: games.TextField.new("") }
+    f.age.rules.only = .Whole
+    f.age.rules.most = 3
+    f.word.rules.secret = true
+    f.story.rules.many = true
+    f.story.look.high = 220.0
+    f.empty.look.hint = "Nothing here yet"
+    f
+}
+
+fn fields_page(mut f: Fields, mut g: games.Game, alone: bool) needs { games.Machine } {
+    if alone {
+        if f.typed == 0 { f.name.take(g) }
+        let say = "Zoë Žižek 🐱"
+        let at = f.typed
+        let i: u64 = 0
+        for c in say.chars() { if i == at { g.keys.typed.push(games.Typed { letter: c }) }; i += 1 }
+        if at == i { for _ in 0u64..2 { g.keys.typed.push(games.Typed { key: games.KEY_LEFT }) } }
+        if at == i + 1 { for _ in 0u64..4 { g.keys.typed.push(games.Typed { key: games.KEY_LEFT, shift: true }) } }
+        f.typed += 1
+    }
+    let pale = games.TextLook { tint: games.tint(0.62, 0.66, 0.72), size: 18.0 }
+    g.write("Name", 60.0, 120.0, pale)
+    let _ = f.name.show(mut g, 60.0, 146.0, 320.0)
+    g.write("Age", 420.0, 120.0, pale)
+    let _ = f.age.show(mut g, 420.0, 146.0, 100.0)
+    g.write("Secret", 560.0, 120.0, pale)
+    let _ = f.word.show(mut g, 560.0, 146.0, 220.0)
+    g.write("Empty", 820.0, 120.0, pale)
+    let _ = f.empty.show(mut g, 820.0, 146.0, 320.0)
+    g.write("Story", 60.0, 230.0, pale)
+    let _ = f.story.show(mut g, 60.0, 256.0, 720.0)
+    if f.name.tabbed { f.name.active = false; f.age.take(g) } else if f.age.tabbed { f.age.active = false; f.word.take(g) } else if f.word.tabbed { f.word.active = false; f.empty.take(g) }
+    else if f.empty.tabbed { f.empty.active = false; f.name.take(g) }
+    g.write("Hello, ${f.name.words}!", 60.0, 520.0)
+}

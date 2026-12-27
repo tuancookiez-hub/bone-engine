@@ -1,0 +1,114 @@
+/// Where in a written text its letters stand: for cursors, selecting and links. All places are from where the text was written.
+///
+///     let c = t.caret(style, words, look, at)             // the cursor before byte `at`
+///     let at = t.hit(style, words, look, mouse_x - x, mouse_y - y)
+namespace games
+
+/// A cursor: its middle across, the top of its line, and how high the line is.
+@derive(Copy, Show)
+pub struct TextCaret { pub x: f32, pub y: f32, pub h: f32 }
+
+/// A piece of a line, for the ground behind selected words.
+@derive(Copy)
+pub struct TextBox { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub fn Text.caret(mut t: Text, style: TextStyle, s: str, look: TextLook, at: u64) -> TextCaret {
+    let (k, most) = text_scale(t, style.n, look)
+    let a = t.faces[style.n]
+    let (from, down): (u64, f32) = (0, 0.0)
+    while true {
+        let l = text_line(mut t, style.n, s, from, most)
+        if at < l.next || !l.more || at <= l.end {
+            let x = text_start(look.side, l.wide) + text_run(mut t, style.n, s, from, std.num.min(at, l.end))
+            return TextCaret { x: x * k, y: down * k, h: a.line * k }
+        }
+        down += a.line * look.lines
+        from = l.next
+    }
+    TextCaret { x: 0.0, y: 0.0, h: a.line * k }
+}
+
+/// The place in the text that is nearest to a point.
+pub fn Text.hit(mut t: Text, style: TextStyle, s: str, look: TextLook, x: f32, y: f32) -> u64 {
+    let (k, most) = text_scale(t, style.n, look)
+    let a = t.faces[style.n]
+    let (from, down): (u64, f32) = (0, 0.0)
+    while true {
+        let l = text_line(mut t, style.n, s, from, most)
+        down += a.line * look.lines
+        if y / k < down || !l.more {
+            let start = text_start(look.side, l.wide)
+            let (i, before) = (from, 0.0f32)
+            while i < l.end {
+                let next = std.text.next_grapheme(s, i)
+                let w = text_run(mut t, style.n, s, from, next)
+                if x / k - start < (before + w) / 2.0f32 { return i }
+                before = w
+                i = next
+            }
+            return l.end
+        }
+        from = l.next
+    }
+    0
+}
+
+/// The boxes behind the letters from `from` to before `to`.
+pub fn Text.boxes(mut t: Text, style: TextStyle, s: str, look: TextLook, from: u64, to: u64, mut out: Vec<TextBox>) {
+    let (k, most) = text_scale(t, style.n, look)
+    let a = t.faces[style.n]
+    let (at, down): (u64, f32) = (0, 0.0)
+    while true {
+        let l = text_line(mut t, style.n, s, at, most)
+        let (p, q) = (std.num.max(from, at), std.num.min(to, l.end))
+        if p < q || (p == q && l.more && from <= l.end && to > l.end) {
+            let start = text_start(look.side, l.wide)
+            let x = text_run(mut t, style.n, s, at, p)
+            let w = text_run(mut t, style.n, s, at, q) - x
+            // A line whose end is selected too shows a little more.
+            if to > l.end && l.more { w += a.line * 0.25f32 }
+            out.push(TextBox { x: (start + x) * k, y: down * k, w: w * k, h: a.line * look.lines * k })
+        }
+        down += a.line * look.lines
+        at = l.next
+        if !l.more { break }
+    }
+}
+
+priv fn text_run(mut t: Text, face: u64, s: str, from: u64, to: u64) -> f32 {
+    let (i, wide, before) = (from, 0.0f32, TEXT_NONE)
+    while i < to {
+        let c = std.text.decode_char(s, i)
+        let code: u32 = c.c
+        i += c.len
+        let n = text_find(mut t, face, code, 0u32)
+        let l = t.letters[n]
+        wide += l.wide + text_pair(t, face, before, l.shape)
+        before = l.shape
+    }
+    wide
+}
+
+/// Cuts pictures that are not turned to a rectangle, from number `first` on: for text that scrolls inside of a box.
+pub fn clip_pictures(mut list: Vec<Picture>, first: u64, left: f32, top: f32, right: f32, bottom: f32) {
+    let kept = first
+    for i in first..list.len() {
+        let p = list[i]
+        let (x0, y0, x1, y1) = (p.x - p.w / 2.0f32, p.y - p.h / 2.0f32, p.x + p.w / 2.0f32, p.y + p.h / 2.0f32)
+        if x1 <= left || x0 >= right || y1 <= top || y0 >= bottom || p.w <= 0.0f32 || p.h <= 0.0f32 { continue }
+        if x0 < left || x1 > right || y0 < top || y1 > bottom {
+            let (a, b, c, d) = (if x0 < left { left } else { x0 }, if y0 < top { top } else { y0 }, if x1 > right { right } else { x1 }, if y1 > bottom { bottom } else { y1 })
+            let (u0, v0, u1, v1) = ((p.from & 0xffffu32).to_f32(), (p.from >> 16u32).to_f32(), (p.to & 0xffffu32).to_f32(), (p.to >> 16u32).to_f32())
+            let (ku, kv) = ((u1 - u0) / p.w, (v1 - v0) / p.h)
+            p.from = (u0 + (a - x0) * ku).to_u32() | ((v0 + (b - y0) * kv).to_u32() << 16u32)
+            p.to = (u0 + (c - x0) * ku).to_u32() | ((v0 + (d - y0) * kv).to_u32() << 16u32)
+            p.x = (a + c) / 2.0f32
+            p.y = (b + d) / 2.0f32
+            p.w = c - a
+            p.h = d - b
+        }
+        list[kept] = p
+        kept += 1
+    }
+    list.truncate(kept)
+}

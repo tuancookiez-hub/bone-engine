@@ -12,6 +12,16 @@ pub shareable extern service Os {
     priv fn inside(h: u64, out: u64) -> i32 = "GetClientRect";
     priv fn peek(m: u64, h: u64, a: u32, b: u32, how: u32) -> i32 = "PeekMessageW";
     priv fn dispatch(m: u64) -> i64 = "DispatchMessageW";
+    priv fn letters(m: u64) -> i32 = "TranslateMessage";
+    priv fn clip_open(h: u64) -> i32 = "OpenClipboard";
+    priv fn clip_close() -> i32 = "CloseClipboard";
+    priv fn clip_empty() -> i32 = "EmptyClipboard";
+    priv fn clip_get(kind: u32) -> u64 = "GetClipboardData";
+    priv fn clip_set(kind: u32, block: u64) -> u64 = "SetClipboardData";
+    priv fn block_new(how: u32, size: u64) -> u64 = "GlobalAlloc";
+    priv fn block_hold(block: u64) -> u64 = "GlobalLock";
+    priv fn block_let(block: u64) -> i32 = "GlobalUnlock";
+    priv fn block_size(block: u64) -> u64 = "GlobalSize";
     priv fn pointer_load(module: u64, name: u64) -> u64 = "LoadCursorW";
     priv fn capture(h: u64) -> u64 = "SetCapture";
     priv fn capture_end() -> i32 = "ReleaseCapture";

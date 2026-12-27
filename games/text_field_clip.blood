@@ -1,0 +1,49 @@
+/// The clipboard of Windows, for words: `games.clip_read()` and `games.clip_write("...")`.
+namespace games
+
+/// The words on the clipboard, or nothing when there are none.
+pub fn clip_read() -> str needs { Os, std.Unsafe } {
+    let s = ""
+    if Os.clip_open(0) == 0i32 { return s }
+    let block = Os.clip_get(13u32)
+    let at = if block == 0 { 0u64 } else { Os.block_hold(block) }
+    if at != 0 {
+        let most = std.num.min(Os.block_size(block) / 2, 10000000u64)
+        let half: u32 = 0
+        for i in 0..most {
+            let c = std.ffi.Ptr.from_raw<u16>(at + i * 2).read().to_u32()
+            if c == 0u32 { break }
+            if c >= 0xd800u32 && c < 0xdc00u32 { half = c; continue }
+            if c >= 0xdc00u32 && c < 0xe000u32 { if half != 0u32 { s.push_scalar(0x10000u32 + ((half - 0xd800u32) << 10u32) + c - 0xdc00u32) } } else { s.push_scalar(c) }
+            half = 0u32
+        }
+        let _ = Os.block_let(block)
+    }
+    let _ = Os.clip_close()
+    s
+}
+
+pub fn clip_write(words: str) needs { Os, std.Unsafe } {
+    if Os.clip_open(0) == 0i32 { return }
+    let _ = Os.clip_empty()
+    // Memory that may be moved, as the clipboard wants it. It belongs to Windows afterwards.
+    let block = Os.block_new(2u32, (words.len() + 1) * 4)
+    let at = if block == 0 { 0u64 } else { Os.block_hold(block) }
+    if at != 0 {
+        let to = std.ffi.MutPtr.from_raw<u16>(at)
+        let n: u64 = 0
+        for c in words.chars() {
+            let code: u32 = c
+            if code == 10u32 { to.write_at(n, 13u16); n += 1 }
+            if code >= 0x10000u32 {
+                to.write_at(n, (0xd800u32 + ((code - 0x10000u32) >> 10u32)).to_u16())
+                to.write_at(n + 1, (0xdc00u32 + ((code - 0x10000u32) & 0x3ffu32)).to_u16())
+                n += 2
+            } else { to.write_at(n, code.to_u16()); n += 1 }
+        }
+        to.write_at(n, 0u16)
+        let _ = Os.block_let(block)
+        let _ = Os.clip_set(13u32, block)
+    }
+    let _ = Os.clip_close()
+}

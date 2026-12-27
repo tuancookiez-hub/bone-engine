@@ -6,6 +6,8 @@ Package {
         symbols: [
             "@indirect", "games_window", "LoadLibraryA", "GetProcAddress", "calloc", "memcpy", "SetProcessDpiAwarenessContext", "GetModuleHandleW", "RegisterClassExW", "AdjustWindowRectEx",
             "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetCurrentProcess", "SetPriorityClass", "GetFocus", "waveOutOpen", "waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose",
+            // Typing and the clipboard.
+            "TranslateMessage", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "GetClipboardData", "SetClipboardData", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "GlobalSize",
         ]
         windows: Link { libs: ["user32", "kernel32", "winmm"] }
     }

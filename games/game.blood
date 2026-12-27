@@ -151,6 +151,8 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, std.Unsafe } {
         if what == 0x100u32 { g.key = w.to_u32() }
         // Alt alone would open the window's menu, and everything would stand still. With F4 it closes the window.
         if (what == 0x104u32 || what == 0x105u32) && w != 0x73 { continue }
+        // Makes letters of keys, accents included; they come as messages of their own.
+        let _ = Os.letters(m)
         let _ = Os.dispatch(m)
     }
     let listens = Os.focus() == g.window
