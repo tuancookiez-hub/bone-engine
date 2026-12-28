@@ -1,5 +1,7 @@
 # Bone Engine: what is to be done
 
+What Godot and Bevy have and we do not, with an order to build it in: [PARITY.md](PARITY.md).
+
 `[ ]` not started, `[~]` partly (what is missing), `[x]` seen working after its last edit, `[-]` dropped (why).
 
 ## Decided
