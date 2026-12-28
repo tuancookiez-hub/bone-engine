@@ -8,20 +8,44 @@ namespace games
 const ANDROID_STACK: u64 = 8388608
 
 /// Starts the thread that runs a game. `play` is a function of C that gets the number of the box.
-pub fn android_run(box: u64, play: u64) -> bool needs { OsAndroid, std.Unsafe } {
+pub fn android_run(box: u64, play: u64) -> bool needs { Os, std.Unsafe } {
+    let b = phone_take(box)
+    b.play = play
+    phone_put(box, move b)
     let _ = OsAndroid.set_setting(PHONE_BOX_NAME, phone_text("$box").view_of(), 1i32)
     let how = OsAndroid.room(1, 256)
     let _ = OsAndroid.thread_how(how)
     let _ = OsAndroid.thread_stack(how, ANDROID_STACK)
     let _ = OsAndroid.thread_free(how, 1i32)
     let thread: u64 = 0
-    OsAndroid.thread_begin(mut thread, how, play, box) == 0i32
+    OsAndroid.thread_begin(mut thread, how, OsAndroid.on_body().raw(), box) == 0i32
+}
+
+/// The game's thread. When the game stops on a fault, the reason goes to the log and the app closes, instead of staying there without moving.
+@c_fn("games_android_body") @target(os = "linux")
+pub fn android_on_body(box: u64) -> u64 {
+    provide { std.Unsafe } { provide { Os } {
+        let b = phone_take(box)
+        let play = b.play
+        phone_put(box, move b)
+        if OsAndroid.play(play, box) == 0 {
+            let why = OsAndroid.find_in(OsAndroid.library(c"libapp.so", 2i32), c"blood_last_trap_msg")
+            android_log("the game stopped: ${if why == 0 { "" } else { phone_words(OsAndroid.why(why)) }}")
+            phone_ended(box)
+        }
+    } }
+    0
+}
+priv fn android_log(words: str) needs { OsAndroid } {
+    let write = OsAndroid.find_in(OsAndroid.library(c"liblog.so", 2i32), c"__android_log_write")
+    if write != 0 { let _ = OsAndroid.log(write, 6i32, c"game", phone_text(words).view_of()) }
 }
 
 /// The page of the whole app opens. `activity` is what `ANativeActivity_onCreate` was given.
 pub fn android_begin(activity: u64, play: u64) needs { Os, std.Unsafe } {
     // The cores of the game may still be at work when Android closes the page: the code has to stay.
     let _ = OsAndroid.library(c"libapp.so", 0x1002i32)
+    android_log_begin()
     let box = phone_box_new(true)
     let b = phone_take(box)
     b.files = get_long(activity + 64)
@@ -41,6 +65,35 @@ pub fn android_begin(activity: u64, play: u64) needs { Os, std.Unsafe } {
     put_long(calls + 96, OsAndroid.on_queue_end().raw())
     put_long(calls + 112, OsAndroid.on_turned().raw())
     let _ = android_run(box, play)
+}
+
+/// What a game writes out, and why it stopped, goes to the phone's log: `adb logcat -s game`.
+priv fn android_log_begin() needs { OsAndroid } {
+    let ends = [0i32, 0i32]
+    if OsAndroid.pipe(mut ends) != 0i32 { return }
+    let _ = OsAndroid.pipe_as(ends[1], 1i32)
+    let _ = OsAndroid.pipe_as(ends[1], 2i32)
+    let thread: u64 = 0
+    let _ = OsAndroid.thread_begin(mut thread, 0, OsAndroid.on_log().raw(), ends[0].to_u64())
+}
+@c_fn("games_android_log") @target(os = "linux")
+pub fn android_on_log(end: u64) -> u64 {
+    provide { std.Unsafe } { provide { Os } {
+        let write = OsAndroid.find_in(OsAndroid.library(c"liblog.so", 2i32), c"__android_log_write")
+        let line: Vec<u8> = []
+        let some = Vec.filled<u8>(1024, 0u8)
+        loop {
+            let n = OsAndroid.pipe_read(end.to_i32(), mut some[0..1024], 1024)
+            if n <= 0i64 || write == 0 { break }
+            for i in 0..n.to_u64() {
+                if some[i] != 10u8 && line.len() < 900 { line.push(some[i]); continue }
+                line.push(0u8)
+                let _ = OsAndroid.log(write, 4i32, c"game", line.view_of())
+                line.clear()
+            }
+        }
+    } }
+    0
 }
 
 /// A Java surface that a view of an app has now, or 0 when it is taken away. Comes back when the game no longer draws into the one before.

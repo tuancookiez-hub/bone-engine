@@ -63,6 +63,8 @@ pub fn os_pause(ms: u32) needs { Os } {
 
 /// A file that came with the game on a phone. Names are those in `assets`. None on Windows, where files are looked for in folders.
 priv fn os_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.Unsafe } {
+    // A file of the system, such as a font.
+    if name.starts_with("/") { let file: Option<Vec<u8>> = try std.sys.Fs.read(name); return file }
     let inside = if name.starts_with("assets/") { name[7..name.len()].clone() } else { name.clone() }
     match std.os.target() { .Linux => android_file(inside), .MacOs => iphone_file(inside), _ => .None }
 }

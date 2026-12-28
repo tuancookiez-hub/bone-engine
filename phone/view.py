@@ -18,7 +18,8 @@ pub fn game_play(box: u64) -> u64 {
         %s.play()
         games.phone_ended(box)
     } }
-    0
+    // What comes back when the game stopped on a fault is 0.
+    1
 }
 
 @c_fn("bone_canvas_app")

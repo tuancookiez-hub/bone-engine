@@ -24,7 +24,8 @@ pub fn on_play(box: u64) -> u64 {
         %s.play()
         games.phone_ended(box)
     } }
-    0
+    // What comes back when the game stopped on a fault is 0.
+    1
 }
 """
 ANDROID = """

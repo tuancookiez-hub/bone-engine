@@ -16,6 +16,16 @@ pub shareable extern service OsAndroid {
     priv fn library(name: std.ffi.CStr, how: i32) -> u64 = "dlopen";
     priv fn find_in(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
 
+    /// What a program writes out, for the phone's log.
+    priv fn pipe(@ptr mut ends: [i32]) -> i32 = "pipe";
+    priv fn pipe_as(from: i32, to: i32) -> i32 = "dup2";
+    priv fn pipe_read(end: i32, @ptr mut out: [u8], most: u64) -> i64 = "read";
+    @indirect priv fn log(f: u64, how: i32, tag: std.ffi.CStr, @ptr words: [u8]) -> i32;
+    @indirect priv fn play(f: u64, box: u64) -> u64;
+    @indirect priv fn why(f: u64) -> u64;
+    @c_symbol("games_android_body") priv fn on_body() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("games_android_log") priv fn on_log() -> std.ffi.CFn<fn(u64) -> u64>;
+
     priv fn file_open(files: u64, @ptr name: [u8], how: i32) -> u64 = "AAssetManager_open";
     priv fn file_long(file: u64) -> i64 = "AAsset_getLength64";
     priv fn file_read(file: u64, @ptr mut out: [u8], bytes: u64) -> i32 = "AAsset_read";
