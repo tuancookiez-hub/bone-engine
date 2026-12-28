@@ -12,19 +12,23 @@ struct GltfTree {
     skins: Vec<Option<u64>> = []
     alone: Vec<Option<u64>> = []
     corners: u64 = 0
+    /// For each mesh the first of its other shapes, and how many. For each knot of the file its mesh.
+    melts: Vec<(u64, u64)> = []
+    wears: Vec<Option<u64>> = []
 }
 
 /// One shape as the file has it, triangles by whole numbers.
-struct GltfShape { places: Vec<f32>, ways: Vec<f32> = [], spots: Vec<f32> = [], joints: Vec<u32> = [], weights: Vec<f32> = [], order: Vec<u32> = [] }
+struct GltfShape { places: Vec<f32>, ways: Vec<f32> = [], spots: Vec<f32> = [], joints: Vec<u32> = [], weights: Vec<f32> = [], order: Vec<u32> = [], tints: Vec<f32> = [], tint_wide: u64 = 4, melts: Vec<ModelMelt> = [] }
 
 priv fn gltf_build(mut m: ModelFile, f: GltfIn, root: std.json.DocNode) fails { BadFile } {
     let t = GltfTree {}
     gltf_tree(mut m.bones, mut t, root)?
+    gltf_melt_names(mut m.bones, mut t, root)?
     gltf_motions(mut m.bones, t, f, root)?
     for k in m.bones.knots { t.stands.push(if k.parent == NO_BONE { k.rest } else { t.stands[k.parent.to_u64()].after(k.rest) }) }
     for _ in 0..gltf_count(root, "skins") { t.skins.push(.None) }
     for _ in m.bones.knots { t.alone.push(.None) }
-    m.moving = m.bones.motions.len() > 0
+    m.moving = m.bones.motions.len() > 0 || m.bones.melts.len() > 0
     let nodes = root.get("nodes")
     let meshes = root.get("meshes")
     if nodes is .Some(list) {
@@ -40,7 +44,7 @@ priv fn gltf_build(mut m: ModelFile, f: GltfIn, root: std.json.DocNode) fails { 
             let mesh = gltf_index(n, "mesh", gltf_count(root, "meshes"), "mesh")?
             if mesh is .None || !t.shown[knot] { continue }
             let skin = gltf_index(n, "skin", t.skins.len(), "skin")?
-            if meshes is .Some(all) { if all.at(mesh ?? 0) is .Some(x) { gltf_mesh(mut m, mut t, f, root, x, knot, skin)? } }
+            if meshes is .Some(all) { if all.at(mesh ?? 0) is .Some(x) { let melts = t.melts[mesh ?? 0]; gltf_mesh(mut m, mut t, f, root, x, knot, skin, melts)? } }
         }
     }
     let kept: Vec<ModelPart> = []
@@ -130,7 +134,7 @@ priv fn gltf_motions(mut b: Bones, t: GltfTree, f: GltfIn, root: std.json.DocNod
             let .Some(target) = c.get("target") else { continue }
             let .Some(node) = gltf_index(target, "node", t.spot.len(), "node")? else { continue }
             let path = gltf_text(target, "path") ?? ""
-            let what = match path { "translation" => 0u32, "rotation" => 1u32, "scale" => 2u32, _ => 9u32 }
+            let what = match path { "translation" => 0u32, "rotation" => 1u32, "scale" => 2u32, "weights" => 3u32, _ => 9u32 }
             if what == 9u32 { continue }
             let .Some(k) = gltf_index(c, "sampler", samplers.len(), "sampler")? else { continue }
             let .Some(s) = samplers.at(k) else { continue }
@@ -138,14 +142,17 @@ priv fn gltf_motions(mut b: Bones, t: GltfTree, f: GltfIn, root: std.json.DocNod
             let way = gltf_text(s, "interpolation") ?? "LINEAR"
             let how = match way { "STEP" => 1u32, "CUBICSPLINE" => 2u32, _ => 0u32 }
             let times = gltf_floats(f, input, 1)?
-            let values = gltf_floats(f, output, if what == 1u32 { 4 } else { 3 })?
-            let each = (if what == 1u32 { 4u64 } else { 3u64 }) * (if how == 2u32 { 3u64 } else { 1u64 })
+            // Of other shapes there is one number for each that the mesh has.
+            let (melt, wide) = if what == 3u32 { if t.wears[node] is .Some(x) { t.melts[x] } else { (0u64, 0u64) } } else { (0u64, if what == 1u32 { 4u64 } else { 3u64 }) }
+            if wide == 0 { continue }
+            let values = gltf_floats(f, output, if what == 3u32 { 1 } else { wide })?
+            let each = wide * (if how == 2u32 { 3u64 } else { 1u64 })
             if times.len() == 0 || values.len() != times.len() * each { fail BadFile { why: "an animation has not as many numbers as times" } }
             for i in 1..times.len() { if times[i] < times[i - 1] { fail BadFile { why: "the times of an animation go backwards" } } }
             if b.values.len() + values.len() > GLTF_MOST * 2 { fail BadFile { why: "it is too large" } }
-            let knot = t.spot[node]
-            b.knots[knot].moves = true
-            b.tracks.push(BoneTrack { knot: knot.to_u32(), what, how, times: b.times.len(), count: times.len(), values: b.values.len() })
+            let knot = if what == 3u32 { melt } else { t.spot[node] }
+            if what != 3u32 { b.knots[knot].moves = true }
+            b.tracks.push(BoneTrack { knot: knot.to_u32(), wide, what, how, times: b.times.len(), count: times.len(), values: b.values.len() })
             if times[0] < from { from = times[0] }
             if times[times.len() - 1] > to { to = times[times.len() - 1] }
             for x in times { b.times.push(x) }
@@ -154,6 +161,29 @@ priv fn gltf_motions(mut b: Bones, t: GltfTree, f: GltfIn, root: std.json.DocNod
         let count = b.tracks.len() - first
         let name = gltf_text(n, "name") ?? "motion ${b.motions.len()}"
         b.motions.push(BoneMotion { name, first, count, from: if count > 0 { from } else { 0.0f32 }, long: if count > 0 { to - from } else { 0.0f32 } })
+    }
+}
+
+/// The names of all other shapes, mesh by mesh, and how much of each there is at rest.
+priv fn gltf_melt_names(mut b: Bones, mut t: GltfTree, root: std.json.DocNode) fails { BadFile } {
+    let meshes = gltf_count(root, "meshes")
+    if root.get("nodes") is .Some(list) { let it = list.elems(); while it.next(list) is .Some(n) { t.wears.push(gltf_index(n, "mesh", meshes, "mesh")?) } }
+    let .Some(list) = root.get("meshes") else { return }
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
+        let (first, count) = (b.melts.len(), 0u64)
+        if n.get("primitives") is .Some(shapes) { if shapes.at(0) is .Some(s) { count = gltf_count(s, "targets") } }
+        if first + count > 4096 { fail BadFile { why: "it has more other shapes than 4096" } }
+        t.melts.push((first, count))
+        if count == 0 { continue }
+        let strong = if n.get("weights") is .Some(_) { gltf_numbers(n, "weights", count)? } else { Vec.filled(count, 0.0f32) }
+        let names: Option<std.json.DocNode> = if n.get("extras") is .Some(e) { e.get("targetNames") } else { .None }
+        for i in 0..count {
+            let name = "shape $i"
+            if names is .Some(all) { if all.at(i) is .Some(x) { if x.as_str() is .Some(s) { name = s.clone() } } }
+            b.melts.push(name)
+            b.melted.push(strong[i])
+        }
     }
 }
 
@@ -183,7 +213,7 @@ priv fn gltf_skin(mut b: Bones, mut t: GltfTree, f: GltfIn, root: std.json.DocNo
     (first, joints.len())
 }
 
-priv fn gltf_mesh(mut m: ModelFile, mut t: GltfTree, f: GltfIn, root: std.json.DocNode, mesh: std.json.DocNode, knot: u64, skin: Option<u64>) fails { BadFile } {
+priv fn gltf_mesh(mut m: ModelFile, mut t: GltfTree, f: GltfIn, root: std.json.DocNode, mesh: std.json.DocNode, knot: u64, skin: Option<u64>, melts: (u64, u64)) fails { BadFile } {
     let .Some(list) = mesh.get("primitives") else { return }
     let it = list.elems()
     while it.next(list) is .Some(n) {
@@ -193,6 +223,20 @@ priv fn gltf_mesh(mut m: ModelFile, mut t: GltfTree, f: GltfIn, root: std.json.D
         let paint = gltf_index(n, "material", m.paints.len() - 1, "material")? ?? (m.paints.len() - 1)
         let s = gltf_shape(f, n, m.paints[paint], how)?
         let corners = s.places.len() / 3
+        if n.get("targets") is .Some(list) {
+            let (it, i) = (list.elems(), 0u64)
+            while it.next(list) is .Some(x) {
+                if i >= melts.1 { fail BadFile { why: "the parts of a mesh have different other shapes" } }
+                let one = ModelMelt { n: (melts.0 + i).to_u32() }
+                i += 1
+                if gltf_index(x, "POSITION", f.takes.len(), "list")? is .Some(k) { one.places = gltf_floats(f, k, 3)? } else { continue }
+                if gltf_index(x, "NORMAL", f.takes.len(), "list")? is .Some(k) { one.ways = gltf_floats(f, k, 3)? }
+                if one.places.len() != corners * 3 || (one.ways.len() != 0 && one.ways.len() != corners * 3) { fail BadFile { why: "another shape has not as many corners" } }
+                t.corners += corners * 2
+                if t.corners > GLTF_MOST { fail BadFile { why: "it is too large" } }
+                s.melts.push(one)
+            }
+        }
         t.corners += corners + s.order.len()
         if t.corners > GLTF_MOST { fail BadFile { why: "it is too large" } }
         if s.order.len() == 0 { continue }
@@ -231,7 +275,8 @@ priv fn gltf_shape(f: GltfIn, n: std.json.DocNode, paint: ModelPaint, how: u64) 
     if gltf_index(a, if paint.spot == 1 { "TEXCOORD_1" } else { "TEXCOORD_0" }, lists, "list")? is .Some(x) { s.spots = gltf_floats(f, x, 2)? }
     if gltf_index(a, "JOINTS_0", lists, "list")? is .Some(x) { s.joints = gltf_wholes(f, x, 4)? }
     if gltf_index(a, "WEIGHTS_0", lists, "list")? is .Some(x) { s.weights = gltf_floats(f, x, 4)? }
-    for (long, each) in [(s.ways.len(), 3u64), (s.spots.len(), 2u64), (s.joints.len(), 4u64), (s.weights.len(), 4u64)] {
+    if gltf_index(a, "COLOR_0", lists, "list")? is .Some(x) { s.tint_wide = if f.takes[x].parts == 3 { 3 } else { 4 }; s.tints = gltf_floats(f, x, s.tint_wide)? }
+    for (long, each) in [(s.tints.len(), s.tint_wide), (s.ways.len(), 3u64), (s.spots.len(), 2u64), (s.joints.len(), 4u64), (s.weights.len(), 4u64)] {
         if long != 0 && long != count * each { fail BadFile { why: "the corners of a shape have lists of different lengths" } }
     }
     if s.joints.len() != s.weights.len() { fail BadFile { why: "bones without strengths" } }
@@ -307,8 +352,22 @@ priv fn gltf_add(mut part: ModelPart, s: GltfShape, paint: ModelPaint, stand: Sk
         let (u, v) = if s.spots.len() > 0 { (s.spots[k * 2], s.spots[k * 2 + 1]) } else { (0.0f32, 0.0f32) }
         c.u = w[0] * u + w[2] * v + w[4]
         c.v = w[1] * u + w[3] * v + w[5]
+        if s.tints.len() > 0 {
+            let at = k * s.tint_wide
+            // Light as it is becomes what a tint has for it. On what is wholly solid the fourth number means nothing.
+            c.tint = tint(gltf_shade(s.tints[at]), gltf_shade(s.tints[at + 1]), gltf_shade(s.tints[at + 2]), if s.tint_wide == 4 && paint.sheer != .Solid { hull_limit(s.tints[at + 3], 0.0, 1.0) } else { 1.0f32 })
+        }
         part.mesh.corners.push(c)
         if holds.len() > 0 { for h in 0u64..4 { part.holds.push(holds[k * 4 + h]) } }
+    }
+    for one in s.melts {
+        let new = ModelMelt { n: one.n, from: first.to_u64() }
+        for i in 0..count {
+            let k = if flat { s.order[if flip { i / 3 * 3 + 2 - i % 3 } else { i }].to_u64() } else { i }
+            for j in 0u64..3 { new.places.push(one.places[k * 3 + j]) }
+            if one.ways.len() > 0 && !flat { for j in 0u64..3 { new.ways.push(one.ways[k * 3 + j]) } }
+        }
+        part.melts.push(new)
     }
     if !flat {
         for i in 0..s.order.len() { part.mesh.order.push(first + s.order[if flip { i / 3 * 3 + 2 - i % 3 } else { i }]) }
@@ -364,6 +423,11 @@ priv fn gltf_backs(mut p: ModelPart) {
     let (corners, order) = (p.mesh.corners.len(), p.mesh.order.len())
     for i in 0..corners { let c = p.mesh.corners[i]; p.mesh.corners.push(Corner { nx: -c.nx, ny: -c.ny, nz: -c.nz, ..c }) }
     for i in 0..p.holds.len() { p.holds.push(p.holds[i]) }
+    for i in 0..p.melts.len() {
+        let back = ModelMelt { n: p.melts[i].n, from: p.melts[i].from + corners, places: p.melts[i].places.clone() }
+        for x in p.melts[i].ways { back.ways.push(-x) }
+        p.melts.push(back)
+    }
     for i in 0..order { p.mesh.order.push(p.mesh.order[i / 3 * 3 + 2 - i % 3] + corners.to_u32()) }
 }
 

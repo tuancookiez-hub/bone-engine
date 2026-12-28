@@ -1,0 +1,7 @@
+# The words of the example "ways", in English.
+title = The yard
+walking.one = {n} person on the way
+walking.other = {n} people on the way
+crates.one = {n} crate brought
+crates.other = {n} crates brought
+language = {key}: Deutsch

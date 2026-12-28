@@ -20,6 +20,8 @@ pub enum HullForm {
     Points,
     /// Ground from `Hulls.ground`; its number is in `shape`. Never moves.
     Ground,
+    /// Several of the others in one piece, from `Hulls.group`; its number is in `shape`.
+    Group,
 }
 
 /// One flat side: where it looks, how far from the middle it lies, and which part of `rim` are its corners.
@@ -40,6 +42,10 @@ priv struct HullShape {
     /// The upright box around it.
     box_at: V3 = V3 {}
     box_half: V3 = V3 {}
+    /// How much it holds, in cubic metres.
+    whole: f32 = 0.0
+    /// Only a group has these: its pieces, as seen from its middle.
+    parts: Vec<Hull> = []
     /// Only ground has these.
     threes: Vec<HullThree> = []
     nodes: Vec<HullNode> = []
@@ -83,6 +89,75 @@ pub fn Hulls.skin(w: Hulls, shape: u32) -> Mesh {
         for k in 2u32..side.count { m.order.push(first); m.order.push(first + k - 1u32); m.order.push(first + k) }
     }
     m
+}
+
+/// Puts several bodies together to one: a table, a hammer, a ship. Each has its place and turn in the whole, and its own weight, which says where the middle of the weight lies.
+///
+///     let table = hulls.group([games.Hull.box(games.v3(0.0, 0.75, 0.0), games.v3(1.2, 0.06, 0.8), 12.0), games.Hull.box(games.v3(-0.5, 0.36, 0.0), games.v3(0.08, 0.72, 0.6), 4.0), ...])
+///     hulls.list.put(e, games.Hull.of(table, games.v3(0.0, 0.0, 0.0), 20.0))                // drawn at `hulls.seen`: 0, 0, 0 of the pieces lies there
+///     for part in hulls.pieces(table) { ... }                                               // what it is made of, for drawing
+///
+/// Pieces may be boxes, balls, pills and convex shapes. They may overlap. A group in a group is not possible, take its pieces.
+pub fn Hulls.group(mut w: Hulls, pieces: [Hull]) -> u32 {
+    let s = HullShape {}
+    let (all, sum): (f32, V3) = (0.0, V3 {})
+    for p in pieces {
+        if p.form == .Ground || p.form == .Group { continue }
+        let one = p
+        if p.form == .Points && w.shapes[p.shape.to_u64()].threes.len() > 0 { continue }
+        // Without a weight it would not count at all.
+        one.weight = std.num.max(p.weight, 0.001f32)
+        s.parts.push(one)
+        all += one.weight
+        sum = sum.plus(hull_core(one, w.shapes.view_of()).at.times(one.weight))
+    }
+    if s.parts.len() == 0 { s.parts.push(Hull.box(V3 {}, v3(0.1, 0.1, 0.1))); all = 1.0 }
+    s.middle = sum.times(1.0f32 / all)
+    let mass = HullMass { xx: 0.0, yy: 0.0, zz: 0.0 }
+    let (low, high) = (v3(1.0e30, 1.0e30, 1.0e30), v3(-1.0e30, -1.0e30, -1.0e30))
+    for i in 0..s.parts.len() {
+        let p = s.parts[i]
+        p.place = p.place.minus(s.middle)
+        s.parts[i] = p
+        let c = hull_core(p, w.shapes.view_of())
+        let own = hull_mass_turned(hull_mass_of(p, w.shapes.view_of()), c.x, c.y, c.z)
+        let (d, k) = (c.at, p.weight / all)
+        // Farther from the middle it is harder to turn.
+        let far = HullMass { xx: d.y * d.y + d.z * d.z, yy: d.x * d.x + d.z * d.z, zz: d.x * d.x + d.y * d.y, xy: -d.x * d.y, xz: -d.x * d.z, yz: -d.y * d.z }
+        let both = hull_mass_plus(own, far)
+        mass = hull_mass_plus(mass, HullMass { xx: both.xx * k, yy: both.yy * k, zz: both.zz * k, xy: both.xy * k, xz: both.xz * k, yz: both.yz * k })
+        let (at, half) = hull_around(c, w.shapes.view_of())
+        low = hull_least(low, at.minus(half))
+        high = hull_largest(high, at.plus(half))
+        s.whole += hull_holds(p, w.shapes.view_of())
+    }
+    s.mass = mass
+    s.box_at = low.plus(high).times(0.5)
+    s.box_half = high.minus(low).times(0.5)
+    w.shapes.push(s)
+    (w.shapes.len() - 1).to_u32()
+}
+
+/// The pieces of a group, at their places in it.
+pub fn Hulls.pieces(w: Hulls, shape: u32) -> Vec<Hull> {
+    let out: Vec<Hull> = []
+    let s = w.shapes[shape.to_u64()]
+    for p in s.parts { out.push(Hull { place: p.place.plus(s.middle), ..p }) }
+    out
+}
+
+/// A piece at its place in the world. `c` is the core of the whole.
+priv fn hull_piece(c: HullCore, spin: Spin, p: Hull) -> Hull { Hull { place: c.at.plus(hull_out(c.x, c.y, c.z, p.place)), spin: p.spin.then(spin), ..p } }
+
+/// How much room it takes, in cubic metres.
+priv fn hull_holds(h: Hull, shapes: [HullShape]) -> f32 {
+    let s = h.size
+    match h.form {
+        .Box => s.x * s.y * s.z
+        .Ball => s.x * s.x * s.x * 0.5235988f32
+        .Pill => { let r = s.x * 0.5f32; std.f32.PI * r * r * (std.num.max(s.y - s.x, 0.0f32) + r * 4.0f32 / 3.0f32) }
+        _ => shapes[h.shape.to_u64()].whole
+    }
 }
 
 @derive(Copy)
@@ -174,6 +249,7 @@ priv fn hull_skin(given: [V3]) -> HullShape {
         }
     }
     let m = sum.times(1.0f32 / whole)
+    s.whole = whole
     s.middle = from.plus(m)
     let k = 1.0f32 / whole
     let (xx, yy, zz) = (c.xx * k - m.x * m.x, c.yy * k - m.y * m.y, c.zz * k - m.z * m.z)

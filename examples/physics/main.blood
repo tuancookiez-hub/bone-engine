@@ -1,8 +1,8 @@
 /// Physics in 3D: crates hit by a ball, a chain, a door, stairs, a ramp, a lift, a car on hills, a rag doll, and a character that walks through all of it by itself until somebody
-/// presses a key. WASD or arrows walk, the space bar jumps, a click throws a ball, Enter begins again. Any game takes a picture of itself: `shot FILE.bmp [SECONDS]`.
+/// presses a key. A car drives around, people fall from the sky, and a boat floats in a pool. WASD or arrows walk, the space bar jumps, a click throws a ball, Enter begins again. Any game takes a picture of itself: `shot FILE.bmp [SECONDS]`.
 namespace example_physics
 
-struct Looks { cube: games.Model, ball: games.Model, land: games.Model, wheel: games.Model, stone: games.Model, limb: games.Model, body: games.Model }
+struct Looks { man: games.Figure, tyre: games.Model, water: games.Model, cube: games.Model, ball: games.Model, land: games.Model, wheel: games.Model, stone: games.Model, limb: games.Model }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
@@ -11,16 +11,23 @@ pub fn main() -> u8 {
         g.space.fog = 0.008
         g.space.shadow_reach = 18.0
         let w = World.start()
+        let man = g.add_model(games.person(games.Clothes { shirt: games.tint(0.9, 0.5, 0.2) }))
+        let (stand, walk, run) = (g.motion(man, "Stand"), g.motion(man, "Walk"), g.motion(man, "Run"))
         let looks = Looks {
+            man,
+            tyre: g.model(tyre()), water: g.model_in(games.Mesh.floor(1.0, 1.0), games.Paint { cover: .Through }),
             cube: g.model(games.Mesh.box(1.0, 1.0, 1.0)), ball: g.model(games.Mesh.ball(0.5, 24u32)), land: g.model(land()), wheel: g.model(w.hulls.skin(w.wheel_shape)), stone: g.model(w.hulls.skin(w.stone_shape)),
-            limb: g.model(pill(0.5, 2.0)), body: g.model(pill(0.35, 1.8)),
+            limb: g.model(pill(0.5, 2.0)),
         }
         let clock = games.Clock.new(60.0)
-        let (played, eye, to) = (false, games.v3(-1.0, 9.5, 17.5), games.v3(-0.5, 0.8, 0.5))
+        let faller = g.add_model(games.person())
+        let falls = g.motion(faller, "Fall")
+        w.tumble(mut g, faller, falls)
+        let (played, eye, to) = (false, games.v3(-2.0, 10.5, 20.0), games.v3(-1.6, 0.6, 1.6))
         while g.next() {
             let (dx, dy) = g.steer()
             if dx != 0.0f32 || dy != 0.0f32 || g.pressed(games.KEY_SPACE) { played = true }
-            if g.pressed(games.KEY_ENTER) { w = World.start(); played = false }
+            if g.pressed(games.KEY_ENTER) { w = World.start(); w.tumble(mut g, faller, falls); played = false }
             if g.pressed(games.KEY_SPACE) { w.hulls.jump(w.hero) }
             if g.touch.began {
                 let (right, up, back) = g.space.eye.ways()
@@ -32,9 +39,12 @@ pub fn main() -> u8 {
                 if played { w.hulls.walk(w.hero, games.v3(dx * 4.5f32, 0.0, dy * 4.5f32)) } else { w.wander() }
                 w.live(clock.size)
             }
+            let pace = if w.hulls.list.get(w.hero) is .Some(h) { games.v3(h.speed.x, 0.0, h.speed.z).long() } else { 0.0f32 }
+            if pace > 0.4f32 { w.legs.play_mix(walk, run, (pace - 1.4f32) / 2.1f32) } else { w.legs.play(stand, 0.2) }
+            w.legs.step(g.step)
             // The camera stands still for the show, and goes along with a player.
             let feet = w.hulls.feet(w.hero)
-            let (want_eye, want_to) = if played { (feet.plus(games.v3(0.0, 5.0, 8.5)), feet.plus(games.v3(0.0, 1.0, 0.0))) } else { (games.v3(-1.0, 9.5, 17.5), games.v3(-0.5, 0.8, 0.5)) }
+            let (want_eye, want_to) = if played { (feet.plus(games.v3(0.0, 5.0, 8.5)), feet.plus(games.v3(0.0, 1.0, 0.0))) } else { (games.v3(-2.0, 10.5, 20.0), games.v3(-1.6, 0.6, 1.6)) }
             let k = std.num.min(g.step * 5.0f32, 1.0f32)
             eye = eye.plus(want_eye.minus(eye).times(k))
             to = to.plus(want_to.minus(to).times(k))

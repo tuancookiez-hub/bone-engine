@@ -1,0 +1,119 @@
+/// Figures with bones that are put together in code, without a file: for a first trial of a game, for robots, and for everything that a program can shape better than a hand.
+///
+///     let m = games.ModelFile {}
+///     let paint = m.add_paint(games.ModelPaint { rough: 0.6, metal: 0.0 })
+///     let arm = m.add_bone("Arm", "", games.v3(0.0, 1.0, 0.0))                 // name, name of its parent, place in the figure at rest
+///     m.add_limb(arm, mesh, paint)                                             // the corners as they stand at rest
+///     let wave = m.add_motion("Wave")
+///     m.add_turns(wave, arm, [(0.0, games.Spin {}), (0.5, up), (1.0, games.Spin {})])        // seconds, and how it is turned then
+///     m.add_melt("Fat", paint) { p => p.times(1.2) }                           // another shape: where each corner goes to
+///     let robot = g.add_model(m)
+///
+/// A whole person who walks, runs and waves is in `games/figure_person.blood`.
+namespace games
+
+pub fn ModelFile.add_paint(mut m: ModelFile, paint: ModelPaint) -> u64 { m.paints.push(paint); m.parts.push(ModelPart { paint: m.paints.len() - 1 }); m.paints.len() - 1 }
+
+/// A bone that hangs on another one, which has to be there already. `place` is where it turns, in the whole figure at rest.
+pub fn ModelFile.add_bone(mut m: ModelFile, name: str, parent: str, place: V3) -> u32 {
+    m.moving = true
+    let k = BoneKnot { place, rest: SkinMatrix.of(place, Spin {}, v3(1.0, 1.0, 1.0)) }
+    if m.bones.names.find_index({ n => n == parent }) is .Some(i) {
+        k.parent = i.to_u32()
+        let (at, up) = (V3 {}, k.parent)
+        while up != NO_BONE { at = at.plus(m.bones.knots[up.to_u64()].place); up = m.bones.knots[up.to_u64()].parent }
+        k.place = place.minus(at)
+        k.rest = SkinMatrix.of(k.place, Spin {}, v3(1.0, 1.0, 1.0))
+    }
+    m.bones.knots.push(k)
+    m.bones.names.push(name.clone())
+    let n = (m.bones.knots.len() - 1).to_u32()
+    m.bones.pulls.push(BonePull { knot: n, back: SkinMatrix.of(place.times(-1.0), Spin {}, v3(1.0, 1.0, 1.0)) })
+    n
+}
+
+/// A shape that goes with a bone. Its corners stand where they are in the figure at rest, and may have a `tint` each.
+pub fn ModelFile.add_limb(mut m: ModelFile, bone: u32, mesh: Mesh, paint: u64 = 0) {
+    let first = m.parts[paint].mesh.corners.len().to_u32()
+    for c in mesh.corners {
+        m.parts[paint].mesh.corners.push(c)
+        for x in [bone, 0u32, 0xffffu32, 0u32] { m.parts[paint].holds.push(x) }
+        let at = gltf_place(c)
+        if m.parts[paint].mesh.corners.len() == 1 && m.high.minus(m.low).long() == 0.0f32 { m.low = at; m.high = at }
+        m.low = hull_least(m.low, at)
+        m.high = hull_largest(m.high, at)
+    }
+    for k in mesh.order { m.parts[paint].mesh.order.push(first + k) }
+}
+
+/// An animation. It is as long as the last moment of what is added to it.
+pub fn ModelFile.add_motion(mut m: ModelFile, name: str) -> Motion {
+    m.bones.motions.push(BoneMotion { name: name.clone(), first: m.bones.tracks.len(), count: 0, from: 0.0, long: 0.0 })
+    Motion { n: (m.bones.motions.len() - 1).to_u32(), long: 0.0 }
+}
+
+/// How a bone is turned at certain moments. All of one animation has to be added before the next begins.
+pub fn ModelFile.add_turns(mut m: ModelFile, motion: Motion, bone: u32, turns: [(f32, Spin)]) {
+    model_track(mut m, motion, bone, 1u32, turns.len())
+    for (t, q) in turns { model_moment(mut m, motion, t); for x in [q.x, q.y, q.z, q.w] { m.bones.values.push(x) } }
+}
+
+/// Where a bone is at certain moments, as seen from its parent and from where it is at rest.
+pub fn ModelFile.add_places(mut m: ModelFile, motion: Motion, bone: u32, places: [(f32, V3)]) {
+    model_track(mut m, motion, bone, 0u32, places.len())
+    let rest = m.bones.knots[bone.to_u64()].place
+    for (t, p) in places { model_moment(mut m, motion, t); for x in [rest.x + p.x, rest.y + p.y, rest.z + p.z] { m.bones.values.push(x) } }
+}
+
+priv fn model_track(mut m: ModelFile, motion: Motion, bone: u32, what: u32, count: u64) {
+    assert motion.n.to_u64() + 1 == m.bones.motions.len() && count > 0
+    m.bones.knots[bone.to_u64()].moves = true
+    m.bones.tracks.push(BoneTrack { knot: bone, what, how: 0u32, times: m.bones.times.len(), count, values: m.bones.values.len(), wide: if what == 1u32 { 4 } else { 3 } })
+    m.bones.motions[motion.n.to_u64()].count += 1
+}
+priv fn model_moment(mut m: ModelFile, motion: Motion, t: f32) {
+    m.bones.times.push(t)
+    let n = motion.n.to_u64()
+    if t > m.bones.motions[n].long { m.bones.motions[n].long = t }
+}
+
+/// Another shape for one part, after all its limbs are there: `to` tells for each corner where it goes, in the figure at rest.
+pub fn ModelFile.add_melt(mut m: ModelFile, name: str, paint: u64, to: |V3| -> V3) {
+    let one = ModelMelt { n: m.bones.melts.len().to_u32() }
+    m.moving = true
+    m.bones.melts.push(name.clone())
+    m.bones.melted.push(0.0f32)
+    for c in m.parts[paint].mesh.corners { let p = gltf_place(c); let d = to(p).minus(p); for x in [d.x, d.y, d.z] { one.places.push(x) } }
+    m.parts[paint].melts.push(one)
+}
+
+/// The same shape somewhere else, in another colour. First stretched, then turned, then moved.
+pub fn Mesh.placed(m: Mesh, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, tint: u32 = WHITE) -> Mesh {
+    let out = Mesh { corners: Vec.with_capacity(m.corners.len()), order: m.order.clone() }
+    for i in 0..m.corners.len() {
+        let c = m.corners[i]
+        let p = place.plus(spin.turn(v3(c.x * size.x, c.y * size.y, c.z * size.z)))
+        let n = spin.turn(v3(c.nx / size.x, c.ny / size.y, c.nz / size.z)).unit()
+        out.corners.push(Corner { x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, tint: figure_tint(tint, c.tint), ..c })
+    }
+    out
+}
+
+/// A rod with round ends from one place to another, as thick at each end as is said: an arm, a neck, a branch.
+pub fn Mesh.limb(from: V3, to: V3, thick: f32, thin: f32, tint: u32 = WHITE) -> Mesh {
+    let m = Mesh {}
+    let way = to.minus(from)
+    let long = way.long()
+    let line: Vec<(f32, f32, f32, f32)> = []
+    let rings: u32 = 6
+    for half in [0u32, 1u32] {
+        for i in 0u32..rings + 1u32 {
+            let (s, c) = std.f32.sin_cos(1.5707964f32 * (i + half * rings).to_f32() / rings.to_f32())
+            let r = if half == 0u32 { thick } else { thin }
+            let out = if (half == 0u32 && i == 0u32) || (half == 1u32 && i == rings) { 0.0f32 } else { s }
+            line.push((out * r, c * r + (if half == 0u32 { 0.0f32 } else { -long }), out, c))
+        }
+    }
+    mesh_round(mut m, line.view_of(), 20u32)
+    m.placed(from, Spin.between(v3(0.0, -1.0, 0.0), way), v3(1.0, 1.0, 1.0), tint)
+}

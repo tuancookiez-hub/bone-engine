@@ -1,0 +1,156 @@
+/// The game itself: who runs around, what they collect, and what the host and the others tell each other. The host alone decides who has got a coin.
+namespace example_together
+
+const PLACES: u8 = 1        // host to one, quick: the time, how many of his moves are done, and where everybody is
+const COIN: u8 = 2          // host to all, safe: number and place of a coin
+const POINTS: u8 = 3        // host to all, safe: who has how many
+const MOVES: u8 = 4         // client to host, quick: the last moves
+
+const COINS: u64 = 6
+const WIDE: f32 = 6.0
+const DEEP: f32 = 4.6
+
+/// What a player wants in one step, each from -1 to 1.
+@derive(Copy)
+struct Move { x: f32 = 0.0, z: f32 = 0.0 }
+
+/// The rule of walking. Host and clients have the same, that is why one's own moves can be guessed ahead.
+fn walk(from: games.V3, m: Move) -> games.V3 {
+    let way = games.v3(m.x, 0.0, m.z)
+    let long = way.long()
+    if long > 1.0f32 { way = way.times(1.0f32 / long) }
+    let to = from.plus(way.times(3.4f32 / 60.0f32))
+    for (x, z) in PILLARS {
+        let off = games.v3(to.x - x, 0.0, to.z - z)
+        let far = off.long()
+        if far < 0.85f32 && far > 0.0001f32 { to = games.v3(x, 0.0, z).plus(off.times(0.85f32 / far)) }
+    }
+    games.v3(std.num.max(std.num.min(to.x, WIDE), -WIDE), 0.0, std.num.max(std.num.min(to.z, DEEP), -DEEP))
+}
+const PILLARS: [(f32, f32); 3] = [(-2.6, -0.9), (2.2, 1.3), (0.4, -2.9)]
+
+struct Man { who: games.NetWho, place: games.V3, track: games.NetTrack = games.NetTrack {}, inbox: games.NetInbox<Move>, points: u32 = 0, shown: games.V3 = games.V3 {}, face: f32 = 0.0, m: games.Mover = games.Mover.new() }
+
+/// One side of the game: the host's or a client's.
+struct Party {
+    net: games.Net
+    men: Vec<Man> = []
+    coins: [games.V3; 6] = [games.V3 { y: -1.0 }; 6]
+    moves: games.NetMoves<Move> = games.NetMoves.new()
+    soft: games.NetSoft = games.NetSoft {}
+    dice: std.rand.Rng = std.rand.seeded(11)
+    told: f64 = 0.0
+}
+
+fn Party.new(move net: games.Net) -> Party {
+    let p = Party { net }
+    p.men.push(Man { who: games.HOST, place: games.v3(-4.0, 0.0, 2.0), inbox: games.NetInbox.new() })
+    if p.net.state == .Hosting { for i in 0..COINS { p.new_coin(i) } }
+    p
+}
+
+fn Party.hosts(p: Party) -> bool { p.net.state == .Hosting }
+
+fn Party.man(mut p: Party, who: games.NetWho) -> u64 {
+    if p.men.find_index({ m => m.who == who }) is .Some(i) { return i }
+    p.men.push(Man { who, place: games.v3(4.0, 0.0, -2.0), inbox: games.NetInbox.new() })
+    p.men.len() - 1
+}
+
+fn Party.new_coin(mut p: Party, i: u64) {
+    p.coins[i] = walk(games.v3(p.dice.range_f32(-WIDE, WIDE), 0.0, p.dice.range_f32(-DEEP, DEEP)), Move {})
+    let m = p.coin_news(i)
+    p.net.say_all(m)
+}
+fn Party.coin_news(p: Party, i: u64) -> games.NetPack { let m = games.NetPack.new(COIN); m.byte(i.to_u8()); m.place(p.coins[i]); m }
+fn Party.points_news(p: Party, i: u64) -> games.NetPack { let m = games.NetPack.new(POINTS); m.whole(p.men[i].who.n); m.whole(p.men[i].points); m }
+
+/// Everything that came in.
+fn Party.hear(mut p: Party, now: f64) needs { std.sys.Net, std.sys.Random } {
+    p.net.step(now)
+    while p.net.next() is .Some(news) {
+        let r = news.read
+        match news.kind {
+            .Joined => if p.hosts() {
+                let _ = p.man(news.who)
+                // What was before he came.
+                for i in 0..COINS { let m = p.coin_news(i); let _ = p.net.say(news.who, m) }
+                for i in 0..p.men.len() { let m = p.points_news(i); let _ = p.net.say(news.who, m) }
+            }
+            .Left => { if p.men.find_index({ m => m.who == news.who }) is .Some(i) { let _ = p.men.try_remove(i) } }
+            .Said => if p.hosts() {
+                if r.kind == MOVES { let i = p.man(news.who); p.men[i].inbox.read(mut r) { mut r => Move { x: r.small(-1.0, 1.0), z: r.small(-1.0, 1.0) } } }
+            } else { p.obey(r.kind, r) }
+        }
+    }
+}
+
+/// A client hears from the host.
+fn Party.obey(mut p: Party, kind: u8, read: games.NetRead) {
+    let r = read.clone()
+    if kind == COIN { let (i, at) = (r.byte().to_u64(), r.place(100.0)); if r.fine() && i < COINS { p.coins[i] = at } }
+    if kind == POINTS { let (who, n) = (games.NetWho { n: r.whole() }, r.whole()); if r.fine() && p.men.len() < 40 { let i = p.man(who); p.men[i].points = n } }
+    if kind == PLACES {
+        let (time, done, count) = (r.moment(p.net.time()), r.whole(), r.byte())
+        let here: Vec<games.NetWho> = []
+        for _ in 0u8..count {
+            let (who, at) = (games.NetWho { n: r.whole() }, games.v3(r.small(-8.0, 8.0), 0.0, r.small(-8.0, 8.0)))
+            if !r.good() || p.men.len() > 40 { return }
+            here.push(who)
+            let i = p.man(who)
+            if who != p.net.me { p.men[i].track.put(time, at); continue }
+            // That is the truth up to `done`. What the host does not know yet comes on top.
+            p.moves.heard(done)
+            let new = at
+            for m in p.moves.waiting() { new = walk(new, m) }
+            p.soft.jump(p.men[i].place, new)
+            p.men[i].place = new
+        }
+        let k: u64 = 0
+        while k < p.men.len() { if here.any({ w => w == p.men[k].who }) { k += 1 } else { let _ = p.men.try_remove(k) } }
+    }
+}
+
+/// One step of the rules, with what this side's own player wants.
+fn Party.step(mut p: Party, m: Move) {
+    let me = p.net.me
+    if !p.hosts() {
+        if p.net.state != .Joined || me == games.HOST { return }
+        let i = p.man(me)
+        // At once, without waiting for the host.
+        p.men[i].place = walk(p.men[i].place, m)
+        let _ = p.moves.put(m)
+        let pack = games.NetPack.new(MOVES)
+        p.moves.write(mut pack) { mut o, m => o.small(m.x, -1.0, 1.0); o.small(m.z, -1.0, 1.0) }
+        let _ = p.net.quick(games.HOST, pack)
+        return
+    }
+    for i in 0..p.men.len() {
+        if p.men[i].who == me { p.men[i].place = walk(p.men[i].place, m) }
+        else { for _ in 0u64..if p.men[i].inbox.waits() > 3 { 2u64 } else { 1u64 } { if p.men[i].inbox.next() is .Some(x) { p.men[i].place = walk(p.men[i].place, x) } } }
+        for c in 0..COINS {
+            if p.coins[c].minus(p.men[i].place).long() > 0.55f32 { continue }
+            p.men[i].points += 1u32
+            let news = p.points_news(i)
+            p.net.say_all(news)
+            p.new_coin(c)
+        }
+    }
+}
+
+/// The host tells twenty times a second where everybody is.
+fn Party.tell(mut p: Party, now: f64) needs { std.sys.Net } {
+    if p.hosts() && now - p.told >= 0.049 {
+        p.told = now
+        for i in 0..p.men.len() {
+            if p.men[i].who == games.HOST { continue }
+            let m = games.NetPack.new(PLACES)
+            m.moment(p.net.time())
+            m.whole(p.men[i].inbox.done)
+            m.byte(p.men.len().to_u8())
+            for o in p.men { m.whole(o.who.n); m.small(o.place.x, -8.0, 8.0); m.small(o.place.z, -8.0, 8.0) }
+            let _ = p.net.quick(p.men[i].who, m)
+        }
+    }
+    p.net.send(now)
+}

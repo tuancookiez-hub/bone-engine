@@ -1,0 +1,341 @@
+/// Many who walk at the same time, each to a place of his own: they find their ways, keep apart, and look for another way when a door shuts.
+///
+///     let crowd = games.PathCrowd.new()
+///     crowd.add(e, place)                                             // or add(e, place, games.PathWalker { quick: 2.0, wide: 0.4 })
+///     crowd.send(e, goal)
+///     while clock.due() { crowd.step(mut ground, clock.size) }        // `ground` is a games.PathGround
+///     if crowd.list.get(e) is .Some(k) { g.show_moving(man, mover, k.place, games.Spin.around(up, k.face)) }        // looks along -z at face 0, as walkers do
+///
+/// `k.pace` is how quickly he goes, for his legs. `crowd.there(e)` tells that he has arrived.
+///
+/// Characters of the physics (`hulls.walker`) go by the same crowd: `crowd.step_hulls(mut ground, mut hulls, clock.size)` tells each of them where to walk. Then they also push things and
+/// ride lifts. The player is somebody to keep clear of, without a goal: `crowd.add(hero, feet, games.PathWalker { yields: false })`, and `crowd.put_at(hero, feet)` in each step.
+namespace games
+
+@derive(Copy)
+pub struct PathWalker {
+    pub place: V3 = V3 {}
+    /// Metres a second when nothing is in the way, and how fast that is reached.
+    pub quick: f32 = 1.4
+    pub swift: f32 = 6.0
+    /// Half his width, for keeping apart from others.
+    pub wide: f32 = 0.35
+    /// Goes out of others' way. One that does not is a player, or a cart.
+    pub yields: bool = true
+    /// How near counts as there.
+    pub close: f32 = 0.25
+    /// From here on the crowd writes. His speed, how long that is, and where he looks: around the direction up, along -z at 0.
+    pub speed: V3 = V3 {}
+    pub pace: f32 = 0.0
+    pub face: f32 = 0.0
+    pub goal: V3 = V3 {}
+    pub goes: bool = false
+    /// The goal cannot be reached. He goes as near to it as he can.
+    pub lost: bool = false
+    /// The next corners of his way. When there were more, he asks again at the last one.
+    corners: [V3; 12] = [V3 {}; 12]
+    count: u64 = 0
+    next: u64 = 0
+    more: bool = false
+    asks: bool = false
+    want: V3 = V3 {}
+    /// Seconds until he looks again whether his way is free, and for how long he has not got on.
+    look: f32 = 0.0
+    stuck: f32 = 0.0
+}
+
+pub struct PathCrowd {
+    pub list: Parts<PathWalker> = Parts.new()
+    /// How many ways are worked out in one step. The others wait for the next one, so that no picture comes late.
+    pub finds: u32 = 8
+    /// How many seconds they look ahead when they keep out of each other's way.
+    pub ahead: f32 = 2.0
+    priv grid: Grid = Grid.new(4.0, 1, 1)
+    priv places: Vec<Place> = []
+    priv first: u64 = 0
+    priv news: Vec<V3> = []
+}
+
+pub fn PathCrowd.new() -> PathCrowd { PathCrowd {} }
+
+pub fn PathCrowd.add(mut c: PathCrowd, who: Entity, place: V3, how: PathWalker = PathWalker {}) { c.list.put(who, PathWalker { place, goal: place, ..how }) }
+
+/// Sends somebody somewhere. The same goal again costs nothing, so this may be said in each step.
+pub fn PathCrowd.send(mut c: PathCrowd, who: Entity, goal: V3) {
+    let .Some(i) = c.list.find(who) else { return }
+    let k = c.list.items[i]
+    // One that chases somebody asks anew only when that one has moved.
+    if k.goal.minus(goal).long() < 0.1f32 && (k.goes || k.place.minus(goal).long() < k.close * 2.0f32) { return }
+    c.list.items[i] = PathWalker { goal, goes: true, asks: true, lost: false, stuck: 0.0, ..k }
+}
+
+pub fn PathCrowd.stop(mut c: PathCrowd, who: Entity) { if c.list.find(who) is .Some(i) { c.list.items[i].goes = false; c.list.items[i].asks = false } }
+
+/// Whether he has come to where he was sent, or as near as he can.
+pub fn PathCrowd.there(c: PathCrowd, who: Entity) -> bool { if c.list.get(who) is .Some(k) { !k.goes } else { true } }
+
+/// Puts somebody somewhere by hand.
+pub fn PathCrowd.put_at(mut c: PathCrowd, who: Entity, place: V3, speed: V3 = V3 {}) { if c.list.find(who) is .Some(i) { c.list.items[i].place = place; c.list.items[i].speed = speed } }
+
+/// Everybody goes on by one step.
+pub fn PathCrowd.step(mut c: PathCrowd, mut ground: PathGround, step: f32) {
+    path_crowd_plan(mut c, mut ground, step)
+    path_crowd_apart(mut c, ground, step)
+    for i in 0..c.list.items.len() {
+        let k = c.list.items[i]
+        if !k.yields { continue }
+        let to = ground.slide(k.place, k.place.plus(k.speed.times(step)))
+        // Steps are gone up softly.
+        let up = to.y - k.place.y
+        k.place = v3(to.x, k.place.y + up * std.num.min(step * 14.0f32, 1.0f32), to.z)
+        path_crowd_face(mut k, step)
+        c.list.items[i] = k
+    }
+    path_crowd_part(mut c, ground)
+}
+
+/// The same for those who are walkers of the physics. It reads where they stand, and tells them where to go; call `hulls.step` after it.
+pub fn PathCrowd.step_hulls(mut c: PathCrowd, mut ground: PathGround, mut hulls: Hulls, step: f32) {
+    for i in 0..c.list.items.len() {
+        let e = c.list.owners[i]
+        if hulls.list.get(e) is .Some(h) { c.list.items[i].place = hulls.feet(e); c.list.items[i].speed = v3(h.speed.x, 0.0, h.speed.z) }
+    }
+    path_crowd_plan(mut c, mut ground, step)
+    path_crowd_apart(mut c, ground, step)
+    for i in 0..c.list.items.len() {
+        let k = c.list.items[i]
+        if !k.yields { continue }
+        path_crowd_face(mut k, step)
+        hulls.walk(c.list.owners[i], k.speed)
+        c.list.items[i] = k
+    }
+}
+
+/// Whoever still stands in another one is moved out of him.
+priv fn path_crowd_part(mut c: PathCrowd, ground: PathGround) {
+    c.news.clear()
+    for i in 0..c.list.items.len() {
+        let (k, off) = (c.list.items[i], V3 {})
+        if k.yields { for row in 0u64..3 {
+            let (from, to) = c.grid.near(k.place.x, k.place.z, row)
+            for m in from..to {
+                let j = c.grid.items[m].to_u64()
+                if j == i { continue }
+                let o = c.list.items[j]
+                let d = k.place.minus(o.place)
+                if d.y.abs() > 1.5f32 { continue }
+                d.y = 0.0
+                let (far, wide) = (d.long(), (k.wide + o.wide) * 0.85f32)
+                if far < wide && far > 0.0001f32 { off = off.plus(d.times((wide - far) / far * (if o.yields { 0.4f32 } else { 0.8f32 }))) }
+            }
+        } }
+        c.news.push(off)
+    }
+    for i in 0..c.list.items.len() {
+        let off = c.news[i]
+        if off.dot(off) == 0.0f32 { continue }
+        let k = c.list.items[i]
+        let to = ground.slide(k.place, k.place.plus(off))
+        c.list.items[i].place = v3(to.x, k.place.y, to.z)
+    }
+}
+
+priv fn path_crowd_face(mut k: PathWalker, step: f32) {
+    k.pace = k.speed.long()
+    // One that is only pushed about a little does not turn for it.
+    if k.pace > k.quick * 0.15f32 {
+        let turn = lerp_turn(k.face, std.f32.atan2(-k.speed.x, -k.speed.z), 1.0) - k.face
+        k.face += turn * std.num.min(step * 9.0f32, 1.0f32)
+    }
+}
+
+/// Finds ways for those who asked, and where each one would go if he were alone.
+priv fn path_crowd_plan(mut c: PathCrowd, mut ground: PathGround, step: f32) {
+    let (left, count) = (c.finds, c.list.items.len())
+    if count == 0 { return }
+    // Always another one is first, so that nobody waits for ever.
+    c.first = (c.first + 1) % count
+    for n in 0..count {
+        let i = (c.first + n) % count
+        let k = c.list.items[i]
+        k.want = V3 {}
+        if !k.goes || !k.yields { c.list.items[i] = k; continue }
+        k.look -= step
+        if !k.asks && k.look <= 0.0f32 {
+            k.look = 0.2f32 + (i % 8).to_f32() * 0.01f32
+            // Somebody stood in the way, or something was put there.
+            if k.next < k.count && !path_sees(ground, k.place, k.corners[k.next]) { k.asks = true }
+            else if k.next + 1 < k.count && !path_sees(ground, k.corners[k.next], k.corners[k.next + 1]) { k.asks = true }
+            else if k.lost { k.asks = true }
+        }
+        if k.asks && left > 0u32 {
+            left -= 1u32
+            let way = ground.find(k.place, k.goal)
+            k.asks = false
+            k.lost = !way.whole
+            k.count = std.num.min(way.points.len(), 12)
+            k.next = std.num.min(way.next, k.count)
+            for j in 0..k.count { k.corners[j] = way.points[j] }
+            k.more = way.points.len() > 12
+            // Nothing leads any nearer now. He tries again later, a door may open.
+            if k.lost { k.look = 1.0 }
+        }
+        path_crowd_aim(mut k, ground)
+        c.list.items[i] = k
+    }
+}
+
+priv fn path_crowd_aim(mut k: PathWalker, ground: PathGround) {
+    while k.next < k.count {
+        let way = k.corners[k.next].minus(k.place)
+        way.y = 0.0
+        let (long, last) = (way.long(), k.next + 1 == k.count)
+        let close = if last && !k.more { k.close } else { k.wide }
+        // The next corner is in sight already: then this one has done its work.
+        let seen = !last && long < k.quick && path_sees(ground, k.place, k.corners[k.next + 1])
+        if long > close && !seen {
+            // Slower before the end, so that nobody runs past it.
+            let pace = if last && !k.more { std.num.min(k.quick, long * 3.0f32 + 0.1f32) } else { k.quick }
+            k.want = way.times(pace / long)
+            return
+        }
+        k.next += 1
+    }
+    if k.more { k.asks = true; k.more = false; return }
+    if !k.asks && !k.lost && k.count > 0 { k.goes = false }
+}
+
+/// Everybody looks at those around him and takes the speed that comes nearest to the one he wants without running into somebody soon.
+priv fn path_crowd_apart(mut c: PathCrowd, ground: PathGround, step: f32) {
+    let count = c.list.items.len()
+    if count == 0 { return }
+    c.places.clear()
+    let (low, high, most) = (c.list.items[0].place, c.list.items[0].place, 0.5f32)
+    for k in c.list.items { c.places.push(Place { x: k.place.x, y: k.place.z }); low = hull_least(low, k.place); high = hull_largest(high, k.place); most = std.num.max(most, (k.quick + k.wide) * 1.5f32) }
+    let cell = most
+    while ((high.x - low.x) / cell + 1.0f32) * ((high.z - low.z) / cell + 1.0f32) > (count * 2 + 64).to_f32() { cell *= 1.3f32 }
+    c.grid.cell = cell
+    c.grid.cols = ((high.x - low.x) / cell).to_u64() + 1
+    c.grid.rows = ((high.z - low.z) / cell).to_u64() + 1
+    c.grid.build(c.places.view_of(), (low.x + high.x) * 0.5f32, (low.z + high.z) * 0.5f32)
+    c.news.clear()
+    for i in 0..count { c.news.push(path_crowd_choose(c, ground, i, step)) }
+    for i in 0..count {
+        let k = c.list.items[i]
+        if !k.yields { continue }
+        k.speed = c.news[i]
+        let want = k.want.long()
+        k.stuck = if want > 0.1f32 && k.speed.dot(k.want) < want * want * 0.3f32 { std.num.min(k.stuck + step, 2.0f32) } else { std.num.max(k.stuck - step * 2.0f32, 0.0f32) }
+        c.list.items[i] = k
+    }
+}
+
+/// What is known of one who is near.
+@derive(Copy)
+priv struct PathOther { off: V3, speed: V3, wide: f32, yields: bool }
+
+/// Whether a wall is in the way of the next steps.
+priv fn path_crowd_wall(ground: PathGround, start: u32, from: V3, speed: V3) -> bool {
+    if start == PATH_NONE { return false }
+    let to = from.plus(speed.times(0.5))
+    let end = path_place(ground, path_walk(ground, start, from, to))
+    let half = ground.how.cell * 0.501f32
+    (to.x - end.x).abs() > half || (to.z - end.z).abs() > half
+}
+
+priv fn path_crowd_choose(c: PathCrowd, ground: PathGround, i: u64, step: f32) -> V3 {
+    let k = c.list.items[i]
+    if !k.yields { return k.speed }
+    // Two who have barred each other's way for a while draw in their shoulders and look less far ahead.
+    let (thin, early) = (1.0f32 - std.num.min(k.stuck, 1.0f32) * 0.25f32, c.ahead * (1.0f32 - std.num.min(k.stuck, 1.0f32) * 0.75f32))
+    let blank = PathOther { off: V3 {}, speed: V3 {}, wide: 0.0, yields: true }
+    let (near, n): ([PathOther; 10], u64) = ([blank; 10], 0)
+    let push = V3 {}
+    for row in 0u64..3 {
+        let (from, to) = c.grid.near(k.place.x, k.place.z, row)
+        for m in from..to {
+            let j = c.grid.items[m].to_u64()
+            if j == i { continue }
+            let o = c.list.items[j]
+            let off = o.place.minus(k.place)
+            // On another floor.
+            if off.y.abs() > 1.5f32 { continue }
+            off.y = 0.0
+            let (far, wide) = (off.long(), (k.wide + o.wide) * thin)
+            if far > (k.quick + o.pace) * c.ahead * 0.6f32 + wide { continue }
+            if far < wide {
+                // Already too near: out of there, each by his half. Two in the very same place part by their numbers.
+                let away = if far > 0.001f32 { off.times(-1.0f32 / far) } else if i < j { v3(1.0, 0.0, 0.0) } else { v3(-1.0, 0.0, 0.0) }
+                push = push.plus(away.times((wide - far) * (if o.yields { 0.5f32 } else { 1.0f32 }) * 10.0f32))
+            }
+            let one = PathOther { off, speed: v3(o.speed.x, 0.0, o.speed.z), wide, yields: o.yields }
+            // The ten nearest are enough.
+            if n < 10 { near[n] = one; n += 1 } else {
+                let worst: u64 = 0
+                for q in 1u64..10 { if near[q].off.dot(near[q].off) > near[worst].off.dot(near[worst].off) { worst = q } }
+                if off.dot(off) < near[worst].off.dot(near[worst].off) { near[worst] = one }
+            }
+        }
+    }
+    let now = v3(k.speed.x, 0.0, k.speed.z)
+    let best = k.want
+    if n > 0 {
+        let pace = k.want.long()
+        let ahead = if pace > 0.01f32 { k.want.times(1.0f32 / pace) } else if now.long() > 0.01f32 { now.unit() } else { v3(0.0, 0.0, -1.0) }
+        let side = v3(-ahead.z, 0.0, ahead.x)
+        let start = path_under(ground, k.place) ?? PATH_NONE
+        // The one he wants, standing still, and four paces in fifteen directions, those ahead closer together.
+        let least = path_crowd_cost(k, now, k.want, near, n, early)
+        let still = path_crowd_cost(k, now, V3 {}, near, n, early)
+        if still < least { least = still; best = V3 {} }
+        // Who stands there and is run at steps aside, though he wants nothing.
+        let quick = std.num.max(pace, k.quick * 0.5f32)
+        for turn in 1u32..8u32 { for hand in [1.0f32, -1.0f32] {
+            let a = turn.to_f32() * turn.to_f32() * 0.055f32 + turn.to_f32() * 0.06f32
+            let (s, o) = std.f32.sin_cos(a * hand)
+            let way = ahead.times(o).plus(side.times(s))
+            for share in [1.0f32, 0.66f32, 0.33f32] {
+                let v = way.times(quick * share)
+                let cost = path_crowd_cost(k, now, v, near, n, early)
+                if cost < least && !path_crowd_wall(ground, start, k.place, v) { least = cost; best = v }
+            }
+        } }
+    }
+    let change = best.minus(now)
+    let most = k.swift * step
+    if change.long() > most { change = change.unit().times(most) }
+    let out = now.plus(change).plus(push.times(std.num.min(step * 10.0f32, 1.0f32)))
+    let long = out.long()
+    if long > k.quick * 1.3f32 { out.times(k.quick * 1.3f32 / long) } else { out }
+}
+
+/// How bad a speed is: how far from the wished one, how much of a change, and how soon he would touch somebody.
+priv fn path_crowd_cost(k: PathWalker, now: V3, v: V3, near: [PathOther; 10], n: u64, ahead: f32) -> f32 {
+    let quick = std.num.max(k.quick, 0.1f32)
+    let cost = v.minus(k.want).long() / quick * 2.0f32 + v.minus(now).long() / quick * 0.5f32
+    // Standing about is worse the longer one has stood.
+    if k.stuck > 0.3f32 { cost += k.stuck * 2.5f32 * (1.0f32 - std.num.min(v.long() / quick, 1.0f32)) }
+    let soon = ahead
+    for i in 0..n {
+        let o = near[i]
+        // Both do half of it, so each reckons with a change of the other as large as his own.
+        let speed = if o.yields { v.times(2.0).minus(now).minus(o.speed) } else { v.minus(o.speed) }
+        let (closer, square) = (speed.dot(o.off), speed.dot(speed))
+        let wide = o.wide * 1.1f32
+        let gap = o.off.dot(o.off) - wide * wide
+        if gap <= 0.0f32 {
+            // Touching already: only going further into him is bad.
+            if closer > 0.0f32 { cost += 3.0f32 * closer / (o.off.long() + 0.01f32) / quick }
+            continue
+        }
+        if closer <= 0.0f32 || square < 0.000001f32 { continue }
+        let root = closer * closer - square * gap
+        if root <= 0.0f32 { continue }
+        let t = (closer - std.f32.sqrt(root)) / square
+        if t < soon { soon = t }
+        // Two who meet head on both go to their right.
+        let cross = o.off.x * v.z - o.off.z * v.x
+        if cross < 0.0f32 { cost += 0.12f32 * (1.0f32 - std.num.min(t / ahead, 1.0f32)) }
+    }
+    cost + 3.0f32 * (1.0f32 - soon / ahead) * (1.0f32 - soon / ahead) * 2.0f32
+}

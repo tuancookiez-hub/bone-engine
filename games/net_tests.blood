@@ -1,0 +1,126 @@
+namespace games
+
+test "messages arrive whole and in order over a line that loses, doubles and mixes up packets" {
+    let (a, b): (NetLine, NetLine) = (NetLine {}, NetLine {})
+    let dice = std.rand.seeded(7)
+    let (now, sent, got, quick): (f64, u32, u32, u64) = (0.0, 0, 0, 0)
+    // Under way: when it arrives, whether at b, and what.
+    let air: Vec<(f64, bool, Vec<u8>)> = []
+    // One message is long, so that it is sent in many pieces.
+    let long: Vec<u8> = []
+    for i in 0u64..30000 { long.push((i * 7 % 251).to_u8()) }
+    assert net_put(mut a, long.view_of(), true)
+    for turn in 0u64..3000 {
+        now += 0.016
+        if turn < 1500 && turn % 3 == 0 { let p = NetPack.new(9u8); p.whole(sent); sent += 1u32; assert net_put(mut a, p.bytes.view_of(), true) }
+        if turn < 1500 { assert net_put(mut b, [1u8, 2u8], false) }
+        for side in [true, false] {
+            while (if side { net_write(mut a, now) } else { net_write(mut b, now) }) is .Some(packet) {
+                for _ in 0u64..if dice.next() % 10 == 0 { 2u64 } else { 1u64 } { if dice.next() % 100 >= 30 { air.push((now + 0.02 + (dice.next() % 60).to_f64() * 0.001, side, packet.clone())) } }
+            }
+        }
+        let left: Vec<(f64, bool, Vec<u8>)> = []
+        for (at, side, packet) in air { if at > now { left.push((at, side, packet.clone())); continue }; assert if side { net_read(mut b, packet.view_of(), now) } else { net_read(mut a, packet.view_of(), now) } }
+        air = left
+        for m in b.got {
+            assert m.safe
+            if m.bytes.len() == 30000 { assert got == 0u32 && m.bytes[29999] == long[29999] && m.bytes[12345] == long[12345]; continue }
+            let r = NetRead.of(m.bytes.view_of())
+            assert r.kind == 9u8 && r.whole() == got && r.fine()
+            got += 1u32
+        }
+        b.got.clear()
+        quick += a.got.len()
+        a.got.clear()
+    }
+    assert got == sent && sent == 500u32 && quick > 900 && quick < 1200 && a.safe.len() == 0
+}
+
+test "nonsense from outside is refused and never ends the program" {
+    let dice = std.rand.seeded(3)
+    let l = NetLine {}
+    for i in 0u64..20000 {
+        let b: Vec<u8> = []
+        for _ in 0..dice.next() % 60 { b.push((dice.next() % (if i % 2 == 0 { 4 } else { 256 })).to_u8()) }
+        let _ = net_read(mut l, b.view_of(), 1.0)
+        let r = NetRead.of(b.view_of())
+        let _ = r.text()
+        let _ = r.place()
+        let _ = r.spin()
+        assert l.early.len() <= 256 && l.got.len() <= 100000
+    }
+    let p = NetPack.new(1u8)
+    p.number(std.f32.from_bits(0x7fc00000u32))
+    let r = NetRead.of(p.bytes.view_of())
+    assert r.number() == 0.0f32 && !r.fine()
+}
+
+test "values come out as they went in" {
+    let p = NetPack.new(5u8)
+    let q = Spin.around(v3(0.3, -0.8, 0.5), 2.5)
+    p.spin(q)
+    p.text("Grüße 👋")
+    p.small(3.25, 0.0, 10.0)
+    p.place(v3(1.5, -2.0, 1000.25))
+    let r = NetRead.of(p.bytes.view_of())
+    let (s, t, n, v) = (r.spin(), r.text(), r.small(0.0, 10.0), r.place())
+    assert r.fine() && t == "Grüße 👋" && (n - 3.25f32).abs() < 0.0002f32 && v.z == 1000.25f32
+    assert s.turn(v3(1.0, 2.0, 3.0)).minus(q.turn(v3(1.0, 2.0, 3.0))).long() < 0.02f32
+}
+
+test "two on this computer find each other, talk, and one hears that the other has gone" {
+    provide { std.sys.Host } {
+        let host = Net.host(0u32, NetHow { game: 7u32 })
+        assert host.state == .Hosting
+        let place = "127.0.0.1:${host.port}"
+        let (one, wrong) = (Net.join(place, NetHow { game: 7u32 }), Net.join(place, NetHow { game: 8u32, patience: 1.0 }))
+        let (now, heard, answered, left): (f64, u64, bool, bool) = (0.0, 0, false, false)
+        for turn in 0u64..400 {
+            now += 0.02
+            host.step(now)
+            one.step(now + 100.0)
+            wrong.step(now)
+            while host.next() is .Some(news) {
+                if news.kind == .Joined { let p = NetPack.new(3u8); p.text("welcome"); assert host.say(news.who, p) }
+                if news.kind == .Said { heard += 1 }
+                if news.kind == .Left { left = true }
+            }
+            while one.next() is .Some(news) { if news.kind == .Said { let r = news.read; if r.text() == "welcome" && r.fine() { answered = true } } }
+            if turn < 200 && one.state == .Joined && turn % 10 == 0 { let p = NetPack.new(4u8); let _ = one.quick(HOST, p) }
+            // The host's clock, although this one goes a hundred seconds ahead.
+            if turn == 250 { assert answered && host.others().len() == 1 && (one.time() - now).abs() < 0.1; one.close() }
+            std.time.sleep(std.time.millis(1))
+        }
+        assert left && heard > 10 && wrong.state == .Lost && host.others().len() == 0
+        host.close()
+        wrong.close()
+    }
+}
+
+test "things move smoothly between news, and own moves stay when the host is behind" {
+    let t = NetTrack {}
+    for i in [0u64, 2, 1, 3] { t.put(i.to_f64() * 0.05, v3(i.to_f32(), 0.0, 0.0), Spin.around(v3(0.0, 1.0, 0.0), i.to_f32() * 0.3f32)) }
+    let (p, q) = t.at(0.075)
+    assert (p.x - 1.5f32).abs() < 0.001f32 && q.turn(v3(1.0, 0.0, 0.0)).minus(Spin.around(v3(0.0, 1.0, 0.0), 0.45).turn(v3(1.0, 0.0, 0.0))).long() < 0.001f32
+    assert t.at(100.0).0.x < 9.0f32
+    let (moves, box): (NetMoves<f32>, NetInbox<f32>) = (NetMoves.new(), NetInbox.new())
+    let (him, me): (f32, f32) = (0.0, 0.0)
+    for i in 0u64..50 {
+        let m = (i % 7).to_f32()
+        me += m
+        let _ = moves.put(m)
+        // Every third packet arrives.
+        if i % 3 != 0 { continue }
+        let p = NetPack.new(1u8)
+        moves.write(mut p) { mut p, m => p.number(m) }
+        let r = NetRead.of(p.bytes.view_of())
+        box.read(mut r) { mut r => r.number() }
+        assert r.fine()
+        while box.next() is .Some(x) { him += x }
+        moves.heard(box.done)
+        let new = him
+        for x in moves.waiting() { new += x }
+        assert new == me
+    }
+    assert moves.waiting().len() == 1 && box.done == 49u32
+}

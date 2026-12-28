@@ -1,0 +1,360 @@
+/// Ground to walk on in 3D, worked out from shapes: where somebody of a certain width and height can stand, over slopes and steps, under bridges and up the stairs.
+///
+///     let ground = games.PathGround.new()                                  // or new(games.PathMaking { wide: 0.6, climb: 0.2, cell: 0.25 })
+///     ground.add(mesh, games.v3(0.0, 0.0, 0.0))                            // any shape at its place: `spin` and `size` may follow
+///     ground.add_hulls(hulls)                                              // everything in the physics that stands still
+///     ground.make()
+///
+///     let way = ground.find(from, to)
+///     while g.next() { place = place.plus(way.step(place).times(1.4f32 * g.step)) }
+///
+/// A door or a cart that moves: tell where it is, whenever you like; only a real change costs something.
+///
+///     ground.block(door, place, size, spin)
+///     ground.unblock(door)
+///
+/// `path_find.blood` has the search, `path_crowd.blood` lets hundreds go at the same time. One ground is for one width: for a giant make another.
+namespace games
+
+@derive(Copy)
+pub struct PathMaking {
+    /// The ground is looked at in squares of this size, in metres. Smaller ones see narrower gaps, and take more memory and time.
+    pub cell: f32 = 0.2
+    /// Half the width of who walks, and how tall that is.
+    pub wide: f32 = 0.35
+    pub tall: f32 = 1.8
+    /// The highest step, and the steepest slope in radians, as with `Walker`.
+    pub climb: f32 = 0.4
+    pub steep: f32 = 0.9
+    /// Islands smaller than so many square metres are left out: the tops of walls and posts.
+    pub least: f32 = 1.0
+}
+
+/// A triangle of the world. Those of one `group` together are a solid thing, 0 is only a surface.
+@derive(Copy)
+priv struct PathThree { a: V3, b: V3, c: V3, group: u32 }
+
+/// What lies in one square: from where to where, and how high it is in the middle.
+@derive(Copy)
+priv struct PathPiece { column: u32, group: u32, low: f32, high: f32, mid: f32, walk: bool }
+
+/// One place where somebody can stand.
+@derive(Copy)
+priv struct PathSpot {
+    column: u32
+    high: f32
+    mid: f32
+    /// Where the next thing above begins.
+    roof: f32
+    /// To the left, right, far and near.
+    next: [u32; 4]
+    /// Metres to the nearest edge or wall, about.
+    edge: f32 = 0.0
+    /// Which island it belongs to, 0 for none.
+    island: u32 = 0
+    /// How many moving things stand on it.
+    shut: u32 = 0
+}
+
+@derive(Copy)
+priv struct PathBlock { place: V3, size: V3, spin: Spin }
+
+pub struct PathGround {
+    pub how: PathMaking = PathMaking {}
+    /// Goes up whenever something was blocked or freed.
+    pub changed: u32 = 0
+    priv threes: Vec<PathThree> = []
+    priv groups: u32 = 0
+    priv left: f32 = 0.0
+    priv back: f32 = 0.0
+    priv cols: u64 = 0
+    priv rows: u64 = 0
+    /// For each square its first spot, and one more for the end.
+    priv firsts: Vec<u32> = []
+    priv spots: Vec<PathSpot> = []
+    priv blocks: Parts<PathBlock> = Parts.new()
+    priv search: PathSearch = PathSearch {}
+}
+
+pub fn PathGround.new(how: PathMaking = PathMaking {}) -> PathGround { PathGround { how } }
+
+/// Adds a shape: hills, a house, stairs.
+pub fn PathGround.add(mut p: PathGround, mesh: Mesh, place: V3 = V3 {}, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }) { path_add(mut p, mesh, place, spin, size, 0u32) }
+
+/// Adds a shape that is filled, as a rock is, so that nobody stands inside of it.
+pub fn PathGround.add_solid(mut p: PathGround, mesh: Mesh, place: V3 = V3 {}, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }) {
+    p.groups += 1u32
+    path_add(mut p, mesh, place, spin, size, p.groups)
+}
+
+priv fn path_add(mut p: PathGround, mesh: Mesh, place: V3, spin: Spin, size: V3, group: u32) {
+    let i: u64 = 0
+    while i + 2 < mesh.order.len() {
+        let (a, b, c) = (hull_corner(mesh, i), hull_corner(mesh, i + 1), hull_corner(mesh, i + 2))
+        i += 3
+        p.threes.push(PathThree {
+            a: place.plus(spin.turn(v3(a.x * size.x, a.y * size.y, a.z * size.z))), b: place.plus(spin.turn(v3(b.x * size.x, b.y * size.y, b.z * size.z)))
+            c: place.plus(spin.turn(v3(c.x * size.x, c.y * size.y, c.z * size.z))), group
+        })
+    }
+}
+
+/// Adds every body that never moves, and is not hollow. `layers`: only those with one of these bits in their `layer`, so that doors and lifts can be left out.
+pub fn PathGround.add_hulls(mut p: PathGround, w: Hulls, layers: u32 = 0xffffffff) {
+    for h in w.list.items {
+        if h.weight > 0.0f32 && h.form != .Ground { continue }
+        if h.hollow || (h.layer & layers) == 0u32 || h.speed.dot(h.speed) > 0.0f32 || h.roll.dot(h.roll) > 0.0f32 { continue }
+        path_add_hull(mut p, w, h)
+    }
+}
+
+priv fn path_add_hull(mut p: PathGround, w: Hulls, h: Hull) {
+    match h.form {
+        .Box => p.add_solid(Mesh.box(h.size.x, h.size.y, h.size.z), h.place, h.spin)
+        .Ball => p.add_solid(Mesh.ball(h.size.x * 0.5f32, 8u32), h.place, h.spin)
+        .Pill => p.add_solid(Mesh.capsule(h.size.x * 0.5f32, h.size.y, 4u32), h.place, h.spin)
+        _ => {
+            let s = w.shapes[h.shape.to_u64()]
+            if s.parts.len() > 0 { let c = hull_core(h, w.shapes.view_of()); for q in s.parts { path_add_hull(mut p, w, hull_piece(c, h.spin, q)) }; return }
+            if s.threes.len() == 0 { p.add_solid(w.skin(h.shape), h.place, h.spin); return }
+            for t in s.threes { p.threes.push(PathThree { a: h.place.plus(h.spin.turn(t.a)), b: h.place.plus(h.spin.turn(t.b)), c: h.place.plus(h.spin.turn(t.c)), group: 0u32 }) }
+        }
+    }
+}
+
+/// Works the ground out from all that was added. Again after more was added.
+pub fn PathGround.make(mut p: PathGround) {
+    p.spots.clear()
+    p.firsts.clear()
+    p.cols = 0
+    p.rows = 0
+    p.changed += 1u32
+    if p.threes.len() == 0 { return }
+    let (low, high) = (p.threes[0].a, p.threes[0].a)
+    for t in p.threes { low = hull_least(hull_least(low, t.a), hull_least(t.b, t.c)); high = hull_largest(hull_largest(high, t.a), hull_largest(t.b, t.c)) }
+    let cell = p.how.cell
+    // More squares than this would fill the memory: they are made larger then.
+    while (high.x - low.x) / cell * ((high.z - low.z) / cell) > 16000000.0f32 { cell *= 1.5f32 }
+    p.how.cell = cell
+    p.left = std.f32.floor(low.x / cell) * cell
+    p.back = std.f32.floor(low.z / cell) * cell
+    p.cols = ((high.x - p.left) / cell).to_u64() + 1
+    p.rows = ((high.z - p.back) / cell).to_u64() + 1
+    let pieces: Vec<PathPiece> = []
+    for t in p.threes { path_cells(p, t, mut pieces) }
+    path_fill(mut pieces)
+    path_spots(mut p, pieces)
+    path_join(mut p)
+    path_edges(mut p)
+    path_islands(mut p)
+    for i in 0..p.blocks.len() { let b = p.blocks.items[i]; path_shut(mut p, b, true) }
+}
+
+/// Cuts away the part of a flat piece that lies below `at` (or above it) along x or z.
+priv fn path_cut(poly: [V3; 8], count: u64, along_x: bool, at: f32, above: bool) -> ([V3; 8], u64) {
+    let (out, n) = (poly, 0u64)
+    for i in 0..count {
+        let (a, b) = (poly[i], poly[(i + 1) % count])
+        let (da, db) = (if along_x { a.x - at } else { a.z - at }, if along_x { b.x - at } else { b.z - at })
+        if !above { da = -da; db = -db }
+        if da >= 0.0f32 && n < 8 { out[n] = a; n += 1 }
+        if (da >= 0.0f32) != (db >= 0.0f32) && n < 8 { out[n] = a.plus(b.minus(a).times(da / (da - db))); n += 1 }
+    }
+    (out, n)
+}
+
+/// The first and the last square that a stretch touches. One that only touches the border of a square does not count there.
+priv fn path_range(low: f32, high: f32, start: f32, cell: f32, count: u64) -> (u64, u64) {
+    let from = column(low + cell * 0.001f32, start, cell, count)
+    let to = column(high - cell * 0.001f32, start, cell, count)
+    (from, if to < from { from } else { to })
+}
+
+/// Notes for each square under a triangle how high that is there.
+priv fn path_cells(p: PathGround, t: PathThree, mut pieces: Vec<PathPiece>) {
+    let cell = p.how.cell
+    let across = t.b.minus(t.a).cross(t.c.minus(t.a))
+    if across.dot(across) <= 0.0f32 { return }
+    let n = across.unit()
+    let walk = n.y >= std.f32.cos(p.how.steep)
+    let whole: [V3; 8] = [t.a, t.b, t.c, V3 {}, V3 {}, V3 {}, V3 {}, V3 {}]
+    let (z0, z1) = path_range(std.num.min(t.a.z, std.num.min(t.b.z, t.c.z)), std.num.max(t.a.z, std.num.max(t.b.z, t.c.z)), p.back, cell, p.rows)
+    let slack = cell * 0.0001f32
+    for r in z0..z1 + 1 {
+        let z = p.back + r.to_f32() * cell
+        let (half, hn) = path_cut(whole, 3, false, z - slack, true)
+        if hn < 2 { continue }
+        let (row, rn) = path_cut(half, hn, false, z + cell + slack, false)
+        if rn < 2 { continue }
+        let (lx, hx) = (row[0].x, row[0].x)
+        for i in 1..rn { lx = std.num.min(lx, row[i].x); hx = std.num.max(hx, row[i].x) }
+        let (x0, x1) = path_range(lx, hx, p.left, cell, p.cols)
+        for c in x0..x1 + 1 {
+            let x = p.left + c.to_f32() * cell
+            let (side, sn) = path_cut(row, rn, true, x - slack, true)
+            if sn < 1 { continue }
+            let (bit, bn) = path_cut(side, sn, true, x + cell + slack, false)
+            if bn < 1 { continue }
+            let (low, high) = (bit[0].y, bit[0].y)
+            for i in 1..bn { low = std.num.min(low, bit[i].y); high = std.num.max(high, bit[i].y) }
+            // On a slope the middle of the square counts, not its upper edge.
+            let mid = if walk { hull_limit(t.a.y - (n.x * (x + cell * 0.5f32 - t.a.x) + n.z * (z + cell * 0.5f32 - t.a.z)) / n.y, low, high) } else { high }
+            pieces.push(PathPiece { column: (r * p.cols + c).to_u32(), group: t.group, low, high, mid, walk })
+        }
+    }
+}
+
+/// Solid things reach from their lowest to their highest piece in each square. Afterwards all is in order, square by square, from below.
+priv fn path_fill(mut pieces: Vec<PathPiece>) {
+    pieces.sort_unstable_by { (a: PathPiece, b: PathPiece) -> std.Ordering =>
+        if a.column != b.column { a.column.cmp(b.column) } else if a.group != b.group { a.group.cmp(b.group) } else if a.low < b.low { .Less } else if a.low > b.low { .Greater } else { .Equal }
+    }
+    let put: u64 = 0
+    for i in 0..pieces.len() {
+        let q = pieces[i]
+        if put > 0 && q.group > 0u32 && pieces[put - 1].group == q.group && pieces[put - 1].column == q.column {
+            pieces[put - 1] = path_over(pieces[put - 1], q, 0.0001)
+            continue
+        }
+        pieces[put] = q
+        put += 1
+    }
+    pieces.truncate(put)
+    pieces.sort_unstable_by { (a: PathPiece, b: PathPiece) -> std.Ordering => if a.column != b.column { a.column.cmp(b.column) } else if a.low < b.low { .Less } else if a.low > b.low { .Greater } else { .Equal } }
+}
+
+/// Two that touch become one. What lies on top counts; within a step of each other it is enough that one of them can be walked on.
+priv fn path_over(a: PathPiece, b: PathPiece, climb: f32) -> PathPiece {
+    let (top, other) = if b.high > a.high { (b, a) } else { (a, b) }
+    let near = top.high - other.high <= climb
+    PathPiece { low: std.num.min(a.low, b.low), high: top.high, mid: if near && other.walk && !top.walk { top.high } else { top.mid }, walk: top.walk || (near && other.walk), ..a }
+}
+
+priv fn path_spots(mut p: PathGround, pieces: Vec<PathPiece>) {
+    let (i, none): (u64, [u32; 4]) = (0, [PATH_NONE, PATH_NONE, PATH_NONE, PATH_NONE])
+    for column in 0u32..(p.cols * p.rows).to_u32() {
+        p.firsts.push(p.spots.len().to_u32())
+        let first = p.spots.len()
+        while i < pieces.len() && pieces[i].column == column {
+            let q = pieces[i]
+            i += 1
+            while i < pieces.len() && pieces[i].column == column && pieces[i].low <= q.high + 0.01f32 { q = path_over(q, pieces[i], p.how.climb); i += 1 }
+            // What is above the last one is known now.
+            if p.spots.len() > first { let last = p.spots.len() - 1; if p.spots[last].roof > q.low { p.spots[last].roof = q.low } }
+            if p.spots.len() > first { let last = p.spots.len() - 1; if p.spots[last].roof - p.spots[last].high < p.how.tall { p.spots.truncate(last) } }
+            if q.walk { p.spots.push(PathSpot { column, high: q.high, mid: q.mid, roof: 1.0e30, next: none }) }
+        }
+    }
+    p.firsts.push(p.spots.len().to_u32())
+}
+
+/// Which spots lie beside each other, so that one can step from one to the next.
+priv fn path_join(mut p: PathGround) {
+    for i in 0..p.spots.len() {
+        let s = p.spots[i]
+        let (c, r) = (s.column.to_u64() % p.cols, s.column.to_u64() / p.cols)
+        for k in 0u64..4 {
+            let there = match k { 0 => c > 0, 1 => c + 1 < p.cols, 2 => r > 0, _ => r + 1 < p.rows }
+            if !there { continue }
+            let o = match k { 0 => s.column - 1u32, 1 => s.column + 1u32, 2 => s.column - p.cols.to_u32(), _ => s.column + p.cols.to_u32() }.to_u64()
+            for j in p.firsts[o]..p.firsts[o + 1] {
+                let q = p.spots[j.to_u64()]
+                if (q.high - s.high).abs() <= p.how.climb && std.num.min(q.roof, s.roof) - std.num.max(q.high, s.high) >= p.how.tall { s.next[k] = j; break }
+            }
+        }
+        p.spots[i] = s
+    }
+}
+
+/// How far each spot is from the nearest edge: once from the far left to the near right, and once back.
+priv fn path_edges(mut p: PathGround) {
+    let cell = p.how.cell
+    for i in 0..p.spots.len() {
+        let whole = true
+        for k in 0u64..4 { if p.spots[i].next[k] == PATH_NONE { whole = false } }
+        // The wall lies somewhere in the next square.
+        p.spots[i].edge = if whole { 1000000.0f32 } else { cell }
+    }
+    for turn in 0u64..2 {
+        for n in 0..p.spots.len() {
+            let i = if turn == 0 { n } else { p.spots.len() - 1 - n }
+            let s = p.spots[i]
+            let (side, line) = if turn == 0 { (0u64, 2u64) } else { (1u64, 3u64) }
+            let best = s.edge
+            if s.next[side] != PATH_NONE { best = std.num.min(best, p.spots[s.next[side].to_u64()].edge + cell) }
+            if s.next[line] != PATH_NONE {
+                let q = p.spots[s.next[line].to_u64()]
+                best = std.num.min(best, q.edge + cell)
+                for k in 0u64..2 { if q.next[k] != PATH_NONE { best = std.num.min(best, p.spots[q.next[k].to_u64()].edge + cell * 1.4142135f32) } }
+            }
+            p.spots[i].edge = best
+        }
+    }
+}
+
+/// Numbers all that hangs together. Then it is known at once whether somewhere can be reached at all.
+priv fn path_islands(mut p: PathGround) {
+    let (count, todo): (u32, Vec<u32>) = (0, [])
+    let least = (p.how.least / (p.how.cell * p.how.cell)).to_u64()
+    for i in 0..p.spots.len() {
+        if p.spots[i].island != 0u32 || p.spots[i].edge < p.how.wide { continue }
+        count += 1u32
+        todo.clear()
+        todo.push(i.to_u32())
+        p.spots[i].island = count
+        let at: u64 = 0
+        while at < todo.len() {
+            let s = p.spots[todo[at].to_u64()]
+            at += 1
+            for n in s.next { if n != PATH_NONE { let q = p.spots[n.to_u64()]; if q.island == 0u32 && q.edge >= p.how.wide { p.spots[n.to_u64()].island = count; todo.push(n) } } }
+        }
+        // Too small: it stays marked as somebody's until all are done.
+        if todo.len() < least { for k in todo { p.spots[k.to_u64()].island = PATH_NONE } }
+    }
+    for i in 0..p.spots.len() { if p.spots[i].island == PATH_NONE { p.spots[i].island = 0 } }
+}
+
+/// Says where a thing that moves is now. Whoever comes across looks for another way.
+pub fn PathGround.block(mut p: PathGround, who: Entity, place: V3, size: V3, spin: Spin = Spin {}) {
+    let now = PathBlock { place, size, spin }
+    if p.blocks.get(who) is .Some(old) {
+        let turned = 1.0f32 - (old.spin.x * spin.x + old.spin.y * spin.y + old.spin.z * spin.z + old.spin.w * spin.w).abs()
+        // Less than half a square is not worth the work.
+        if old.place.minus(place).long() < p.how.cell * 0.5f32 && turned < 0.0005f32 && old.size.minus(size).long() < p.how.cell * 0.5f32 { return }
+        path_shut(mut p, old, false)
+    }
+    p.blocks.put(who, now)
+    path_shut(mut p, now, true)
+    p.changed += 1u32
+}
+
+pub fn PathGround.unblock(mut p: PathGround, who: Entity) {
+    let .Some(old) = p.blocks.get(who) else { return }
+    path_shut(mut p, old, false)
+    let _ = p.blocks.take(who)
+    p.changed += 1u32
+}
+
+/// Marks all spots on which somebody would touch the thing, or takes the marks away again.
+priv fn path_shut(mut p: PathGround, b: PathBlock, on: bool) {
+    if p.spots.len() == 0 { return }
+    let (x, y, z) = hull_ways(b.spin)
+    let half = b.size.times(0.5)
+    let (sx, sy, sz) = (hull_sizes(x), hull_sizes(y), hull_sizes(z))
+    let around = hull_out(sx, sy, sz, half)
+    let wide = p.how.wide
+    let cell = p.how.cell
+    let (x0, x1) = path_range(b.place.x - around.x - wide, b.place.x + around.x + wide, p.left, cell, p.cols)
+    let (z0, z1) = path_range(b.place.z - around.z - wide, b.place.z + around.z + wide, p.back, cell, p.rows)
+    for r in z0..z1 + 1 { for c in x0..x1 + 1 {
+        let o = r * p.cols + c
+        let at = hull_in(x, y, z, v3(p.left + (c.to_f32() + 0.5f32) * cell - b.place.x, 0.0, p.back + (r.to_f32() + 0.5f32) * cell - b.place.z))
+        if at.x.abs() > half.x + wide || at.z.abs() > half.z + wide { continue }
+        for i in p.firsts[o]..p.firsts[o + 1] {
+            let s = p.spots[i.to_u64()]
+            // Over his head, or low enough to step on it.
+            if b.place.y - around.y > s.high + p.how.tall || b.place.y + around.y < s.high + p.how.climb * 0.5f32 { continue }
+            if on { p.spots[i.to_u64()].shut += 1u32 } else if s.shut > 0u32 { p.spots[i.to_u64()].shut -= 1u32 }
+        }
+    } }
+}

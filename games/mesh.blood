@@ -7,7 +7,7 @@
 ///     let road = games.Mesh.floor(4.0, 40.0).tiled(1.0, 10.0)            // its picture ten times along
 namespace games
 
-/// One corner. The card reads these 32 bytes as they are.
+/// One corner. The card reads these 36 bytes as they are.
 @repr(C)
 @derive(Copy)
 pub struct Corner {
@@ -21,7 +21,11 @@ pub struct Corner {
     /// The place on its picture, from 0 to 1.
     pub u: f32
     pub v: f32
+    /// Its own colour, multiplied with that of the thing.
+    pub tint: u32 = WHITE
 }
+/// The bytes of a `Corner`.
+const CORNER_SIZE: u64 = 36
 
 pub struct Mesh { pub corners: Vec<Corner> = [], pub order: Vec<u32> = [] }
 

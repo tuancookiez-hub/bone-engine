@@ -1,0 +1,177 @@
+/// The work of a step in portions that have nothing to do with each other, so that any number of cores can do them. Not for use in games: `Hulls.step` and `Hulls.step_all` call it.
+///
+/// What touches or hangs together is an island. Small islands share a portion. How the portions are made depends only on the bodies, never on the number of cores: the result is the same to the last bit.
+namespace games
+
+/// What one core finds out about some pairs.
+priv struct HullBucket { desk: HullDesk = HullDesk {}, met: Vec<HullTouch> = [], points: Vec<HullPress> = [] }
+
+/// A portion: some bodies, and everything between them. Numbers in `met` and `links` are places in `bodies`.
+priv struct HullIsland {
+    bodies: Vec<u32> = []
+    moves: Vec<HullMove> = []
+    lights: Vec<HullLight> = []
+    /// Of each: how much of the gravity it feels, and what the air takes from its speed and its turning.
+    feels: Vec<V3> = []
+    met: Vec<HullTouch> = []
+    met_of: Vec<u32> = []
+    points: Vec<HullPress> = []
+    links: Vec<HullLink> = []
+    joints: Vec<HullJoint> = []
+}
+
+/// Pairs that one core looks at in one go.
+priv const HULL_PAIRS: u64 = 64
+
+/// What all portions have to know.
+@derive(Copy)
+priv struct HullPace { step: f32, parts: u32, slack: f32, pull: V3 }
+
+/// Puts what the buckets have found behind each other, in the order of the pairs.
+priv fn hull_do_gather(mut w: Hulls, buckets: [HullBucket], count: u64) {
+    for i in 0..count {
+        let base = w.points.len().to_u32()
+        for t in buckets[i].met { w.met.push(HullTouch { from: t.from + base, ..t }) }
+        for p in buckets[i].points { w.points.push(p) }
+    }
+}
+
+/// Makes the portions. `w.homes` has for each body the portion it belongs to.
+priv fn hull_do_split(mut w: Hulls) -> u64 {
+    let n = w.list.items.len()
+    w.roots.clear()
+    w.costs.clear()
+    w.homes.clear()
+    w.locals.clear()
+    for i in 0..n + 1 { w.roots.push(i.to_u32()); w.costs.push(1u32); w.homes.push(BODY_NONE); w.locals.push((BODY_NONE, 0u32)) }
+    for t in w.met { if !t.hollow { hull_do_unite(mut w, t.a, t.b) } }
+    for l in w.links { hull_do_unite(mut w, l.a, l.b) }
+    for t in w.met { if !t.hollow { let one = if w.lights[t.a.to_u64()].inverse > 0.0f32 { t.a } else { t.b }; let r = hull_root(mut w.roots, one).to_u64(); w.costs[r] += t.count + 1u32 } }
+    for l in w.links { let one = if w.lights[l.a.to_u64()].inverse > 0.0f32 { l.a } else { l.b }; let r = hull_root(mut w.roots, one).to_u64(); w.costs[r] += 3u32 }
+    let (count, full): (u64, u32) = (0, 1000000)
+    for i in 0..n {
+        let h = w.list.items[i]
+        let moves = w.lights[i].inverse > 0.0f32
+        // Lifts and platforms go on too, though nothing pushes them.
+        if !moves && (h.form == .Ground || h.asleep || h.weight > 0.0f32 || (h.speed.dot(h.speed) == 0.0f32 && h.roll.dot(h.roll) == 0.0f32)) { continue }
+        let r = hull_root(mut w.roots, i.to_u32()).to_u64()
+        if w.homes[r] == BODY_NONE {
+            if full >= 200u32 {
+                if w.islands.len() <= count { w.islands.push(HullIsland {}) }
+                hull_island_clear(mut w.islands[count])
+                count += 1
+                full = 0
+            }
+            w.homes[r] = (count - 1).to_u32()
+            full += w.costs[r]
+        }
+        w.homes[i] = w.homes[r]
+        let _ = hull_do_local(mut w, w.homes[i], i.to_u32())
+    }
+    for k in 0..w.met.len() {
+        let t = w.met[k]
+        if t.hollow { continue }
+        let home = w.homes[if w.lights[t.a.to_u64()].inverse > 0.0f32 { t.a.to_u64() } else { t.b.to_u64() }]
+        let (a, b) = (hull_do_local(mut w, home, t.a), hull_do_local(mut w, home, t.b))
+        let h = home.to_u64()
+        let from = w.islands[h].points.len().to_u32()
+        for i in t.from..t.from + t.count { w.islands[h].points.push(w.points[i.to_u64()]) }
+        w.islands[h].met.push(HullTouch { a, b, from, ..t })
+        w.islands[h].met_of.push(k.to_u32())
+    }
+    for l in w.links {
+        let (la, lb) = (w.lights[l.a.to_u64()].inverse, w.lights[l.b.to_u64()].inverse)
+        if la + lb == 0.0f32 { continue }
+        let home = w.homes[if la > 0.0f32 { l.a.to_u64() } else { l.b.to_u64() }]
+        let (a, b) = (hull_do_local(mut w, home, l.a), hull_do_local(mut w, home, l.b))
+        w.islands[home.to_u64()].links.push(HullLink { a, b, ..l })
+        w.islands[home.to_u64()].joints.push(w.joints.items[l.n.to_u64()])
+    }
+    count
+}
+
+priv fn hull_island_clear(mut s: HullIsland) {
+    s.bodies.clear()
+    s.moves.clear()
+    s.lights.clear()
+    s.feels.clear()
+    s.met.clear()
+    s.met_of.clear()
+    s.points.clear()
+    s.links.clear()
+    s.joints.clear()
+}
+
+priv fn hull_do_unite(mut w: Hulls, a: u32, b: u32) {
+    if w.lights[a.to_u64()].inverse == 0.0f32 || w.lights[b.to_u64()].inverse == 0.0f32 { return }
+    let (x, y) = (hull_root(mut w.roots, a), hull_root(mut w.roots, b))
+    // The smaller number is the root, whatever order they come in.
+    if x < y { w.roots[y.to_u64()] = x } else if y < x { w.roots[x.to_u64()] = y }
+}
+
+/// The number of a body within a portion. A fixed one may be in many.
+priv fn hull_do_local(mut w: Hulls, home: u32, i: u32) -> u32 {
+    let k = i.to_u64()
+    let (where_, at) = w.locals[k]
+    if where_ == home { return at }
+    let h = home.to_u64()
+    // One that changed to another portion and back is simply there twice: only fixed ones do that.
+    let new = w.islands[h].bodies.len().to_u32()
+    w.islands[h].bodies.push(i)
+    w.islands[h].moves.push(w.moves[k])
+    w.islands[h].lights.push(w.lights[k])
+    w.islands[h].feels.push(if k < w.list.items.len() { let b = w.list.items[k]; v3(b.pull, b.drag, b.roll_drag) } else { V3 {} })
+    w.locals[k] = (home, new)
+    new
+}
+
+/// All small steps of one portion.
+priv fn hull_island_solve(mut s: HullIsland, p: HullPace) {
+    let h = p.step / p.parts.to_f32()
+    let each = 0.25f32 / h
+    let (loose, stiff) = (body_soft(std.num.min(each, 0.5f32 / p.step), h), body_soft(std.num.min(each * 2.0f32, 1.0f32 / p.step), h))
+    for _ in 0u32..p.parts {
+        for i in 0..s.moves.len() {
+            if s.lights[i].inverse == 0.0f32 { continue }
+            let (m, b) = (s.moves[i], s.feels[i])
+            m.speed = m.speed.plus(p.pull.times(b.x * h)).times(1.0f32 / (1.0f32 + h * b.y))
+            m.roll = m.roll.times(1.0f32 / (1.0f32 + h * b.z))
+            s.moves[i] = m
+        }
+        hull_warm(mut s.moves.view_of_mut(), s.lights.view_of(), s.met.view_of(), s.points.view_of())
+        hull_island_links(mut s, h, .Again)
+        hull_island_links(mut s, h, .Back)
+        hull_round(mut s.moves.view_of_mut(), s.lights.view_of(), s.met.view_of(), mut s.points.view_of_mut(), h, loose, stiff, p.slack, true)
+        hull_go_on(mut s.moves.view_of_mut(), h)
+        hull_island_links(mut s, h, .Calm)
+        hull_round(mut s.moves.view_of_mut(), s.lights.view_of(), s.met.view_of(), mut s.points.view_of_mut(), h, loose, stiff, p.slack, false)
+    }
+    hull_bounce(mut s.moves.view_of_mut(), s.lights.view_of(), s.met.view_of(), mut s.points.view_of_mut(), p.pull.long() * p.step * 2.0f32 + 0.1f32)
+}
+
+priv fn hull_island_links(mut s: HullIsland, h: f32, turn: HullTurn) {
+    let soft = hull_soft(std.num.min(0.25f32 / h, 60.0f32), 2.0, h)
+    for k in 0..s.links.len() {
+        let l = s.links[k]
+        let (ia, ib) = (l.a.to_u64(), l.b.to_u64())
+        let p = HullPull { a: s.moves[ia], b: s.moves[ib], la: s.lights[ia], lb: s.lights[ib], h, turn, soft }
+        hull_link(mut p, mut s.joints[k], l.between)
+        s.moves[ia] = p.a
+        s.moves[ib] = p.b
+    }
+}
+
+/// Brings the results of all portions back.
+priv fn hull_do_unite_all(mut w: Hulls, count: u64) {
+    for h in 0..count {
+        for l in 0..w.islands[h].bodies.len() {
+            let i = w.islands[h].bodies[l].to_u64()
+            if w.homes[i] == h.to_u32() { w.moves[i] = w.islands[h].moves[l] }
+        }
+        for k in 0..w.islands[h].met.len() {
+            let (t, to) = (w.islands[h].met[k], w.met[w.islands[h].met_of[k].to_u64()].from)
+            for i in 0u32..t.count { w.points[(to + i).to_u64()] = w.islands[h].points[(t.from + i).to_u64()] }
+        }
+        for k in 0..w.islands[h].links.len() { w.joints.items[w.islands[h].links[k].n.to_u64()].kept = w.islands[h].joints[k].kept }
+    }
+}

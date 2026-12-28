@@ -1,0 +1,246 @@
+/// What a figure does: animations one after the other, two of them mixed, one for the arms and another for the legs, and small ones on top.
+///
+///     m.play(walk, 0.3)                                       // goes over to it within 0.3 seconds
+///     m.play_mix(walk, run, share)                            // something between the two, in step: `share` from 0 to 1, by his speed
+///
+///     let arms = g.body_part(man, "Chest", 1u32)              // the chest, the arms and the head. 1: the first bone goes along by half
+///     m.play_on(arms, wave, 0.2)                              // the legs go on as before
+///     m.leave(arms, 0.3)
+///     m.add(breathe, 0.6)                                     // on top of whatever else he does
+///
+///     for t in steps { if m.passed(walk, t) { g.play(step) } }     // `let steps = g.foot_falls(man, walk, foot)`: when a foot comes down
+///
+///     m.melt(smile, 0.8)                                      // `let smile = g.melt(man, "Smile")`
+///     m.look(head, place)                                     // see `games/skin_reach.blood`
+///     m.step(g.step)
+namespace games
+
+/// How to play one.
+@derive(Copy)
+pub struct Moving {
+    /// Begins again at the end. Otherwise it stops in its last pose.
+    pub again: bool = true
+    pub speed: f32 = 1.0
+    /// Where to begin, in seconds.
+    pub at: f32 = 0.0
+    /// Begins where the one before is, as a share of its length: from walk to run without stumbling.
+    pub in_step: bool = false
+}
+
+@derive(Copy)
+struct MoverRow {
+    motion: Motion = AT_REST, at: f32 = 0.0, speed: f32 = 1.0, again: bool = true, share: f32 = 1.0, grow: f32 = 0.0
+    /// Another one that is mixed in, and how much of it.
+    other: Motion = AT_REST, mix: f32 = 0.0
+    /// Where it was before the last step, and whether it began again since then.
+    was: f32 = -0.0001, round: bool = false
+}
+
+/// An animation on a part of the body, or added to all of it.
+@derive(Copy)
+struct MoverLayer { now: MoverRow = MoverRow {}, old: MoverRow = MoverRow {}, part: u32 = 0, adds: bool = false, much: f32 = 1.0, share: f32 = 0.0, grow: f32 = 0.0 }
+
+/// A part of the body: `g.body_part(man, "Chest")`.
+@derive(Copy, Eq, Show)
+pub struct BodyPart { pub n: u32 }
+pub const WHOLE_BODY: BodyPart = BodyPart { n: 0 }
+
+/// Another shape that a figure can melt into, as a smile: `g.melt(man, "Smile")`.
+@derive(Copy, Eq, Show)
+pub struct Melt { pub n: u32 }
+
+@derive(Copy)
+struct MoverMelt { n: u32 = 0, much: f32 = 0.0 }
+
+/// Which animations one figure plays, and how far they are. Every figure has its own.
+@derive(Copy)
+pub struct Mover {
+    priv rows: [MoverRow; 4] = [MoverRow {}; 4]
+    priv count: u64 = 0
+    pub pace: f32 = 1.0
+    priv layers: [MoverLayer; 3] = [MoverLayer {}; 3]
+    /// Whether anything but the animations themselves turned a bone.
+    priv bent: bool = false
+    priv reaches: [MoverReach; 6] = [MoverReach {}; 6]
+    priv reach_count: u64 = 0
+    priv melts: [MoverMelt; 6] = [MoverMelt {}; 6]
+    priv melt_count: u64 = 0
+}
+
+pub fn Mover.new() -> Mover { Mover {} }
+
+/// Goes over to an animation within `fade` seconds. The one that plays already goes on, with the new speed. One that plays only once begins anew when it is over.
+/// `m.play(walk, 0.3)`, `m.play(run, 0.3, in_step: true)`, `m.play(jump, 0.1, again: false)`.
+pub fn Mover.play(mut m: Mover, motion: Motion, fade: f32 = 0.2, how: Moving = Moving {}) {
+    if m.count > 0 {
+        let now = m.rows[m.count - 1]
+        if now.motion == motion && now.other == AT_REST && !(m.over() && !how.again) {
+            m.rows[m.count - 1].speed = how.speed
+            m.rows[m.count - 1].again = how.again
+            return
+        }
+    }
+    mover_begin(mut m, MoverRow { motion, at: how.at, was: how.at - 0.0001f32, speed: how.speed, again: how.again }, fade, how.in_step)
+}
+
+/// Mixes two animations for as long as this is said: `share` 0 is all of the first, 1 all of the second. Both begin and end their round together, so the feet of walk and run fall into one.
+pub fn Mover.play_mix(mut m: Mover, slow: Motion, fast: Motion, share: f32, fade: f32 = 0.2, how: Moving = Moving { in_step: true }) {
+    let mix = hull_limit(share, 0.0, 1.0)
+    if m.count > 0 {
+        let now = m.rows[m.count - 1]
+        if now.motion == slow && now.other == fast { m.rows[m.count - 1].mix = mix; m.rows[m.count - 1].speed = how.speed; return }
+    }
+    mover_begin(mut m, MoverRow { motion: slow, other: fast, mix, at: how.at, was: how.at - 0.0001f32, speed: how.speed, again: how.again }, fade, how.in_step)
+}
+
+priv fn mover_begin(mut m: Mover, new: MoverRow, fade: f32, in_step: bool) {
+    let r = new
+    if in_step && m.count > 0 { let now = m.rows[m.count - 1]; if now.motion.long > 0.0f32 { r.at = now.at / now.motion.long * r.motion.long; r.was = r.at } }
+    if fade <= 0.0f32 { m.count = 0 }
+    if m.count == 4 {
+        for i in 0u64..3 { m.rows[i] = m.rows[i + 1] }
+        m.count = 3
+    }
+    let first = m.count == 0
+    m.rows[m.count] = MoverRow { share: if first { 1.0 } else { 0.0 }, grow: if first { 0.0 } else { 1.0f32 / fade }, ..r }
+    m.count += 1
+}
+
+/// Plays an animation on a part of the body only, over whatever the whole does. Up to three parts can have one at a time.
+pub fn Mover.play_on(mut m: Mover, part: BodyPart, motion: Motion, fade: f32 = 0.2, how: Moving = Moving {}) {
+    let grow = if fade > 0.0f32 { 1.0f32 / fade } else { 1000000.0f32 }
+    let new = MoverRow { motion, at: how.at, was: how.at - 0.0001f32, speed: how.speed, again: how.again }
+    let i = mover_layer(m, part.n, false)
+    let l = m.layers[i]
+    if l.share > 0.0f32 && l.part == part.n && !l.adds {
+        l.grow = grow
+        let over = !l.now.again && l.now.at >= l.now.motion.long
+        if l.now.motion == motion && !(over && !how.again) { l.now.speed = how.speed; l.now.again = how.again } else { l.old = l.now; l.now = MoverRow { share: 0.0, grow, ..new } }
+        m.layers[i] = l
+        return
+    }
+    m.layers[i] = MoverLayer { now: new, part: part.n, share: if fade > 0.0f32 { 0.0 } else { 1.0 }, grow }
+    m.bent = true
+}
+
+/// Lays an animation over all others: what it changes from its first moment on is added, `much` of it. For breathing, flinching, leaning. 0 takes it away again.
+pub fn Mover.add(mut m: Mover, motion: Motion, much: f32 = 1.0, part: BodyPart = WHOLE_BODY, how: Moving = Moving {}) {
+    for i in 0u64..3 {
+        let l = m.layers[i]
+        if l.adds && l.share > 0.0f32 && l.now.motion == motion && l.part == part.n {
+            if much == 0.0f32 { m.layers[i].share = 0.0; return }
+            m.layers[i].much = much
+            m.layers[i].now.speed = how.speed
+            // A flinch that is over begins again.
+            if !how.again && l.now.at >= motion.long { m.layers[i].now.at = 0.0; m.layers[i].now.was = -0.0001 }
+            return
+        }
+    }
+    if much == 0.0f32 { return }
+    m.layers[mover_layer(m, part.n, true)] = MoverLayer { now: MoverRow { motion, at: how.at, speed: how.speed, again: how.again }, part: part.n, adds: true, much, share: 1.0 }
+    m.bent = true
+}
+
+/// The layer that has this part already, or a free one, or the one that is seen least.
+priv fn mover_layer(m: Mover, part: u32, adds: bool) -> u64 {
+    for i in 0u64..3 { let l = m.layers[i]; if l.share > 0.0f32 && l.part == part && !l.adds && !adds { return i } }
+    let best: u64 = 0
+    for i in 1u64..3 { if m.layers[i].share < m.layers[best].share { best = i } }
+    best
+}
+
+/// The part of the body goes back to what the whole does.
+pub fn Mover.leave(mut m: Mover, part: BodyPart, fade: f32 = 0.2) {
+    for i in 0u64..3 { if m.layers[i].part == part.n && !m.layers[i].adds && m.layers[i].share > 0.0f32 { m.layers[i].grow = if fade > 0.0f32 { -1.0f32 / fade } else { -1000000.0f32 } } }
+}
+
+/// Whether the animation on this part has come to its end, or there is none.
+pub fn Mover.over_on(m: Mover, part: BodyPart) -> bool {
+    for l in m.layers { if l.part == part.n && !l.adds && l.share > 0.0f32 && l.grow >= 0.0f32 { return !l.now.again && l.now.at >= l.now.motion.long } }
+    true
+}
+
+/// How much of another shape is shown in this picture, from 0 to 1. Like `look`, it is said anew for each picture, after `step`.
+pub fn Mover.melt(mut m: Mover, shape: Melt, much: f32) {
+    for i in 0..m.melt_count { if m.melts[i].n == shape.n { m.melts[i].much = much; return } }
+    if m.melt_count < 6 { m.melts[m.melt_count] = MoverMelt { n: shape.n, much }; m.melt_count += 1 }
+}
+
+/// How long one round takes with what is mixed in.
+priv fn mover_long(r: MoverRow) -> f32 { if r.other == AT_REST { r.motion.long } else { r.motion.long + (r.other.long - r.motion.long) * r.mix } }
+/// Where the second animation is when the first is at `at`.
+priv fn mover_other(r: MoverRow) -> f32 { if r.motion.long > 0.0f32 { r.at / r.motion.long * r.other.long } else { 0.0 } }
+/// Begins and ends softly.
+@inline
+priv fn mover_soft(s: f32) -> f32 { s * s * (3.0f32 - 2.0f32 * s) }
+
+priv fn mover_row_step(mut r: MoverRow, seconds: f32) {
+    let (long, whole) = (r.motion.long, mover_long(r))
+    r.was = r.at
+    r.round = false
+    r.at += seconds * r.speed * (if whole > 0.0f32 { long / whole } else { 1.0f32 })
+    if long <= 0.0f32 { r.at = 0.0 }
+    else if r.again { let times = (r.at / long).floor(); if times != 0.0f32 { r.at -= times * long; r.round = true } }
+    else if r.at > long { r.at = long }
+    else if r.at < 0.0f32 { r.at = 0.0 }
+    r.share = std.num.min(r.share + r.grow * seconds, 1.0f32)
+}
+
+/// Time goes on. Once for each picture. What was looked at, reached for and melted into is forgotten, say it after this.
+pub fn Mover.step(mut m: Mover, seconds: f32) {
+    m.reach_count = 0
+    m.melt_count = 0
+    let below: u64 = 0
+    for i in 0..m.count {
+        let r = m.rows[i]
+        mover_row_step(mut r, seconds * m.pace)
+        if r.share >= 1.0f32 { below = i }
+        m.rows[i] = r
+    }
+    // Nothing is seen any more of what lies under one that has come wholly.
+    if below > 0 {
+        for i in below..m.count { m.rows[i - below] = m.rows[i] }
+        m.count -= below
+    }
+    if !m.bent { return }
+    for i in 0u64..3 {
+        let l = m.layers[i]
+        if l.share <= 0.0f32 && l.grow <= 0.0f32 { continue }
+        mover_row_step(mut l.now, seconds * m.pace)
+        mover_row_step(mut l.old, seconds * m.pace)
+        l.share = hull_limit(l.share + l.grow * seconds, 0.0, 1.0)
+        m.layers[i] = l
+    }
+}
+
+/// What it plays, or goes over to.
+pub fn Mover.now(m: Mover) -> Motion { if m.count > 0 { m.rows[m.count - 1].motion } else { AT_REST } }
+/// How far that is, in seconds.
+pub fn Mover.at(m: Mover) -> f32 { if m.count > 0 { m.rows[m.count - 1].at } else { 0.0 } }
+
+/// Whether an animation came past this moment (in its own seconds) in the last `step`: the foot touches the ground, the sword hits. It counts when at least half of it is seen.
+pub fn Mover.passed(m: Mover, motion: Motion, at: f32) -> bool {
+    for i in 0..m.count { if mover_passed(m.rows[i], m.rows[i].share, motion, at) { return true } }
+    for l in m.layers { if mover_passed(l.now, l.share * l.now.share, motion, at) { return true } }
+    false
+}
+
+priv fn mover_passed(r: MoverRow, share: f32, motion: Motion, at: f32) -> bool {
+    if share < 0.5f32 { return false }
+    let (was, now) = (r.was, r.at)
+    if r.motion != motion || r.mix > 0.5f32 {
+        if r.other != motion || r.mix <= 0.5f32 || r.motion.long <= 0.0f32 { return false }
+        let k = r.other.long / r.motion.long
+        was *= k
+        now *= k
+    }
+    if r.speed < 0.0f32 { return if r.round { at < was || at >= now } else { at < was && at >= now } }
+    if r.round { at > was || at <= now } else { at > was && at <= now }
+}
+
+/// Whether one that plays only once has come to its end.
+pub fn Mover.over(m: Mover) -> bool {
+    if m.count == 0 { return true }
+    let r = m.rows[m.count - 1]
+    !r.again && (if r.speed * m.pace < 0.0f32 { r.at <= 0.0f32 } else { r.at >= r.motion.long })
+}

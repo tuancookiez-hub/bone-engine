@@ -1,0 +1,70 @@
+namespace games
+
+@derive(Copy, Eq) priv enum PlanDo { Danger, Flee, Near, Walk, Eat, Sing }
+@derive(Copy, Eq) priv enum PlanMood { Idle, Chase, Search }
+@derive(Copy, Eq) priv enum PlanNews { Sees, Lost, Tired }
+
+/// Runs one round and notes what was asked.
+priv fn plan_round(mut m: Mind, p: Plan<PlanDo>, danger: bool, near: bool, walks: Answer) -> str {
+    let out = ""
+    m.step(0.5)
+    while m.next(p) is .Some(what) {
+        let (name, a): (str, Answer) = match what { .Danger => ("D", done(danger)), .Flee => ("F", if danger { .Busy } else { .Done }), .Near => ("N", done(near)), .Walk => ("W", walks), .Eat => ("E", .Done), .Sing => ("S", .Done) }
+        out.push(name)
+        m.answer(a)
+    }
+    out
+}
+
+test "a plan goes on where it was, and drops it when something urgent comes" {
+    let p: Plan<PlanDo> = Plan.new()
+    p.first()
+        p.all()
+            p.act(.Danger)
+            p.act(.Flee)
+        p.end()
+        p.all()
+            p.not()
+            p.act(.Near)
+            p.act(.Walk)
+            p.wait(1.0)
+            p.rest(3.0)
+            p.act(.Eat)
+        p.end()
+        p.again(2u32)
+        p.act(.Sing)
+    p.end()
+    let m = Mind.new()
+    assert plan_round(mut m, p, false, false, .Busy) == "DNW"
+    assert plan_round(mut m, p, false, false, .Busy) == "DW"
+    assert plan_round(mut m, p, true, false, .Busy) == "DF"
+    // Still at it: what stood before it is not asked again. Then it begins anew.
+    assert plan_round(mut m, p, false, false, .Busy) == "F"
+    assert plan_round(mut m, p, false, false, .Busy) == "DNW"
+    // Done with walking, and now it waits for a second: two rounds.
+    assert plan_round(mut m, p, false, false, .Done) == "DW"
+    assert plan_round(mut m, p, false, false, .Done) == "D"
+    assert plan_round(mut m, p, false, false, .Done) == "DE"
+    // It has eaten less than three seconds ago, so all of it fails at its end, and it sings.
+    assert plan_round(mut m, p, false, true, .Done) == "DNS"
+    assert plan_round(mut m, p, false, false, .Done) == "DNW"
+}
+
+test "moods change by news, by time and from anywhere" {
+    let rules: Moods<PlanMood, PlanNews> = Moods.new()
+    rules.when(.Idle, .Sees, .Chase)
+    rules.when(.Chase, .Lost, .Search)
+    rules.always(.Tired, .Idle)
+    rules.after(.Search, 1.0, .Idle)
+    let m = Mood.new(PlanMood.Idle)
+    m.step(rules, 0.1)
+    assert m.entered(.Idle) && !m.hear(rules, .Lost) && m.hear(rules, .Sees) && m.now == .Idle
+    m.step(rules, 0.1)
+    assert m.entered(.Chase) && m.left(.Idle)
+    m.step(rules, 0.1)
+    assert !m.entered(.Chase) && m.hear(rules, .Lost)
+    let steps: u64 = 0
+    m.step(rules, 0.1)
+    while m.now == .Search && steps < 50 { m.step(rules, 0.1); steps += 1 }
+    assert m.now == .Idle && steps >= 9 && steps <= 11
+}

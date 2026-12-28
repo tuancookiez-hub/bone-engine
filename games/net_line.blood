@@ -1,0 +1,205 @@
+/// The line to one other computer: which packets arrived, what has to be sent again, and messages in their order. Only calculates, `games/net.blood` does the sending.
+///
+/// A packet carries several messages. Each packet tells which ones of the other side have come. Quick messages are sent once: they come soon or never. Safe ones are sent until the other side has
+/// them, and come out in the order they went in; long ones are cut into pieces. Nothing that comes in is believed before its length was checked.
+namespace games
+
+/// Bytes in one packet at most: more would be cut in two on the way.
+priv const NET_ROOM: u64 = 1200
+/// The longest safe message, and the longest quick one.
+pub const NET_MOST: u64 = 262144
+pub const NET_QUICK_MOST: u64 = 1100
+/// Pieces that may be under way at once.
+priv const NET_WINDOW: u32 = 256
+priv const NET_PIECE: u64 = 1000
+
+priv struct NetPiece { n: u32, more: bool, bytes: Vec<u8>, sent: f64, tries: u32, there: bool }
+priv struct NetSent { n: u32, at: f64, safes: Vec<u32>, there: bool }
+priv struct NetEarly { n: u32, more: bool, bytes: Vec<u8> }
+priv struct NetGot { safe: bool, bytes: Vec<u8> }
+
+priv struct NetLine {
+    next_packet: u32 = 1
+    sent: Vec<NetSent> = []
+    quick: Vec<Vec<u8>> = []
+    safe: Vec<NetPiece> = []
+    next_safe: u32 = 0
+    /// The newest packet that came, and which of the 32 before it.
+    newest: u32 = 0
+    bits: u32 = 0
+    owes: bool = false
+    /// The next piece that is wanted, those that came too early, and the message that is being put together.
+    wants: u32 = 0
+    early: Vec<NetEarly> = []
+    whole: Vec<u8> = []
+    got: Vec<NetGot> = []
+    /// Seconds there and back, and when something came or went last.
+    ping: f32 = 0.1
+    heard: f64 = 0.0
+    spoke: f64 = -1.0
+}
+
+/// Packets and pieces are counted in 16 bits on the way: which full number is meant, near one that is known.
+priv fn net_near(short: u32, known: u32) -> u32 {
+    let d = (short.wrapping_sub(known)) & 0xffffu32
+    if d < 0x8000u32 { known.wrapping_add(d) } else { known.wrapping_sub(0x10000u32 - d) }
+}
+
+/// Takes a message to be sent. False when it is too long, or when so much is waiting already that the other side must be gone.
+priv fn net_put(mut l: NetLine, bytes: [u8], safe: bool) -> bool {
+    if !safe {
+        if bytes.len() > NET_QUICK_MOST { return false }
+        // Old quick ones give way to new ones.
+        if l.quick.len() >= 256 { let _ = l.quick.try_remove(0) }
+        l.quick.push(bytes.to_vec())
+        return true
+    }
+    if bytes.len() > NET_MOST || l.safe.len() > 4096 { return false }
+    let at: u64 = 0
+    while true {
+        let end = std.num.min(at + NET_PIECE, bytes.len())
+        l.safe.push(NetPiece { n: l.next_safe, more: end < bytes.len(), bytes: bytes[at..end].to_vec(), sent: -1000.0, tries: 0u32, there: false })
+        l.next_safe += 1u32
+        at = end
+        if at >= bytes.len() { break }
+    }
+    true
+}
+
+/// The next packet that is due, or none. Ask until there is none.
+priv fn net_write(mut l: NetLine, now: f64) -> Option<Vec<u8>> {
+    let again = (l.ping * 1.3f32 + 0.04f32).to_f64()
+    let due = false
+    let count: u64 = 0
+    for p in l.safe { count += 1; if count > NET_WINDOW.to_u64() { break }; if !p.there && now - p.sent > again * (1.0 + std.num.min(p.tries, 6u32).to_f64() * 0.5) { due = true; break } }
+    // Without anything to say, a sign of life ten times a second, and sooner when the other side waits for an answer.
+    if !due && l.quick.len() == 0 && now - l.spoke < (if l.owes { 0.03 } else { 0.1 }) { return .None }
+    let b: Vec<u8> = []
+    net_short(mut b, l.next_packet)
+    net_short(mut b, l.newest)
+    b.push_u32_le(l.bits)
+    let one = NetSent { n: l.next_packet, at: now, safes: [], there: false }
+    let used: u64 = 0
+    while used < l.quick.len() && b.len() + 3 + l.quick[used].len() <= NET_ROOM {
+        b.push(0u8)
+        net_short(mut b, l.quick[used].len().to_u32())
+        b.push_bytes(l.quick[used].view_of())
+        used += 1
+    }
+    let keep: Vec<Vec<u8>> = []
+    for i in used..l.quick.len() { keep.push(l.quick[i].clone()) }
+    l.quick = keep
+    for i in 0..std.num.min(l.safe.len(), NET_WINDOW.to_u64()) {
+        if l.safe[i].there || now - l.safe[i].sent <= again * (1.0 + std.num.min(l.safe[i].tries, 6u32).to_f64() * 0.5) { continue }
+        if b.len() + 5 + l.safe[i].bytes.len() > NET_ROOM { continue }
+        b.push(if l.safe[i].more { 2u8 } else { 1u8 })
+        net_short(mut b, l.safe[i].n)
+        net_short(mut b, l.safe[i].bytes.len().to_u32())
+        b.push_bytes(l.safe[i].bytes.view_of())
+        l.safe[i].sent = now
+        l.safe[i].tries += 1u32
+        one.safes.push(l.safe[i].n)
+    }
+    if l.sent.len() >= 128 { let _ = l.sent.try_remove(0) }
+    l.sent.push(one)
+    l.next_packet += 1u32
+    l.spoke = now
+    l.owes = false
+    .Some(b)
+}
+
+priv fn net_short(mut b: Vec<u8>, v: u32) { b.push((v & 255u32).to_u8()); b.push(((v >> 8u32) & 255u32).to_u8()) }
+
+/// Takes a packet in. Whole messages lie in `got` afterwards. False when it makes no sense: nothing of such a packet is used.
+priv fn net_read(mut l: NetLine, b: [u8], now: f64) -> bool {
+    if b.len() < 8 || b.len() > NET_ROOM { return false }
+    // First only a look whether all lengths fit.
+    let at: u64 = 8
+    while at < b.len() {
+        let kind = b[at]
+        let head: u64 = if kind == 0u8 { 3 } else { 5 }
+        if kind > 2u8 || b.len() - at < head { return false }
+        let long = std.bytes.load_u16_le(b, at + head - 2).to_u64()
+        if b.len() - at - head < long || (kind > 0u8 && long > NET_PIECE) || (kind == 2u8 && long != NET_PIECE) { return false }
+        at += head + long
+    }
+    let n = net_near(std.bytes.load_u16_le(b, 0).to_u32(), l.newest)
+    let ahead = n.wrapping_sub(l.newest)
+    if ahead == 0u32 { return true }
+    if ahead < 0x80000000u32 {
+        l.bits = if ahead > 32u32 { 0u32 } else if ahead == 32u32 { 0x80000000u32 } else { (l.bits << ahead) | (1u32 << (ahead - 1u32)) }
+        // Before the very first one there was nothing.
+        if l.newest == 0u32 && ahead <= 32u32 { l.bits &= 0xffffffffu32 ^ (1u32 << (ahead - 1u32)) }
+        l.newest = n
+    } else {
+        let behind = l.newest.wrapping_sub(n)
+        // Too old, or here already.
+        if behind > 32u32 || (l.bits >> (behind - 1u32)) & 1u32 == 1u32 { return true }
+        l.bits |= 1u32 << (behind - 1u32)
+    }
+    l.heard = now
+    net_arrived(mut l, net_near(std.bytes.load_u16_le(b, 2).to_u32(), l.next_packet), std.bytes.load_u32_le(b, 4), now)
+    at = 8
+    while at < b.len() {
+        l.owes = l.owes || b[at] > 0u8
+        if b[at] == 0u8 {
+            let long = std.bytes.load_u16_le(b, at + 1).to_u64()
+            l.got.push(NetGot { safe: false, bytes: b[at + 3..at + 3 + long].to_vec() })
+            at += 3 + long
+            continue
+        }
+        let long = std.bytes.load_u16_le(b, at + 3).to_u64()
+        let piece = net_near(std.bytes.load_u16_le(b, at + 1).to_u32(), l.wants)
+        if !net_piece(mut l, piece, b[at] == 2u8, b[at + 5..at + 5 + long]) { return false }
+        at += 5 + long
+    }
+    true
+}
+
+/// The other side tells which packets it has.
+priv fn net_arrived(mut l: NetLine, newest: u32, bits: u32, now: f64) {
+    for i in 0..l.sent.len() {
+        if l.sent[i].there { continue }
+        let behind = newest.wrapping_sub(l.sent[i].n)
+        if behind > 32u32 || (behind > 0u32 && (bits >> (behind - 1u32)) & 1u32 == 0u32) { continue }
+        l.sent[i].there = true
+        if behind == 0u32 { l.ping += ((now - l.sent[i].at).to_f32() - l.ping) * 0.1f32 }
+        for k in 0..l.sent[i].safes.len() {
+            let n = l.sent[i].safes[k]
+            if l.safe.len() == 0 { break }
+            let place = n.wrapping_sub(l.safe[0].n).to_u64()
+            if place < l.safe.len() { l.safe[place].there = true }
+        }
+    }
+    let gone: u64 = 0
+    while gone < l.safe.len() && l.safe[gone].there { gone += 1 }
+    for _ in 0..gone { let _ = l.safe.try_remove(0) }
+}
+
+/// A piece of a safe message. False when the message grows beyond all bounds.
+priv fn net_piece(mut l: NetLine, n: u32, more: bool, bytes: [u8]) -> bool {
+    let ahead = n.wrapping_sub(l.wants)
+    // Here already, or farther ahead than anybody honest sends.
+    if ahead >= NET_WINDOW { return true }
+    if ahead > 0u32 {
+        for e in l.early { if e.n == n { return true } }
+        l.early.push(NetEarly { n, more, bytes: bytes.to_vec() })
+        return true
+    }
+    if !net_join(mut l, more, bytes) { return false }
+    // What came too early may fit now.
+    while l.early.find_index({ e => e.n == l.wants }) is .Some(i) {
+        let e = std.mem.replace(mut l.early[i], move NetEarly { n: 0u32, more: false, bytes: [] })
+        let _ = l.early.try_remove(i)
+        if !net_join(mut l, e.more, e.bytes.view_of()) { return false }
+    }
+    true
+}
+
+priv fn net_join(mut l: NetLine, more: bool, bytes: [u8]) -> bool {
+    l.wants += 1u32
+    if l.whole.len() + bytes.len() > NET_MOST { return false }
+    l.whole.push_bytes(bytes)
+    if !more { l.got.push(NetGot { safe: true, bytes: l.whole.clone() }); l.whole.clear() }
+    true
+}

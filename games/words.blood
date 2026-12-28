@@ -1,0 +1,193 @@
+/// The words of a game in several languages. Each language is a text file named after it, in the folder `assets/words`: `en.txt`, `de.txt`, `ja.txt`, `pt-br.txt`.
+///
+///     # What stands before the first = is the name, what stands behind it is shown.
+///     title = The Yard
+///     hello = Hello, {name}!\nHow are you?
+///     coins.one = {n} coin in the bag
+///     coins.other = {n} coins in the bag
+///
+///     let w = g.words("words", ["en", "de", "ja"])                       // begins in the player's own language when there is one, else in the first of the list
+///     w.say("title")
+///     w.say_with("hello", [("name", "Ada")])
+///     w.count("coins", 3)                                                // the right plural for each language, {n} written as people there write numbers
+///     w.number(1234.5, 1u32)                                             // 1,234.5 or 1.234,5 or 1 234,5
+///     w.choose("de")                                                     // `w.now` is the language, `w.list()` all of them, `w.other()` goes to the next
+///
+/// A name that a language does not have is taken from the first one, and one that nobody has is shown as it is, so that it is seen. `w.missing()` lists what is still to be translated.
+///
+/// Plurals: `one` and `other` are enough for most. Languages that need them also have `zero`, `two`, `few` and `many`; `other` is taken for those that are not there.
+/// Letters come from the font of the game: for Japanese or Arabic it has to have them. Lines from right to left are not turned round.
+namespace games
+
+priv struct WordBook { name: str, names: Vec<str>, words: Map<str, str> }
+
+priv fn words_get(b: WordBook, name: str) -> Option<str> { let s: Option<str> = try b.words.get(name); s }
+priv fn words_at(s: str, what: str) -> Option<u64> { let i: Option<u64> = try s.find(what); i }
+
+pub struct Words {
+    /// The language that is spoken now.
+    pub now: str = ""
+    priv books: Vec<WordBook> = []
+    priv at: u64 = 0
+}
+
+/// Reads all languages of a list. `folder` lies where pictures do, in `assets`. A file that is not there is written out and left away.
+pub fn Game.words(g: Game, folder: str, names: [str]) -> Words needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
+    let w = Words {}
+    for n in names {
+        let text: Option<str> = .None
+        if g.file("$folder/$n.txt") is .Some(b) { text = try b.to_str(); if text is .None { std.sys.Stdio.eprintln("$folder/$n.txt: this is no text in UTF-8") } } else { std.sys.Stdio.eprintln("$folder/$n.txt: not found") }
+        if text is .Some(t) { for line in w.add(n, t) { std.sys.Stdio.eprintln("$folder/$n.txt, line $line: there is no = in it") } }
+    }
+    w.choose(os_language())
+    w
+}
+
+/// Adds a language from a text. Gives back the numbers of the lines that make no sense.
+pub fn Words.add(mut w: Words, name: str, text: str) -> Vec<u64> {
+    let (bad, n): (Vec<u64>, u64) = ([], 0)
+    let book = WordBook { name: name.lower(), names: [], words: Map.new() }
+    for line in text.lines() {
+        n += 1
+        let l = line.trim()
+        // Some editors put an invisible sign before the first letter.
+        if n == 1 && l.starts_with("\u{feff}") { l = l["\u{feff}".len()..l.len()].trim() }
+        if l == "" || l.starts_with("#") { continue }
+        let .Some(at) = words_at(l, "=") else { bad.push(n); continue }
+        book.names.push(l[0..at].trim().clone())
+        book.words.put(l[0..at].trim().clone(), l[at + 1..l.len()].trim().replace("\\n", "\n"))
+    }
+    w.books.push(book)
+    if w.books.len() == 1 { w.now = w.books[0].name.clone() }
+    bad
+}
+
+/// Takes the language that comes nearest: for `de-AT` that is `de-at`, else `de`, else any other German one. False when there is none; then it stays as it was.
+pub fn Words.choose(mut w: Words, name: str) -> bool {
+    let full = name.lower().replace("_", "-")
+    let short = words_short(full)
+    for turn in 0u64..3 {
+        for i in 0..w.books.len() {
+            let b = w.books[i].name.clone()
+            if (turn == 0 && b == full) || (turn == 1 && b == short) || (turn == 2 && words_short(b) == short) { w.at = i; w.now = b; return true }
+        }
+    }
+    false
+}
+
+/// The next language of the list, for a button.
+pub fn Words.other(mut w: Words) { if w.books.len() > 0 { w.at = (w.at + 1) % w.books.len(); w.now = w.books[w.at].name.clone() } }
+
+pub fn Words.list(w: Words) -> Vec<str> { let out: Vec<str> = []; for b in w.books { out.push(b.name.clone()) }; out }
+/// What the first language has and this one has not, plurals (`coins.one`) left out.
+pub fn Words.missing(w: Words) -> Vec<str> {
+    let out: Vec<str> = []
+    if w.books.len() == 0 { return out }
+    for k in w.books[0].names { if words_get(w.books[w.at], k) is .None && !k.contains(".") { out.push(k.clone()) } }
+    out
+}
+
+priv fn words_short(name: str) -> str { if words_at(name, "-") is .Some(i) { name[0..i].clone() } else { name.clone() } }
+
+priv fn words_find(w: Words, name: str) -> Option<str> {
+    if w.books.len() == 0 { return .None }
+    if words_get(w.books[w.at], name) is .Some(s) { return .Some(s) }
+    words_get(w.books[0], name)
+}
+
+pub fn Words.say(w: Words, name: str) -> str { words_find(w, name) ?? name.clone() }
+
+/// With names in braces filled in. What is filled in is not looked through again.
+pub fn Words.say_with(w: Words, name: str, fill: [(str, str)]) -> str { words_fill(w.say(name), fill) }
+
+priv fn words_fill(text: str, fill: [(str, str)]) -> str {
+    let (out, rest) = ("", text.clone())
+    while words_at(rest, "{") is .Some(i) {
+        out.push(rest[0..i])
+        rest = rest[i..rest.len()].clone()
+        let .Some(end) = words_at(rest, "}") else { break }
+        let (word, found) = (rest[1..end].clone(), false)
+        for (k, v) in fill { if k == word { out.push(v); found = true; break } }
+        if !found { out.push(rest[0..end + 1]) }
+        rest = rest[end + 1..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+/// So many of something, with the right plural. More can be filled in besides {n}.
+pub fn Words.count(w: Words, name: str, n: i64, fill: [(str, str)] = []) -> str {
+    let all: Vec<(str, str)> = [("n", w.number(n.to_f64(), 0u32))]
+    for (k, v) in fill { all.push((k.clone(), v.clone())) }
+    let size = if n < 0i64 { (0i64 - n).to_u64() } else { n.to_u64() }
+    // The rule is that of the language in which the words are found.
+    for i in [w.at, 0u64] {
+        if i >= w.books.len() { break }
+        for form in [words_plural(words_short(w.books[i].name), size), "other", "one"] {
+            if words_get(w.books[i], "$name.$form") is .Some(s) { return words_fill(s, all.view_of()) }
+        }
+    }
+    words_fill(w.say(name), all.view_of())
+}
+
+/// A number as it is written there, with so many places behind the point.
+pub fn Words.number(w: Words, v: f64, places: u32 = 0) -> str {
+    let l = words_short(w.now)
+    let (group, point) = match l {
+        "de" | "es" | "it" | "nl" | "da" | "id" | "tr" | "el" | "ro" | "hr" | "sl" | "sr" | "is" | "vi" => (".", ",")
+        "pt" => (if w.now == "pt-pt" { "\u{a0}" } else { "." }, ",")
+        "fr" | "ru" | "uk" | "be" | "pl" | "cs" | "sk" | "sv" | "nb" | "no" | "nn" | "fi" | "hu" | "bg" | "lt" | "lv" | "et" => ("\u{a0}", ",")
+        _ => (",", ".")
+    }
+    let step: u64 = 1
+    let most = std.num.min(places, 9u32)
+    for _ in 0u32..most { step *= 10 }
+    if !(v.abs() < 1.0e15 / step.to_f64()) { return "$v" }
+    let all = (v.abs() * step.to_f64() + 0.5).to_u64()
+    let digits = "${all / step}"
+    let out = if v < 0.0 && all > 0 { "-" } else { "" }
+    // Spaniards and Poles leave four digits together.
+    let apart = digits.len() > (if l == "es" || l == "pl" || w.now == "pt-pt" { 4u64 } else { 3u64 })
+    for i in 0..digits.len() {
+        if apart && i > 0 && (digits.len() - i) % 3 == 0 { out.push(group) }
+        out.push(digits[i..i + 1])
+    }
+    if most > 0u32 {
+        let tail = "${all % step}"
+        out.push(point)
+        for _ in tail.len()..most.to_u64() { out.push("0") }
+        out.push(tail)
+    }
+    out
+}
+
+/// Which plural a whole number takes, by the rules of the languages (Unicode's names for them).
+priv fn words_plural(l: str, n: u64) -> str {
+    let (ten, hundred) = (n % 10, n % 100)
+    match l {
+        "ja" | "zh" | "ko" | "vi" | "th" | "id" | "ms" | "lo" | "my" => "other"
+        "fr" | "pt" | "hi" | "fa" | "bn" => if n < 2 { "one" } else { "other" }
+        "ru" | "uk" | "be" => if ten == 1 && hundred != 11 { "one" } else if ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) { "few" } else { "many" }
+        "sr" | "hr" | "bs" => if ten == 1 && hundred != 11 { "one" } else if ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) { "few" } else { "other" }
+        "pl" => if n == 1 { "one" } else if ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) { "few" } else { "many" }
+        "cs" | "sk" => if n == 1 { "one" } else if n >= 2 && n <= 4 { "few" } else { "other" }
+        "lt" => if ten == 1 && (hundred < 11 || hundred > 19) { "one" } else if ten >= 2 && (hundred < 11 || hundred > 19) { "few" } else { "other" }
+        "lv" => if ten == 0 || (hundred >= 11 && hundred <= 19) { "zero" } else if ten == 1 { "one" } else { "other" }
+        "ro" => if n == 1 { "one" } else if n == 0 || (hundred >= 1 && hundred <= 19) { "few" } else { "other" }
+        "sl" => if hundred == 1 { "one" } else if hundred == 2 { "two" } else if hundred == 3 || hundred == 4 { "few" } else { "other" }
+        "he" => if n == 1 { "one" } else if n == 2 { "two" } else { "other" }
+        "ar" => if n == 0 { "zero" } else if n == 1 { "one" } else if n == 2 { "two" } else if hundred >= 3 && hundred <= 10 { "few" } else if hundred >= 11 { "many" } else { "other" }
+        _ => if n == 1 { "one" } else { "other" }
+    }
+}
+
+test "words, plurals and numbers are those of the language" {
+    let w = Words {}
+    assert w.add("en", "\u{feff}# game\nhello = Hi, {name}! {x}\\n=\ncoins.one = {n} coin\ncoins.other = {n} coins\nonly = here\nwrong line") == [6u64]
+    assert w.add("ru", "coins.one = {n} монета\ncoins.few = {n} монеты\ncoins.many = {n} монет").len() == 0
+    assert w.add("pt-br", "coins.one = {n} moeda\ncoins.other = {n} moedas").len() == 0
+    assert w.say_with("hello", [("name", "{x}"), ("y", "z")]) == "Hi, {x}! {x}\n=" && w.count("coins", 1i64) == "1 coin" && w.count("coins", 1200i64) == "1,200 coins"
+    assert w.choose("ru_RU") && w.count("coins", 21i64) == "21 монета" && w.count("coins", 3i64) == "3 монеты" && w.count("coins", 12i64) == "12 монет" && w.say("only") == "here" && w.say("nothing") == "nothing"
+    assert w.missing().len() == 2 && !w.choose("fi") && w.now == "ru"
+    assert w.choose("pt-PT") && w.count("coins", 0i64) == "0 moeda" && w.number(-1234567.891, 2u32) == "-1.234.567,89" && w.number(0.05, 2u32) == "0,05"
+}

@@ -1,0 +1,133 @@
+/// What moves smoothly although news of it comes only now and then, and one's own moves before the host has answered.
+///
+/// Others are shown a tenth of a second late, between two places that are known:
+///
+///     // Host, twenty times a second:                 let p = games.NetPack.new(PLACES); p.moment(net.time()); p.place(h.place); p.spin(h.spin); net.quick_all(p)
+///     // Client, when it comes:                       track.put(r.moment(net.time()), r.place(), r.spin())
+///     // Client, in each picture:                     let (place, spin) = track.at(net.time() - 0.1)
+///
+/// One's own figure goes at once, and is put right without a jerk when the host says otherwise:
+///
+///     let n = moves.put(move)                                       // client: remembered, `me = walk(me, move)` at once, and sent with all others that wait:
+///     moves.write(mut p) { mut p, m => p.small(m.x, -1.0, 1.0) }    // so a lost packet costs nothing
+///
+///     inbox.read(mut r) { mut r => Move { x: r.small(-1.0, 1.0) } } // host: takes those that are new, each once
+///     while inbox.next() is .Some(m) { him = walk(him, m) }
+///     p.whole(inbox.done)                                           // and says with the place up to which move it has come
+///
+///     moves.heard(done)                                             // client: that is the truth up to there, and what waits is done once more on top
+///     let new = place; for m in moves.waiting() { new = walk(new, m) }
+///     soft.jump(me, new); me = new                                  // shown is `me.plus(soft.off)`, and `soft.step(g.step)` lets that vanish
+namespace games
+
+/// A moment of `Net.time`, in four bytes.
+pub fn NetPack.moment(mut p: NetPack, time: f64) { p.whole(((time * 1000.0).to_u64() & 0xffffffff).to_u32()) }
+/// `now`: about when it must have been. More than a minute from there is a lie.
+pub fn NetRead.moment(mut r: NetRead, now: f64) -> f64 {
+    let v = r.whole().to_f64() * 0.001
+    if (v - now).abs() > 60.0 { r.bad = true }
+    if r.bad { 0.0 } else { v }
+}
+
+/// Where one thing was at the last moments. Copy, so it fits into `games.Parts`.
+@derive(Copy)
+pub struct NetTrack { times: [f64; 12] = [0.0; 12], places: [V3; 12] = [V3 {}; 12], spins: [Spin; 12] = [Spin {}; 12], pub count: u64 = 0 }
+
+/// News of a place. In any order: old ones are sorted in.
+pub fn NetTrack.put(mut t: NetTrack, time: f64, place: V3, spin: Spin = Spin {}) {
+    let i = t.count
+    while i > 0 && t.times[i - 1] >= time { if t.times[i - 1] == time { return }; i -= 1 }
+    if t.count == 12 {
+        if i == 0 { return }
+        for k in 1u64..12 { t.times[k - 1] = t.times[k]; t.places[k - 1] = t.places[k]; t.spins[k - 1] = t.spins[k] }
+        t.count = 11
+        i -= 1
+    }
+    let k = t.count
+    while k > i { t.times[k] = t.times[k - 1]; t.places[k] = t.places[k - 1]; t.spins[k] = t.spins[k - 1]; k -= 1 }
+    t.times[i] = time
+    t.places[i] = place
+    t.spins[i] = spin
+    t.count += 1
+}
+
+/// Forgets everything: it was put somewhere else and shall not fly there.
+pub fn NetTrack.clear(mut t: NetTrack) { t.count = 0 }
+
+/// Where it was at a time. When news is missing it goes on for a quarter of a second as it did, and then waits.
+pub fn NetTrack.at(t: NetTrack, time: f64) -> (V3, Spin) {
+    if t.count == 0 { return (V3 {}, Spin {}) }
+    let last = t.count - 1
+    if t.count == 1 || time <= t.times[0] { return (t.places[0], t.spins[0]) }
+    let i = last
+    while i > 1 && t.times[i - 1] > time { i -= 1 }
+    let long = t.times[i] - t.times[i - 1]
+    let part = (std.num.min(time - t.times[i - 1], long + 0.25) / long).to_f32()
+    let place = t.places[i - 1].plus(t.places[i].minus(t.places[i - 1]).times(part))
+    (place, if part >= 1.0f32 { t.spins[i] } else { t.spins[i - 1].toward(t.spins[i], part) })
+}
+/// How quickly it goes then, for its legs.
+pub fn NetTrack.speed(t: NetTrack, time: f64) -> V3 { let (a, b) = (t.at(time - 0.05).0, t.at(time + 0.05).0); b.minus(a).times(10.0) }
+
+/// A client's own moves that the host has not confirmed.
+pub struct NetMoves<M: std.Copy> { priv list: Vec<M>, priv first: u32 }
+/// Moves in one packet at most.
+priv const NET_MOVES: u64 = 32
+
+pub fn NetMoves.new<M: std.Copy>() -> NetMoves<M> { NetMoves { list: [], first: 1u32 } }
+/// Remembers a move and gives back its number.
+pub fn NetMoves.put<M: std.Copy>(mut m: NetMoves<M>, move_: M) -> u32 {
+    // Two seconds without an answer: nothing can be guessed any more.
+    if m.list.len() >= 120 { let _ = m.list.try_remove(0); m.first += 1u32 }
+    m.list.push(move_.clone())
+    m.first + m.list.len().to_u32() - 1u32
+}
+/// The host has done all moves up to this one.
+pub fn NetMoves.heard<M: std.Copy>(mut m: NetMoves<M>, done: u32) { while m.list.len() > 0 && m.first <= done { let _ = m.list.try_remove(0); m.first += 1u32 } }
+/// Those that the host has not done yet, oldest first.
+pub fn NetMoves.waiting<M: std.Copy>(m: NetMoves<M>) -> Vec<M> { m.list.clone() }
+/// Puts the newest of them into a message, each with your own words.
+pub fn NetMoves.write<M: std.Copy>(m: NetMoves<M>, mut p: NetPack, each: |mut NetPack, M| -> ()) {
+    let n = std.num.min(m.list.len(), NET_MOVES)
+    let from = m.list.len() - n
+    p.whole(m.first + from.to_u32())
+    p.byte(n.to_u8())
+    for i in from..m.list.len() { each(mut p, m.list[i]) }
+}
+
+/// The host's side of it: the moves of one client.
+pub struct NetInbox<M: std.Copy> { priv list: Vec<M>, priv seen: u32, pub done: u32 }
+pub fn NetInbox.new<M: std.Copy>() -> NetInbox<M> { NetInbox { list: [], seen: 0u32, done: 0u32 } }
+/// Reads what `NetMoves.write` has written. Each move counts once, whatever is sent twice.
+pub fn NetInbox.read<M: std.Copy>(mut b: NetInbox<M>, mut r: NetRead, each: |mut NetRead| -> M) {
+    let (first, n) = (r.whole(), r.byte().to_u32())
+    if n.to_u64() > NET_MOVES || first == 0u32 || first > 0xf0000000u32 { return }
+    let new: Vec<M> = []
+    for _ in 0u32..n { new.push(each(mut r)) }
+    if !r.good() { return }
+    for i in 0u32..n {
+        if first + i <= b.seen { continue }
+        b.seen = first + i
+        b.list.push(new[i.to_u64()].clone())
+        // Whoever sends faster than time goes gains nothing: what is too much is dropped.
+        if b.list.len() > 60 { let _ = b.list.try_remove(0) }
+    }
+}
+/// The next move to do. Take one in each step, and two when `waits` is more than 3.
+pub fn NetInbox.next<M: std.Copy>(mut b: NetInbox<M>) -> Option<M> {
+    let n = b.list.len().to_u32()
+    if n == 0u32 { return .None }
+    b.done = b.seen - n + 1u32
+    b.list.try_remove(0)
+}
+pub fn NetInbox.waits<M: std.Copy>(b: NetInbox<M>) -> u64 { b.list.len() }
+
+/// Hides a small correction: what is shown goes over to what is true.
+@derive(Copy)
+pub struct NetSoft { pub off: V3 = V3 {} }
+pub fn NetSoft.jump(mut s: NetSoft, from: V3, to: V3) {
+    s.off = s.off.plus(from.minus(to))
+    // So far apart is no small thing.
+    if s.off.long() > 3.0f32 { s.off = V3 {} }
+}
+pub fn NetSoft.step(mut s: NetSoft, seconds: f32) { s.off = s.off.times(std.f32.exp(-12.0f32 * seconds)) }

@@ -7,7 +7,7 @@
 /// Read are shapes, the tree they hang in, materials with their pictures (PNG or JPEG), bones and animations. Everything of one material
 /// becomes one part, so the card draws it in one go. A broken file fails with the reason.
 ///
-/// Not read: shapes that melt into others (morph targets), cameras, lamps, colours of single corners, packed shapes (Draco, meshopt).
+/// Corners may have colours of their own, and melt into other shapes (morph targets), as faces do. Not read: cameras, lamps, packed shapes (Draco, meshopt).
 namespace games
 
 /// A whole model in memory.
@@ -25,7 +25,10 @@ pub struct ModelFile {
 }
 
 /// All of a model that has the same material. `holds` has four numbers for each corner when bones move it: which four, and how strongly.
-pub struct ModelPart { pub mesh: Mesh = Mesh {}, pub holds: Vec<u32> = [], pub paint: u64 = 0 }
+pub struct ModelPart { pub mesh: Mesh = Mesh {}, pub holds: Vec<u32> = [], pub paint: u64 = 0, pub melts: Vec<ModelMelt> = [] }
+
+/// How far corners go to become another shape, whose number is that of its name in `Bones.melts`: three numbers for each, from corner `from` on. `ways` may be empty.
+pub struct ModelMelt { pub n: u32, pub from: u64 = 0, pub places: Vec<f32> = [], pub ways: Vec<f32> = [] }
 
 /// What is behind a surface: nothing, holes with hard edges, or everything shines through.
 @derive(Copy, Eq, Show)

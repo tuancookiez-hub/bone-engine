@@ -112,9 +112,9 @@ priv fn solid_dress_again(mut p: Painter, before: Dress) -> Dress needs { Card, 
 priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.Unsafe } {
     if std.os.target() is .MacOs { let n = solid_sheet(p, paint.sheet); metal_model(mut p, mesh, n); return }
     assert mesh.corners.len() > 0 && mesh.order.len() > 0
-    let corners = card_room(mut p, Room {}, mesh.corners.len() * 32, 0x80u32)
+    let corners = card_room(mut p, Room {}, mesh.corners.len() * CORNER_SIZE, 0x80u32)
     let order = card_room(mut p, Room {}, mesh.order.len() * 4, 0x40u32)
-    let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * 32)
+    let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * CORNER_SIZE)
     let _ = Card.copy_dots(order.at, mesh.order.view_of(), mesh.order.len() * 4)
     let dress = solid_dress(mut p, [solid_sheet(p, paint.sheet), solid_sheet(p, paint.bumps), solid_sheet(p, paint.parts), solid_sheet(p, paint.glows)])
     let (middle, radius) = solid_ball(mesh)

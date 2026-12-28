@@ -1,0 +1,6 @@
+title = Der Hof
+walking.one = {n} Mensch unterwegs
+walking.other = {n} Menschen unterwegs
+crates.one = {n} Kiste gebracht
+crates.other = {n} Kisten gebracht
+language = {key}: Русский

@@ -1,0 +1,132 @@
+/// What the yard is made of, and who lives in it.
+namespace example_ways
+
+/// Everything that stands still: a box with its place, size and colour.
+@derive(Copy)
+struct Block { place: games.V3, size: games.V3, tint: u32 }
+
+/// A door that slides aside. `open` goes from 0 to 1.
+@derive(Copy)
+struct Door { who: games.Entity, place: games.V3, open: f32 = 1.0, begins: f32 }
+
+/// What people can do or ask themselves.
+@derive(Copy, Eq)
+enum Do { Fetches, GoPile, Take, GoStore, Put, GoSomewhere }
+
+struct Person { who: games.Entity, look: u64, fetches: bool, load: bool = false, m: games.Mover = games.Mover.new(), mind: games.Mind, goes: bool = false }
+
+struct Yard {
+    all: games.Entities = games.Entities.new()
+    ground: games.PathGround = games.PathGround.new(games.PathMaking { cell: 0.15, wide: 0.3 })
+    crowd: games.PathCrowd = games.PathCrowd.new()
+    blocks: Vec<Block> = []
+    doors: Vec<Door> = []
+    people: Vec<Person> = []
+    plan: games.Plan<Do> = games.Plan.new()
+    dice: std.rand.Rng = std.rand.seeded(5)
+    time: f32 = 0.0
+    brought: i64 = 0
+}
+
+const STONE: u32 = 0xffa8b0b8
+const WOOD: u32 = 0xff4a7096
+
+fn Yard.block(mut y: Yard, place: games.V3, size: games.V3, tint: u32) {
+    y.blocks.push(Block { place, size, tint })
+    y.ground.add_solid(games.Mesh.box(1.0, 1.0, 1.0), place, games.Spin {}, size)
+}
+
+fn Yard.new() -> Yard {
+    let y = Yard {}
+    y.ground.add(games.Mesh.floor(25.0, 17.0))
+    for z in [-8.4f32, 8.4] { y.block(games.v3(0.0, 0.5, z), games.v3(25.0, 1.0, 0.3), STONE) }
+    for x in [-12.4f32, 12.4] { y.block(games.v3(x, 0.5, 0.0), games.v3(0.3, 1.0, 17.0), STONE) }
+    // A wall through the middle, with two doors.
+    for (from, to) in [(-12.3f32, -7.2f32), (-5.0, 5.4), (7.6, 12.3)] { y.block(games.v3((from + to) * 0.5f32, 1.1, 0.0), games.v3(to - from, 2.2, 0.3), STONE) }
+    // Stairs over it.
+    y.block(games.v3(0.2, 2.1, 0.0), games.v3(2.0, 0.24, 2.4), STONE)
+    for i in 0u64..11 {
+        let high = 2.02f32 - i.to_f32() * 0.2f32
+        if high <= 0.05f32 { break }
+        for side in [-1.0f32, 1.0] { y.block(games.v3(0.2, high * 0.5f32, side * (1.36f32 + i.to_f32() * 0.32f32)), games.v3(2.0, high, 0.32), 0xff98a4b0) }
+    }
+    // Where the crates come from and where they go, and things that stand about.
+    y.block(games.v3(-10.6, 0.45, -6.8), games.v3(1.8, 0.9, 1.4), WOOD)
+    y.block(games.v3(10.4, 0.45, 6.6), games.v3(2.0, 0.9, 1.6), WOOD)
+    for (x, z, w) in [(-4.2f32, 4.6f32, 1.6f32), (4.6, -4.9, 1.8), (-7.6, 6.2, 1.2), (8.6, -2.9, 1.2), (3.9, 4.4, 1.3)] { y.block(games.v3(x, 0.4, z), games.v3(w, 0.8, 1.0), 0xff607a8c) }
+    y.ground.make()
+    y.doors.push(Door { who: y.all.spawn(), place: games.v3(-6.1, 1.1, 0.0), begins: 0.0 })
+    y.doors.push(Door { who: y.all.spawn(), place: games.v3(6.5, 1.1, 0.0), begins: 6.0 })
+
+    y.plan.first()
+        y.plan.all()
+            y.plan.act(.Fetches)
+            y.plan.act(.GoPile)
+            y.plan.wait(0.6)
+            y.plan.act(.Take)
+            y.plan.act(.GoStore)
+            y.plan.wait(0.4)
+            y.plan.act(.Put)
+        y.plan.end()
+        y.plan.all()
+            y.plan.act(.GoSomewhere)
+            y.plan.wait(2.0)
+        y.plan.end()
+    y.plan.end()
+    for i in 0u64..30 {
+        let e = y.all.spawn()
+        let at = y.free_place()
+        let fetches = i % 3 == 0
+        y.crowd.add(e, at, games.PathWalker { wide: 0.32, quick: if fetches { 1.3 } else if i % 5 == 1 { 3.0 } else { 1.1f32 + y.dice.unit_f32() * 0.6f32 } })
+        y.people.push(Person { who: e, look: i % 6, fetches, mind: games.Mind.new((i + 1).to_u32()) })
+    }
+    y
+}
+
+fn Yard.free_place(mut y: Yard) -> games.V3 {
+    for _ in 0u64..50 {
+        let p = games.v3(y.dice.range_f32(-11.0, 11.0), 0.0, y.dice.range_f32(-7.2, 7.2))
+        if y.ground.nearest(p, 0.3) is .Some(q) { if q.y < 0.1f32 { return q } }
+    }
+    games.v3(0.0, 0.0, 6.0)
+}
+
+/// Goes to a place, as an answer for the plan.
+fn Yard.go(mut y: Yard, i: u64, to: |mut Yard| -> games.V3) -> games.Answer {
+    let e = y.people[i].who
+    if !y.people[i].goes { let goal = to(mut y); y.crowd.send(e, goal); y.people[i].goes = true; return .Busy }
+    if !y.crowd.there(e) { return .Busy }
+    y.people[i].goes = false
+    .Done
+}
+
+fn Yard.step(mut y: Yard, step: f32) {
+    y.time += step
+    for k in 0..y.doors.len() {
+        let d = y.doors[k]
+        // Open for seven seconds, shut for five.
+        let open = std.f32.rem_euclid(y.time + d.begins, 12.0) < 7.0f32
+        // Not onto somebody who stands in it.
+        let free = !(y.crowd.list.items.any { p => (p.place.x - d.place.x).abs() < 1.4f32 && p.place.z.abs() < 0.5f32 && p.place.y < 1.0f32 })
+        if open || free || d.open < 0.95f32 { d.open = std.num.max(std.num.min(d.open + (if open { step } else { -step }) * 1.2f32, 1.0f32), 0.0f32) }
+        y.doors[k] = d
+        // From the moment it wants to shut nobody goes in any more; those inside go out.
+        if !open || d.open < 0.95f32 { y.ground.block(d.who, d.place, games.v3(2.2, 2.2, 0.3)) } else { y.ground.unblock(d.who) }
+    }
+    y.crowd.step(mut y.ground, step)
+    for i in 0..y.people.len() {
+        let mind = y.people[i].mind
+        mind.step(step)
+        while mind.next(y.plan) is .Some(what) {
+            mind.answer(match what {
+                .Fetches => games.done(y.people[i].fetches)
+                .GoPile => y.go(i) { mut y => games.v3(-10.6f32 + y.dice.range_f32(-1.0, 1.4), 0.0, -5.5) }
+                .Take => { y.people[i].load = true; .Done }
+                .GoStore => y.go(i) { mut y => games.v3(10.0f32 + y.dice.range_f32(-1.2, 1.2), 0.0, 5.2) }
+                .Put => { y.people[i].load = false; y.brought += 1i64; .Done }
+                .GoSomewhere => y.go(i) { mut y => y.free_place() }
+            })
+        }
+        y.people[i].mind = mind
+    }
+}

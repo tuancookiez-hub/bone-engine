@@ -25,9 +25,9 @@ pub struct Figure { n: u32 }
 struct FigurePart { shape: u64, tint: u32, kind: u32 }
 
 /// Everything about a loaded model, and who has it in this picture.
-struct Figured { name: str, file: Bones, parts: Vec<FigurePart>, moving: bool, low: V3, high: V3, reach: f32, cast: Vec<SkinOne> = [] }
+struct Figured { name: str, file: Bones, parts: Vec<FigurePart>, moving: bool, low: V3, high: V3, reach: f32, cast: Vec<SkinOne> = [], melts: Vec<Vec<ModelMelt>> = [], corners: Vec<u64> = [], limbs: Vec<FigureLimb> = [] }
 
-priv fn figure_clear(mut s: Space) { for i in 0..s.figures.len() { s.figures[i].cast.clear() } }
+priv fn figure_clear(mut s: Space) { s.skin.given.clear(); for i in 0..s.figures.len() { s.figures[i].cast.clear() } }
 
 /// Two tints, one through the other.
 priv fn figure_tint(a: u32, b: u32) -> u32 {
@@ -109,7 +109,10 @@ pub fn Game.add_model(mut g: Game, m: ModelFile, name: str = "model") -> Figure 
         if m.moving { shape = skin_shape(mut g.painter, p, on) } else { shape = g.model_in(p.mesh, on).n.to_u64() }
         parts.push(FigurePart { shape, tint: paint.tint, kind: figure_kind(paint) })
     }
-    g.space.figures.push(Figured { name: name.clone(), file: m.bones.clone(), parts, moving: m.moving, low: m.low, high: m.high, reach: figure_reach(m) })
+    let new = Figured { name: name.clone(), file: m.bones.clone(), parts, moving: m.moving, low: m.low, high: m.high, reach: figure_reach(m), limbs: figure_limbs(m) }
+    // Other shapes stay in memory: they are laid together for each figure that has melted into some.
+    if m.bones.melts.len() > 0 { for p in m.parts { new.melts.push(p.melts.clone()); new.corners.push(p.mesh.corners.len()) } }
+    g.space.figures.push(new)
     Figure { n: (g.space.figures.len() - 1).to_u32() }
 }
 
@@ -156,6 +159,49 @@ pub fn Game.motion_at(g: Game, figure: Figure, n: u64) -> Motion {
     if n < f.file.motions.len() { Motion { n: n.to_u32(), long: f.file.motions[n].long } } else { AT_REST }
 }
 
+/// A bone and all that hangs on it, as a part of the body for `Mover.play_on`. `soft`: so many bones at its beginning go along only partly, so that the back does not break there.
+pub fn Game.body_part(mut g: Game, figure: Figure, name: str, soft: u32 = 0) -> BodyPart needs { std.sys.Stdio } {
+    let first = g.bone(figure, name).bone
+    let n = figure.n.to_u64()
+    // How many bones each one lies behind the first, and one more.
+    let (deep, share): (Vec<u32>, Vec<f32>) = ([], [])
+    for i in 0..g.space.figures[n].file.knots.len() {
+        let parent = g.space.figures[n].file.knots[i].parent
+        let d = if i.to_u32() == first { 1u32 } else if parent != NO_BONE && deep[parent.to_u64()] > 0u32 { deep[parent.to_u64()] + 1u32 } else { 0u32 }
+        deep.push(d)
+        share.push(std.num.min(d.to_f32() / (soft + 1u32).to_f32(), 1.0f32))
+    }
+    g.space.figures[n].file.parts.push(share)
+    BodyPart { n: g.space.figures[n].file.parts.len().to_u32() }
+}
+
+/// The moments of an animation in which a hook comes down to the ground, for `Mover.passed`. `hook` is the sole of a foot, from `g.hook`.
+pub fn Game.foot_falls(mut g: Game, figure: Figure, motion: Motion, hook: Hook) -> Vec<f32> {
+    let (out, highs): (Vec<f32>, Vec<f32>) = ([], [])
+    if motion.long <= 0.0f32 { return out }
+    let (low, high): (f32, f32) = (1.0e30, -1.0e30)
+    for i in 0u32..64u32 {
+        let m = Mover.new()
+        m.play(motion, 0.0, at: motion.long * i.to_f32() / 64.0f32)
+        let y = g.bone_at(figure, m, hook, V3 {}).place.y
+        highs.push(y)
+        low = std.num.min(low, y)
+        high = std.num.max(high, y)
+    }
+    let line = low + (high - low) * 0.12f32
+    for i in 0u64..64 { if highs[i] <= line && highs[(i + 63) % 64] > line { out.push(motion.long * i.to_f32() / 64.0f32) } }
+    out
+}
+
+/// Another shape of a model by its name, for `Mover.melt`. When there is none like that, that is written out, and nothing will happen.
+pub fn Game.melt(g: Game, figure: Figure, name: str) -> Melt needs { std.sys.Stdio } {
+    let f = g.space.figures[figure.n.to_u64()]
+    for i in 0..f.file.melts.len() { if f.file.melts[i] == name { return Melt { n: i.to_u32() } } }
+    std.sys.Stdio.eprintln("${f.name}: no other shape \"$name\"")
+    Melt { n: 0xffffffff }
+}
+pub fn Game.melts(g: Game, figure: Figure) -> Vec<str> { g.space.figures[figure.n.to_u64()].file.melts.clone() }
+
 /// A place on a bone where something can hang, in the bone's own directions and the measure of the file.
 @derive(Copy)
 pub struct Hook { pub bone: u32 = NO_BONE, pub place: V3 = V3 {}, pub spin: Spin = Spin {} }
@@ -188,7 +234,7 @@ pub fn Game.bone_at(mut g: Game, figure: Figure, mover: Mover, hook: Hook, place
     if hook.bone.to_u64() < g.space.figures[n].file.knots.len() {
         let room = skin_room(g.space.figures[n].file)
         while g.space.skin.one.len() < room { g.space.skin.one.push(SkinMatrix {}) }
-        skin_pose(g.space.figures[n].file, mover, mut g.space.skin.one[0..room])
+        skin_pose(g.space.figures[n].file, mover, Solid { place, spin, size }, mut g.space.skin.one[0..room])
         whole = whole.after(g.space.skin.one[hook.bone.to_u64()])
     }
     Solid { place: whole.put(hook.place), spin: hook.spin.then(whole.spin()) }

@@ -1,0 +1,114 @@
+namespace games
+
+test "a table of five pieces stands on its legs, tips over the edge, and a ray finds the gap between them" {
+    let (all, w) = hull_room()
+    let pieces: Vec<Hull> = [Hull.box(v3(0.0, 0.75, 0.0), v3(1.2, 0.06, 0.8), 12.0)]
+    for x in [-0.5f32, 0.5] { for z in [-0.3f32, 0.3] { pieces.push(Hull.box(v3(x, 0.36, z), v3(0.08, 0.72, 0.08), 1.0)) } }
+    let shape = w.group(pieces.view_of())
+    let s = w.shapes[shape.to_u64()]
+    assert (s.middle.y - 0.6525f32).abs() < 0.001f32 && (s.whole - 0.076032f32).abs() < 0.0001f32
+    let (table, lying, ball) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(table, Hull.of(shape, v3(0.0, 0.3, 0.0), 16.0))
+    w.list.put(lying, Hull { spin: Spin.around(v3(0.0, 0.0, 1.0), 1.2), ..Hull.of(shape, v3(6.0, 1.5, 0.0), 16.0) })
+    w.list.put(ball, Hull.ball(v3(0.0, 1.6, 0.0), 0.1, 2.0))
+    hull_go(mut w, 300)
+    let (a, b) = (hull_of(w, table), hull_of(w, lying))
+    assert a.place.y.abs() < 0.01f32 && a.asleep && b.asleep && b.place.y > 0.3f32
+    assert (hull_of(w, ball).place.y - 0.88f32).abs() < 0.02f32
+    assert w.ray(v3(0.0, 0.4, 3.0), v3(0.0, 0.0, -6.0)) is .None
+    let .Some(hit) = w.ray(v3(0.5, 0.4, 3.0), v3(0.0, 0.0, -6.0)) else { assert false; return }
+    assert hit.who == table && (hit.place.z - 0.34f32).abs() < 0.005f32
+}
+
+test "a floor of many boxes is as smooth as one, and a wall on it still stops things" {
+    let (all, w) = (Entities.new(), Hulls.new())
+    for x in 0u64..40 { for z in 0u64..3 { w.list.put(all.spawn(), Hull.wall(v3(x.to_f32() * 0.5f32, -0.25, z.to_f32() - 1.0f32), v3(0.5, 0.5, 1.0))) } }
+    // And one that is a group.
+    let row: Vec<Hull> = []
+    for x in 0u64..40 { row.push(Hull.box(v3(x.to_f32() * 0.5f32, -0.25, 0.0), v3(0.5, 0.5, 2.0))) }
+    let shape = w.group(row.view_of())
+    w.list.put(all.spawn(), Hull.of(shape, v3(0.0, 0.0, 10.0), 0.0))
+    w.list.put(all.spawn(), Hull.wall(v3(18.0, 0.0, 0.0), v3(0.5, 1.0, 24.0)))
+    let who: Vec<Entity> = []
+    for i in 0u64..6 {
+        let e = all.spawn()
+        who.push(e)
+        let at = v3(0.4, 0.3, (if i < 3 { -0.9f32 } else { 9.2f32 }) + (i % 3).to_f32() * 0.8f32)
+        w.list.put(e, Hull { speed: v3(4.0, 0.0, 0.05), rough: 0.0, roll_drag: 0.0, ..if i % 3 == 0 { Hull.ball(at, 0.3) } else if i % 3 == 1 { Hull.box(at, v3(0.6, 0.6, 0.6)) } else { Hull.pill(at, 0.2, 0.6) } })
+    }
+    let most: f32 = 0.0
+    for _ in 0..200 { w.step(1.0f32 / 60.0f32); for e in who { most = std.num.max(most, hull_of(w, e).speed.y.abs()) } }
+    for e in who { assert (hull_of(w, e).speed.x - 4.0f32).abs() < 0.05f32 }
+    assert most < 0.25f32
+    hull_go(mut w, 120)
+    for e in who { assert hull_of(w, e).place.x < 17.8f32 }
+}
+
+test "one core and all cores come to the same, to the last bit" {
+    let (one, two) = (Hulls.new(), Hulls.new())
+    let all = Entities.new()
+    let floor = all.spawn()
+    for w in 0u64..2 { let h = Hull.wall(v3(0.0, -0.5, 0.0), v3(80.0, 1.0, 80.0)); if w == 0 { one.list.put(floor, h) } else { two.list.put(floor, h) } }
+    let last = NOBODY
+    for i in 0u64..260 {
+        let e = all.spawn()
+        let at = v3((i % 13).to_f32() * 1.7f32 - 10.0f32, 1.0f32 + (i / 26).to_f32() * 1.1f32, (i % 26 / 13).to_f32() * 3.0f32 + (i % 7).to_f32() * 0.13f32)
+        let h = if i % 3 == 0 { Hull.ball(at, 0.5, 3.0) } else { Hull { roll: v3(1.0, 0.0, i.to_f32() * 0.1f32), ..Hull.box(at, v3(1.0, 0.8, 0.9), 5.0) } }
+        one.list.put(e, h)
+        two.list.put(e, h)
+        if i % 20 == 1 { one.join(e, HullJoint.ball(last, at)); two.join(e, HullJoint.ball(last, at)) }
+        last = e
+    }
+    provide { std.tasks.PoolTasks } { for _ in 0..150 { one.step(1.0f32 / 60.0f32); two.step_all(1.0f32 / 60.0f32) } }
+    assert two.islands.len() > 1
+    for i in 0..one.list.len() {
+        let (a, b) = (one.list.items[i], two.list.items[i])
+        assert a.place.x == b.place.x && a.place.y == b.place.y && a.place.z == b.place.z && a.spin.w == b.spin.w && a.roll.y == b.roll.y
+    }
+}
+
+test "a light crate floats as deep as it weighs, a heavy one sinks, and a river carries a ball" {
+    let (all, w) = (Entities.new(), Hulls.new())
+    w.list.put(all.spawn(), Hull.wall(v3(0.0, -5.5, 0.0), v3(60.0, 1.0, 60.0)))
+    w.waters.push(HullWater { size: v3(20.0, 5.0, 20.0) })
+    w.waters.push(HullWater { place: v3(20.0, 0.0, 0.0), size: v3(19.0, 5.0, 20.0), flow: v3(0.0, 0.0, 1.5) })
+    let (light, heavy, ball) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(light, Hull { spin: Spin.around(v3(0.3, 0.2, 1.0), 0.6), ..Hull.box(v3(0.0, 2.0, 0.0), v3(1.0, 1.0, 1.0), 300.0) })
+    w.list.put(heavy, Hull.box(v3(4.0, 2.0, 0.0), v3(1.0, 1.0, 1.0), 2000.0))
+    w.list.put(ball, Hull.ball(v3(20.0, 1.0, -5.0), 0.3, 40.0))
+    let splash = false
+    for _ in 0..500 { w.step(1.0f32 / 60.0f32); if w.wet.get(light) is .Some(d) { if d.fresh && d.hard > 3.0f32 { splash = true } } }
+    let (a, b, c) = (hull_of(w, light), hull_of(w, heavy), hull_of(w, ball))
+    assert splash && (a.place.y - 0.2f32).abs() < 0.03f32 && (b.place.y + 4.5f32).abs() < 0.03f32 && c.place.z > 4.0f32 && (c.speed.z - 1.5f32).abs() < 0.2f32
+}
+
+test "a car drives off, turns, brakes, and stands still on a slope" {
+    let (all, w) = hull_room()
+    let car = all.spawn()
+    w.list.put(car, Hull.box(v3(0.0, 0.9, 25.0), v3(1.8, 0.6, 4.0), 1100.0))
+    w.car(car, HullCar.four(1.6, 2.5, 0.34, -0.2))
+    hull_go(mut w, 90)
+    let start = hull_of(w, car)
+    assert start.speed.x.abs() + start.speed.z.abs() < 0.01f32 && start.place.y > 0.4f32 && start.place.y < 0.75f32
+    w.drive(car, 1.0, 0.0)
+    hull_go(mut w, 120)
+    let fast = hull_of(w, car)
+    assert fast.speed.z < -8.0f32 && fast.place.x.abs() < 0.05f32
+    w.drive(car, 0.2, 0.6)
+    hull_go(mut w, 60)
+    let bent = hull_of(w, car)
+    // To the right, on all four wheels.
+    assert bent.speed.x > 1.5f32 && bent.spin.turn(v3(0.0, 1.0, 0.0)).y > 0.97f32
+    w.drive(car, 0.0, 0.0, 1.0)
+    hull_go(mut w, 150)
+    assert hull_of(w, car).speed.x.abs() + hull_of(w, car).speed.z.abs() < 0.1f32
+    let slope = Spin.around(v3(1.0, 0.0, 0.0), 0.25)
+    w.list.put(all.spawn(), Hull.wall(v3(200.0, 0.0, 0.0), v3(30.0, 1.0, 60.0), slope))
+    let parked = all.spawn()
+    w.list.put(parked, Hull { spin: slope, ..Hull.box(v3(200.0, 1.4, 0.0), v3(1.8, 0.6, 4.0), 1100.0) })
+    w.car(parked, HullCar.four(1.6, 2.5, 0.34, -0.2))
+    hull_go(mut w, 60)
+    let p = hull_of(w, parked).place
+    hull_go(mut w, 120)
+    assert hull_of(w, parked).place.minus(p).long() < 0.1f32
+}

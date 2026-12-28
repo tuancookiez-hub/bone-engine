@@ -1,0 +1,81 @@
+namespace games
+
+priv fn path_test_map(rows: [str]) -> PathMap {
+    let m = PathMap.new(rows[0].len(), rows.len())
+    for r in 0..rows.len() { let line = std.bytes.of_str(rows[r]); for c in 0..line.len() { m.set(c, r, if line[c] == 35u8 { 0.0f32 } else if line[c] == 126u8 { 5.0f32 } else { 1.0f32 }) } }
+    m
+}
+
+test "a way goes around walls, through the door and not through mud when there is dry ground" {
+    let m = path_test_map(["..........", "..######..", "..#....#..", "..#....#..", "..#.......", "..######..", ".........."])
+    let way = m.find(4.5, 3.5, 0.5, 3.5)
+    assert way.whole && way.points.len() > 3
+    let (x, y): (f32, f32) = (4.5, 3.5)
+    for _ in 0..2000 { let (dx, dy) = way.steer(x, y, 0.05); x += dx * 0.02f32; y += dy * 0.02f32; assert m.cost(x.to_u64(), y.to_u64()) > 0.0f32 }
+    assert (x - 0.5f32).abs() < 0.1f32 && (y - 3.5f32).abs() < 0.1f32
+    // Walled in: as near as it gets.
+    m.set(8, 4, 0.0)
+    m.set(7, 4, 0.0)
+    assert !m.clear_way(m.find(4.5, 3.5, 5.5, 3.5), 9.5, 4.5) && !m.find(4.5, 3.5, 0.5, 3.5).whole
+    let mud = path_test_map([".~~~.", ".~~~.", "....."])
+    for p in mud.find(0.5, 0.5, 4.5, 0.5).points { if p.x > 1.2f32 && p.x < 3.8f32 { assert p.y > 1.9f32 } }
+    mud.diagonal = false
+    mud.straight = false
+    let square = mud.find(0.5, 0.5, 4.5, 0.5).points
+    assert square.len() == 4
+    mud.flow([(4.5f32, 0.5f32)])
+    assert mud.toward(0.5, 2.5).0 == 1.0f32
+}
+
+test "a way goes up the stairs, over the bridge and not under a low roof, and around a door that shuts" {
+    let (all, w) = hull_room()
+    // A wall right across with a gap at x = 5, and a bridge over it that stairs lead up to.
+    w.list.put(all.spawn(), Hull.wall(v3(-13.0, 1.5, 0.0), v3(34.0, 3.0, 1.0)))
+    w.list.put(all.spawn(), Hull.wall(v3(18.0, 1.5, 0.0), v3(24.0, 3.0, 1.0)))
+    w.list.put(all.spawn(), Hull.wall(v3(5.0, 1.4, -6.0), v3(4.0, 0.2, 4.0)))
+    for side in [-1.0f32, 1.0] { for i in 0u64..10 { let y = 0.3f32 * (i + 1).to_f32(); w.list.put(all.spawn(), Hull.wall(v3(-20.0, y * 0.5f32, side * (5.0f32 - i.to_f32() * 0.5f32)), v3(2.0, y, 0.5))) } }
+    let ground = PathGround.new()
+    ground.add_hulls(w)
+    ground.make()
+    let way = ground.find(v3(-20.0, 0.0, 8.0), v3(-20.0, 0.0, -8.0))
+    // Straight on, as all of it can be walked.
+    assert way.whole && way.left(v3(-20.0, 0.0, 8.0)) < 16.5f32
+    let at = v3(-20.0, 0.0, 8.0)
+    let top: f32 = 0.0
+    for _ in 0..400 { at = ground.slide(at, at.plus(way.step(at).times(0.05))); top = std.num.max(top, at.y) }
+    assert top > 2.9f32 && at.y < 0.1f32 && (at.z + 8.0f32).abs() < 0.3f32
+    // Through the gap, and around the low roof behind it.
+    let low = ground.find(v3(5.0, 0.0, 8.0), v3(5.0, 0.0, -10.0))
+    assert low.whole && low.left(v3(5.0, 0.0, 8.0)) > 18.3f32 && low.left(v3(5.0, 0.0, 8.0)) < 21.0f32
+    let door = all.spawn()
+    ground.block(door, v3(5.0, 1.0, 0.0), v3(2.4, 2.0, 0.2))
+    assert !ground.clear_way(low, v3(5.0, 0.0, 8.0))
+    assert ground.find(v3(5.0, 0.0, 8.0), v3(5.0, 0.0, -10.0)).left(v3(5.0, 0.0, 8.0)) > 40.0f32
+    ground.unblock(door)
+    assert ground.clear_way(low, v3(5.0, 0.0, 8.0))
+    // On top of the wall one can stand, but nobody gets there from the floor of the pit.
+    assert ground.slide(v3(5.0, 0.0, 2.0), v3(9.0, 0.0, 0.0)).z > 0.8f32
+}
+
+test "forty who cross each other's way all arrive, and nobody walks through anybody" {
+    let (all, crowd, ground) = (Entities.new(), PathCrowd.new(), PathGround.new())
+    ground.add(Mesh.floor(24.0, 24.0))
+    ground.add_solid(Mesh.box(2.0, 2.0, 2.0), v3(0.0, 1.0, 0.0))
+    ground.make()
+    let who: Vec<Entity> = []
+    for i in 0u64..40 {
+        let e = all.spawn()
+        who.push(e)
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.15707964f32)
+        crowd.add(e, v3(s * 9.0f32, 0.0, c * 9.0f32))
+        crowd.send(e, v3(-s * 9.0f32, 0.0, -c * 9.0f32))
+    }
+    let least: f32 = 10.0
+    for _ in 0u64..1800 {
+        crowd.step(mut ground, 1.0f32 / 60.0f32)
+        for i in 0u64..40 { for j in 0..i { least = std.num.min(least, crowd.list.items[i].place.minus(crowd.list.items[j].place).long()) } }
+    }
+    let there: u64 = 0
+    for i in 0u64..40 { if crowd.there(who[i]) { there += 1 } }
+    assert there == 40 && least > 0.45f32
+}

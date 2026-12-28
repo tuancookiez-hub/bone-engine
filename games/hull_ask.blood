@@ -50,25 +50,39 @@ priv fn hull_do_cast(w: Hulls, mut d: HullDesk, what: Hull, way: V3, meets: u32,
             let (mid, size) = hull_around(o, w.shapes.view_of())
             if !hull_way_box(at, way, mid.minus(size).minus(half), mid.plus(size).plus(half)) { continue }
             let hit: Option<HullSeen> = .None
-            if o.form == .Ground {
-                let s = w.shapes[o.shape.to_u64()]
-                d.threes.clear()
-                let (start, along) = (hull_in(o.x, o.y, o.z, at.minus(o.at)), hull_in(o.x, o.y, o.z, way))
-                let grow = hull_in(hull_sizes(o.x), hull_sizes(o.y), hull_sizes(o.z), half)
-                hull_ground_way(s, start, along, grow, mut d.todo, mut d.threes)
-                for t in d.threes {
-                    let flat = s.threes[t.to_u64()]
-                    let three = hull_three(o, flat)
-                    // Only from the side it looks to.
-                    if way.dot(three.half) >= 0.0f32 || c.at.minus(three.at).dot(three.half) < 0.0f32 { continue }
-                    let found = if what.size.x == 0.0f32 && what.form == .Ball { hull_ray_three(c.at, way, three) } else { hull_cast_two(three, c, w.shapes.view_of(), way, flat.sharp) }
+            if h.form == .Group || what.form == .Group {
+                // Piece by piece, and the first one counts.
+                for i in 0..hull_piece_count(h, w.shapes.view_of()) { for j in 0..hull_piece_count(what, w.shapes.view_of()) {
+                    let found = hull_do_cast_one(w, mut d, hull_piece_core(h, o, w.shapes.view_of(), i), hull_piece_core(what, c, w.shapes.view_of(), j), way, what.size.x == 0.0f32 && what.form == .Ball)
                     if found is .Some(f) { if hit is .Some(g) { if f.part < g.part { hit = found } } else { hit = found } }
-                }
-            } else { hit = hull_cast_two(o, c, w.shapes.view_of(), way, 7u32) }
+                } }
+            } else { hit = hull_do_cast_one(w, mut d, o, c, way, what.size.x == 0.0f32 && what.form == .Ball) }
             if hit is .Some(f) { if f.part < part || best is .None { part = f.part; best = .Some(HullSeen { who: w.list.owners[i], ..f }) } }
         }
     }
     best
+}
+
+/// One shape against one body or piece. `thin`: it is only a point.
+priv fn hull_do_cast_one(w: Hulls, mut d: HullDesk, o: HullCore, c: HullCore, way: V3, thin: bool) -> Option<HullSeen> {
+    let shapes = w.shapes.view_of()
+    if o.form != .Ground { return hull_cast_two(o, c, shapes, way, 7u32) }
+    let hit: Option<HullSeen> = .None
+    let (at, half) = hull_around(c, shapes)
+    let s = shapes[o.shape.to_u64()]
+    d.threes.clear()
+    let (start, along) = (hull_in(o.x, o.y, o.z, at.minus(o.at)), hull_in(o.x, o.y, o.z, way))
+    let grow = hull_in(hull_sizes(o.x), hull_sizes(o.y), hull_sizes(o.z), half)
+    hull_ground_way(s, start, along, grow, mut d.todo, mut d.threes)
+    for t in d.threes {
+        let flat = s.threes[t.to_u64()]
+        let three = hull_three(o, flat)
+        // Only from the side it looks to.
+        if way.dot(three.half) >= 0.0f32 || c.at.minus(three.at).dot(three.half) < 0.0f32 { continue }
+        let found = if thin { hull_ray_three(c.at, way, three) } else { hull_cast_two(three, c, shapes, way, flat.sharp) }
+        if found is .Some(f) { if hit is .Some(g) { if f.part < g.part { hit = found } } else { hit = found } }
+    }
+    hit
 }
 
 priv fn hull_cast_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, sharp: u32) -> Option<HullSeen> {
@@ -105,7 +119,7 @@ pub fn Hulls.inside(w: Hulls, what: Hull, mut out: Vec<Entity>, meets: u32 = 0xf
         let (mid, size) = hull_around(o, w.shapes.view_of())
         let gap = hull_sizes(mid.minus(at)).minus(size).minus(half)
         if gap.x > 0.0f32 || gap.y > 0.0f32 || gap.z > 0.0f32 { continue }
-        if c.form == .Ground { if o.form != .Ground && hull_overlap(c, o, w.shapes.view_of(), mut d) { out.push(w.list.owners[i]) }; continue }
-        if hull_overlap(o, c, w.shapes.view_of(), mut d) { out.push(w.list.owners[i]) }
+        if c.form == .Ground { if o.form != .Ground && hull_overlap_all(what, w.list.items[i], c, o, w.shapes.view_of(), mut d) { out.push(w.list.owners[i]) }; continue }
+        if hull_overlap_all(w.list.items[i], what, o, c, w.shapes.view_of(), mut d) { out.push(w.list.owners[i]) }
     }
 }

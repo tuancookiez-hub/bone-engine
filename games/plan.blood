@@ -1,0 +1,218 @@
+/// Plans for longer things (behaviour trees): what to try first, what to do one after the other. A plan is data, one for all who have it; the game does the single steps itself.
+///
+///     @derive(Copy, Eq) enum Do { Hungry, SeesFood, GoToFood, Eat, Wander }
+///
+///     let plan: games.Plan<Do> = games.Plan.new()
+///     plan.first()                                   // tries one after the other until one does not fail
+///         plan.all()                                 // does all in order, and fails with the first that fails
+///             plan.act(.Hungry)
+///             plan.act(.SeesFood)
+///             plan.act(.GoToFood)
+///             plan.act(.Eat)
+///         plan.end()
+///         plan.act(.Wander)
+///     plan.end()
+///
+///     let mind = games.Mind.new()                    // one for each animal; Copy
+///     mind.step(clock.size)
+///     while mind.next(plan) is .Some(what) {         // the plan asks for one thing after the other
+///         mind.answer(match what {
+///             .Hungry => games.done(a.food < 0.3f32)            // a question: done or failed
+///             .GoToFood => if there { .Done } else { go(); .Busy }
+///             ...
+///         })
+///     }
+///
+/// `.Busy` ends the round: it goes on there next time, unless something further up in a `first` works now. Every round begins at the top, so urgent things come first.
+///
+/// An `all` that is busy goes on with that very thing: the questions before it are not asked again. Let the thing itself fail when it no longer makes sense.
+///
+/// Also: `plan.wait(2.0)`, `plan.rest(5.0)` in front of something that may only begin every five seconds, `plan.not()` in front of something turns done and failed around, `plan.again(3)` does the next
+/// thing three times, 0 for ever, `plan.any()` like `first` in an order that changes.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum Answer { Done, Failed, Busy }
+
+/// An answer to a question.
+pub fn done(yes: bool) -> Answer { if yes { .Done } else { .Failed } }
+
+@derive(Copy, Eq)
+priv enum PlanKind { First, All, Any, Act, Wait, Rest, Not, Again }
+
+/// `end`: the number behind the last of what belongs to it. `slot`: where a mind remembers something about it.
+@derive(Copy)
+priv struct PlanNode<A: std.Copy> { kind: PlanKind, act: Option<A>, secs: f32, times: u32, end: u32, slot: u32 }
+
+pub struct Plan<A: std.Copy> { priv nodes: Vec<PlanNode<A>>, priv open: Vec<u32>, priv slots: u32 }
+
+/// What one animal remembers of a plan: up to 24 places in it, and 12 levels.
+@derive(Copy)
+pub struct Mind {
+    priv time: f32 = 0.0
+    /// For each `all` how far it is, for each wait when it began, and so on. `when` tells in which round that was last asked.
+    priv marks: [f32; 24] = [-1.0; 24]
+    priv when: [u32; 24] = [0; 24]
+    priv round: u32 = 1
+    priv path: [u32; 12] = [0; 12]
+    priv child: [u32; 12] = [0; 12]
+    priv deep: u64 = 0
+    priv asks: u32 = 0xffffffff
+    priv told: Option<Answer> = .None
+    priv over: bool = true
+    priv dice: u32 = 1
+}
+
+pub fn Plan.new<A: std.Copy>() -> Plan<A> { Plan { nodes: [], open: [], slots: 0 } }
+
+priv fn plan_add<A: std.Copy>(mut p: Plan<A>, kind: PlanKind, act: Option<A>, secs: f32, times: u32) {
+    let slot = p.slots
+    if kind != .Act && kind != .First && kind != .Not { p.slots += 1u32 }
+    assert p.slots <= 24u32
+    p.nodes.push(PlanNode { kind, act, secs, times, end: 0u32, slot })
+    let n = (p.nodes.len() - 1).to_u32()
+    if kind == .Act || kind == .Wait { plan_close(mut p) } else { p.open.push(n); assert p.open.len() <= 11 }
+}
+
+/// What stands in front of one thing only is over with that thing.
+priv fn plan_close<A: std.Copy>(mut p: Plan<A>) {
+    let last = p.nodes.len() - 1
+    if p.nodes[last].end == 0u32 { p.nodes[last].end = p.nodes.len().to_u32() }
+    while p.open.len() > 0 {
+        let n = p.open[p.open.len() - 1].to_u64()
+        let k = p.nodes[n].kind
+        if k == .First || k == .All || k == .Any { return }
+        p.nodes[n].end = p.nodes.len().to_u32()
+        p.open.truncate(p.open.len() - 1)
+    }
+}
+
+pub fn Plan.first<A: std.Copy>(mut p: Plan<A>) { plan_add(mut p, .First, .None, 0.0, 0u32) }
+pub fn Plan.all<A: std.Copy>(mut p: Plan<A>) { plan_add(mut p, .All, .None, 0.0, 0u32) }
+pub fn Plan.any<A: std.Copy>(mut p: Plan<A>) { plan_add(mut p, .Any, .None, 0.0, 0u32) }
+/// The end of `first`, `all` or `any`.
+pub fn Plan.end<A: std.Copy>(mut p: Plan<A>) {
+    assert p.open.len() > 0
+    let n = p.open[p.open.len() - 1].to_u64()
+    p.nodes[n].end = p.nodes.len().to_u32()
+    p.open.truncate(p.open.len() - 1)
+    plan_close(mut p)
+}
+/// Something that the game does or answers.
+pub fn Plan.act<A: std.Copy>(mut p: Plan<A>, what: A) { plan_add(mut p, .Act, .Some(what.clone()), 0.0, 0u32) }
+pub fn Plan.wait<A: std.Copy>(mut p: Plan<A>, secs: f32) { plan_add(mut p, .Wait, .None, secs, 0u32) }
+/// The next thing fails unless so many seconds have gone by since it was over.
+pub fn Plan.rest<A: std.Copy>(mut p: Plan<A>, secs: f32) { plan_add(mut p, .Rest, .None, secs, 0u32) }
+pub fn Plan.not<A: std.Copy>(mut p: Plan<A>) { plan_add(mut p, .Not, .None, 0.0, 0u32) }
+pub fn Plan.again<A: std.Copy>(mut p: Plan<A>, times: u32) { plan_add(mut p, .Again, .None, 0.0, times) }
+
+/// `dice`: another number for each, so that not all choose the same in `any`.
+pub fn Mind.new(dice: u32 = 1) -> Mind { Mind { dice: dice * 2654435u32 % 1000003u32 + 1u32 } }
+
+/// Time goes on, and the next round begins.
+pub fn Mind.step(mut m: Mind, seconds: f32) {
+    m.time += seconds
+    // A question that nobody answered counts as busy.
+    m.over = false
+    m.round += 1u32
+    m.deep = 0
+    m.asks = 0xffffffff
+    m.told = .None
+}
+
+/// Forgets what it was at.
+pub fn Mind.forget(mut m: Mind) { for i in 0u64..24 { m.when[i] = 0u32 } }
+
+pub fn Mind.answer(mut m: Mind, a: Answer) { m.told = .Some(a) }
+
+/// Whether this place was asked in the round before too. If not, it begins anew.
+priv fn mind_goes_on(m: Mind, slot: u32) -> bool { m.when[slot.to_u64()] + 1u32 >= m.round && m.when[slot.to_u64()] != 0u32 }
+priv fn mind_mark(mut m: Mind, slot: u32, mark: f32) { m.marks[slot.to_u64()] = mark; m.when[slot.to_u64()] = m.round }
+
+/// The next thing that the plan wants to have done or answered in this round. None when the round is over.
+pub fn Mind.next<A: std.Copy>(mut m: Mind, plan: Plan<A>) -> Option<A> {
+    if m.over || plan.nodes.len() == 0 { return .None }
+    assert plan.open.len() == 0
+    let (at, came): (u32, Option<Answer>) = (0, .None)
+    if m.asks != 0xffffffffu32 {
+        came = m.told
+        // Nothing was answered: as good as busy.
+        if came is .None { came = .Some(.Busy) }
+        m.asks = 0xffffffff
+        m.told = .None
+    }
+    // Goes down to the next thing, or up with an answer.
+    for _ in 0u32..10000u32 {
+        if came is .Some(a) {
+            if m.deep == 0 { m.over = true; return .None }
+            let level = m.deep - 1
+            let n = m.path[level]
+            let q = plan.nodes[n.to_u64()]
+            // Which of its things this was, and which comes after it.
+            let child = m.child[level]
+            let next = plan.nodes[child.to_u64()].end
+            let up: Option<Answer> = .None
+            match q.kind {
+                .First => if a != .Failed || next >= q.end { up = came }
+                .All => {
+                    if a == .Busy { mind_mark(mut m, q.slot, child.to_f32()); up = came }
+                    else if a == .Failed || next >= q.end { mind_mark(mut m, q.slot, -1.0); up = came }
+                }
+                .Any => {
+                    if a == .Busy { mind_mark(mut m, q.slot, child.to_f32()); up = came }
+                    else if a == .Done { mind_mark(mut m, q.slot, -1.0); up = came }
+                    else {
+                        // The next one in the circle, until it is back at the one it began with.
+                        let to = if next >= q.end { n + 1u32 } else { next }
+                        if to.to_f32() == m.marks[q.slot.to_u64()] { mind_mark(mut m, q.slot, -1.0); up = came } else { m.child[level] = to; at = to; came = .None; continue }
+                    }
+                }
+                .Not => up = .Some(if a == .Done { .Failed } else if a == .Failed { .Done } else { .Busy })
+                .Rest => { if a != .Busy { m.marks[q.slot.to_u64()] = m.time + q.secs; m.when[q.slot.to_u64()] = 1u32 } else { m.marks[q.slot.to_u64()] = -1.0; m.when[q.slot.to_u64()] = 0u32 }; up = came }
+                _ => {
+                    // Again: once for each round at most, so that no round goes on for ever.
+                    if a == .Failed { mind_mark(mut m, q.slot, -1.0); up = came }
+                    else if a == .Busy { mind_mark(mut m, q.slot, std.num.max(m.marks[q.slot.to_u64()], 0.0f32)); up = came }
+                    else {
+                        let count = m.marks[q.slot.to_u64()] + 1.0f32
+                        if q.times > 0u32 && count >= q.times.to_f32() { mind_mark(mut m, q.slot, -1.0); up = came } else { mind_mark(mut m, q.slot, count); up = .Some(.Busy) }
+                    }
+                }
+            }
+            if up is .Some(_) { came = up; m.deep = level; continue }
+            m.child[level] = next
+            at = next
+            came = .None
+        }
+        let q = plan.nodes[at.to_u64()]
+        match q.kind {
+            .Act => { m.asks = at; return q.act.clone() }
+            .Wait => {
+                if !mind_goes_on(m, q.slot) || m.marks[q.slot.to_u64()] < 0.0f32 { mind_mark(mut m, q.slot, m.time) }
+                if m.time - m.marks[q.slot.to_u64()] >= q.secs { mind_mark(mut m, q.slot, -1.0); came = .Some(.Done) } else { mind_mark(mut m, q.slot, m.marks[q.slot.to_u64()]); came = .Some(.Busy) }
+                continue
+            }
+            .Rest => if m.when[q.slot.to_u64()] != 0u32 && m.time < m.marks[q.slot.to_u64()] { came = .Some(.Failed); continue }
+            _ => {}
+        }
+        // Down to its first thing, or to the one it was at.
+        let first = at + 1u32
+        if first >= q.end { came = .Some(.Done); continue }
+        let to = first
+        if (q.kind == .All || q.kind == .Any) && mind_goes_on(m, q.slot) && m.marks[q.slot.to_u64()] >= 0.0f32 { to = m.marks[q.slot.to_u64()].to_u32() }
+        else if q.kind == .Any {
+            m.dice = (m.dice.to_u64() * 48271 % 2147483647).to_u32()
+            let (count, k): (u32, u32) = (0, first)
+            while k < q.end { count += 1u32; k = plan.nodes[k.to_u64()].end }
+            for _ in 0u32..m.dice % count { to = plan.nodes[to.to_u64()].end }
+            mind_mark(mut m, q.slot, to.to_f32())
+        }
+        if q.kind == .Again && (!mind_goes_on(m, q.slot) || m.marks[q.slot.to_u64()] < 0.0f32) { mind_mark(mut m, q.slot, 0.0) }
+        m.path[m.deep] = at
+        m.child[m.deep] = to
+        m.deep += 1
+        at = to
+    }
+    m.over = true
+    .None
+}
