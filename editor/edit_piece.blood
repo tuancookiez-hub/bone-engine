@@ -1,0 +1,86 @@
+/// Pieces: a thing with everything on it as a scene of its own, which stands in other scenes as often as wanted. Whoever changes the piece changes all of them.
+namespace editor
+
+fn piece_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing, i: u64) needs { games.Machine } {
+    let t = from.clone()
+    label(e, mut g, p, "Scene")
+    if file_choice(mut e, mut g, field(mut p), .Scene, mut t.file) { gave(mut e, t, .File) }
+    if t.file == "" { remark(e, mut g, mut p, "Choose the scene that is to stand here."); return }
+    let a = field(mut p)
+    if e.ui.button(mut g, "Open it", a.column(0, 2), hint: "What you change there changes in every place it stands") { wish(mut e, .Scene, t.file) }
+    if e.ui.button(mut g, "Take apart", a.column(1, 2), hint: "Its things become things of this scene and no longer follow the piece") { take_apart(mut e, i) }
+}
+
+fn ask_piece(mut e: Edit) {
+    let some = tops(e)
+    if some.len() == 0 { return }
+    if some.len() > 1 { group_chosen(mut e) }
+    let .Some(i) = first(e) else { return }
+    if e.doc.things[i].kind is .Inner | .Inner2 { say(mut e, "This is a piece already"); return }
+    e.ask = .Piece
+    e.fresh.name = e.doc.things[i].name.clone()
+}
+
+/// Writes the first chosen thing as a scene and puts that scene in its place.
+fn make_piece(mut e: Edit, name: str) needs { games.Machine } {
+    let .Some(i) = first(e) else { return }
+    let file = "pieces/$name.scene"
+    if std.sys.Fs.exists("${e.assets}/$file") ?? false { say(mut e, "There is a piece called $name already", true); return }
+    let flat = e.doc.things[i].kind.flat()
+    let block = e.doc.twin(i)
+    let at = games.SceneThing.new(if flat { .Inner2 } else { .Inner }, e.doc.things[i].name)
+    at.at = block[0].at
+    at.turn = block[0].turn
+    at.zoom = block[0].zoom
+    at.file = file.clone()
+    block[0].at = games.V3 {}
+    block[0].turn = games.V3 {}
+    block[0].zoom = 1.0
+    let s = games.Scene.new()
+    if flat { s.world = flat_page() }
+    let _ = s.insert(move block)
+    try {
+        std.sys.Fs.make_dir_all("${e.assets}/pieces")?
+        std.sys.Fs.write_atomic("${e.assets}/$file", std.bytes.of_str(s.text()).view_of())?
+    } catch { _ => { say(mut e, "$file could not be written", true); return } }
+    let (parent, end) = (e.doc.things[i].parent, e.doc.end_of(i))
+    let after: Option<u64> = if end < e.doc.things.len() { .Some(i) } else { .None }
+    let _ = e.doc.take(i)
+    let one: Vec<games.SceneThing> = []
+    one.push(at)
+    let n = e.doc.insert(move one, parent, after)
+    choose(mut e, n)
+    e.files.read = false
+    touch(mut e, "Make a piece")
+    say(mut e, "$name is a piece now. Drag it out of the folder pieces as often as you like")
+}
+
+/// The things of the piece in place of it, in a group.
+fn take_apart(mut e: Edit, i: u64) needs { games.Machine } {
+    let t = e.doc.things[i].clone()
+    match games.scene_file(e.assets, t.file) {
+        .Err(why) => say(mut e, "${t.file}: $why", true)
+        .Ok(s) => {
+            let block = e.doc.twin(i)
+            block[0].kind = if t.kind.flat() { .Group2 } else { .Group }
+            block[0].file = ""
+            block[0].zoom = tidy_one(t.zoom * t.size.x)
+            block[0].size = games.v3(1.0, 1.0, 1.0)
+            let n = block.len()
+            for k in 0..s.things.len() {
+                let o = s.things[k].clone()
+                o.parent = .Some(if o.parent is .Some(p) { p + n } else { 0 })
+                block.push(o)
+            }
+            let (parent, end) = (t.parent, e.doc.end_of(i))
+            let after: Option<u64> = if end < e.doc.things.len() { .Some(i) } else { .None }
+            let _ = e.doc.take(i)
+            let at = e.doc.insert(move block, parent, after)
+            choose(mut e, at)
+            touch(mut e, "Take apart")
+        }
+    }
+}
+
+/// The world of a new 2D scene: its page and one colour.
+fn flat_page() -> games.SceneWorld { games.SceneWorld { flat: true, back: 0xff4a352bu32 } }

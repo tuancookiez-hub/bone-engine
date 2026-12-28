@@ -1,0 +1,238 @@
+/// The parts of the panel at the right that belong to one kind of thing: surfaces, lamps, animations, particles, sounds, joints, walkers and bodies.
+namespace editor
+
+fn look_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing, i: u64) needs { games.Machine } {
+    let t = from.clone()
+    let k = t.kind
+    if k is .Group | .Group2 | .Camera2 { return }
+    let words = match k { .Lamp => "Light", .Camera => "Camera", .Particles | .Particles2 => "Particles", .Sound | .Sound2 => "Sound", .Joint | .Joint2 => "Joint", .Walker | .Walker2 => "Walker", .Inner | .Inner2 => "Piece", _ => "Look" }
+    if !head(mut e, mut g, mut p, words) { return }
+    match k {
+        .Camera => { camera_values(mut e, mut g, mut p, t, i); return }
+        .Particles | .Particles2 => { stuff_values(mut e, mut g, mut p, t); return }
+        .Sound | .Sound2 => { sound_values(mut e, mut g, mut p, t); return }
+        .Joint | .Joint2 => { joint_values(mut e, mut g, mut p, t); return }
+        .Walker | .Walker2 => { walker_values(mut e, mut g, mut p, t); return }
+        .Inner | .Inner2 => { piece_values(mut e, mut g, mut p, t, i); return }
+        _ => {}
+    }
+    if paint(mut e, mut g, mut p, "Colour", mut t.colour, k.flat() || t.cover == .Through) { gave(mut e, t, .Colour) }
+    if k == .Lamp {
+        if one(mut e, mut g, mut p, "Power", mut t.power, 0.25, 0.0, "") { gave(mut e, t, .Power) }
+        if one(mut e, mut g, mut p, "Reach", mut t.reach, 0.1, 0.1, "m") { gave(mut e, t, .Reach) }
+        if slide(mut e, mut g, mut p, "Cone", mut t.cone, 0.0, 170.0) { gave(mut e, t, .Cone) }
+        if t.cone > 0.0f32 { if slide(mut e, mut g, mut p, "Soft edge", mut t.soft, 0.0, 1.0) { gave(mut e, t, .Soft) } } else { remark(e, mut g, mut p, "0: it shines to all sides.") }
+        if ticks(mut e, mut g, mut p, "Throws shadows", mut t.shadows) { gave(mut e, t, .Shadows) }
+        return
+    }
+    if k == .Words {
+        label(e, mut g, p, "Words")
+        if e.ui.text(mut g, "words of it", field(mut p), mut t.words) { gave(mut e, t, .Words) }
+        label(e, mut g, p, "Side")
+        let n: u64 = if t.side == .Left { 0 } else if t.side == .Middle { 1 } else { 2 }
+        if e.ui.tabs(mut g, "side", field(mut p), ["Left", "Middle", "Right"], mut n) { t.side = if n == 0 { .Left } else if n == 1 { .Middle } else { .Right }; gave(mut e, t, .Side) }
+        return
+    }
+    if k == .Square { if one(mut e, mut g, mut p, "Corners", mut t.round, 0.5, 0.0, "round") { gave(mut e, t, .Round) } }
+    if k.solid() && !(k == .Model && t.file != "") {
+        if slide(mut e, mut g, mut p, "Rough", mut t.rough, 0.0, 1.0) { gave(mut e, t, .Rough) }
+        if slide(mut e, mut g, mut p, "Metal", mut t.metal, 0.0, 1.0) { gave(mut e, t, .Metal) }
+        if slide(mut e, mut g, mut p, "Glow", mut t.glow, 0.0, 1.0) { gave(mut e, t, .Glow) }
+    }
+    if k is .Circle | .Square { return }
+    let what: FileKind = if k == .Model { .Model } else { .Picture }
+    label(e, mut g, p, if what == .Picture { "Picture" } else { "File" })
+    if file_choice(mut e, mut g, field(mut p), what, mut t.file) { gave(mut e, t, .File) }
+    if what == .Picture && t.file != "" { if ticks(mut e, mut g, mut p, "Hard dots", mut t.crisp, "For pixel art: dots keep their edges") { gave(mut e, t, .Crisp) } }
+    if k == .Picture {
+        label(e, mut g, p, "Mirrored")
+        let a = field(mut p)
+        if e.ui.tick(mut g, "Across", a.column(0, 2), mut t.flip_x) { gave(mut e, t, .FlipX) }
+        if e.ui.tick(mut g, "Down", a.column(1, 2), mut t.flip_y) { gave(mut e, t, .FlipY) }
+    }
+}
+
+priv fn camera_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing, i: u64) {
+    let t = from.clone()
+    if one(mut e, mut g, mut p, "Opening", mut t.wide, 0.5, 5.0, "\u{00b0}") { gave(mut e, t, .Wide) }
+    let a = field(mut p)
+    if e.ui.button(mut g, "Look from here", a, hint: "The camera goes to where you look from now") {
+        let v = eye(e, g)
+        let up = stands_up(e, i)
+        t.at = tidy(up.told(v.place))
+        t.turn = tidy(games.v3(-e.high * 57.29578f32, e.round * 57.29578f32, 0.0))
+        for w in [What.AtX, What.AtY, What.AtZ, What.TurnX, What.TurnY, What.TurnZ] { give(mut e.doc.things[i], t, w) }
+        touch(mut e, "Camera to here")
+    }
+}
+
+/// Bumps, more pictures, glass and holes of the shapes.
+fn surface_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) {
+    let t = from.clone()
+    if !t.kind.solid() || t.kind is .Model | .Walker { return }
+    if !head(mut e, mut g, mut p, "Surface") { return }
+    label(e, mut g, p, "Covers")
+    let n: u64 = if t.cover == .Solid { 0 } else if t.cover == .Cut { 1 } else { 2 }
+    if e.ui.choice(mut g, "covers", field(mut p), ["All behind it", "With holes in its picture", "Glass or water"], mut n) {
+        t.cover = if n == 0 { .Solid } else if n == 1 { .Cut } else { .Through }
+        gave(mut e, t, .Cover)
+        // Glass that is wholly solid would not look like any.
+        if n == 2 && t.colour >> 24u32 == 255u32 { t.colour = (t.colour & 0xffffffu32) | 0x59000000u32; gave(mut e, t, .Colour); t.rough = 0.06; gave(mut e, t, .Rough) }
+    }
+    if t.cover == .Cut { if slide(mut e, mut g, mut p, "Hole below", mut t.cut, 0.0, 1.0) { gave(mut e, t, .Cut) } }
+    if t.cover == .Through { if one(mut e, mut g, mut p, "Clear until", mut t.deep, 0.02, 0.0, "m deep") { gave(mut e, t, .Deep) } }
+    if t.file != "" || t.bumps != "" || t.parts != "" || t.glows != "" { if one(mut e, mut g, mut p, "Repeats", mut t.times, 0.05, 0.05, "times") { gave(mut e, t, .Times) } }
+    label(e, mut g, p, "Bumps")
+    if file_choice(mut e, mut g, field(mut p), .Picture, mut t.bumps, "bumps of it") { gave(mut e, t, .Bumps) }
+    if t.bumps != "" { if slide(mut e, mut g, mut p, "How strong", mut t.bump, 0.0, 2.0) { gave(mut e, t, .Bump) } }
+    label(e, mut g, p, "Rough, metal")
+    if file_choice(mut e, mut g, field(mut p), .Picture, mut t.parts, "parts of it") { gave(mut e, t, .Parts); if t.parts != "" { t.rough = 1.0; t.metal = 1.0; gave(mut e, t, .Rough); gave(mut e, t, .Metal) } }
+    label(e, mut g, p, "Glow")
+    if file_choice(mut e, mut g, field(mut p), .Picture, mut t.glows, "glows of it") { gave(mut e, t, .Glows) }
+    if ticks(mut e, mut g, mut p, "Seen from both sides", mut t.both_sides) { gave(mut e, t, .BothSides) }
+    let plain = !t.lit
+    if ticks(mut e, mut g, mut p, "Always bright, without light", mut plain) { t.lit = !plain; gave(mut e, t, .Lit) }
+    if ticks(mut e, mut g, mut p, "Throws shadows", mut t.throws) { gave(mut e, t, .Throws) }
+}
+
+/// Which animation of a model plays.
+fn motion_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing, i: u64) {
+    let t = from.clone()
+    if t.kind != .Model || t.file == "" { return }
+    let .Some(n) = shown(e, i) else { return }
+    let names = e.level.motions(n)
+    if names.len() == 0 { return }
+    if !head(mut e, mut g, mut p, "Animation") { return }
+    let (lines, now): (Vec<str>, u64) = (["Stands at rest"], 0)
+    for name in names { if name == t.motion { now = lines.len() }; lines.push(name.clone()) }
+    label(e, mut g, p, "Plays")
+    if e.ui.choice(mut g, "motion", field(mut p), lines.view_of(), mut now) { t.motion = if now == 0 { "" } else { lines[now].clone() }; gave(mut e, t, .Motion) }
+    if t.motion == "" { return }
+    if one(mut e, mut g, mut p, "Speed", mut t.pace, 0.01, -10.0, "times") { gave(mut e, t, .Pace) }
+    if slide(mut e, mut g, mut p, "Begins at", mut t.start, 0.0, std.f32.max(e.level.motion_long(n, t.motion), 0.1)) { gave(mut e, t, .Start) }
+    if ticks(mut e, mut g, mut p, "Again and again", mut t.again) { gave(mut e, t, .Again) }
+}
+
+priv fn stuff_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) {
+    let t = from.clone()
+    let (lines, now): (Vec<str>, u64) = ([], 0)
+    for (kind, _) in games.SCENE_STUFFS { if kind == t.stuff { now = lines.len() }; lines.push(match kind { .Fire => "Fire", .Smoke => "Smoke", .Rain => "Rain", .Sparks => "Sparks", .Snow => "Snow", .Mist => "Mist", .Fountain => "Fountain", .Magic => "Magic" }) }
+    label(e, mut g, p, "Kind")
+    if e.ui.choice(mut g, "stuff", field(mut p), lines.view_of(), mut now) {
+        t.stuff = games.SCENE_STUFFS[now].0
+        gave(mut e, t, .Stuff)
+        // Rain comes out of the sky and sparks out of a point.
+        t.size = t.stuff.room(t.kind.flat())
+        for w in [What.SizeX, What.SizeY, What.SizeZ] { gave(mut e, t, w) }
+    }
+    if paint(mut e, mut g, mut p, "Colour", mut t.colour, true) { gave(mut e, t, .Colour) }
+    if slide(mut e, mut g, mut p, "How many", mut t.amount, 0.0, 4.0) { gave(mut e, t, .Amount) }
+    if slide(mut e, mut g, mut p, "How large", mut t.grain, 0.1, 4.0) { gave(mut e, t, .Grain) }
+    if slide(mut e, mut g, mut p, "How fast", mut t.hurry, 0.0, 4.0) { gave(mut e, t, .Hurry) }
+    if slide(mut e, mut g, mut p, "How long", mut t.life, 0.1, 4.0) { gave(mut e, t, .Life) }
+    if ticks(mut e, mut g, mut p, "Comes out from the start", mut t.works, "Without it the game lets it begin") { gave(mut e, t, .Works) }
+}
+
+priv fn sound_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) needs { games.Machine } {
+    let t = from.clone()
+    label(e, mut g, p, "File")
+    let a = field(mut p)
+    if file_choice(mut e, mut g, games.area(a.x, a.y, a.w - 30.0f32, a.h), .Sound, mut t.file) { gave(mut e, t, .File) }
+    hear_button(mut e, mut g, games.area(a.x + a.w - 26.0f32, a.y, 26.0, a.h), t.file, t.volume, t.pitch)
+    if slide(mut e, mut g, mut p, "Volume", mut t.volume, 0.0, 2.0) { gave(mut e, t, .Volume) }
+    if slide(mut e, mut g, mut p, "Pitch", mut t.pitch, 0.25, 4.0) { gave(mut e, t, .Pitch) }
+    if ticks(mut e, mut g, mut p, "Music, heard everywhere", mut t.music) { gave(mut e, t, .Music) }
+    if !t.music {
+        if one(mut e, mut g, mut p, "Full until", mut t.near, 0.05, 0.01, "m") { gave(mut e, t, .Near) }
+        if one(mut e, mut g, mut p, "Heard until", mut t.far, 0.2, 0.02, "m") { gave(mut e, t, .Far) }
+        if ticks(mut e, mut g, mut p, "Again and again", mut t.again) { gave(mut e, t, .Again) }
+    }
+    if ticks(mut e, mut g, mut p, "Begins by itself", mut t.works) { gave(mut e, t, .Works) }
+}
+/// The small button that lets a sound be heard, and ends it. Nothing else in the editor makes a sound by itself.
+fn hear_button(mut e: Edit, mut g: games.Game, a: games.Area, file: str, volume: f32, pitch: f32) needs { games.Machine } {
+    let on = e.hears == file && file != "" && (if e.voice is .Some(v) { g.sounding(v) } else { false })
+    if !e.ui.button(mut g, "", a, sign: if on { 0xE71Au32 } else { 0xE768u32 }, off: file == "", name: "hear $file", hint: if on { "Quiet" } else { "Hear it" }) { return }
+    if e.voice is .Some(v) { g.stop(v, 0.05) }
+    e.voice = .None
+    e.hears = ""
+    if on { return }
+    let n: Option<u32> = .None
+    for (name, k) in e.songs { if name == file { n = .Some(k) } }
+    if n is .None { let k = g.sound(in_folder(e.assets, file)); e.songs.push((file.clone(), k)); n = .Some(k) }
+    e.voice = .Some(g.play(n ?? 0u32, volume: volume, pitch: pitch))
+    e.hears = file.clone()
+}
+
+priv fn joint_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) {
+    let t = from.clone()
+    let flat = t.kind.flat()
+    let now: u64 = games.SCENE_JOINTS.find_index({ j => j.0 == t.joint }) ?? 0
+    label(e, mut g, p, "Kind")
+    if e.ui.choice(mut g, "joint", field(mut p), ["Hinge: turns around it", "Ball: turns every way", "Rope: only pulls", "Rod: keeps them apart", "Spring", "Fixed: as if glued"], mut now) { t.joint = games.SCENE_JOINTS[now].0; gave(mut e, t, .Joint) }
+    label(e, mut g, p, "Holds")
+    if thing_choice(mut e, mut g, field(mut p), "holds", "Nothing yet", flat, mut t.tie_a) { gave(mut e, t, .TieA) }
+    label(e, mut g, p, "On")
+    if thing_choice(mut e, mut g, field(mut p), "on", "The world", flat, mut t.tie_b) { gave(mut e, t, .TieB) }
+    if t.tie_a != "" { if e.doc.find(t.tie_a) is .Some(k) { if !(e.doc.things[k].body == .Moving) && !(e.doc.things[k].kind is .Walker | .Walker2) {
+        remark(e, mut g, mut p, "${t.tie_a} does not move yet.")
+        if e.ui.button(mut g, "Let it fall and be pushed", field(mut p)) { e.doc.things[k].body = .Moving; if flat { e.doc.things[k].loose = true }; touch(mut e, "Body") }
+    } } }
+    if t.joint == .Hinge {
+        label(e, mut g, p, "Turns")
+        let a = field(mut p)
+        if e.ui.number(mut g, "turns from", a.column(0, 2, 4.0), mut t.low, step: 1.0, most: 0.0, unit: "\u{00b0}") { gave(mut e, t, .Low) }
+        if e.ui.number(mut g, "turns to", a.column(1, 2, 4.0), mut t.high, step: 1.0, least: 0.0, unit: "\u{00b0}") { gave(mut e, t, .High) }
+        e.ui.hint(a, "How far to each side. Both 0: as far as it likes")
+        if one(mut e, mut g, mut p, "Motor", mut t.drive, 1.0, -1000000.0, "\u{00b0}/s") { gave(mut e, t, .Drive) }
+        if t.drive != 0.0f32 || t.force != 0.0f32 { if one(mut e, mut g, mut p, "How strong", mut t.force, if flat { 1000.0f32 } else { 1.0f32 }, 0.0, "") { gave(mut e, t, .Force) } }
+    }
+    if t.joint == .Spring { if one(mut e, mut g, mut p, "Swings", mut t.stiff, 0.02, 0.05, "a second") { gave(mut e, t, .Stiff) } }
+    if t.joint is .Rope | .Rod | .Spring {
+        if one(mut e, mut g, mut p, "Thick", mut t.thick, if flat { 0.1f32 } else { 0.002f32 }, 0.0, if flat { "dots" } else { "m" }) { gave(mut e, t, .Thick) }
+        if paint(mut e, mut g, mut p, "Colour", mut t.colour, false) { gave(mut e, t, .Colour) }
+    }
+}
+/// A field that chooses a thing of the scene that has or could have a body.
+priv fn thing_choice(mut e: Edit, mut g: games.Game, a: games.Area, name: str, none: str, flat: bool, mut now: str) -> bool {
+    let (lines, at): (Vec<str>, u64) = ([none.clone()], 0)
+    for t in e.doc.things { if t.kind.flat() == flat && (t.kind.solid() || (t.kind is .Square | .Circle | .Picture | .Walker2)) { if t.name == now { at = lines.len() }; lines.push(t.name.clone()) } }
+    if !e.ui.choice(mut g, name, a, lines.view_of(), mut at) { return false }
+    now = if at == 0 { "" } else { lines[at].clone() }
+    true
+}
+
+priv fn walker_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) {
+    let t = from.clone()
+    let flat = t.kind == .Walker2
+    let (step, unit): (f32, str) = if flat { (2.0, "dots/s") } else { (0.05, "m/s") }
+    if paint(mut e, mut g, mut p, "Colour", mut t.colour, flat) { gave(mut e, t, .Colour) }
+    if one(mut e, mut g, mut p, "Walks", mut t.walk, step, 0.0, unit) { gave(mut e, t, .Walk) }
+    if one(mut e, mut g, mut p, "Runs", mut t.run, step, 0.0, unit) { gave(mut e, t, .Run) }
+    if one(mut e, mut g, mut p, "Jumps with", mut t.jump, step, 0.0, unit) { gave(mut e, t, .Jump) }
+    if !flat {
+        if one(mut e, mut g, mut p, "Camera", mut t.behind, 0.05, 0.0, "m behind") { gave(mut e, t, .Behind) }
+        if t.behind == 0.0f32 { remark(e, mut g, mut p, "0: you look through its eyes.") }
+    }
+    if ticks(mut e, mut g, mut p, "The player walks it", mut t.leads, "Keys and pad move it, and the camera follows") { gave(mut e, t, .Leads) }
+    remark(e, mut g, mut p, if flat { "Hang a picture on it to see that instead." } else { "Hang a model on it to see that instead." })
+}
+
+fn body_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) {
+    let t = from.clone()
+    if t.kind == .Walker || !(t.kind.solid() || (t.kind is .Square | .Circle | .Picture | .Tiles)) { return }
+    if !head(mut e, mut g, mut p, "Body") { return }
+    let n: u64 = match t.body { .None => 0, .Still => 1, .Moving => 2, .Hollow => 3 }
+    label(e, mut g, p, "Kind")
+    let lines = ["None", "Stands still", "Falls and is pushed", "Only tells who touches"]
+    if e.ui.choice(mut g, "body", field(mut p), lines, mut n) { t.body = if n == 0 { .None } else if n == 1 { .Still } else if n == 2 { .Moving } else { .Hollow }; gave(mut e, t, .Body) }
+    if t.body == .None { return }
+    if t.kind != .Tiles { if ticks(mut e, mut g, mut p, "Not seen in the game", mut t.only_body, "For walls, floors and goals that nobody should see") { gave(mut e, t, .OnlyBody) } }
+    if t.body == .Hollow { return }
+    if t.body == .Moving {
+        if one(mut e, mut g, mut p, "Weight", mut t.weight, 0.05, 0.001, "kg") { gave(mut e, t, .Weight) }
+        if t.kind.flat() { if ticks(mut e, mut g, mut p, "Tips over and rolls", mut t.loose) { gave(mut e, t, .Loose) } }
+    }
+    if slide(mut e, mut g, mut p, "Grip", mut t.grip, 0.0, 1.0) { gave(mut e, t, .Grip) }
+    if slide(mut e, mut g, mut p, "Bounce", mut t.bounce, 0.0, 1.0) { gave(mut e, t, .Bounce) }
+}

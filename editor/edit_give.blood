@@ -1,0 +1,184 @@
+/// What is changed in the panel at the right goes to all chosen things: a number that is written or chosen becomes the same in all, one that is dragged changes by as much in each.
+namespace editor
+
+/// Which value was changed.
+@derive(Copy, Eq)
+enum What {
+    AtX, AtY, AtZ, TurnX, TurnY, TurnZ, SizeX, SizeY, SizeZ, Zoom, Rough, Metal, Glow, Round,
+    Power, Reach, Wide, Weight, Grip, Bounce, Bump, Cut, Times, Deep, Cone, Soft, Pace, Start,
+    Amount, Grain, Hurry, Life, Volume, Pitch, Near, Far, Low, High, Stiff, Drive, Force, Thick,
+    Walk, Run, Jump, Behind, Colour, Crisp, FlipX, FlipY, Side, Body, Loose, OnlyBody, Cover, BothSides,
+    Lit, Throws, Shadows, Again, Stuff, Works, Music, Joint, Leads, File, Words, Bumps, Parts, Glows,
+    Motion, TieA, TieB, Tile
+}
+
+/// A value that is a number.
+priv fn number_of(t: games.SceneThing, what: What) -> Option<f32> {
+    match what {
+        .AtX => .Some(t.at.x)
+        .AtY => .Some(t.at.y)
+        .AtZ => .Some(t.at.z)
+        .TurnX => .Some(t.turn.x)
+        .TurnY => .Some(t.turn.y)
+        .TurnZ => .Some(t.turn.z)
+        .SizeX => .Some(t.size.x)
+        .SizeY => .Some(t.size.y)
+        .SizeZ => .Some(t.size.z)
+        .Zoom => .Some(t.zoom)
+        .Rough => .Some(t.rough)
+        .Metal => .Some(t.metal)
+        .Glow => .Some(t.glow)
+        .Round => .Some(t.round)
+        .Power => .Some(t.power)
+        .Reach => .Some(t.reach)
+        .Wide => .Some(t.wide)
+        .Weight => .Some(t.weight)
+        .Grip => .Some(t.grip)
+        .Bounce => .Some(t.bounce)
+        .Bump => .Some(t.bump)
+        .Cut => .Some(t.cut)
+        .Times => .Some(t.times)
+        .Deep => .Some(t.deep)
+        .Cone => .Some(t.cone)
+        .Soft => .Some(t.soft)
+        .Pace => .Some(t.pace)
+        .Start => .Some(t.start)
+        .Amount => .Some(t.amount)
+        .Grain => .Some(t.grain)
+        .Hurry => .Some(t.hurry)
+        .Life => .Some(t.life)
+        .Volume => .Some(t.volume)
+        .Pitch => .Some(t.pitch)
+        .Near => .Some(t.near)
+        .Far => .Some(t.far)
+        .Low => .Some(t.low)
+        .High => .Some(t.high)
+        .Stiff => .Some(t.stiff)
+        .Drive => .Some(t.drive)
+        .Force => .Some(t.force)
+        .Thick => .Some(t.thick)
+        .Walk => .Some(t.walk)
+        .Run => .Some(t.run)
+        .Jump => .Some(t.jump)
+        .Behind => .Some(t.behind)
+        _ => .None
+    }
+}
+priv fn put_number(mut t: games.SceneThing, what: What, v: f32) {
+    match what {
+        .AtX => { t.at.x = v }
+        .AtY => { t.at.y = v }
+        .AtZ => { t.at.z = v }
+        .TurnX => { t.turn.x = v }
+        .TurnY => { t.turn.y = v }
+        .TurnZ => { t.turn.z = v }
+        .SizeX => { t.size.x = v }
+        .SizeY => { t.size.y = v }
+        .SizeZ => { t.size.z = v }
+        .Zoom => { t.zoom = v }
+        .Rough => { t.rough = v }
+        .Metal => { t.metal = v }
+        .Glow => { t.glow = v }
+        .Round => { t.round = v }
+        .Power => { t.power = v }
+        .Reach => { t.reach = v }
+        .Wide => { t.wide = v }
+        .Weight => { t.weight = v }
+        .Grip => { t.grip = v }
+        .Bounce => { t.bounce = v }
+        .Bump => { t.bump = v }
+        .Cut => { t.cut = v }
+        .Times => { t.times = v }
+        .Deep => { t.deep = v }
+        .Cone => { t.cone = v }
+        .Soft => { t.soft = v }
+        .Pace => { t.pace = v }
+        .Start => { t.start = v }
+        .Amount => { t.amount = v }
+        .Grain => { t.grain = v }
+        .Hurry => { t.hurry = v }
+        .Life => { t.life = v }
+        .Volume => { t.volume = v }
+        .Pitch => { t.pitch = v }
+        .Near => { t.near = v }
+        .Far => { t.far = v }
+        .Low => { t.low = v }
+        .High => { t.high = v }
+        .Stiff => { t.stiff = v }
+        .Drive => { t.drive = v }
+        .Force => { t.force = v }
+        .Thick => { t.thick = v }
+        .Walk => { t.walk = v }
+        .Run => { t.run = v }
+        .Jump => { t.jump = v }
+        .Behind => { t.behind = v }
+        _ => {}
+    }
+}
+fn give(mut t: games.SceneThing, from: games.SceneThing, what: What) {
+    if number_of(from, what) is .Some(v) { put_number(mut t, what, v); return }
+    match what {
+        .Colour => { t.colour = from.colour }
+        .Crisp => { t.crisp = from.crisp }
+        .FlipX => { t.flip_x = from.flip_x }
+        .FlipY => { t.flip_y = from.flip_y }
+        .Side => { t.side = from.side }
+        .Body => { t.body = from.body }
+        .Loose => { t.loose = from.loose }
+        .OnlyBody => { t.only_body = from.only_body }
+        .Cover => { t.cover = from.cover }
+        .BothSides => { t.both_sides = from.both_sides }
+        .Lit => { t.lit = from.lit }
+        .Throws => { t.throws = from.throws }
+        .Shadows => { t.shadows = from.shadows }
+        .Again => { t.again = from.again }
+        .Stuff => { t.stuff = from.stuff }
+        .Works => { t.works = from.works }
+        .Music => { t.music = from.music }
+        .Joint => { t.joint = from.joint }
+        .Leads => { t.leads = from.leads }
+        .File => { t.file = from.file.clone() }
+        .Words => { t.words = from.words.clone() }
+        .Bumps => { t.bumps = from.bumps.clone() }
+        .Parts => { t.parts = from.parts.clone() }
+        .Glows => { t.glows = from.glows.clone() }
+        .Motion => { t.motion = from.motion.clone() }
+        .TieA => { t.tie_a = from.tie_a.clone() }
+        .TieB => { t.tie_b = from.tie_b.clone() }
+        .Tile => { t.tile_w = from.tile_w; t.tile_h = from.tile_h }
+        _ => {}
+    }
+}
+/// The least that makes sense, so that a difference does not push others below it.
+priv fn least_of(what: What) -> f32 {
+    match what {
+        .AtX | .AtY | .AtZ | .TurnX | .TurnY | .TurnZ | .Low | .High | .Drive => -1000000.0
+        .Weight | .Times | .Life | .Grain | .Pitch => 0.01
+        _ => 0.0
+    }
+}
+/// Whether a value of `t` means something for `other` too.
+priv fn shares(t: games.SceneThing, other: games.SceneThing, what: What) -> bool {
+    if other.kind == t.kind { return true }
+    if other.kind.flat() != t.kind.flat() { return false }
+    if what is .AtX | .AtY | .AtZ | .TurnX | .TurnY | .TurnZ | .Zoom | .Body | .Weight | .Grip | .Bounce | .Loose | .OnlyBody | .Colour { return true }
+    t.kind.solid() && other.kind.solid()
+}
+
+/// `t` is the first chosen thing with its new value.
+fn gave(mut e: Edit, t: games.SceneThing, what: What) {
+    let .Some(i) = first(e) else { return }
+    let by: Option<f32> = .None
+    if e.ui.dragging() { if number_of(t, what) is .Some(now) { if number_of(e.doc.things[i], what) is .Some(was) { by = .Some(now - was) } } }
+    for k in e.chosen.clone() {
+        if k != i && !shares(t, e.doc.things[k], what) { continue }
+        if k != i && by is .Some(_) {
+            let more = by ?? 0.0f32
+            let most: f32 = if what is .Rough | .Metal | .Glow | .Grip | .Bounce | .Cut | .Soft { 1.0 } else { 1000000.0 }
+            put_number(mut e.doc.things[k], what, tidy_one(std.f32.clamp((number_of(e.doc.things[k], what) ?? 0.0f32) + more, least_of(what), most)))
+            continue
+        }
+        give(mut e.doc.things[k], t, what)
+    }
+    touch(mut e, "Change")
+}

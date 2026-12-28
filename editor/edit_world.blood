@@ -1,0 +1,94 @@
+/// The world at the right: ready looks, sky, sun, haze, the last touch on the picture, falling, and the page of a 2D scene.
+namespace editor
+
+fn world_values(mut e: Edit, mut g: games.Game, a: games.Area, from: Pen) {
+    let p = from
+    e.ui.say(mut g, "World", games.area(p.x, a.y + 8.0f32, p.w, 28.0), strong: true)
+    let list = games.area(a.x, a.y + 44.0f32, a.w, a.h - 44.0f32)
+    let top = e.ui.roll(mut g, "world", list, e.ui.rolled_high("world"))
+    p.y = top + 4.0f32
+    let w = e.doc.world.clone()
+    let c = false
+    if e.flat { flat_world(mut e, mut g, mut p, mut w, mut c) } else { solid_world(mut e, mut g, mut p, mut w, mut c) }
+    if c { e.doc.world = w; touch(mut e, "Change the world") }
+    e.ui.roll_end(mut g)
+    e.ui.rolls_high("world", p.y - top + 16.0f32)
+}
+
+priv fn flat_world(mut e: Edit, mut g: games.Game, mut p: Pen, mut w: games.SceneWorld, mut c: bool) {
+    if paint(mut e, mut g, mut p, "Background", mut w.back, false) { c = true }
+    label(e, mut g, p, "Page")
+    let f = field(mut p)
+    if e.ui.number(mut g, "page w", f.column(0, 2, 4.0), mut w.page_w, step: 1.0, least: 16.0, lead: "W") { c = true }
+    if e.ui.number(mut g, "page h", f.column(1, 2, 4.0), mut w.page_h, step: 1.0, least: 16.0, lead: "H") { c = true }
+    if one(mut e, mut g, mut p, "Falling", mut w.pull2, 5.0, -100000.0, "dots/s\u{00b2}") { c = true }
+    p.y += 8.0f32
+    remark(e, mut g, mut p, "Sky, sun and haze are shown in 3D.")
+}
+
+priv fn solid_world(mut e: Edit, mut g: games.Game, mut p: Pen, mut w: games.SceneWorld, mut c: bool) {
+    let row = games.area(p.x, p.y, p.w, FIELD)
+    p.y += LINE
+    let names = ["Morning", "Noon", "Dusk", "Night", "Studio"]
+    for k in 0u64..5 { if e.ui.button(mut g, names[k], row.column(k, 5, 4.0), name: "look ${games.SCENE_LOOKS[k]}", hint: "Sky, sun, haze and colours all at once") { let _ = w.look(games.SCENE_LOOKS[k]); c = true } }
+
+    if head(mut e, mut g, mut p, "Sky") {
+        label(e, mut g, p, "Kind")
+        let n: u64 = match w.air { .Day => 0, .Picture => 1, .Plain => 2 }
+        if e.ui.choice(mut g, "air", field(mut p), ["Sky that follows the sun", "A picture all around", "One colour"], mut n) { w.air = if n == 0 { .Day } else if n == 1 { .Picture } else { .Plain }; c = true }
+        if w.air == .Picture {
+            label(e, mut g, p, "Picture")
+            if file_choice(mut e, mut g, field(mut p), .Picture, mut w.air_file, "air file") { c = true }
+            if w.air_file == "" { remark(e, mut g, mut p, "Twice as wide as high, all around.") }
+            if slide(mut e, mut g, mut p, "Turned", mut w.air_turn, 0.0, 360.0) { c = true }
+        }
+        if w.air == .Day {
+            if slide(mut e, mut g, mut p, "Clouds", mut w.clouds, 0.0, 1.0) { c = true }
+            if slide(mut e, mut g, mut p, "Wind", mut w.wind, 0.0, 10.0) { c = true }
+            if slide(mut e, mut g, mut p, "Dust", mut w.dust, 0.0, 6.0) { c = true }
+            if slide(mut e, mut g, mut p, "Stars", mut w.stars, 0.0, 3.0) { c = true }
+            if slide(mut e, mut g, mut p, "Bright nights", mut w.night, 0.0, 4.0) { c = true }
+        }
+        if w.air == .Plain {
+            if paint(mut e, mut g, mut p, "Colour", mut w.back, false) { c = true }
+            if paint(mut e, mut g, mut p, "From above", mut w.sky, false) { c = true }
+            if paint(mut e, mut g, mut p, "From below", mut w.ground, false) { c = true }
+        } else {
+            if slide(mut e, mut g, mut p, "Brightness", mut w.air_power, 0.0, 3.0) { c = true }
+            if paint(mut e, mut g, mut p, "Tint", mut w.air_tint, false) { c = true }
+        }
+    }
+    if head(mut e, mut g, mut p, "Sun") {
+        label(e, mut g, p, "Stands")
+        let n: u64 = if w.by_hour { 0 } else { 1 }
+        if e.ui.tabs(mut g, "sun by", field(mut p), ["By the hour", "By hand"], mut n) { w.by_hour = n == 0; c = true }
+        if w.by_hour {
+            if slide(mut e, mut g, mut p, "Hour", mut w.hour, 0.0, 24.0) { c = true }
+            if slide(mut e, mut g, mut p, "Leans", mut w.lean, 0.0, 80.0) { c = true }
+        } else {
+            if slide(mut e, mut g, mut p, "Height", mut w.sun_high, -10.0, 90.0) { c = true }
+            if slide(mut e, mut g, mut p, "From", mut w.sun_round, 0.0, 360.0) { c = true }
+        }
+        if paint(mut e, mut g, mut p, "Colour of sun", mut w.sun_colour, false) { c = true }
+        if slide(mut e, mut g, mut p, "Power", mut w.sun_power, 0.0, 10.0) { c = true }
+        if ticks(mut e, mut g, mut p, "Throws shadows", mut w.shadows) { c = true }
+        if w.shadows { if one(mut e, mut g, mut p, "As far as", mut w.shadow_reach, 0.5, 1.0, "m") { c = true } }
+    }
+    if head(mut e, mut g, mut p, "Haze") {
+        if slide(mut e, mut g, mut p, "Thick", mut w.fog, 0.0, 0.1) { c = true }
+        if one(mut e, mut g, mut p, "Thins within", mut w.haze_high, 0.1, 0.0, "m, 0 never") { c = true }
+        if w.haze_high > 0.0f32 { if one(mut e, mut g, mut p, "Above", mut w.haze_from, 0.1, -10000.0, "m") { c = true } }
+    }
+    if head(mut e, mut g, mut p, "Picture") {
+        if slide(mut e, mut g, mut p, "Glow", mut w.glow, 0.0, 0.5) { c = true }
+        if w.glow > 0.0f32 { if slide(mut e, mut g, mut p, "Glows from", mut w.glow_from, 0.0, 4.0) { c = true } }
+        if slide(mut e, mut g, mut p, "Exposure", mut w.brightness, 0.0, 3.0) { c = true }
+        if slide(mut e, mut g, mut p, "Contrast", mut w.contrast, 0.5, 1.5) { c = true }
+        if slide(mut e, mut g, mut p, "Colours", mut w.vivid, 0.0, 2.0) { c = true }
+        if slide(mut e, mut g, mut p, "Warmth", mut w.warmth, -1.0, 1.0) { c = true }
+        if slide(mut e, mut g, mut p, "Dark edges", mut w.rim, 0.0, 1.0) { c = true }
+        if slide(mut e, mut g, mut p, "Shade", mut w.corners, 0.0, 2.0) { c = true }
+        if w.corners > 0.0f32 { if slide(mut e, mut g, mut p, "Shade within", mut w.corners_reach, 0.1, 3.0) { c = true } }
+    }
+    if head(mut e, mut g, mut p, "Falling") { if one(mut e, mut g, mut p, "Pulls down", mut w.pull, 0.05, -1000.0, "m/s\u{00b2}") { c = true } }
+}

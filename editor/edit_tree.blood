@@ -60,7 +60,7 @@ fn tree_panel(mut e: Edit, mut g: games.Game, a: games.Area) {
 }
 
 fn open_thing_menu(mut e: Edit, x: f32, y: f32) {
-    e.ui.open("thing", x, y, ["Look at it|F", "Rename|F2", "-", "Copy|Ctrl C", "Paste|Ctrl V", "Double|Ctrl D", "Group|Ctrl G", "-", "Hide or show|H", "Lock or free", "-", "Delete|Del"])
+    e.ui.open("thing", x, y, ["Look at it|F", "Rename|F2", "-", "Copy|Ctrl C", "Paste|Ctrl V", "Double|Ctrl D", "Group|Ctrl G", "Make a piece of it\u{2026}", "-", "Hide or show|H", "Lock or free", "-", "Delete|Del"])
 }
 priv fn thing_menu(mut e: Edit, n: u64) {
     match n {
@@ -70,9 +70,10 @@ priv fn thing_menu(mut e: Edit, n: u64) {
         4 => paste(mut e)
         5 => double_chosen(mut e)
         6 => group_chosen(mut e)
-        8 => hide_chosen(mut e)
-        9 => { if first(e) is .Some(i) { let to = !e.doc.things[i].locked; for k in e.chosen.clone() { e.doc.things[k].locked = to }; touch(mut e, "Lock") } }
-        11 => delete_chosen(mut e)
+        7 => ask_piece(mut e)
+        9 => hide_chosen(mut e)
+        10 => { if first(e) is .Some(i) { let to = !e.doc.things[i].locked; for k in e.chosen.clone() { e.doc.things[k].locked = to }; touch(mut e, "Lock") } }
+        12 => delete_chosen(mut e)
         _ => {}
     }
 }

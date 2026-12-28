@@ -10,7 +10,7 @@ pub enum Tool { Move, Turn, Size, Paint }
 struct Step { what: str, doc: games.Scene, chosen: Vec<u64> }
 
 @derive(Copy, Eq)
-pub enum Ask { None, Leave, Name, Open, Fresh, Help }
+pub enum Ask { None, Leave, Name, Open, Fresh, Help, Piece, Bin }
 /// What was asked for, while the question about unsaved work stands.
 @derive(Copy, Eq)
 pub enum Then { None, Close, Scene, NewScene, Project, Fresh }
@@ -76,6 +76,15 @@ pub struct Edit {
     then: Then = .None
     then_file: str = ""
     quit: bool = false
+    /// Parts of the panel at the right that are folded away.
+    shut: Vec<str> = []
+    /// Animations and particles move in the view.
+    live: bool = true
+    /// What is heard by the small button, and the files that were read for it. `loud`: a scene that is played may be heard.
+    hears: str = ""
+    voice: Option<games.Playing> = .None
+    songs: Vec<(str, u32)> = []
+    loud: bool = false
 
     tree: Tree = Tree {}
     files: Files = Files {}

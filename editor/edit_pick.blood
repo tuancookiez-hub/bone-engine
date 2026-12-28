@@ -42,7 +42,8 @@ fn flat_box(e: Edit, i: u64) -> (f32, f32, f32, f32) {
     let s = e.level.places[k].spot.size
     let (w, h) = e.level.flat_size(k)
     let kind = e.doc.things[i].kind
-    if kind is .Group2 | .Inner2 { return (0.0, 0.0, 32.0f32 / e.page.zoom, 32.0f32 / e.page.zoom) }
+    if kind is .Group2 | .Inner2 | .Sound2 | .Joint2 { return (0.0, 0.0, 32.0f32 / e.page.zoom, 32.0f32 / e.page.zoom) }
+    if kind == .Particles2 { return (0.0, 0.0, std.f32.max(w * s, 20.0f32 / e.page.zoom), std.f32.max(h * s, 20.0f32 / e.page.zoom)) }
     if kind == .Camera2 { return (0.0, 0.0, e.doc.world.page_w * s, e.doc.world.page_h * s) }
     // A map lies with its corner at its place, words begin there.
     if kind == .Tiles { return (w * s / 2.0f32, h * s / 2.0f32, w * s, h * s) }
@@ -85,7 +86,7 @@ fn under(e: Edit, g: games.Game, x: f32, y: f32) -> Option<u64> {
     let (sign, sign_far): (Option<u64>, f32) = (.None, 14.0)
     for i in 0..e.doc.things.len() {
         let kind = e.doc.things[i].kind
-        if !(kind is .Lamp | .Camera | .Group | .Inner) || e.doc.things[i].locked || e.doc.unseen(i) || !has_sign(e, i) { continue }
+        if !signed(kind) || e.doc.things[i].locked || e.doc.unseen(i) || !has_sign(e, i) { continue }
         if on_page(g, stands(e, i).place) is .Some((px, py, _)) { let d = std.f32.hypot(px - x, py - y); if d < sign_far { sign_far = d; sign = .Some(i) } }
     }
     if sign is .Some(_) { return sign }

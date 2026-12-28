@@ -79,7 +79,7 @@ pub struct Ui {
     pub wheel: f32 = 0.0
     /// While true, only what stands between `above` and `above_end` can be reached: for a question over everything.
     pub question: bool = false
-    /// Letters that were typed since the last picture. `begin` fills it from the keys, as on an English keyboard.
+    /// Letters that were typed since the last picture. `begin` fills it with what Windows says the keys mean.
     pub typed: str = ""
     /// Letters from elsewhere, for the next `begin`.
     pub given: str = ""
@@ -138,7 +138,7 @@ pub fn Game.fill_window(mut g: Game, scale: f32 = 1.0) {
 priv fn scene_ui_id(name: str) -> u64 { std.hash.xxh64(std.bytes.of_str(name).view_of(), 7u64) | 1u64 }
 
 /// Before anything else of the picture.
-pub fn Ui.begin(mut u: Ui, mut g: Game) {
+pub fn Ui.begin(mut u: Ui, mut g: Game) needs { Os, std.Unsafe } {
     u.x = g.touch.x
     u.y = g.touch.y
     u.down = g.touch.down
@@ -157,11 +157,12 @@ pub fn Ui.begin(mut u: Ui, mut g: Game) {
     u.above = false
     // A click somewhere else ends the writing. The field itself sees it and takes what was written.
     if u.began && u.focus != 0 && !u.edit.at.holds(u.x, u.y) { u.edit.leave = true }
+    scene_ui_clip_in(mut u, g)
     scene_ui_pop_begin(mut u, g)
 }
 
 /// After everything else: menus and hints lie over all.
-pub fn Ui.end(mut u: Ui, mut g: Game) {
+pub fn Ui.end(mut u: Ui, mut g: Game) needs { Os, std.Unsafe } {
     scene_ui_pop_draw(mut u, mut g)
     // A hint comes when the mouse rests.
     let rests = (u.x - u.last_x).abs() + (u.y - u.last_y).abs() < 1.0f32
@@ -182,6 +183,7 @@ pub fn Ui.end(mut u: Ui, mut g: Game) {
     if !u.down { u.held = 0 }
     if u.edit.leave && !u.edit.seen { u.focus = 0; u.edit.leave = false }
     u.edit.seen = false
+    scene_ui_clip_out(mut u, g)
 }
 
 /// Whether the mouse can reach something here: it is not under a menu, a question or outside of a rolling list.

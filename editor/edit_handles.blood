@@ -25,7 +25,7 @@ fn handled(e: Edit) -> Option<u64> {
 
 /// How the handles are turned.
 fn handle_spin(e: Edit, i: u64) -> games.Spin { if e.own || e.tool == .Size { stands(e, i).spin } else { games.Spin {} } }
-fn has_size(k: games.SceneKind) -> bool { k.solid() || (k is .Square | .Picture | .Tiles) }
+fn has_size(k: games.SceneKind) -> bool { k.solid() || (k is .Square | .Picture | .Tiles | .Walker2 | .Particles | .Particles2) }
 
 priv fn far_from(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let (dx, dy) = (bx - ax, by - ay)

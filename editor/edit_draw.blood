@@ -24,7 +24,25 @@ priv fn frame_solid(mut e: Edit, mut g: games.Game, i: u64, tint: u32, thick: f3
         let size = e.level.solid_size(k)
         let (a, b) = if e.level.mesh(k) is .Some(m) { m.room() } else { (games.v3(-0.5, -0.5, -0.5), games.v3(0.5, 0.5, 0.5)) }
         box_lines(mut g, p.place, p.spin, games.v3(a.x * size.x, a.y * size.y, a.z * size.z), games.v3(b.x * size.x, b.y * size.y, b.z * size.z), thick, tint)
-    } else if kind == .Camera { frame_camera(mut e, mut g, k, tint, thick) } else if kind == .Lamp {
+    } else if kind == .Camera { frame_camera(mut e, mut g, k, tint, thick) }
+    else if kind == .Particles { let h = e.doc.things[i].size.times(p.zoom / 2.0f32); box_lines(mut g, p.place, p.spin, h.times(-1.0), h, thick, tint) }
+    else if kind == .Joint { frame_joint(mut e, mut g, i, k, tint, thick) }
+    else if kind == .Sound { if !e.doc.things[i].music { let up = games.v3(0.0, 1.0, 0.0); g.ring3(p.place, up, e.doc.things[i].near, fade(tint, 0.8), 1.4); g.ring3(p.place, up, e.doc.things[i].far, fade(tint, 0.45), 1.2) } }
+    else if kind == .Lamp && e.doc.things[i].cone > 0.0f32 {
+        // The cone: its edge and four lines to it.
+        let (s, c) = std.f32.sin_cos(e.doc.things[i].cone * 0.008726646f32)
+        let r = e.doc.things[i].reach * p.zoom
+        let (x, y, down) = (p.spin.turn(games.v3(1.0, 0.0, 0.0)), p.spin.turn(games.v3(0.0, 0.0, 1.0)), p.spin.turn(games.v3(0.0, -1.0, 0.0)))
+        let m = p.place.plus(down.times(r * c))
+        let last = m.plus(x.times(r * s))
+        for n in 1..49 {
+            let (sn, cn) = std.f32.sin_cos(n.to_f32() / 48.0f32 * 6.2831855f32)
+            let next = m.plus(x.times(cn * r * s)).plus(y.times(sn * r * s))
+            line(mut g, last, next, 1.0, fade(tint, 0.6))
+            if n % 12 == 0 { line(mut g, p.place, next, 1.0, fade(tint, 0.6)) }
+            last = next
+        }
+    } else if kind == .Lamp {
         let r = e.doc.things[i].reach * p.zoom
         for (u, v) in [(games.v3(1.0, 0.0, 0.0), games.v3(0.0, 0.0, 1.0)), (games.v3(1.0, 0.0, 0.0), games.v3(0.0, 1.0, 0.0)), (games.v3(0.0, 0.0, 1.0), games.v3(0.0, 1.0, 0.0))] {
             let last = p.place.plus(u.times(r))
@@ -46,6 +64,16 @@ priv fn frame_solid(mut e: Edit, mut g: games.Game, i: u64, tint: u32, thick: f3
         }
     }
 }
+/// The axis of a hinge with how far it turns, and thin lines to what the joint holds.
+priv fn frame_joint(mut e: Edit, mut g: games.Game, i: u64, k: u64, tint: u32, thick: f32) {
+    let p = e.level.places[k]
+    let t = e.doc.things[i].clone()
+    for name in [t.tie_a.clone(), t.tie_b.clone()] { if name != "" { if e.doc.find(name) is .Some(o) { line(mut g, p.place, stands(e, o).place, 1.0, fade(tint, 0.5)) } } }
+    if t.joint != .Hinge { return }
+    let up = p.spin.turn(games.v3(0.0, 1.0, 0.0))
+    line(mut g, p.place.minus(up.times(0.7)), p.place.plus(up.times(0.7)), thick, tint)
+    g.ring3(p.place, up, 0.35, tint, 1.4)
+}
 /// A full group shows its things and needs no sign.
 fn has_sign(e: Edit, i: u64) -> bool { !(e.doc.things[i].kind is .Group | .Inner) || is_chosen(e, i) || (e.doc.end_of(i) == i + 1 && (e.doc.things[i].kind == .Group || e.doc.things[i].file == "")) }
 /// What a camera sees, as a pyramid.
@@ -64,9 +92,12 @@ priv fn frame_camera(mut e: Edit, mut g: games.Game, k: u64, tint: u32, thick: f
     line(mut g, m.plus(up.times(h * 1.05f32)).plus(right.times(w * 0.3f32)), top, thick, tint)
 }
 
+/// Kinds without a shape, which are seen and chosen by a sign.
+fn signed(k: games.SceneKind) -> bool { k is .Lamp | .Camera | .Group | .Inner | .Particles | .Sound | .Joint }
+
 fn kind_sign(k: games.SceneKind) -> u32 {
     match k {
-        .Lamp => SIGN_LAMP, .Camera | .Camera2 => SIGN_CAMERA, .Group | .Group2 => SIGN_GROUP, .Inner | .Inner2 => SIGN_INNER, .Picture => 0xEB9Fu32, .Words => 0xE8D2u32, .Tiles => 0xE80Au32
+        .Lamp => SIGN_LAMP, .Camera | .Camera2 => SIGN_CAMERA, .Group | .Group2 => SIGN_GROUP, .Inner | .Inner2 => SIGN_INNER, .Picture => 0xEB9Fu32, .Words => 0xE8D2u32, .Tiles => 0xE80Au32, .Sound | .Sound2 => 0xE767u32, .Joint | .Joint2 => 0xE71Bu32, .Walker | .Walker2 => 0xE805u32
         .Model => 0xF158u32, .Later => 0xE9CEu32, _ => 0u32
     }
 }
@@ -82,6 +113,7 @@ fn kind_mark(ui: games.Ui, mut g: games.Game, k: games.SceneKind, a: games.Area,
             g.line(x + 6.5f32, y - 5.5f32, x + 6.5f32, y + 2.0f32, 1.2, tint)
             g.line(x + 6.5f32, y + 2.0f32, x + 4.0f32, y + 5.0f32, 1.2, tint)
         }
+        .Particles | .Particles2 => { for (dx, dy, r) in [(-3.5f32, 3.0f32, 2.6f32), (3.0f32, 0.5f32, 2.0f32), (-1.0f32, -3.5f32, 1.5f32), (4.0f32, -5.0f32, 1.0f32)] { g.circle(x + dx, y + dy, r, tint) } }
         .Ball => { g.circle(x, y, 6.0, tint, rim: 1.3); g.line(x - 5.0f32, y + 1.0f32, x + 5.0f32, y + 1.0f32, 1.0, fade(tint, 0.6)) }
         .Circle => g.circle(x, y, 6.0, tint)
         .Square => g.box(x, y, 11.0, 11.0, tint, round: 1.5)
@@ -98,13 +130,13 @@ fn draw_marks(mut e: Edit, mut g: games.Game) {
     if e.flat { draw_page(mut e, mut g) } else {
         for i in 0..e.doc.things.len() {
             let kind = e.doc.things[i].kind
-            if !(kind is .Lamp | .Camera | .Group | .Inner) || e.doc.unseen(i) || !has_sign(e, i) { continue }
+            if !signed(kind) || e.doc.unseen(i) || !has_sign(e, i) { continue }
             let .Some((x, y, _)) = on_page(g, stands(e, i).place) else { continue }
             if !e.view.holds(x, y) { continue }
             let on = is_chosen(e, i)
             g.circle(x, y, 12.0, if on { games.tint(0.753, 0.118, 0.173) } else { games.tint(0.07, 0.07, 0.08, 0.72) })
             let (r, gr, b) = games.scene_rgb(e.doc.things[i].colour)
-            e.ui.sign(mut g, kind_sign(kind), games.area(x - 7.0f32, y - 7.0f32, 14.0, 14.0), if kind == .Lamp && !on { games.tint(r, gr, b) } else { games.tint(0.914, 0.89, 0.839) })
+            kind_mark(e.ui, mut g, kind, games.area(x - 7.0f32, y - 7.0f32, 14.0, 14.0), if kind == .Lamp && !on { games.tint(r, gr, b) } else { games.tint(0.914, 0.89, 0.839) })
         }
         for i in e.chosen.clone() {
             if e.doc.things[i].kind.flat() { continue }
@@ -166,7 +198,7 @@ priv fn draw_page(mut e: Edit, mut g: games.Game) {
         let t = e.doc.things[i]
         if !t.kind.flat() || e.doc.unseen(i) { continue }
         let on = is_chosen(e, i)
-        let marked = t.kind is .Group2 | .Inner2 | .Camera2
+        let marked = t.kind is .Group2 | .Inner2 | .Camera2 | .Particles2 | .Sound2 | .Joint2
         let empty = (t.kind is .Picture | .Tiles) && t.file == ""
         if !on && !marked && !empty { continue }
         let s = stands(e, i).spot
@@ -174,7 +206,8 @@ priv fn draw_page(mut e: Edit, mut g: games.Game) {
         let lead = first(e) == .Some(i)
         let tint = if on { if lead { games.tint(0.97, 0.94, 0.88) } else { games.tint(0.74, 0.71, 0.66) } } else { games.tint(0.62, 0.6, 0.56, 0.7) }
         frame_flat(mut g, c, s, x, y, w, h, if lead { 1.8f32 } else { 1.2f32 }, tint)
-        if marked { let (mx, my) = c.to_page(s.x, s.y); e.ui.sign(mut g, kind_sign(t.kind), games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }
+        if on && t.kind == .Joint2 { for name in [t.tie_a.clone(), t.tie_b.clone()] { if name != "" { if e.doc.find(name) is .Some(o) { let q = stands(e, o).spot; let ((mx, my), (nx, ny)) = (c.to_page(s.x, s.y), c.to_page(q.x, q.y)); g.line(mx, my, nx, ny, 1.0, fade(tint, 0.6)) } } } }
+        if marked { let (mx, my) = c.to_page(s.x, s.y); kind_mark(e.ui, mut g, t.kind, games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }
         if empty && !on { let (mx, my) = c.to_page(s.x + x, s.y + y); e.ui.sign(mut g, kind_sign(t.kind), games.area(mx - 7.0f32, my - 7.0f32, 14.0, 14.0), tint) }
     }
 }

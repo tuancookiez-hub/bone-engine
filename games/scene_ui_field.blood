@@ -7,35 +7,27 @@
 namespace games
 
 /// The field that is written in.
-struct UiEdit { text: str = "", caret: u64 = 0, mark: u64 = 0, at: Area = Area {}, leave: bool = false, seen: bool = false, roll: f32 = 0.0, blink: f32 = 0.0, clip: str = "" }
+struct UiEdit { text: str = "", caret: u64 = 0, mark: u64 = 0, at: Area = Area {}, leave: bool = false, seen: bool = false, roll: f32 = 0.0, blink: f32 = 0.0, clip: str = "", copied: bool = false }
 /// The number that is dragged.
 @derive(Copy)
 struct UiPull { id: u64 = 0, x: f32 = 0.0, from: f32 = 0.0, moved: bool = false }
 
-/// The letters of the keys that went down, as on an English keyboard, also those a held key repeats.
-/// STAND-IN: Windows can tell the real letters of any keyboard (WM_CHAR); the part "sound" is making that with its text field.
+/// The letters that were typed since the last picture, of whatever keyboard Windows is set to, also those a held key repeats.
 priv fn scene_ui_typed(g: Game) -> str {
     let s: str = ""
-    if g.held(KEY_CONTROL) || g.held(KEY_ALT) { return s }
-    let shift = g.held(KEY_SHIFT)
-    for k in g.keys.changed { if g.keys.pressed(k) { scene_ui_letter(mut s, k, shift) } }
-    if g.key != 0u32 && !g.keys.pressed(g.key) { scene_ui_letter(mut s, g.key, shift) }
+    for t in g.keys.typed { if t.letter >= 32u32 { s.push_scalar(t.letter) } }
     s
 }
-const UI_SIGNS: str = ";:=+,<-_.>/?`~"
-const UI_SIGNS_2: str = "[{\\|]}'\""
-const UI_DIGITS: str = ")!@#$$%^&*("
-priv fn scene_ui_letter(mut s: str, key: u32, shift: bool) {
-    let b: u8 = 0
-    let more: u64 = if shift { 1 } else { 0 }
-    if key >= 0x41u32 && key <= 0x5Au32 { b = key.to_u8() + if shift { 0u8 } else { 32u8 } }
-    else if key >= 0x30u32 && key <= 0x39u32 { b = if shift { UI_DIGITS.byte((key - 0x30u32).to_u64()) } else { key.to_u8() } }
-    else if key >= 0x60u32 && key <= 0x69u32 { b = (key - 0x30u32).to_u8() }
-    else if key >= 0xBAu32 && key <= 0xC0u32 { b = UI_SIGNS.byte((key - 0xBAu32).to_u64() * 2 + more) }
-    else if key >= 0xDBu32 && key <= 0xDEu32 { b = UI_SIGNS_2.byte((key - 0xDBu32).to_u64() * 2 + more) }
-    else { b = match key { 0x20u32 => 32u8, 0x6Au32 => 42u8, 0x6Bu32 => 43u8, 0x6Du32 => 45u8, 0x6Eu32 => 46u8, 0x6Fu32 => 47u8, _ => 0u8 } }
-    if b != 0u8 { s.push_scalar(b.to_u32()) }
+/// The clipboard of Windows, only when somebody pastes or has copied. A program that is tried by a script has one of its own.
+priv fn scene_ui_clip_in(mut u: Ui, g: Game) needs { Os, std.Unsafe } {
+    if u.focus == 0 || g.posing() || !g.held(KEY_CONTROL) || !g.pressed(0x56u32) { return }
+    // A field has one line.
+    u.edit.clip = clip_read().replace("\r", "").replace("\n", " ")
 }
+priv fn scene_ui_clip_out(mut u: Ui, g: Game) needs { Os, std.Unsafe } { if u.edit.copied { u.edit.copied = false; if !g.posing() { clip_write(u.edit.clip) } } }
+
+/// Whether a number is being dragged: it changes bit by bit from where it was.
+pub fn Ui.dragging(u: Ui) -> bool { u.pull.id != 0 && u.pull.moved }
 
 /// Whether a key went down, or is held and repeats itself.
 priv fn scene_ui_again(g: Game, key: u32) -> bool { g.pressed(key) || g.key == key }
@@ -43,7 +35,7 @@ priv fn scene_ui_again(g: Game, key: u32) -> bool { g.pressed(key) || g.key == k
 /// Begins to write in a field, with all of it marked.
 priv fn scene_ui_write(mut u: Ui, id: u64, text: str) {
     u.focus = id
-    u.edit = UiEdit { text: text.clone(), caret: text.len(), seen: true, clip: u.edit.clip.clone() }
+    u.edit = UiEdit { text: text.clone(), caret: text.len(), seen: true, clip: u.edit.clip.clone(), copied: u.edit.copied }
 }
 
 /// The keys of a field that is written in. True when it is done, `keep` false when it was given up.
@@ -53,7 +45,7 @@ priv fn scene_ui_keys(mut u: Ui, g: Game, mut keep: bool) -> bool {
     let (from, to) = (std.num.min(e.caret, e.mark), std.num.max(e.caret, e.mark))
     let (put, gone): (str, bool) = ("", false)
     if control && g.pressed(KEY_A) { e.mark = 0; e.caret = e.text.len() }
-    if control && (g.pressed(0x43u32) || g.pressed(0x58u32)) && from < to { e.clip = e.text[from..to].clone(); gone = g.pressed(0x58u32) }
+    if control && (g.pressed(0x43u32) || g.pressed(0x58u32)) && from < to { e.clip = e.text[from..to].clone(); e.copied = true; gone = g.pressed(0x58u32) }
     if control && g.pressed(0x56u32) { put = e.clip.clone() }
     if u.typed != "" { put = u.typed.clone() }
     if scene_ui_again(g, KEY_BACKSPACE) { gone = true; if from == to && from > 0 { e.mark = std.text.char_start_before(e.text, from) } }

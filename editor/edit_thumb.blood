@@ -1,0 +1,93 @@
+/// Small pictures of files for the list below: pictures as they are, models drawn from the side without the card.
+namespace editor
+
+const THUMB: u32 = 112
+
+fn new_thumb(mut g: games.Game, folder: str, file: str, kind: FileKind) -> Option<games.Cut> needs { games.Machine } {
+    let path = in_folder(folder, file)
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    if bytes.len() > 60000000 { return .None }
+    if kind == .Model {
+        let name_end = path.len() - (std.path.file_name(path) ?? "").len()
+        let image = try {
+            let beside: Vec<games.ModelBeside> = []
+            for want in games.ModelFile.wants(bytes.view_of())? { let more: Option<Vec<u8>> = try std.sys.Fs.read("${path[0..name_end]}$want"); if more is .Some(some) { beside.push(games.ModelBeside { name: want.clone(), bytes: some.clone() }) } }
+            draw_model(games.ModelFile.read(bytes.view_of(), beside)?)
+        } catch { _ => return .None }
+        return .Some(g.painter.add_image(image, true).whole())
+    }
+    let image = games.Image.any(bytes.view_of()) catch { _ => return .None }
+    for k in 0..image.dots.len() { let d = image.dots[k]; if d < 0xff000000u32 { image.dots[k] = games.solid_dot(d & 255u32, (d >> 8u32) & 255u32, (d >> 16u32) & 255u32, d >> 24u32) } }
+    // Large ones need not lie on the card as a whole.
+    let small = image.w <= 64u32 && image.h <= 64u32
+    while image.w > THUMB * 2u32 || image.h > THUMB * 2u32 { image = half(image) }
+    .Some(g.painter.add_image(image, !small).whole())
+}
+priv fn half(i: games.Image) -> games.Image {
+    let out = games.Image.empty(std.num.max(i.w / 2u32, 1u32), std.num.max(i.h / 2u32, 1u32))
+    for y in 0u32..out.h { for x in 0u32..out.w {
+        let (r, b) = (std.num.min(x * 2u32 + 1u32, i.w - 1u32), std.num.min(y * 2u32 + 1u32, i.h - 1u32))
+        let dot = 0u32
+        for part in [0u32, 8u32, 16u32, 24u32] {
+            let sum = 2u32
+            for d in [i.at(x * 2u32, y * 2u32), i.at(r, y * 2u32), i.at(x * 2u32, b), i.at(r, b)] { sum += (d >> part) & 255u32 }
+            dot |= (sum / 4u32) << part
+        }
+        out.set(x, y, dot)
+    } }
+    out
+}
+
+/// Seen from the front, somewhat from the right and from above, twice as large as it is shown.
+priv fn draw_model(m: games.ModelFile) -> games.Image {
+    let size = THUMB * 2u32
+    let out = games.Image.empty(size, size)
+    let far: Vec<f32> = Vec.filled(size.to_u64() * size.to_u64(), -1000000000.0f32)
+    let spin = games.Spin.around(games.v3(0.0, 1.0, 0.0), -0.65).then(games.Spin.around(games.v3(1.0, 0.0, 0.0), 0.38))
+    let (low, high) = (games.v3(1000000000.0, 1000000000.0, 0.0), games.v3(-1000000000.0, -1000000000.0, 0.0))
+    for p in m.parts { for c in p.mesh.corners { let q = spin.turn(games.v3(c.x, c.y, c.z)); low = games.v3(std.f32.min(low.x, q.x), std.f32.min(low.y, q.y), 0.0); high = games.v3(std.f32.max(high.x, q.x), std.f32.max(high.y, q.y), 0.0) } }
+    let wide = std.f32.max(std.f32.max(high.x - low.x, high.y - low.y), 0.0000001)
+    let k = size.to_f32() * 0.94f32 / wide
+    let (mx, my, half_) = ((low.x + high.x) / 2.0f32, (low.y + high.y) / 2.0f32, size.to_f32() / 2.0f32)
+    let sun = games.v3(0.35, 0.75, 0.55).unit()
+    for p in m.parts {
+        let paint = m.paints[p.paint]
+        let (tr, tg, tb) = games.scene_rgb(paint.tint)
+        let at: u64 = 0
+        while at + 2 < p.mesh.order.len() {
+            let (a, b, c) = (p.mesh.corners[p.mesh.order[at].to_u64()], p.mesh.corners[p.mesh.order[at + 1].to_u64()], p.mesh.corners[p.mesh.order[at + 2].to_u64()])
+            at += 3
+            let (pa, pb, pc) = (spin.turn(games.v3(a.x, a.y, a.z)), spin.turn(games.v3(b.x, b.y, b.z)), spin.turn(games.v3(c.x, c.y, c.z)))
+            let (ax, ay, bx, by, cx, cy) = (half_ + (pa.x - mx) * k, half_ - (pa.y - my) * k, half_ + (pb.x - mx) * k, half_ - (pb.y - my) * k, half_ + (pc.x - mx) * k, half_ - (pc.y - my) * k)
+            let all = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+            if all.abs() < 0.00001f32 { continue }
+            let (left, right) = (std.f32.max(std.f32.min(ax, std.f32.min(bx, cx)), 0.0).to_u32(), std.num.min(std.f32.max(std.f32.max(ax, std.f32.max(bx, cx)), 0.0).to_u32() + 1u32, size))
+            let (top, bottom) = (std.f32.max(std.f32.min(ay, std.f32.min(by, cy)), 0.0).to_u32(), std.num.min(std.f32.max(std.f32.max(ay, std.f32.max(by, cy)), 0.0).to_u32() + 1u32, size))
+            for y in top..bottom { for x in left..right {
+                let (px, py) = (x.to_f32() + 0.5f32, y.to_f32() + 0.5f32)
+                let v = ((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) / all
+                let w = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / all
+                let u = 1.0f32 - v - w
+                if u < 0.0f32 || v < 0.0f32 || w < 0.0f32 { continue }
+                let z = pa.z * u + pb.z * v + pc.z * w
+                let n = y.to_u64() * size.to_u64() + x.to_u64()
+                if z <= far[n] { continue }
+                let (r, gr, bl) = (tr, tg, tb)
+                if paint.picture is .Some(i) {
+                    let image = m.pictures[i].image.dots.view_of()
+                    let (iw, ih) = (m.pictures[i].image.w, m.pictures[i].image.h)
+                    let (s, t) = (std.f32.fract(std.f32.fract(a.u * u + b.u * v + c.u * w) + 1.0f32), std.f32.fract(std.f32.fract(a.v * u + b.v * v + c.v * w) + 1.0f32))
+                    let d = image[std.num.min((t * ih.to_f32()).to_u32(), ih - 1u32).to_u64() * iw.to_u64() + std.num.min((s * iw.to_f32()).to_u32(), iw - 1u32).to_u64()]
+                    if paint.sheer == .Holes && (d >> 24u32) < 128u32 { continue }
+                    let (qr, qg, qb) = games.scene_rgb(d)
+                    r *= qr; gr *= qg; bl *= qb
+                }
+                far[n] = z
+                let look = spin.turn(games.v3(a.nx * u + b.nx * v + c.nx * w, a.ny * u + b.ny * v + c.ny * w, a.nz * u + b.nz * v + c.nz * w)).unit()
+                let light = 0.42f32 + 0.75f32 * std.f32.max(look.dot(sun), 0.0)
+                out.dots[n] = games.tint(r * light, gr * light, bl * light)
+            } }
+        }
+    }
+    half(out)
+}

@@ -5,65 +5,32 @@ const LABEL: f32 = 92.0
 const LINE: f32 = 30.0
 const FIELD: f32 = 25.0
 
-/// Which value was changed, to give it to the others too.
-@derive(Copy, Eq)
-enum What {
-    AtX, AtY, AtZ, TurnX, TurnY, TurnZ, SizeX, SizeY, SizeZ, Zoom, Colour, Rough, Metal, Glow, File, Crisp, FlipX, FlipY, Round, Words, Side, Power, Reach, Wide, Body, Weight, Grip, Bounce, Tile
-}
-
-priv fn give(mut t: games.SceneThing, from: games.SceneThing, what: What) {
-    match what {
-        .AtX => { t.at.x = from.at.x }
-        .AtY => { t.at.y = from.at.y }
-        .AtZ => { t.at.z = from.at.z }
-        .TurnX => { t.turn.x = from.turn.x }
-        .TurnY => { t.turn.y = from.turn.y }
-        .TurnZ => { t.turn.z = from.turn.z }
-        .SizeX => { t.size.x = from.size.x }
-        .SizeY => { t.size.y = from.size.y }
-        .SizeZ => { t.size.z = from.size.z }
-        .Zoom => { t.zoom = from.zoom }
-        .Colour => { t.colour = from.colour }
-        .Rough => { t.rough = from.rough }
-        .Metal => { t.metal = from.metal }
-        .Glow => { t.glow = from.glow }
-        .File => { t.file = from.file.clone() }
-        .Crisp => { t.crisp = from.crisp }
-        .FlipX => { t.flip_x = from.flip_x }
-        .FlipY => { t.flip_y = from.flip_y }
-        .Round => { t.round = from.round }
-        .Words => { t.words = from.words.clone() }
-        .Side => { t.side = from.side }
-        .Power => { t.power = from.power }
-        .Reach => { t.reach = from.reach }
-        .Wide => { t.wide = from.wide }
-        .Body => { t.body = from.body }
-        .Weight => { t.weight = from.weight }
-        .Grip => { t.grip = from.grip }
-        .Bounce => { t.bounce = from.bounce }
-        .Tile => { t.tile_w = from.tile_w; t.tile_h = from.tile_h }
-    }
-}
-priv fn gave(mut e: Edit, t: games.SceneThing, what: What) {
-    let .Some(i) = first(e) else { return }
-    for k in e.chosen.clone() { if k == i || e.doc.things[k].kind == t.kind || ((what is .AtX | .AtY | .AtZ | .TurnX | .TurnY | .TurnZ | .Zoom | .Body | .Weight | .Grip | .Bounce | .Colour) && e.doc.things[k].kind.flat() == t.kind.flat()) { give(mut e.doc.things[k], t, what) } }
-    touch(mut e, "Change")
-}
-
 /// The pen that goes down the panel line by line.
 @derive(Copy)
 struct Pen { x: f32, y: f32, w: f32 }
-priv fn field(mut p: Pen) -> games.Area { let a = games.area(p.x + LABEL, p.y, p.w - LABEL, FIELD); p.y += LINE; a }
-priv fn head(e: Edit, mut g: games.Game, mut p: Pen, words: str) {
+fn field(mut p: Pen) -> games.Area { let a = games.area(p.x + LABEL, p.y, p.w - LABEL, FIELD); p.y += LINE; a }
+/// The head of a part, which folds away with a click. Whether the part is open.
+fn head(mut e: Edit, mut g: games.Game, mut p: Pen, words: str) -> bool {
     p.y += 10.0f32
+    let a = games.area(p.x, p.y, p.w, FIELD)
     e.ui.fill(mut g, games.area(p.x - 14.0f32, p.y - 6.0f32, p.w + 28.0f32, 1.0), e.ui.tone.line)
-    e.ui.say(mut g, words, games.area(p.x, p.y, p.w, FIELD), strong: true)
+    let shut = e.shut.contains(words)
+    if e.ui.click("part $words", a) { if shut { e.shut.retain { s => s != words } } else { e.shut.push(words.clone()) } }
+    e.ui.say(mut g, words, a, strong: true)
+    let (x, y) = (p.x + p.w - 7.0f32, p.y + FIELD / 2.0f32)
+    let tone = if e.ui.reaches(a) { e.ui.tone.text } else { fade(e.ui.tone.quiet, 0.6) }
+    if shut { g.line(x - 2.0f32, y - 4.0f32, x + 2.0f32, y, 1.4, tone); g.line(x + 2.0f32, y, x - 2.0f32, y + 4.0f32, 1.4, tone) }
+    else { g.line(x - 4.0f32, y - 2.0f32, x, y + 2.0f32, 1.4, tone); g.line(x, y + 2.0f32, x + 4.0f32, y - 2.0f32, 1.4, tone) }
     p.y += LINE
+    !shut
 }
-priv fn label(e: Edit, mut g: games.Game, p: Pen, words: str) { e.ui.say(mut g, words, games.area(p.x, p.y, LABEL - 8.0f32, FIELD), tint: e.ui.tone.quiet) }
+/// A quiet line of words.
+fn remark(e: Edit, mut g: games.Game, mut p: Pen, words: str) { e.ui.say(mut g, words, games.area(p.x, p.y, p.w, FIELD), tint: e.ui.tone.quiet); p.y += LINE - 4.0f32 }
+fn ticks(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut on: bool, hint: str = "") -> bool { let a = field(mut p); if hint != "" { e.ui.hint(a, hint) }; e.ui.tick(mut g, words, a, mut on) }
+fn label(e: Edit, mut g: games.Game, p: Pen, words: str) { e.ui.say(mut g, words, games.area(p.x, p.y, LABEL - 8.0f32, FIELD), tint: e.ui.tone.quiet) }
 
 /// Up to three numbers side by side. Which one changed.
-priv fn three(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: games.V3, count: u64, step: f32, least: f32, letters: str) -> Option<u64> {
+fn three(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: games.V3, count: u64, step: f32, least: f32, letters: str) -> Option<u64> {
     label(e, mut g, p, words)
     let a = field(mut p)
     let out: Option<u64> = .None
@@ -77,9 +44,9 @@ priv fn three(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: gam
     }
     out
 }
-priv fn slide(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: f32, least: f32, most: f32) -> bool { label(e, mut g, p, words); let a = field(mut p); e.ui.slider(mut g, words, a, mut v, least, most) }
-priv fn one(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: f32, step: f32, least: f32, unit: str) -> bool { label(e, mut g, p, words); let a = field(mut p); e.ui.number(mut g, words, a, mut v, step: step, least: least, unit: unit.clone()) }
-priv fn paint(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut c: u32, see: bool) -> bool { label(e, mut g, p, words); let a = field(mut p); e.ui.colour(mut g, words, a, mut c, see) }
+fn slide(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: f32, least: f32, most: f32) -> bool { label(e, mut g, p, words); let a = field(mut p); e.ui.slider(mut g, words, a, mut v, least, most) }
+fn one(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut v: f32, step: f32, least: f32, unit: str) -> bool { label(e, mut g, p, words); let a = field(mut p); e.ui.number(mut g, words, a, mut v, step: step, least: least, unit: unit.clone()) }
+fn paint(mut e: Edit, mut g: games.Game, mut p: Pen, words: str, mut c: u32, see: bool) -> bool { label(e, mut g, p, words); let a = field(mut p); e.ui.colour(mut g, words, a, mut c, see) }
 
 fn values_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machine } {
     e.ui.panel(mut g, a)
@@ -102,7 +69,7 @@ fn values_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Mac
     let top = e.ui.roll(mut g, "values", list, high)
     p.y = top + 4.0f32
     if t.kind == .Later { e.ui.say(mut g, "Made by a newer engine: \"${t.word}\".", games.area(p.x, p.y, p.w, FIELD), tint: e.ui.tone.quiet); e.ui.say(mut g, "It is kept as it is.", games.area(p.x, p.y + 20.0f32, p.w, FIELD), tint: e.ui.tone.quiet) }
-    else { place_values(mut e, mut g, mut p, t); look_values(mut e, mut g, mut p, t, i); body_values(mut e, mut g, mut p, t) }
+    else { place_values(mut e, mut g, mut p, t); look_values(mut e, mut g, mut p, t, i); surface_values(mut e, mut g, mut p, t); motion_values(mut e, mut g, mut p, t, i); body_values(mut e, mut g, mut p, t) }
     if t.kind == .Tiles { palette(mut e, mut g, mut p, i) }
     own_values(mut e, mut g, mut p, i)
     e.ui.roll_end(mut g)
@@ -115,88 +82,21 @@ priv fn place_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.Sce
     let flat = t.kind.flat()
     if three(mut e, mut g, mut p, "Place", mut t.at, if flat { 2 } else { 3 }, if flat { 1.0f32 } else { 0.05f32 }, -1000000.0, "XYZ") is .Some(k) { gave(mut e, t, if k == 0 { .AtX } else if k == 1 { .AtY } else { .AtZ }) }
     if flat { if one(mut e, mut g, mut p, "Turn", mut t.turn.z, 1.0, -1000000.0, "\u{00b0}") { gave(mut e, t, .TurnZ) } }
-    else if t.kind != .Lamp { if three(mut e, mut g, mut p, "Turn", mut t.turn, 3, 1.0, -1000000.0, "XYZ") is .Some(k) { gave(mut e, t, if k == 0 { .TurnX } else if k == 1 { .TurnY } else { .TurnZ }) } }
+    else if (t.kind != .Lamp || t.cone > 0.0f32) && t.kind != .Sound { if three(mut e, mut g, mut p, "Turn", mut t.turn, 3, 1.0, -1000000.0, "XYZ") is .Some(k) { gave(mut e, t, if k == 0 { .TurnX } else if k == 1 { .TurnY } else { .TurnZ }) } }
     if t.kind is .Circle { if one(mut e, mut g, mut p, "Across", mut t.size.x, 1.0, 0.0, "") { gave(mut e, t, .SizeX) } }
     else if t.kind == .Words { if one(mut e, mut g, mut p, "Letters", mut t.size.y, 0.5, 4.0, "high") { gave(mut e, t, .SizeY) } }
     else if t.kind == .Tiles { if three(mut e, mut g, mut p, "Tile size", mut t.size, 2, 1.0, 1.0, "WH") is .Some(k) { gave(mut e, t, if k == 0 { .SizeX } else { .SizeY }) } }
-    else if t.kind is .Square | .Picture { if three(mut e, mut g, mut p, "Size", mut t.size, 2, 1.0, 0.0, "WH") is .Some(k) { gave(mut e, t, if k == 0 { .SizeX } else { .SizeY }) } }
+    else if t.kind is .Particles | .Particles2 { if three(mut e, mut g, mut p, "Out of", mut t.size, if flat { 2 } else { 3 }, if flat { 1.0f32 } else { 0.05f32 }, 0.0, "XYZ") is .Some(k) { gave(mut e, t, if k == 0 { .SizeX } else if k == 1 { .SizeY } else { .SizeZ }) } }
+    else if t.kind is .Square | .Picture | .Walker2 { if three(mut e, mut g, mut p, "Size", mut t.size, 2, 1.0, 0.0, "WH") is .Some(k) { gave(mut e, t, if k == 0 { .SizeX } else { .SizeY }) } }
     else if t.kind.solid() { if three(mut e, mut g, mut p, "Size", mut t.size, 3, 0.05, 0.0, "XYZ") is .Some(k) { gave(mut e, t, if k == 0 { .SizeX } else if k == 1 { .SizeY } else { .SizeZ }) } }
+    if flat && t.kind != .Sound2 { if one(mut e, mut g, mut p, "In front", mut t.at.z, 0.2, -1000000.0, "more is nearer") { gave(mut e, t, .AtZ) } }
+    if t.kind is .Particles | .Particles2 | .Sound | .Sound2 | .Joint | .Joint2 | .Lamp | .Camera { return }
     if one(mut e, mut g, mut p, "Zoom", mut t.zoom, 0.01, 0.0, "with all on it") { gave(mut e, t, .Zoom) }
-    if flat { if one(mut e, mut g, mut p, "In front", mut t.at.z, 0.2, -1000000.0, "more is nearer") { gave(mut e, t, .AtZ) } }
-}
-
-priv fn look_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing, i: u64) needs { games.Machine } {
-    let t = from.clone()
-    let k = t.kind
-    if k is .Group | .Group2 | .Camera2 { return }
-    head(e, mut g, mut p, if k == .Lamp { "Light" } else if k == .Camera { "Camera" } else { "Look" })
-    if k == .Camera {
-        if one(mut e, mut g, mut p, "Opening", mut t.wide, 0.5, 5.0, "\u{00b0}") { gave(mut e, t, .Wide) }
-        let a = field(mut p)
-        if e.ui.button(mut g, "Look from here", a, hint: "The camera goes to where you look from now") {
-            let v = eye(e, g)
-            let up = stands_up(e, i)
-            t.at = tidy(up.told(v.place))
-            t.turn = tidy(games.v3(-e.high * 57.29578f32, e.round * 57.29578f32, 0.0))
-            for w in [What.AtX, What.AtY, What.AtZ, What.TurnX, What.TurnY, What.TurnZ] { give(mut e.doc.things[i], t, w) }
-            touch(mut e, "Camera to here")
-        }
-        return
-    }
-    if !(k is .Inner | .Inner2) { if paint(mut e, mut g, mut p, "Colour", mut t.colour, k.flat()) { gave(mut e, t, .Colour) } }
-    if k == .Lamp {
-        if one(mut e, mut g, mut p, "Power", mut t.power, 0.25, 0.0, "") { gave(mut e, t, .Power) }
-        if one(mut e, mut g, mut p, "Reach", mut t.reach, 0.1, 0.1, "m") { gave(mut e, t, .Reach) }
-        return
-    }
-    if k == .Words {
-        label(e, mut g, p, "Words")
-        if e.ui.text(mut g, "words of it", field(mut p), mut t.words) { gave(mut e, t, .Words) }
-        label(e, mut g, p, "Side")
-        let n: u64 = if t.side == .Left { 0 } else if t.side == .Middle { 1 } else { 2 }
-        if e.ui.tabs(mut g, "side", field(mut p), ["Left", "Middle", "Right"], mut n) { t.side = if n == 0 { .Left } else if n == 1 { .Middle } else { .Right }; gave(mut e, t, .Side) }
-        return
-    }
-    if k == .Square { if one(mut e, mut g, mut p, "Corners", mut t.round, 0.5, 0.0, "round") { gave(mut e, t, .Round) } }
-    if k.solid() {
-        if slide(mut e, mut g, mut p, "Rough", mut t.rough, 0.0, 1.0) { gave(mut e, t, .Rough) }
-        if slide(mut e, mut g, mut p, "Metal", mut t.metal, 0.0, 1.0) { gave(mut e, t, .Metal) }
-        if slide(mut e, mut g, mut p, "Glow", mut t.glow, 0.0, 1.0) { gave(mut e, t, .Glow) }
-    }
-    if k is .Circle | .Square { return }
-    let what: FileKind = if k is .Inner | .Inner2 { .Scene } else if k == .Model { .Model } else { .Picture }
-    label(e, mut g, p, if what == .Picture { "Picture" } else { "File" })
-    if file_choice(mut e, mut g, field(mut p), what, mut t.file) { gave(mut e, t, .File) }
-    if what == .Picture && t.file != "" {
-        let a = field(mut p)
-        if e.ui.tick(mut g, "Hard dots", games.area(a.x, a.y, a.w, a.h), mut t.crisp) { gave(mut e, t, .Crisp) }
-        e.ui.hint(a, "For pixel art: dots keep their edges")
-    }
-    if k == .Picture {
-        label(e, mut g, p, "Mirrored")
-        let a = field(mut p)
-        if e.ui.tick(mut g, "Across", a.column(0, 2), mut t.flip_x) { gave(mut e, t, .FlipX) }
-        if e.ui.tick(mut g, "Down", a.column(1, 2), mut t.flip_y) { gave(mut e, t, .FlipY) }
-    }
-}
-
-priv fn body_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThing) {
-    let t = from.clone()
-    if !(t.kind.solid() || (t.kind is .Square | .Circle | .Picture | .Tiles)) { return }
-    head(e, mut g, mut p, "Body")
-    let n: u64 = match t.body { .None => 0, .Still => 1, .Moving => 2, .Hollow => 3 }
-    label(e, mut g, p, "Kind")
-    let lines = ["None", "Stands still", "Falls and is pushed", "Only tells who touches"]
-    if e.ui.choice(mut g, "body", field(mut p), lines, mut n) { t.body = if n == 0 { .None } else if n == 1 { .Still } else if n == 2 { .Moving } else { .Hollow }; gave(mut e, t, .Body) }
-    if t.body is .None | .Hollow { return }
-    if t.body == .Moving { if one(mut e, mut g, mut p, "Weight", mut t.weight, 0.05, 0.001, "kg") { gave(mut e, t, .Weight) } }
-    if slide(mut e, mut g, mut p, "Grip", mut t.grip, 0.0, 1.0) { gave(mut e, t, .Grip) }
-    if slide(mut e, mut g, mut p, "Bounce", mut t.bounce, 0.0, 1.0) { gave(mut e, t, .Bounce) }
 }
 
 /// Values that only the game knows, by name.
 priv fn own_values(mut e: Edit, mut g: games.Game, mut p: Pen, i: u64) {
-    head(e, mut g, mut p, "Values for the game")
+    if !head(mut e, mut g, mut p, "Values for the game") { return }
     let gone: Option<u64> = .None
     for k in 0..e.doc.things[i].values.len() {
         let a = games.area(p.x, p.y, p.w, FIELD)
@@ -225,38 +125,4 @@ priv fn own_values(mut e: Edit, mut g: games.Game, mut p: Pen, i: u64) {
             touch(mut e, "Add a value")
         }
     }
-}
-
-priv fn world_values(mut e: Edit, mut g: games.Game, a: games.Area, from: Pen) {
-    let p = from
-    e.ui.say(mut g, "World", games.area(p.x, a.y + 8.0f32, p.w, 28.0), strong: true)
-    let list = games.area(a.x, a.y + 44.0f32, a.w, a.h - 44.0f32)
-    let top = e.ui.roll(mut g, "world", list, e.ui.rolled_high("world"))
-    p.y = top + 4.0f32
-    let w = e.doc.world.clone()
-    let c = false
-    if paint(mut e, mut g, mut p, "Background", mut w.back, false) { c = true }
-    if slide(mut e, mut g, mut p, "Haze", mut w.fog, 0.0, 0.2) { c = true }
-    head(e, mut g, mut p, "Sun")
-    if slide(mut e, mut g, mut p, "Height", mut w.sun_high, -10.0, 90.0) { c = true }
-    if slide(mut e, mut g, mut p, "From", mut w.sun_round, 0.0, 360.0) { c = true }
-    if paint(mut e, mut g, mut p, "Colour", mut w.sun_colour, false) { c = true }
-    if slide(mut e, mut g, mut p, "Power", mut w.sun_power, 0.0, 10.0) { c = true }
-    label(e, mut g, p, "Shadows")
-    if e.ui.tick(mut g, "On", field(mut p), mut w.shadows, "shadows") { c = true }
-    if w.shadows { if one(mut e, mut g, mut p, "As far as", mut w.shadow_reach, 0.5, 1.0, "m") { c = true } }
-    head(e, mut g, mut p, "Light from all sides")
-    if paint(mut e, mut g, mut p, "Above", mut w.sky, false) { c = true }
-    if paint(mut e, mut g, mut p, "Below", mut w.ground, false) { c = true }
-    head(e, mut g, mut p, "Falling")
-    if one(mut e, mut g, mut p, "In 3D", mut w.pull, 0.05, -1000.0, "m/s\u{00b2}") { c = true }
-    if one(mut e, mut g, mut p, "In 2D", mut w.pull2, 5.0, -100000.0, "dots/s\u{00b2}") { c = true }
-    head(e, mut g, mut p, "2D page")
-    label(e, mut g, p, "Size")
-    let f = field(mut p)
-    if e.ui.number(mut g, "page w", f.column(0, 2, 4.0), mut w.page_w, step: 1.0, least: 16.0, lead: "W") { c = true }
-    if e.ui.number(mut g, "page h", f.column(1, 2, 4.0), mut w.page_h, step: 1.0, least: 16.0, lead: "H") { c = true }
-    if c { e.doc.world = w; touch(mut e, "Change the world") }
-    e.ui.roll_end(mut g)
-    e.ui.rolls_high("world", p.y - top + 16.0f32)
 }

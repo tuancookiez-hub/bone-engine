@@ -1,0 +1,109 @@
+/// Renaming, moving and deleting files of the project. Whatever names a file, in all scenes, is changed with it, and nothing is deleted for good: it goes into the bin of Windows.
+namespace editor
+
+/// Says the new name wherever a scene names the file, or a file in the folder.
+priv fn swap_one(mut name: str, from: str, to: str) -> bool {
+    if name == from { name = to.clone(); return true }
+    if name.starts_with("$from/") { name = "$to${name[from.len()..name.len()]}"; return true }
+    false
+}
+priv fn swap_scene(mut s: games.Scene, from: str, to: str) -> bool {
+    let any = swap_one(mut s.world.air_file, from, to)
+    for k in 0..s.things.len() {
+        if swap_one(mut s.things[k].file, from, to) { any = true }
+        if swap_one(mut s.things[k].bumps, from, to) { any = true }
+        if swap_one(mut s.things[k].parts, from, to) { any = true }
+        if swap_one(mut s.things[k].glows, from, to) { any = true }
+    }
+    any
+}
+/// In how many scenes of the project a file is used, the open one as it is now.
+priv fn users_of(e: Edit, path: str) -> u64 needs { games.Machine } {
+    let n: u64 = 0
+    let d = e.doc.clone()
+    if swap_scene(mut d, path, "?") { n += 1 }
+    for r in e.files.all { if r.kind == .Scene && r.name != e.file { if games.scene_file(e.assets, r.name) is .Ok(s) { let o = s.clone(); if swap_scene(mut o, path, "?") { n += 1 } } } }
+    n
+}
+
+/// Gives a file or folder another path within `assets`.
+fn move_file(mut e: Edit, from: str, to: str, folder: bool) needs { games.Machine } {
+    if from == to { return }
+    if folder && to.starts_with("$from/") { say(mut e, "A folder cannot go into itself", true); return }
+    if std.text.lower(from) != std.text.lower(to) && (std.sys.Fs.exists("${e.assets}/$to") ?? true) { say(mut e, "There is already something called ${file_stem(to)} there", true); return }
+    if std.text.lower(from).ends_with(".gltf") && (std.path.parent(from) ?? "") != (std.path.parent(to) ?? "") { say(mut e, "A .gltf needs the files beside it: move their whole folder", true); return }
+    // Which scenes name it is read before anything is moved.
+    let changed: Vec<(str, str)> = []
+    for r in e.files.all {
+        if r.kind != .Scene { continue }
+        if games.scene_file(e.assets, r.name) is .Ok(s) {
+            let o = s.clone()
+            if swap_scene(mut o, from, to) { let name = r.name.clone(); let _ = swap_one(mut name, from, to); changed.push((name, o.text())) }
+        }
+    }
+    std.sys.Fs.rename("${e.assets}/$from", "${e.assets}/$to") catch { _ => { say(mut e, "Windows did not let ${file_stem(from)} go. Is it open somewhere?", true); return } }
+    let lost: u64 = 0
+    for (name, text) in changed { std.sys.Fs.write_atomic("${e.assets}/$name", std.bytes.of_str(text).view_of()) catch { _ => { lost += 1 } } }
+    let _ = swap_one(mut e.file, from, to)
+    let _ = swap_scene(mut e.doc, from, to)
+    let _ = swap_scene(mut e.before, from, to)
+    for k in 0..e.undo.len() { let _ = swap_scene(mut e.undo[k].doc, from, to) }
+    for k in 0..e.redo.len() { let _ = swap_scene(mut e.redo[k].doc, from, to) }
+    for a in 0..e.clip.len() { for k in 0..e.clip[a].len() { let _ = swap_one(mut e.clip[a][k].file, from, to) } }
+    if e.file != "" { if games.scene_file(e.assets, e.file) is .Ok(s) { e.saved = s.text() } }
+    e.unsaved = e.doc.text() != e.saved
+    let _ = swap_one(mut e.files.at, from, to)
+    e.files.chosen = to.clone()
+    e.files.read = false
+    e.level.forget_scenes()
+    e.stale = true
+    let n = changed.len()
+    if lost > 0 { say(mut e, "$lost scenes could not be written and still name ${file_stem(from)}", true) }
+    else if std.text.lower(from).ends_with(".scene") && in_code(e, from) { say(mut e, "Done. The game's code still says \"$from\"", true) }
+    else { say(mut e, if n == 0 { "Done" } else if n == 1 { "Done, and 1 scene names it anew" } else { "Done, and $n scenes name it anew" }) }
+}
+/// Whether the project's own code names a file.
+priv fn in_code(e: Edit, file: str) -> bool needs { games.Machine } {
+    let some = std.sys.Fs.list(e.project) catch { _ => return false }
+    for d in some {
+        if d.kind != .Dir || d.name == "games" || d.name == "assets" || d.name.starts_with(".") { continue }
+        let inside = std.sys.Fs.list("${e.project}/${d.name}") catch { _ => continue }
+        for f in inside { if f.name.ends_with(".blood") { if (std.sys.Fs.read_text("${e.project}/${d.name}/${f.name}") catch { _ => "" }).contains("\"$file\"") { return true } } }
+    }
+    false
+}
+
+/// The name that was written for a file in its place. The ending stays as it is.
+fn rename_file(mut e: Edit, path: str, folder: bool, written: str) needs { games.Machine } {
+    let name = good_name(written)
+    if name == "" { return }
+    let last = std.path.file_name(path) ?? path.clone()
+    let end = if folder { "" } else { let stem = file_stem(last); last[stem.len()..last.len()].clone() }
+    if end != "" && std.text.lower(name).ends_with(std.text.lower(end)) { name = name[0..name.len() - end.len()].clone() }
+    let up = std.path.parent(path) ?? ""
+    move_file(mut e, path, in_folder(if up == "." { "" } else { up }, "$name$end"), folder)
+}
+
+fn ask_bin(mut e: Edit, path: str, folder: bool) needs { games.Machine } {
+    if path == e.file || (folder && e.file.starts_with("$path/")) { say(mut e, "The open scene cannot be deleted. Open another one first", true); return }
+    e.files.gone = path.clone()
+    e.files.gone_used = users_of(e, path)
+    e.ask = .Bin
+}
+fn bin_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine } {
+    let a = board(mut e, mut g, 460.0, 150.0, "Put ${std.path.file_name(e.files.gone) ?? e.files.gone.clone()} into the bin?")
+    let n = e.files.gone_used
+    let words = if n == 0 { "No scene uses it. The bin of Windows can give it back." } else if n == 1 { "One scene uses it and will miss it. The bin of Windows can give it back." } else { "$n scenes use it and will miss it. The bin of Windows can give it back." }
+    e.ui.say(mut g, words, games.area(a.x + 22.0f32, a.y + 48.0f32, a.w - 44.0f32, 24.0), tint: if n > 0 { games.tint(0.95, 0.55, 0.5) } else { e.ui.tone.quiet })
+    let y = a.y + a.h - 46.0f32
+    if e.ui.button(mut g, "Cancel", games.area(a.x + a.w - 236.0f32, y, 86.0, 30.0)) || shut { e.ask = .None; return }
+    if e.ui.button(mut g, "Into the bin", games.area(a.x + a.w - 142.0f32, y, 120.0, 30.0), red: true) || g.pressed(games.KEY_ENTER) {
+        e.ask = .None
+        let file = e.files.gone.clone()
+        if games.to_bin("${e.assets}/$file") { say(mut e, "${file_stem(file)} is in the bin") } else { say(mut e, "Windows did not let ${file_stem(file)} go. Is it open somewhere?", true) }
+        e.files.chosen = ""
+        e.files.read = false
+        e.level.forget(file)
+        e.stale = true
+    }
+}

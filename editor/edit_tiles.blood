@@ -29,7 +29,7 @@ priv fn stamp(b: Brush, cut: games.Cut, tile_w: u32, x: u64, y: u64) -> u32 {
 
 /// The board of all tiles of a map.
 fn palette(mut e: Edit, mut g: games.Game, mut p: Pen, i: u64) {
-    head(e, mut g, mut p, "Tiles")
+    if !head(mut e, mut g, mut p, "Tiles") { return }
     let t = e.doc.things[i].clone()
     label(e, mut g, p, "In the file")
     let a = field(mut p)

@@ -2,11 +2,13 @@
 namespace editor
 
 /// What can be added, with the words of the menu. A "-" is a stroke.
-const ADD_SOLID: [(games.SceneKind, str); 11] = [
-    (.Box, "Box"), (.Ball, "Ball"), (.Cylinder, "Cylinder"), (.Cone, "Cone"), (.Capsule, "Capsule"), (.Floor, "Floor"), (.Later, "-"), (.Lamp, "Lamp"), (.Camera, "Camera"), (.Later, "-"), (.Group, "Group"),
+const ADD_SOLID: [(games.SceneKind, str); 20] = [
+    (.Box, "Box"), (.Ball, "Ball"), (.Cylinder, "Cylinder"), (.Cone, "Cone"), (.Capsule, "Capsule"), (.Floor, "Floor"), (.Model, "Model"), (.Later, "-"), (.Walker, "Walker"), (.Camera, "Camera"), (.Lamp, "Lamp"), (.Later, "-"),
+    (.Particles, "Particles"), (.Sound, "Sound"), (.Later, "-"), (.Joint, "Joint"), (.Later, "-"), (.Inner, "Piece"), (.Group, "Group"), (.Later, "~More: drag files from below"),
 ]
-const ADD_FLAT: [(games.SceneKind, str); 9] = [
-    (.Picture, "Picture"), (.Square, "Square"), (.Circle, "Circle"), (.Words, "Words"), (.Tiles, "Tile map"), (.Later, "-"), (.Camera2, "Camera"), (.Later, "-"), (.Group2, "Group"),
+const ADD_FLAT: [(games.SceneKind, str); 18] = [
+    (.Picture, "Picture"), (.Square, "Square"), (.Circle, "Circle"), (.Words, "Words"), (.Tiles, "Tile map"), (.Later, "-"), (.Walker2, "Walker"), (.Camera2, "Camera"), (.Later, "-"),
+    (.Particles2, "Particles"), (.Sound2, "Sound"), (.Later, "-"), (.Joint2, "Joint"), (.Later, "-"), (.Inner2, "Piece"), (.Group2, "Group"), (.Later, "-"), (.Later, "~More: drag files from below"),
 ]
 fn add_lines(flat: bool) -> Vec<str> {
     let out: Vec<str> = []
@@ -20,6 +22,7 @@ fn add(mut e: Edit, kind: games.SceneKind, name: str) -> u64 {
     let parent: Option<u64> = .None
     if first(e) is .Some(i) { if (e.doc.things[i].kind is .Group | .Group2) && e.doc.things[i].kind.flat() == kind.flat() { parent = .Some(i) } }
     let up = if parent is .Some(p) { stands(e, p) } else { games.ScenePlace {} }
+    let tied = e.chosen.clone()
     let i = e.doc.add(kind, name, parent)
     let t = e.doc.things[i].clone()
     if kind.flat() {
@@ -29,15 +32,30 @@ fn add(mut e: Edit, kind: games.SceneKind, name: str) -> u64 {
         for o in e.doc.things { if o.kind.flat() && o.kind != .Tiles && kind != .Tiles { t.at.z = std.f32.max(t.at.z, o.at.z) } }
     } else {
         let m = e.middle
-        let above: f32 = match kind { .Floor | .Group => 0.0, .Lamp => 3.0, .Camera => 2.0, _ => 0.5 }
+        let above: f32 = match kind { .Floor | .Group => 0.0, .Walker | .Inner => 0.0, .Lamp => 3.0, .Camera => 2.0, .Particles => 0.25, .Sound => 1.0, _ => 0.5 }
         t.at = tidy(up.told(games.v3(to_step(m.x, e.snap_move), std.f32.max(to_step(m.y, e.snap_move), 0.0) + above, to_step(m.z, e.snap_move))))
         if kind == .Camera { let v = eye_now(e); t.at = tidy(up.told(v.place)); t.turn = tidy(games.v3(-e.high * 57.29578f32, e.round * 57.29578f32, 0.0)) }
     }
+    if kind is .Joint | .Joint2 { tie_new(e, mut t, tied, i, up) }
     e.doc.things[i] = t
     choose(mut e, i)
     if kind == .Tiles { e.tool = .Paint } else if e.tool == .Paint { e.tool = .Move }
     touch(mut e, "Add ${name}")
     i
+}
+/// A new joint holds what was chosen: one thing on the world, or the second one on the first. It stands at the upper end of what it holds.
+priv fn tie_new(e: Edit, mut t: games.SceneThing, some: Vec<u64>, i: u64, up: games.ScenePlace) {
+    let names: Vec<u64> = []
+    // The joint may have come in before them.
+    for c in some { let k = if c >= i { c + 1 } else { c }; if e.doc.things[k].kind.flat() == t.kind.flat() && !(e.doc.things[k].kind is .Group | .Group2 | .Joint | .Joint2 | .Lamp | .Camera) { names.push(k) } }
+    if names.len() == 0 { return }
+    let held = names[names.len() - 1]
+    t.tie_a = e.doc.things[held].name.clone()
+    if names.len() > 1 { t.tie_b = e.doc.things[names[0]].name.clone() }
+    let k = if held > i { held - 1 } else { held }
+    let p = stands(e, k)
+    if t.kind == .Joint { t.at = tidy(up.told(p.place.plus(games.v3(0.0, e.doc.things[held].size.y * p.zoom / 2.0f32, 0.0)))) }
+    else { let s = games.Spot { x: p.spot.x, y: p.spot.y - e.doc.things[held].size.y * p.spot.size / 2.0f32 }.told_from(up.spot); t.at = games.v3(tidy_one(s.x), tidy_one(s.y), t.at.z) }
 }
 priv fn eye_now(e: Edit) -> games.Eye {
     let (sr, cr) = std.f32.sin_cos(e.round)
@@ -58,12 +76,13 @@ fn add_file(mut e: Edit, g: games.Game, file: str, x: f32, y: f32) {
         touch(mut e, "Picture on ${e.doc.things[i].name}")
         return
     }
-    let what: games.SceneKind = if kind == .Picture { .Picture } else if kind == .Model { .Model } else if kind == .Scene { if e.flat { .Inner2 } else { .Inner } } else { say(mut e, "This kind of file cannot stand in a scene", true); return }
+    let what: games.SceneKind = if kind == .Picture { .Picture } else if kind == .Model { .Model } else if kind == .Scene { if e.flat { .Inner2 } else { .Inner } } else if kind == .Sound { if e.flat { .Sound2 } else { .Sound } } else { say(mut e, "This kind of file cannot stand in a scene", true); return }
     if kind == .Model && e.flat { say(mut e, "A model stands in 3D: change to 3D first", true); return }
     if kind == .Scene && file == e.file { say(mut e, "A scene cannot stand inside itself", true); return }
     if kind == .Picture { if on is .Some(i) { if e.doc.things[i].kind is .Tiles && e.doc.things[i].file == "" { e.doc.things[i].file = file.clone(); touch(mut e, "Tiles"); return } } }
     let i = add(mut e, what, name)
     e.doc.things[i].file = file.clone()
+    let above = if what == .Sound { 1.0f32 } else { 0.0f32 }
     if e.flat {
         let (wx, wy) = page_camera(e, g).to_world(x, y)
         let s = games.Spot { x: wx, y: wy }.told_from(stands_up(e, i).spot)
@@ -71,7 +90,7 @@ fn add_file(mut e: Edit, g: games.Game, file: str, x: f32, y: f32) {
         e.doc.things[i].at.y = to_step(s.y, e.snap_dots)
     } else {
         let (from, way) = ray(g, x, y)
-        if way.y < -0.01f32 { let p = from.plus(way.times(-from.y / way.y)); if p.minus(from).long() < 300.0f32 { e.doc.things[i].at = tidy(stands_up(e, i).told(games.v3(to_step(p.x, e.snap_move), 0.0, to_step(p.z, e.snap_move)))) } }
+        if way.y < -0.01f32 { let p = from.plus(way.times(-from.y / way.y)); if p.minus(from).long() < 300.0f32 { e.doc.things[i].at = tidy(stands_up(e, i).told(games.v3(to_step(p.x, e.snap_move), above, to_step(p.z, e.snap_move)))) } }
     }
     touch(mut e, "Add $name")
 }
@@ -228,6 +247,12 @@ fn keys(mut e: Edit, mut g: games.Game) needs { games.Machine } {
         return
     }
     if g.held(games.KEY_ALT) { return }
+    // A file that was clicked last has these two keys.
+    if e.files.active && e.files.chosen != "" {
+        let (path, folder) = (e.files.chosen.clone(), chosen_folder(e))
+        if g.pressed(games.KEY_DELETE) { ask_bin(mut e, path, folder); return }
+        if g.pressed(0x71u32) { e.files.renaming = path; return }
+    }
     if g.pressed(games.KEY_W) { e.tool = .Move }
     if g.pressed(games.KEY_E) { e.tool = .Turn }
     if g.pressed(0x52u32) { e.tool = .Size }

@@ -39,11 +39,13 @@ Package {
             "@indirect", "games_window", "LoadLibraryA", "GetProcAddress", "calloc", "memcpy", "SetProcessDpiAwarenessContext", "GetModuleHandleW", "RegisterClassExW", "AdjustWindowRectEx",
             "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetCurrentProcess", "SetPriorityClass", "GetFocus", "waveOutOpen", "waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose",
             "GetDpiForSystem",
+            // Files into the bin.
+            "SHFileOperationW",
             // Sound on a thread of its own.
             "games_sound", "free", "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "CreateEventW", "SetEvent", "WaitForSingleObject", "CloseHandle", "CreateThread", "SetThreadPriority",
             // Typing and the clipboard.
             "TranslateMessage", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "GetClipboardData", "SetClipboardData", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "GlobalSize",
         ]
-        windows: Link { libs: ["user32", "kernel32", "winmm"] }
+        windows: Link { libs: ["user32", "kernel32", "winmm", "shell32"] }
     }
 }

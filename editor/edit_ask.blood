@@ -29,7 +29,7 @@ fn go_through(mut e: Edit) needs { games.Machine } {
 fn new_scene(mut e: Edit) {
     let flat = e.flat
     e.doc = games.Scene.new()
-    e.doc.world.flat = flat
+    if flat { e.doc.world = flat_page() }
     e.file = ""
     e.fitted = false
     settle_fresh(mut e)
@@ -73,6 +73,7 @@ fn save(mut e: Edit) needs { games.Machine } {
     e.saved = text
     e.unsaved = false
     e.files.read = false
+    e.level.forget_scenes()
     say(mut e, "Saved ${file_stem(e.file)}")
 }
 
@@ -115,6 +116,18 @@ fn question(mut e: Edit, mut g: games.Game) needs { games.Machine } {
                 }
             }
         }
+        .Piece => {
+            let a = board(mut e, mut g, 440.0, 160.0, "Name of the piece")
+            e.ui.write_in("piece name", e.fresh.name)
+            let _ = e.ui.text(mut g, "piece name", games.area(a.x + 22.0f32, a.y + 54.0f32, a.w - 44.0f32, 30.0), mut e.fresh.name)
+            let y = a.y + a.h - 46.0f32
+            if e.ui.button(mut g, "Cancel", games.area(a.x + a.w - 226.0f32, y, 86.0, 30.0)) || g.pressed(games.KEY_ESCAPE) { e.ask = .None }
+            else if e.ui.button(mut g, "Make it", games.area(a.x + a.w - 132.0f32, y, 110.0, 30.0), red: true, name: "Make the piece") || g.pressed(games.KEY_ENTER) {
+                let name = good_name(e.fresh.name)
+                if name != "" { e.ask = .None; make_piece(mut e, name) }
+            }
+        }
+        .Bin => bin_board(mut e, mut g, shut)
         .Open => open_board(mut e, mut g, shut)
         .Fresh => fresh_board(mut e, mut g, shut)
         .Help => help_board(mut e, mut g, shut)

@@ -205,6 +205,9 @@ pub fn Level.forget(mut l: Level, file: str) {
     l.drafts.retain { d => d.name != file }
 }
 
+/// Reads the scenes inside this one anew with the next `take`.
+pub fn Level.forget_scenes(mut l: Level) { l.drafts.clear() }
+
 pub fn Level.find(l: Level, name: str) -> Option<u64> { l.things.find_index { t => t.name == name } }
 
 /// Works out where everything stands. `show_scene` does it too.

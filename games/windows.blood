@@ -22,6 +22,7 @@ pub shareable extern service OsWindows {
     priv fn block_hold(block: u64) -> u64 = "GlobalLock";
     priv fn block_let(block: u64) -> i32 = "GlobalUnlock";
     priv fn block_size(block: u64) -> u64 = "GlobalSize";
+    priv fn file_do(order: u64) -> i32 = "SHFileOperationW";
     priv fn pointer_load(module: u64, name: u64) -> u64 = "LoadCursorW";
     priv fn capture(h: u64) -> u64 = "SetCapture";
     priv fn capture_end() -> i32 = "ReleaseCapture";

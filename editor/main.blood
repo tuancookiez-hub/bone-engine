@@ -51,7 +51,8 @@ priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.P
     e.view = games.area(LEFT, BAR, g.wide - LEFT - RIGHT, tall - LOW)
     if !e.fitted { e.fitted = true; fit_page(mut e) }
     go_through(mut e)
-    if e.stale { e.stale = false; e.level.take(mut g, e.doc) }
+    if e.stale { e.stale = false; e.level.silent = true; e.level.sketch = true; e.level.again(mut g, e.doc) }
+    if e.live { e.level.live(g.step) }
 
     keys(mut e, mut g)
     steer_eye(mut e, g)
@@ -59,6 +60,8 @@ priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.P
     if e.flat {
         g.back = (0.063, 0.063, 0.070)
         g.space.air.kind = .Plain
+        g.space.finish = games.Finish {}
+        g.space.fog = 0.0
         draw_page_grid(e, mut g)
         g.show_flats(mut e.level, page_camera(e, g))
     } else {

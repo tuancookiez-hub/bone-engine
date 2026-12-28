@@ -43,6 +43,8 @@ fn bar(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.Process } 
     x += 84.0f32
     if e.ui.button(mut g, if e.own { "Own axes" } else { "World axes" }, games.area(x, y, 82.0, h), quiet: true, name: "axes", hint: "Whether handles stand as the world or as the thing  (X)") { e.own = !e.own }
     x += 88.0f32
+    if e.ui.button(mut g, "Live", games.area(x, y, 48.0, h), on: e.live, quiet: !e.live, hint: "Animations and particles move while you build") { e.live = !e.live }
+    x += 54.0f32
 
     let right = g.wide - 12.0f32
     let two: u64 = if e.flat { 0 } else { 1 }

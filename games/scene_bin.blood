@@ -1,0 +1,28 @@
+/// Files into the bin of Windows, from where they can be taken back:
+///
+///     if !games.to_bin("assets/old.png") { ... }                  // it is still there, or Windows was told not to
+namespace games
+
+/// A file or a folder with all in it. Nothing is ever deleted for good: where there is no bin, Windows asks first. False when it is still there.
+pub fn to_bin(path: str) -> bool needs { Os, std.sys.Fs, std.Unsafe } {
+    if !(std.os.target() is .Windows) { return false }
+    // The bin only takes whole paths.
+    let whole = (std.path.resolve(path) catch { _ => return false }).replace("/", "\\")
+    if whole.starts_with("\\\\?\\") { whole = whole[4..whole.len()].clone() }
+    if whole.len() < 4 || whole.byte(1) != 58u8 { return false }
+    let block = OsWindows.desk(1, 128 + (whole.len() + 2) * 4)
+    if block == 0 { return false }
+    // Delete, may be undone, without questions, windows and faults, but with a warning before anything is lost. Two zeros end the list of names.
+    let name = block + 64
+    let at: u64 = name
+    for c in whole.chars() {
+        let code: u32 = c
+        let (high, low) = if code >= 0x10000u32 { (0xd800u32 + ((code - 0x10000u32) >> 10u32), 0xdc00u32 + ((code - 0x10000u32) & 0x3ffu32)) } else { (0u32, code) }
+        for half in [high, low] { if half != 0u32 { std.ffi.MutPtr.from_raw<u16>(at).write(half.to_u16()); at += 2 } }
+    }
+    put(block + 8, 3u32)
+    put_long(block + 16, name)
+    std.ffi.MutPtr.from_raw<u16>(block + 32).write(0x4454u16)
+    let _ = OsWindows.file_do(block)
+    !(std.sys.Fs.exists(path) ?? true)
+}
