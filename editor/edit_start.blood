@@ -72,7 +72,7 @@ pub fn main() -> u8 {
                 score += 1
                 spark(mut g, mut level, i, "Coin sound")
             }
-            for i in 0..level.things.len() { if level.things[i].number("coin") is .Some(_) { level.things[i].size.x = 28.0f32 * (0.3f32 + 0.7f32 * std.f32.sin(g.time * 3.0f32).abs()) } }
+            for i in 0..level.things.len() { if level.things[i].number("coin") is .Some(_) { level.things[i].at.y = std.f64.sin(g.time * 3.0).to_f32() * 5.0f32 } }
             if !won && score == all && level.touching("Hero", "Goal") { won = true; spark(mut g, mut level, hero, "Goal sound") }
             // From the beginning: when it fell down, or with R.
             if level.things[hero].at.y > 1000.0f32 || g.pressed(games.KEY_R) {

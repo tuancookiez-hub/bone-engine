@@ -30,6 +30,7 @@ pub const KEY_A: u32 = 0x41
 pub const KEY_D: u32 = 0x44
 pub const KEY_E: u32 = 0x45
 pub const KEY_Q: u32 = 0x51
+pub const KEY_R: u32 = 0x52
 pub const KEY_S: u32 = 0x53
 pub const KEY_W: u32 = 0x57
 pub const KEY_F1: u32 = 0x70
