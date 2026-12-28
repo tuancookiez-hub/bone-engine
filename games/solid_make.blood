@@ -105,8 +105,8 @@ priv fn solid_shader(mut p: Painter, code: [u32]) -> u64 needs { Card, std.Unsaf
 }
 
 /// The rows of `Corner`, for each corner, and of `Solid`, for each thing.
-const SOLID_ROWS: [u32; 6] = [0, 32, 0, 1, 48, 1]
-const SOLID_FIELDS: [u32; 32] = [0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 1, 106, 0, 4, 1, 37, 12, 5, 1, 109, 16, 6, 1, 106, 32, 7, 1, 37, 44]
+const SOLID_ROWS: [u32; 6] = [0, 36, 0, 1, 48, 1]
+const SOLID_FIELDS: [u32; 36] = [0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 1, 106, 0, 4, 1, 37, 12, 5, 1, 109, 16, 6, 1, 106, 32, 7, 1, 37, 44, 11, 0, 37, 32]
 
 /// A program for the card. `dots` may be empty when only distances are kept. `rows` has three numbers for each buffer, `fields` four for each input.
 priv fn solid_program(mut p: Painter, corners: [u32], dots: [u32], rows: [u32], fields: [u32], how: SolidPlan) -> u64 needs { Card, std.Unsafe } {

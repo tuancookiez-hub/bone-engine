@@ -14,7 +14,7 @@ layout(push_constant) uniform Paint { layout(offset = 64) vec4 paint; vec4 more;
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 at;
-layout(location = 3) flat in vec4 colour;
+layout(location = 3) in vec4 colour;
 layout(location = 4) flat in vec4 made;
 layout(location = 0) out vec4 dot_;
 

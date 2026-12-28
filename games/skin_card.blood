@@ -19,8 +19,12 @@ struct SkinWork {
     work: Vec<SkinMatrix> = []
     rows: Vec<SkinRow> = []
     things: Vec<Solid> = []
-    /// For each thing, where its matrices begin on the card.
-    firsts: Vec<u32> = []
+    /// For each thing, where its matrices begin on the card, and where its melted corners do, counted from the end of all matrices, or all ones.
+    firsts: Vec<(u32, u32)> = []
+    /// How far corners have melted: two rows of four numbers for each, as the card has them.
+    soft: Vec<u32> = []
+    strong: Vec<f32> = []
+    sums: Vec<f32> = []
     draws: Vec<SkinDraw> = []
     /// For each figure a ball around it, in the pose it has now.
     balls: Vec<(V3, f32)> = []
@@ -35,6 +39,7 @@ priv fn skin_work(mut s: Space) needs { std.tasks.Tasks } {
     s.skin.firsts.clear()
     s.skin.draws.clear()
     s.skin.balls.clear()
+    s.skin.soft.clear()
     let (at, bones): (u64, u64) = (0, 0)
     for n in 0..s.figures.len() {
         let count = s.figures[n].cast.len()
@@ -48,17 +53,38 @@ priv fn skin_work(mut s: Space) needs { std.tasks.Tasks } {
             let around = skin_ball(s.skin.work.view_of()[at + i * room..at + (i + 1) * room], s.figures[n].file, s.figures[n].cast[i].thing, s.figures[n].reach)
             s.skin.balls.push(around)
         }
-        for part in s.figures[n].parts {
+        for k in 0..s.figures[n].parts.len() {
+            let part = s.figures[n].parts[k]
             s.skin.draws.push(SkinDraw { shape: part.shape, first: s.skin.things.len(), count, ball })
             for i in 0..count {
                 let t = s.figures[n].cast[i].thing
                 s.skin.things.push(Solid { tint: figure_tint(t.tint, part.tint), kind: part.kind, ..t })
-                s.skin.firsts.push((bones + i * pulls).to_u32())
+                s.skin.firsts.push(((bones + i * pulls).to_u32(), skin_melted(s.figures[n], k, i, mut s.skin.strong, mut s.skin.sums, mut s.skin.soft)))
             }
         }
         at += count * room
         bones += count * pulls
     }
+}
+
+/// Lays the other shapes of a part together, as one figure has them now, and gives back in which row they begin. All ones when it has not melted.
+priv fn skin_melted(f: Figured, part: u64, i: u64, mut strong: Vec<f32>, mut sums: Vec<f32>, mut soft: Vec<u32>) -> u32 {
+    if f.melts.len() == 0 || f.melts[part].len() == 0 { return 0xffffffffu32 }
+    skin_melts(f.file, f.cast[i].mover, mut strong)
+    if !(f.melts[part].any { x => strong[x.n.to_u64()].abs() > 0.0005f32 }) { return 0xffffffffu32 }
+    sums.clear()
+    for _ in 0..f.corners[part] * 8 { sums.push(0.0f32) }
+    for x in f.melts[part] {
+        let much = strong[x.n.to_u64()]
+        if much.abs() <= 0.0005f32 { continue }
+        for c in 0..x.places.len() / 3 { for k in 0u64..3 {
+            sums[(x.from + c) * 8 + k] += x.places[c * 3 + k] * much
+            if x.ways.len() > 0 { sums[(x.from + c) * 8 + 4 + k] += x.ways[c * 3 + k] * much }
+        } }
+    }
+    let row = (soft.len() / 4).to_u32()
+    for x in sums { soft.push(x.to_bits()) }
+    row
 }
 
 /// Around all bones that pull something, and as much farther as corners lie from their bones.
@@ -77,7 +103,7 @@ priv fn skin_ball(work: [SkinMatrix], b: Bones, t: Solid, reach: f32) -> (V3, f3
 
 priv fn skin_all(mut work: [SkinMatrix], room: u64, b: Bones, cast: [SkinOne]) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut work, room * 8) { part, mut some =>
-        for i in 0..some.len() / room { skin_pose(b, cast[part * 8 + i].mover, mut some[i * room..(i + 1) * room]) }
+        for i in 0..some.len() / room { skin_pose(b, cast[part * 8 + i].mover, cast[part * 8 + i].thing, mut some[i * room..(i + 1) * room]) }
     }
 }
 
@@ -98,6 +124,8 @@ struct SkinCard {
     /// What each view sees, one after the other, last what can be seen through. `from` has the first run of each, and one more for the end.
     things: Vec<Solid> = []
     firsts: Vec<u32> = []
+    /// How many matrices this picture has, before the melted corners.
+    bones: u64 = 0
     runs: Vec<SkinDraw> = []
     from: Vec<u64> = []
 }
@@ -108,10 +136,10 @@ priv fn skin_shape(mut p: Painter, part: ModelPart, paint: Paint) -> u64 needs {
     if std.os.target() is .MacOs { return 0 }
     if !p.solids.ready { solid_begin(mut p) }
     if !p.solids.skins.ready { skin_begin(mut p) }
-    let corners = card_room(mut p, Room {}, part.mesh.corners.len() * 32, 0x80u32)
+    let corners = card_room(mut p, Room {}, part.mesh.corners.len() * CORNER_SIZE, 0x80u32)
     let order = card_room(mut p, Room {}, part.mesh.order.len() * 4, 0x40u32)
     let holds = card_room(mut p, Room {}, part.holds.len() * 4, 0x80u32)
-    let _ = Card.copy_corners(corners.at, part.mesh.corners.view_of(), part.mesh.corners.len() * 32)
+    let _ = Card.copy_corners(corners.at, part.mesh.corners.view_of(), part.mesh.corners.len() * CORNER_SIZE)
     let _ = Card.copy_dots(order.at, part.mesh.order.view_of(), part.mesh.order.len() * 4)
     let _ = Card.copy_dots(holds.at, part.holds.view_of(), part.holds.len() * 4)
     let sheets = [solid_sheet(p, paint.sheet), solid_sheet(p, paint.bumps), solid_sheet(p, paint.parts), solid_sheet(p, paint.glows)]
@@ -127,10 +155,11 @@ priv fn skin_shape(mut p: Painter, part: ModelPart, paint: Paint) -> u64 needs {
     p.solids.skins.shapes.len() - 1
 }
 
-/// As `SOLID_ROWS`, with two more: the bones of each corner, and where the matrices of each thing begin.
-const SKIN_ROWS: [u32; 12] = [0, 32, 0, 1, 48, 1, 2, 16, 0, 3, 4, 1]
-const SKIN_FIELDS: [u32; 44] = [
+/// As `SOLID_ROWS`, with two more: the bones of each corner, and where the matrices of each thing begin, and how far its corners have melted.
+const SKIN_ROWS: [u32; 12] = [0, 36, 0, 1, 48, 1, 2, 16, 0, 3, 8, 1]
+const SKIN_FIELDS: [u32; 52] = [
     0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 1, 106, 0, 4, 1, 37, 12, 5, 1, 109, 16, 6, 1, 106, 32, 7, 1, 37, 44, 8, 2, 95, 0, 9, 2, 91, 8, 10, 3, 98, 0,
+    11, 0, 37, 32, 12, 3, 98, 4,
 ]
 
 priv fn skin_begin(mut p: Painter) needs { Card, std.Unsafe } {
@@ -190,7 +219,9 @@ priv fn skin_see(mut p: Painter, s: Space) {
                 let (middle, radius) = s.skin.balls[d.ball + i]
                 if !solid_inside(see, middle, radius) { continue }
                 p.solids.skins.things.push(t)
-                p.solids.skins.firsts.push(s.skin.firsts[d.first + i])
+                let (matrices, melted) = s.skin.firsts[d.first + i]
+                p.solids.skins.firsts.push(matrices)
+                p.solids.skins.firsts.push(if melted == 0xffffffffu32 { melted } else { melted + (p.solids.skins.bones * 3).to_u32() })
             }
             let count = p.solids.skins.things.len() - first
             if count > 0 { p.solids.skins.runs.push(SkinDraw { shape: d.shape, first, count }) }
@@ -202,20 +233,21 @@ priv fn skin_see(mut p: Painter, s: Space) {
 /// Brings bones and things of this picture to the card. Uses the desk from the front.
 priv fn skin_ready(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
     if s.skin.draws.len() == 0 { return }
+    let bones: u64 = 0
+    for r in s.skin.rows { bones += r.count * r.pulls }
+    p.solids.skins.bones = bones
     skin_see(mut p, s)
     p.desk.used = 0
     for i in 0..p.solids.skins.shapes.len() { let m = p.solids.skins.shapes[i]; m.dress = solid_dress_again(mut p, m.dress); p.solids.skins.shapes[i] = m }
     let t = p.solids.skins.turns[p.turn]
-    let bones: u64 = 0
-    for r in s.skin.rows { bones += r.count * r.pulls }
     let count = p.solids.skins.things.len()
-    t.bones = card_room(mut p, t.bones, bones * 48, 0x20u32)
+    t.bones = card_room(mut p, t.bones, bones * 48 + s.skin.soft.len() * 4, 0x20u32)
     t.things = card_room(mut p, t.things, count * 48, 0x80u32)
-    t.firsts = card_room(mut p, t.firsts, count * 4, 0x80u32)
+    t.firsts = card_room(mut p, t.firsts, count * 8, 0x80u32)
     p.solids.skins.turns[p.turn] = t
     if count > 0 {
         let _ = Card.copy_solids(t.things.at, p.solids.skins.things.view_of(), count * 48)
-        let _ = Card.copy_dots(t.firsts.at, p.solids.skins.firsts.view_of(), count * 4)
+        let _ = Card.copy_dots(t.firsts.at, p.solids.skins.firsts.view_of(), count * 8)
     }
     let at = t.bones.at
     let work = s.skin.work.view_of()
@@ -226,6 +258,7 @@ priv fn skin_ready(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
             at += r.pulls * 48
         }
     }
+    if s.skin.soft.len() > 0 { let _ = Card.copy_dots(at, s.skin.soft.view_of(), s.skin.soft.len() * 4) }
     p.desk.used = 0
     let block = p.desk.block(24, 0u32)
     put_long(block, t.bones.buffer)

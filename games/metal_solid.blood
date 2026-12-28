@@ -31,9 +31,9 @@ priv fn metal_model(mut p: Painter, mesh: Mesh, sheet: u32) needs { Card, std.Un
     let pool = Card.metal_pool()
     if !p.metal.solid.ready { metal_solid_begin(mut p) }
     assert mesh.corners.len() > 0 && mesh.order.len() > 0
-    let corners = metal_room(p.metal.device, MetalRoom {}, mesh.corners.len() * 32)
+    let corners = metal_room(p.metal.device, MetalRoom {}, mesh.corners.len() * CORNER_SIZE)
     let order = metal_room(p.metal.device, MetalRoom {}, mesh.order.len() * 4)
-    let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * 32)
+    let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * CORNER_SIZE)
     let _ = Card.copy_dots(order.at, mesh.order.view_of(), mesh.order.len() * 4)
     p.metal.solid.models.push(MetalModel { corners, order, count: mesh.order.len().to_u32(), sheet })
     Card.metal_pool_end(pool)
@@ -50,11 +50,11 @@ priv fn metal_nearer(device: u64, how: u64) -> u64 needs { Card } {
 
 priv fn metal_solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     let device = p.metal.device
-    // `Corner`, 32 bytes, for each corner, and `Solid`, 48 bytes, for each thing.
+    // `Corner`, 36 bytes, for each corner, and `Solid`, 48 bytes, for each thing.
     let fields = metal_fields([
         (30, 0, METAL_FIRST), (30, 12, METAL_FIRST), (29, 24, METAL_FIRST), (30, 0, METAL_SECOND),
         (9, 12, METAL_SECOND), (31, 16, METAL_SECOND), (30, 32, METAL_SECOND), (9, 44, METAL_SECOND),
-    ], [(METAL_FIRST, 32, 1), (METAL_SECOND, 48, 2)])
+    ], [(METAL_FIRST, CORNER_SIZE, 1), (METAL_SECOND, 48, 2)])
     p.metal.solid.pipeline = metal_pipeline(device, SOLID_CORNERS_METAL, .Some(SOLID_DOTS_METAL), fields, 4, true, false)
     p.metal.solid.shade_pipeline = metal_pipeline(device, SHADE_CORNERS_METAL, .None, fields, 1, true, false)
     metal_free(fields.raw)

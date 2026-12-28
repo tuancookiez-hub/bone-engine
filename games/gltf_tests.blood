@@ -43,18 +43,18 @@ test "a glTF file gives corners, bones and an animation that puts them in the ri
     move_.play(bend, 0.0, again: false)
     let work: Vec<SkinMatrix> = Vec.filled(skin_room(m.bones), SkinMatrix {})
     move_.step(0.5)
-    skin_pose(m.bones, move_, mut work[0..work.len()])
+    skin_pose(m.bones, move_, Solid { place: V3 {} }, mut work[0..work.len()])
     let half = 0.70710677f32
-    assert gltf_test_near(work[7].put(v3(1.0, 0.0, 0.0)), v3(half, 3.0f32 + half, 0.0))
+    assert gltf_test_near(work[10].put(v3(1.0, 0.0, 0.0)), v3(half, 3.0f32 + half, 0.0))
     move_.step(5.0)
     assert move_.over()
-    skin_pose(m.bones, move_, mut work[0..work.len()])
-    assert gltf_test_near(work[7].put(v3(1.0, 0.0, 0.0)), v3(0.0, 4.0, 0.0))
+    skin_pose(m.bones, move_, Solid { place: V3 {} }, mut work[0..work.len()])
+    assert gltf_test_near(work[10].put(v3(1.0, 0.0, 0.0)), v3(0.0, 4.0, 0.0))
     // Half way back to rest.
     move_.play(AT_REST, 1.0)
     move_.step(0.5)
-    skin_pose(m.bones, move_, mut work[0..work.len()])
-    assert gltf_test_near(work[7].put(v3(1.0, 0.0, 0.0)), v3(half, 3.0f32 + half, 0.0))
+    skin_pose(m.bones, move_, Solid { place: V3 {} }, mut work[0..work.len()])
+    assert gltf_test_near(work[10].put(v3(1.0, 0.0, 0.0)), v3(half, 3.0f32 + half, 0.0))
 }
 
 test "a turn taken out of a matrix is the turn that was put in" {
@@ -78,7 +78,7 @@ test "damaged glTF files are refused or read, but never end the program" {
             let m = ModelFile.read(file.view_of()) catch { _ => ModelFile {} }
             if m.parts.len() == 0 { refused += 1 } else {
                 let work: Vec<SkinMatrix> = Vec.filled(skin_room(m.bones), SkinMatrix {})
-                skin_pose(m.bones, Mover.new(), mut work[0..work.len()])
+                skin_pose(m.bones, Mover.new(), Solid { place: V3 {} }, mut work[0..work.len()])
             }
         }
         file[at] = was
@@ -106,4 +106,47 @@ test "round shapes hold what they should, so none has a hole or is inside out" {
     }
     let ground = Mesh.heights(2.0, 2.0, 3u32, [0.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32])
     assert ground.corners[4].y == 1.0f32 && ground.corners[4].ny == 1.0f32 && ground.order.len() == 24
+}
+
+test "corners have their own colours and melt into other shapes, also in an animation" {
+    let text = gltf_test_file().to_str()?
+    text = text.replace("\"JOINTS_0\":2", "\"COLOR_0\":0,\"JOINTS_0\":2").replace("\"indices\":1}]", "\"indices\":1,\"targets\":[{\"POSITION\":0}]}],\"extras\":{\"targetNames\":[\"Big\"]},\"weights\":[0.25]")
+    text = text.replace("\"path\":\"rotation\"}}]", "\"path\":\"rotation\"}},{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"weights\"}}]").replace("\"output\":5}]", "\"output\":5},{\"input\":4,\"output\":4}]")
+    let m = ModelFile.read(std.bytes.of_str(text))?
+    assert m.bones.melts.len() == 1 && m.bones.melts[0] == "Big" && m.parts[0].melts.len() == 1 && m.parts[0].mesh.corners[1].tint == tint(1.0, 0.0, 0.0)
+    let (move_, strong): (Mover, Vec<f32>) = (Mover.new(), [])
+    skin_melts(m.bones, move_, mut strong)
+    assert strong[0] == 0.25f32
+    // Its strength goes from 0.5 to 1.5 there, as the times of the other row do.
+    move_.play(Motion { n: 0u32, long: 1.0 }, 0.0)
+    move_.step(0.5)
+    skin_melts(m.bones, move_, mut strong)
+    assert (strong[0] - 1.0f32).abs() < 0.001f32
+}
+
+test "arms play one thing while the legs play another, and a foot is heard once in each round" {
+    let m = person()
+    let (walk, wave) = (Motion { n: 1u32, long: m.bones.motions[1].long }, Motion { n: 3u32, long: m.bones.motions[3].long })
+    let (arm, leg) = (person_bone(m, "Hand.R").to_u64(), person_bone(m, "Foot.R").to_u64())
+    let row: Vec<f32> = Vec.filled(m.bones.knots.len(), 0.0f32)
+    for name in ["Arm.R", "Fore.R", "Hand.R"] { row[person_bone(m, name).to_u64()] = 1.0 }
+    m.bones.parts.push(row)
+    let (a, b): (Vec<SkinMatrix>, Vec<SkinMatrix>) = (Vec.filled(skin_room(m.bones), SkinMatrix {}), Vec.filled(skin_room(m.bones), SkinMatrix {}))
+    let (one, two) = (Mover.new(), Mover.new())
+    one.play(walk, 0.0)
+    two.play(walk, 0.0)
+    two.play_on(BodyPart { n: 1u32 }, wave, 0.1)
+    let taps: u64 = 0
+    for _ in 0u64..306 { one.step(0.01); two.step(0.01); if two.passed(walk, 0.3) { taps += 1 } }
+    let place = Solid { place: v3(5.0, 0.0, 0.0), spin: Spin.around(v3(0.0, 1.0, 0.0), 1.0) }
+    skin_pose(m.bones, one, place, mut a[0..a.len()])
+    skin_pose(m.bones, two, place, mut b[0..b.len()])
+    assert taps == 3 && gltf_test_near(a[leg].place(), b[leg].place()) && b[arm].place().y > a[arm].place().y + 0.6f32
+    // A hand that reaches gets there, and arms do not grow.
+    let goal = place.place.plus(place.spin.turn(v3(-0.4, 1.3, 0.3)))
+    two.reach(Hook { bone: arm.to_u32() }, goal)
+    skin_pose(m.bones, two, place, mut b[0..b.len()])
+    assert gltf_test_near(place.place.plus(place.spin.turn(b[arm].place())), goal)
+    let fore = person_bone(m, "Fore.R").to_u64()
+    assert (b[arm].place().minus(b[fore].place()).long() - a[arm].place().minus(a[fore].place()).long()).abs() < 0.0005f32
 }

@@ -1,0 +1,121 @@
+/// Heads that look at a place, hands that reach for one, and feet that stand on the ground, whatever the animation does. Said for each picture, after `Mover.step`:
+///
+///     let head = g.hook(man, "Head", games.v3(0.0, 1.7, 0.1))        // the eyes, as the model stands at rest
+///     let hand = g.hook(man, "Hand.R", games.v3(-0.7, 1.4, 0.0))     // the palm
+///     let foot = g.hook(man, "Foot.L", games.v3(0.1, 0.0, 0.0))      // the sole
+///
+///     m.step(g.step)
+///     m.look(head, cat, 0.8)                                         // 0.8 of the way there. Never farther round than 1.2 radians, or what is given as the last number
+///     m.reach(hand, door_knob)                                       // arm and forearm bend as they must. `bend: V3` says where the elbow is to point
+///     m.stand(foot, place, way)                                      // on a slope or a step that looks to `way`
+///     g.show_moving(man, m, place, spin, size)
+///
+/// Places are those of the world. The model looks along z, as glTF has it; for one that does not, give the hook another `spin`. For arms and legs it counts which bone is whose parent:
+/// the two above the hand bend, so a hook on a finger would not do.
+namespace games
+
+@derive(Copy, Eq)
+enum ReachKind { Look, Reach, Stand }
+
+@derive(Copy)
+struct MoverReach { kind: ReachKind = .Look, hook: Hook = Hook {}, goal: V3 = V3 {}, share: f32 = 1.0, most: f32 = 1.2, side: V3 = V3 {} }
+
+priv fn mover_reach(mut m: Mover, r: MoverReach) {
+    if r.share <= 0.0f32 || r.hook.bone == NO_BONE || m.reach_count >= 6 { return }
+    m.reaches[m.reach_count] = r
+    m.reach_count += 1
+}
+
+/// Turns a bone so that what sits on the hook looks at a place. `most`: never farther round than so many radians.
+pub fn Mover.look(mut m: Mover, head: Hook, at: V3, share: f32 = 1.0, most: f32 = 1.2) { mover_reach(mut m, MoverReach { kind: .Look, hook: head, goal: at, share, most }) }
+/// Bends the two bones above the hook's so that it comes to a place, or as near as they are long. `bend`: where elbow or knee point to. Without it they bend as they do already.
+pub fn Mover.reach(mut m: Mover, hand: Hook, at: V3, share: f32 = 1.0, bend: V3 = V3 {}) { mover_reach(mut m, MoverReach { kind: .Reach, hook: hand, goal: at, share, side: bend }) }
+/// The same for a foot, which lies flat on ground that looks to `way`.
+pub fn Mover.stand(mut m: Mover, foot: Hook, at: V3, way: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }, share: f32 = 1.0) { mover_reach(mut m, MoverReach { kind: .Stand, hook: foot, goal: at, share, side: way }) }
+
+/// The shortest turn from one direction to another.
+pub fn Spin.between(from: V3, to: V3) -> Spin {
+    let (a, b) = (from.unit(), to.unit())
+    let same = a.dot(b)
+    // Right about: any way round.
+    if same < -0.9999f32 { return Spin.around(hull_sides(a).0, std.f32.PI) }
+    let c = a.cross(b)
+    hull_spin_unit(Spin { x: c.x, y: c.y, z: c.z, w: 1.0f32 + same })
+}
+
+/// A part of a turn, the short way round.
+priv fn skin_share(q: Spin, share: f32) -> Spin { let v = hull_spin_way(q); let long = v.long(); if long < 0.00001f32 { Spin {} } else { Spin.around(v, long * share) } }
+
+/// Turns a knot around a place of the model, and all that hangs on it.
+priv fn skin_turn_at(b: Bones, mut work: [SkinMatrix], k: u64, turn: Spin) {
+    let at = work[k].place()
+    let one = v3(1.0, 1.0, 1.0)
+    let new = SkinMatrix.of(at.minus(turn.turn(at)), turn, one).after(work[k])
+    let parent = b.knots[k].parent
+    let n = b.knots.len()
+    work[n + k] = if parent == NO_BONE { new } else { work[parent.to_u64()].back().after(new) }
+    // Parents come first, so one walk is enough.
+    for i in k..b.knots.len() { let p = b.knots[i].parent; if p == NO_BONE { if i == k { work[i] = work[n + i] } } else { work[i] = work[p.to_u64()].after(work[n + i]) } }
+}
+
+priv fn skin_reaches(b: Bones, m: Mover, thing: Solid, mut work: [SkinMatrix]) {
+    let into = SkinMatrix.of(thing.place, thing.spin, thing.size).back()
+    let back = hull_back(thing.spin)
+    for i in 0..m.reach_count {
+        let r = m.reaches[i]
+        let k = r.hook.bone.to_u64()
+        if k >= b.knots.len() { continue }
+        let goal = into.put(r.goal)
+        if r.kind == .Look {
+            let ahead = r.hook.spin.then(work[k].spin()).turn(v3(0.0, 0.0, 1.0))
+            let way = goal.minus(work[k].put(r.hook.place))
+            if way.dot(way) < 0.0000001f32 { continue }
+            let turn = Spin.between(ahead, way)
+            let angle = hull_spin_way(turn).long()
+            let share = if angle > r.most { r.most / angle } else { 1.0f32 }
+            skin_turn_at(b, mut work, k, skin_share(turn, share * r.share))
+            continue
+        }
+        let low = b.knots[k].parent
+        if low == NO_BONE { continue }
+        let high = b.knots[low.to_u64()].parent
+        if high == NO_BONE { continue }
+        let was = work[k].spin()
+        skin_bend(b, mut work, high.to_u64(), low.to_u64(), k, r, goal, back.turn(r.side))
+        if r.kind == .Stand {
+            // The foot keeps the turn that the animation gave it, also a lifted heel, and leans with the ground.
+            let lean = Spin.between(v3(0.0, 1.0, 0.0), back.turn(r.side))
+            let turn = hull_back(work[k].spin()).then(was.then(lean))
+            skin_turn_at(b, mut work, k, skin_share(turn, r.share))
+            // The sole goes back to where it belongs after the turn.
+            skin_bend(b, mut work, high.to_u64(), low.to_u64(), k, MoverReach { kind: .Reach, share: 1.0, ..r }, goal, V3 {})
+        }
+    }
+}
+
+/// Bends two bones so that the hook on the third comes to `goal`.
+priv fn skin_bend(b: Bones, mut work: [SkinMatrix], high: u64, low: u64, k: u64, r: MoverReach, goal: V3, side: V3) {
+    let (top, knee, tip) = (work[high].place(), work[low].place(), work[k].put(r.hook.place))
+    let to = tip.plus(goal.minus(tip).times(r.share))
+    let (one, two) = (knee.minus(top).long(), tip.minus(knee).long())
+    let line = to.minus(top)
+    if one < 0.00001f32 || two < 0.00001f32 || line.dot(line) < 0.0000000001f32 { return }
+    let far = hull_limit(line.long(), (one - two).abs() + (one + two) * 0.001f32, (one + two) * 0.9995f32)
+    let n = line.unit()
+    // Where the knee points: as it is told, or as it does now.
+    let out = if r.kind == .Reach && side.dot(side) > 0.0f32 { side } else { knee.minus(top) }
+    if out.minus(n.times(out.dot(n))).long() < one * 0.001f32 || !(r.kind == .Reach && side.dot(side) > 0.0f32) {
+        // Seen from the line between hip and foot as they are, which turns to the new line.
+        let was = tip.minus(top).unit()
+        let bent = knee.minus(top)
+        bent = bent.minus(was.times(bent.dot(was)))
+        out = Spin.between(was, n).turn(if bent.long() > one * 0.001f32 { bent } else { hull_sides(was).0 })
+    }
+    out = out.minus(n.times(out.dot(n))).unit()
+    let along = (one * one - two * two + far * far) / (2.0f32 * far)
+    let up = std.f32.sqrt(std.num.max(one * one - along * along, 0.0f32))
+    let bend = n.times(along).plus(out.times(up))
+    skin_turn_at(b, mut work, high, Spin.between(knee.minus(top), bend))
+    let (mid, end) = (work[low].place(), work[k].put(r.hook.place))
+    skin_turn_at(b, mut work, low, Spin.between(end.minus(mid), top.plus(n.times(far)).minus(mid)))
+}

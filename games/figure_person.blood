@@ -1,0 +1,186 @@
+/// A simple person, made in code, to try a game with before there is a real one: 1.75 metres tall, stands, walks, runs, waves, carries, nods, smiles and blinks.
+///
+///     let man = g.add_model(games.person(games.Clothes { shirt: games.tint(0.8, 0.3, 0.2) }))
+///     let (stand, walk, run) = (g.motion(man, "Stand"), g.motion(man, "Walk"), g.motion(man, "Run"))
+///     m.play_mix(walk, run, (pace - 1.4f32) / 2.1f32)                    // walks at 1.4 metres a second, runs at 3.5
+///
+/// Bones: Hips, Chest, Head, and Arm, Fore, Hand, Leg, Shin, Foot, each with `.L` and `.R` behind it. Animations: Stand, Walk, Run, Wave (right arm), Carry (both arms), Nod (to be added),
+/// Fall (arms and legs in the air). Other shapes: Smile, Open, Blink. The feet are at 0, and it looks along z as models from files do.
+namespace games
+
+@derive(Copy)
+pub struct Clothes {
+    pub skin: u32 = 0xff93bce6
+    pub hair: u32 = 0xff24384a
+    pub shirt: u32 = 0xffb4783c
+    pub trousers: u32 = 0xff5a4038
+    pub shoes: u32 = 0xff202428
+}
+
+priv const PERSON_HIP: f32 = 0.93
+priv const PERSON_KNEE: f32 = 0.50
+priv const PERSON_ANKLE: f32 = 0.085
+
+pub fn person(c: Clothes = Clothes {}) -> ModelFile {
+    let m = ModelFile {}
+    let paint = m.add_paint(ModelPaint { rough: 0.75, metal: 0.0 })
+    let face = m.add_paint(ModelPaint { rough: 0.5, metal: 0.0 })
+    let hips = m.add_bone("Hips", "", v3(0.0, 0.95, 0.0))
+    let chest = m.add_bone("Chest", "Hips", v3(0.0, 1.08, 0.0))
+    let head = m.add_bone("Head", "Chest", v3(0.0, 1.47, 0.0))
+    m.add_limb(hips, Mesh.limb(v3(0.0, 1.0, 0.0), v3(0.0, 0.93, 0.0), 0.115, 0.125, c.trousers).placed(V3 {}, Spin {}, v3(1.28, 1.0, 0.95)), paint)
+    m.add_limb(chest, Mesh.limb(v3(0.0, 1.35, 0.0), v3(0.0, 1.06, 0.0), 0.13, 0.115, c.shirt).placed(V3 {}, Spin {}, v3(1.32, 1.0, 0.9)), paint)
+    m.add_limb(chest, Mesh.limb(v3(-0.13, 1.405, 0.0), v3(0.13, 1.405, 0.0), 0.068, 0.068, c.shirt), paint)
+    m.add_limb(chest, Mesh.limb(v3(0.0, 1.42, 0.0), v3(0.0, 1.53, 0.012), 0.052, 0.048, c.skin), paint)
+    m.add_limb(head, Mesh.ball(0.1, 14u32).placed(v3(0.0, 1.635, 0.012), Spin {}, v3(0.92, 1.18, 1.03), c.skin), paint)
+    // The hair is a somewhat larger ball, tipped back.
+    m.add_limb(head, Mesh.ball(0.107, 14u32).placed(v3(0.0, 1.662, -0.014), Spin.around(v3(1.0, 0.0, 0.0), -0.3), v3(0.93, 1.04, 0.98), c.hair), paint)
+    m.add_limb(head, Mesh.ball(0.016, 6u32).placed(v3(0.0, 1.625, 0.117), Spin {}, v3(0.8, 1.2, 1.0), c.skin), paint)
+    for x in [-0.036f32, 0.036f32] {
+        m.add_limb(head, Mesh.ball(0.0125, 8u32).placed(v3(x, 1.652, 0.1), Spin {}, v3(1.0, 1.25, 0.7), 0xff181818), face)
+        m.add_limb(head, Mesh.ball(0.02, 6u32).placed(v3(x * 2.55f32, 1.632, 0.0), Spin {}, v3(0.5, 1.3, 1.0), c.skin), paint)
+    }
+    // Long enough in pieces to bend: the rings of the ball lie across the mouth.
+    m.add_limb(head, Mesh.ball(0.03, 16u32).placed(v3(0.0, 1.577, 0.0985), Spin.around(v3(0.0, 0.0, 1.0), 1.5707964), v3(0.16, 1.0, 0.18), 0xff3a3f9a), face)
+    m.add_melt("Smile", face) { p => if p.y < 1.62f32 { v3(p.x * 1.25f32, p.y + p.x * p.x * 14.0f32 - 0.004f32, p.z - p.x * p.x * 5.0f32) } else { p } }
+    m.add_melt("Open", face) { p => if p.y < 1.62f32 { v3(p.x * 0.75f32, 1.572f32 + (p.y - 1.577f32) * 5.0f32, p.z) } else { p } }
+    m.add_melt("Blink", face) { p => if p.y > 1.62f32 { v3(p.x, 1.652f32 + (p.y - 1.652f32) * 0.12f32, p.z) } else { p } }
+    for right in [false, true] {
+        let (s, e) = (if right { -1.0f32 } else { 1.0f32 }, if right { "R" } else { "L" })
+        let (shoulder, elbow, wrist) = (v3(s * 0.185f32, 1.405, 0.0), v3(s * 0.205f32, 1.13, -0.005), v3(s * 0.21f32, 0.885, 0.01))
+        let arm = m.add_bone("Arm.$e", "Chest", shoulder)
+        let fore = m.add_bone("Fore.$e", "Arm.$e", elbow)
+        let hand = m.add_bone("Hand.$e", "Fore.$e", wrist)
+        m.add_limb(arm, Mesh.limb(shoulder, elbow, 0.055, 0.043, c.shirt), paint)
+        m.add_limb(fore, Mesh.limb(elbow, wrist, 0.041, 0.031, c.skin), paint)
+        m.add_limb(hand, Mesh.ball(0.04, 8u32).placed(wrist.plus(v3(0.0, -0.055, 0.004)), Spin {}, v3(0.55, 1.45, 0.95), c.skin), paint)
+        m.add_limb(hand, Mesh.limb(wrist.plus(v3(0.0, -0.025, 0.02)), wrist.plus(v3(0.0, -0.06, 0.047)), 0.013, 0.011, c.skin), paint)
+        let (hip, knee, ankle) = (v3(s * 0.088f32, PERSON_HIP, 0.0), v3(s * 0.09f32, PERSON_KNEE, 0.0), v3(s * 0.09f32, PERSON_ANKLE, 0.0))
+        let leg = m.add_bone("Leg.$e", "Hips", hip)
+        let shin = m.add_bone("Shin.$e", "Leg.$e", knee)
+        let foot = m.add_bone("Foot.$e", "Shin.$e", ankle)
+        m.add_limb(leg, Mesh.limb(hip, knee, 0.085, 0.06, c.trousers), paint)
+        m.add_limb(shin, Mesh.limb(knee, ankle, 0.058, 0.042, c.trousers), paint)
+        m.add_limb(foot, Mesh.limb(v3(s * 0.09f32, 0.052, -0.035), v3(s * 0.1f32, 0.04, 0.13), 0.052, 0.04, c.shoes), paint)
+    }
+    person_goes(mut m, "Stand", .Stand)
+    person_goes(mut m, "Walk", .Walk)
+    person_goes(mut m, "Run", .Run)
+    person_arms(mut m)
+    m
+}
+
+@derive(Copy, Eq)
+priv enum PersonGait { Stand, Walk, Run }
+
+priv fn person_x(a: f32) -> Spin { Spin.around(v3(1.0, 0.0, 0.0), a) }
+
+/// How the thigh, the knee and the foot are bent, `at` from 0 to 1 from one touch of this foot to the next.
+priv fn person_leg(gait: PersonGait, at: f32) -> (f32, f32, f32) {
+    let a = at * std.f32.TAU
+    let (s, c) = std.f32.sin_cos(a)
+    if gait == .Stand { return (0.02, 0.05, -0.03) }
+    let run = gait == .Run
+    let up = std.num.max(-s, 0.0f32)
+    // Forward at the touch, back at the end of the stand, and the knee bends most just after the foot has left the ground.
+    let thigh = if run { 0.18f32 + 0.62f32 * c } else { 0.04f32 + 0.42f32 * c }
+    let early = std.num.max(-std.f32.sin(a - 0.5f32), 0.0f32)
+    let knee = if run { 0.35f32 + 1.45f32 * up * (0.6f32 + 0.4f32 * early) } else { 0.12f32 + 0.95f32 * up * (0.5f32 + 0.5f32 * early) }
+    // Flat on the ground, the heel comes up at the end, and the toes a little before the touch.
+    let push = std.num.max(-c, 0.0f32) * std.num.max(-c, 0.0f32)
+    let ready = std.num.max(c, 0.0f32) * std.num.max(c, 0.0f32) * std.num.max(c, 0.0f32)
+    (thigh, knee, thigh - knee + (if run { 0.55f32 } else { 0.5f32 }) * push - 0.2f32 * ready)
+}
+
+/// How far below the hip the lowest part of a shoe is.
+priv fn person_deep(leg: (f32, f32, f32)) -> f32 {
+    let (thigh, knee, foot) = leg
+    let shin = thigh - knee
+    let ankle = std.f32.cos(thigh) * (PERSON_HIP - PERSON_KNEE) + std.f32.cos(shin) * (PERSON_KNEE - PERSON_ANKLE)
+    // How far the toes point down.
+    let tip = foot - shin
+    let (s, c) = std.f32.sin_cos(tip)
+    ankle + std.num.max(c * 0.045f32 + s * 0.13f32 + 0.04f32, c * 0.033f32 - s * 0.035f32 + 0.052f32)
+}
+
+priv fn person_goes(mut m: ModelFile, name: str, gait: PersonGait) {
+    let motion = m.add_motion(name)
+    let long: f32 = match gait { .Stand => 4.0, .Walk => 1.02, .Run => 0.66 }
+    let (run, stand) = (gait == .Run, gait == .Stand)
+    let up = v3(0.0, 1.0, 0.0)
+    let out = v3(0.0, 0.0, 1.0)
+    let (hips, sway, chest, head): (Vec<(f32, V3)>, Vec<(f32, Spin)>, Vec<(f32, Spin)>, Vec<(f32, Spin)>) = ([], [], [], [])
+    let count: u32 = 24
+    for i in 0u32..count + 1u32 {
+        let part = (i % count).to_f32() / count.to_f32()
+        let (t, a) = (long * i.to_f32() / count.to_f32(), part * std.f32.TAU)
+        let (s, c) = std.f32.sin_cos(a)
+        if stand {
+            // Breathing, and the weight goes a little from one leg to the other.
+            hips.push((t, v3(0.0, person_deep(person_leg(gait, 0.0)) - PERSON_HIP, 0.0)))
+            sway.push((t, Spin.around(up, 0.02f32 * s)))
+            chest.push((t, person_x(0.02f32 + 0.012f32 * std.f32.sin(a * 2.0f32))))
+            head.push((t, Spin.around(up, 0.06f32 * s).then(person_x(-0.015f32 * std.f32.sin(a * 2.0f32)))))
+            continue
+        }
+        let deep = std.num.max(person_deep(person_leg(gait, part)), person_deep(person_leg(gait, std.f32.rem_euclid(part + 0.5f32, 1.0)))) - PERSON_HIP
+        // Running, both feet leave the ground for a moment.
+        let high = if run { std.num.max(deep, -0.085f32 - 0.05f32 * std.f32.cos(a * 2.0f32 - 1.6f32)) } else { deep }
+        hips.push((t, v3(-0.012f32 * s, high, 0.0)))
+        sway.push((t, Spin.around(up, (if run { -0.12f32 } else { -0.09f32 }) * c).then(person_x(if run { 0.1f32 } else { 0.0f32 }))))
+        chest.push((t, Spin.around(up, (if run { 0.3f32 } else { 0.17f32 }) * c).then(person_x(if run { 0.12f32 } else { 0.035f32 }))))
+        head.push((t, Spin.around(up, (if run { -0.18f32 } else { -0.08f32 }) * c).then(person_x(if run { -0.16f32 } else { -0.02f32 }))))
+    }
+    m.add_places(motion, person_bone(m, "Hips"), hips.view_of())
+    m.add_turns(motion, person_bone(m, "Hips"), sway.view_of())
+    m.add_turns(motion, person_bone(m, "Chest"), chest.view_of())
+    m.add_turns(motion, person_bone(m, "Head"), head.view_of())
+    for right in [false, true] {
+        let (side, e, shift) = (if right { -1.0f32 } else { 1.0f32 }, if right { "R" } else { "L" }, if right { 0.5f32 } else { 0.0f32 })
+        let (leg, shin, foot, arm, fore): (Vec<(f32, Spin)>, Vec<(f32, Spin)>, Vec<(f32, Spin)>, Vec<(f32, Spin)>, Vec<(f32, Spin)>) = ([], [], [], [], [])
+        for i in 0u32..count + 1u32 {
+            let (t, part) = (long * i.to_f32() / count.to_f32(), std.f32.rem_euclid((i % count).to_f32() / count.to_f32() + shift, 1.0))
+            let (thigh, knee, sole) = person_leg(gait, part)
+            let c = std.f32.cos(part * std.f32.TAU)
+            leg.push((t, person_x(-thigh)))
+            shin.push((t, person_x(knee)))
+            foot.push((t, person_x(sole)))
+            // The arm goes against the leg of its side.
+            let (swing, bend, wide) = if stand { (0.0f32, 0.18f32, 0.09f32) } else if run { (0.75f32 * c + 0.2f32, 1.5f32 - 0.25f32 * c, 0.16f32) } else { (0.42f32 * c + 0.04f32, 0.3f32 - 0.18f32 * c, 0.09f32) }
+            arm.push((t, person_x(swing).then(Spin.around(out, side * wide))))
+            fore.push((t, person_x(-bend)))
+        }
+        m.add_turns(motion, person_bone(m, "Leg.$e"), leg.view_of())
+        m.add_turns(motion, person_bone(m, "Shin.$e"), shin.view_of())
+        m.add_turns(motion, person_bone(m, "Foot.$e"), foot.view_of())
+        m.add_turns(motion, person_bone(m, "Arm.$e"), arm.view_of())
+        m.add_turns(motion, person_bone(m, "Fore.$e"), fore.view_of())
+    }
+}
+
+priv fn person_bone(m: ModelFile, name: str) -> u32 { (m.bones.names.find_index { n => n == name } ?? 0).to_u32() }
+
+priv fn person_arms(mut m: ModelFile) {
+    let out = v3(0.0, 0.0, 1.0)
+    let wave = m.add_motion("Wave")
+    let up = Spin.around(out, -2.35)
+    m.add_turns(wave, person_bone(m, "Arm.R"), [(0.0f32, up), (0.8f32, up)])
+    let (left, right) = (Spin.around(out, -0.75), Spin.around(out, 0.15))
+    m.add_turns(wave, person_bone(m, "Fore.R"), [(0.0f32, left), (0.4f32, right), (0.8f32, left)])
+    m.add_turns(wave, person_bone(m, "Hand.R"), [(0.0f32, Spin.around(out, 0.3)), (0.4f32, Spin.around(out, -0.3)), (0.8f32, Spin.around(out, 0.3))])
+    let carry = m.add_motion("Carry")
+    for (e, side) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let hold = person_x(-0.62).then(Spin.around(v3(0.0, 1.0, 0.0), -side * 0.12f32))
+        m.add_turns(carry, person_bone(m, "Arm.$e"), [(0.0f32, hold), (1.0f32, hold)])
+        m.add_turns(carry, person_bone(m, "Fore.$e"), [(0.0f32, person_x(-0.95)), (1.0f32, person_x(-0.95))])
+    }
+    let nod = m.add_motion("Nod")
+    m.add_turns(nod, person_bone(m, "Head"), [(0.0f32, Spin {}), (0.18f32, person_x(0.3)), (0.36f32, Spin {}), (0.54f32, person_x(0.22)), (0.75f32, Spin {})])
+    let fall = m.add_motion("Fall")
+    for (e, side) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let (a, b) = (Spin.around(out, side * 1.9f32), Spin.around(out, side * 2.4f32))
+        m.add_turns(fall, person_bone(m, "Arm.$e"), [(0.0f32, a), (0.2f32, b), (0.4f32, a)])
+        m.add_turns(fall, person_bone(m, "Leg.$e"), [(0.0f32, person_x(-0.5f32 - side * 0.3f32)), (0.2f32, person_x(-0.5f32 + side * 0.3f32)), (0.4f32, person_x(-0.5f32 - side * 0.3f32))])
+        m.add_turns(fall, person_bone(m, "Shin.$e"), [(0.0f32, person_x(0.9)), (0.4f32, person_x(0.9))])
+    }
+}
