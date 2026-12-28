@@ -1,0 +1,148 @@
+/// A way around walls: the list of corners somebody goes to, one after the other. On tile maps it comes from `games/path_map.blood`, in 3D from `games/path_ground.blood`,
+/// and a crowd that keeps apart is in `games/path_crowd.blood`.
+///
+///     let way = map.find(x, y, goal_x, goal_y)          // 2D
+///     let (dx, dy) = way.steer(x, y)                    // where to go now: length 1, or 0, 0 when it is there
+///
+///     let way = ground.find(from, to)                   // 3D
+///     let ahead = way.step(place)                       // the same as a V3 that lies flat
+namespace games
+
+pub struct PathWay {
+    /// Every corner, the last one is the goal. In 2D `z` is 0.
+    pub points: Vec<V3> = []
+    /// The corner it goes to now.
+    pub next: u64 = 0
+    /// False when the goal cannot be reached. The way then ends as near to it as one can get, and is empty when it begins there already.
+    pub whole: bool = false
+    priv flat: bool = false
+}
+
+/// Nothing is left to go.
+pub fn PathWay.over(w: PathWay) -> bool { w.next >= w.points.len() }
+
+/// Metres, or dots of the page, from here to the end.
+pub fn PathWay.left(w: PathWay, place: V3) -> f32 {
+    let (sum, at): (f32, V3) = (0.0, place)
+    for i in w.next..w.points.len() { sum += w.points[i].minus(at).long(); at = w.points[i] }
+    sum
+}
+
+/// The direction to go in now, of length 1 and lying flat. A corner counts as reached when it is nearer than `close`. All 0 once it is there.
+pub fn PathWay.step(mut w: PathWay, place: V3, close: f32 = 0.2) -> V3 {
+    while w.next < w.points.len() {
+        let way = w.points[w.next].minus(place)
+        if !w.flat { way.y = 0.0 }
+        // One that was pushed past a corner does not turn back for it.
+        let last = w.next + 1 == w.points.len()
+        let past = if last || w.next == 0 { false } else {
+            let along = w.points[w.next].minus(w.points[w.next - 1])
+            if !w.flat { along.y = 0.0 }
+            way.dot(along) < 0.0f32 && way.long() < close * 3.0f32
+        }
+        if way.long() > close && !past { return way.unit() }
+        w.next += 1
+    }
+    V3 {}
+}
+
+/// The same on a page. `close` is in the measure of the page.
+pub fn PathWay.steer(mut w: PathWay, x: f32, y: f32, close: f32 = 4.0) -> (f32, f32) { let d = w.step(v3(x, y, 0.0), close); (d.x, d.y) }
+
+/// Round corners in place of sharp ones, by at most `cut` to each side, wherever the short cut is free.
+priv fn path_round(line: [V3], cut: f32, free: |V3, V3| -> bool) -> Vec<V3> {
+    let out: Vec<V3> = []
+    for i in 0..line.len() {
+        if i == 0 || i + 1 == line.len() || cut <= 0.0f32 { out.push(line[i]); continue }
+        let p = line[i]
+        let (back, on) = (line[i - 1].minus(p), line[i + 1].minus(p))
+        let (la, lb) = (back.long(), on.long())
+        // Half of each side at most, as the other half belongs to the next corner.
+        let far = std.num.min(cut, std.num.min(la, lb) * 0.5f32)
+        if far < cut * 0.1f32 || back.dot(on) < -0.995f32 * la * lb { out.push(p); continue }
+        let (a, b) = (p.plus(back.times(far / la)), p.plus(on.times(far / lb)))
+        if !free(a, b) { out.push(p); continue }
+        for k in 0u32..5u32 {
+            let t = k.to_f32() / 4.0f32
+            let s = 1.0f32 - t
+            out.push(a.times(s * s).plus(p.times(2.0f32 * s * t)).plus(b.times(t * t)))
+        }
+    }
+    out
+}
+
+/// The search itself: which place comes next, cheapest first. It keeps its memory from one search to the next.
+priv struct PathSearch {
+    cost: Vec<f32> = []
+    from: Vec<u32> = []
+    /// Twice the number of the search that saw a place last, and one more when it is done with it.
+    seen: Vec<u32> = []
+    now: u32 = 0
+    heap: Vec<PathOpen> = []
+}
+@derive(Copy)
+priv struct PathOpen { rank: f32, n: u32 }
+
+priv const PATH_NONE: u32 = 0xffffffff
+
+priv fn path_begin(mut s: PathSearch, count: u64) {
+    if s.seen.len() != count || s.now > 0x7ffffff0u32 {
+        s.seen.clear()
+        s.cost.clear()
+        s.from.clear()
+        for _ in 0..count { s.seen.push(0u32); s.cost.push(0.0f32); s.from.push(PATH_NONE) }
+        s.now = 0
+    }
+    s.now += 2u32
+    s.heap.clear()
+}
+
+/// Notes that a place can be reached for `cost`. `left` is the least it can take from there to the goal.
+priv fn path_open(mut s: PathSearch, n: u32, from: u32, cost: f32, left: f32) {
+    let i = n.to_u64()
+    if s.seen[i] == s.now + 1u32 || (s.seen[i] == s.now && s.cost[i] <= cost) { return }
+    s.seen[i] = s.now
+    s.cost[i] = cost
+    s.from[i] = from
+    let one = PathOpen { rank: cost + left, n }
+    s.heap.push(one)
+    let at = s.heap.len() - 1
+    while at > 0 {
+        let up = (at - 1) / 2
+        if s.heap[up].rank <= one.rank { break }
+        s.heap[at] = s.heap[up]
+        at = up
+    }
+    s.heap[at] = one
+}
+
+/// The best place that was not looked at yet, which counts as looked at from now on.
+priv fn path_take(mut s: PathSearch) -> Option<u32> {
+    while s.heap.len() > 0 {
+        let top = s.heap[0]
+        let last = s.heap[s.heap.len() - 1]
+        s.heap.truncate(s.heap.len() - 1)
+        let count = s.heap.len()
+        let at: u64 = 0
+        while at * 2 + 1 < count {
+            let low = at * 2 + 1
+            if low + 1 < count && s.heap[low + 1].rank < s.heap[low].rank { low += 1 }
+            if s.heap[low].rank >= last.rank { break }
+            s.heap[at] = s.heap[low]
+            at = low
+        }
+        if count > 0 { s.heap[at] = last }
+        let i = top.n.to_u64()
+        if s.seen[i] == s.now { s.seen[i] = s.now + 1u32; return .Some(top.n) }
+    }
+    .None
+}
+
+/// From the start to `n`, in the order one goes.
+priv fn path_back(s: PathSearch, n: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = n
+    while at != PATH_NONE { out.push(at); at = s.from[at.to_u64()] }
+    out.reverse()
+    out
+}

@@ -1,0 +1,182 @@
+/// Ways over the ground of `games/path_ground.blood`, around everything that blocks them now.
+namespace games
+
+/// Whether somebody may stand there.
+@inline
+priv fn path_good(s: PathSpot) -> bool { s.island != 0u32 && s.shut == 0u32 }
+
+priv fn path_place(p: PathGround, n: u32) -> V3 {
+    let s = p.spots[n.to_u64()]
+    let o = s.column.to_u64()
+    v3(p.left + ((o % p.cols).to_f32() + 0.5f32) * p.how.cell, s.mid, p.back + ((o / p.cols).to_f32() + 0.5f32) * p.how.cell)
+}
+
+/// The free spot nearest to a place, at most `reach` metres off. With `island` only on that one.
+priv fn path_near(p: PathGround, at: V3, reach: f32, island: u32 = 0) -> Option<u32> {
+    if p.spots.len() == 0 { return .None }
+    let cell = p.how.cell
+    let (c, r) = (std.f32.floor((at.x - p.left) / cell).to_i64(), std.f32.floor((at.z - p.back) / cell).to_i64())
+    let (best, found): (f32, u32) = (reach * reach, PATH_NONE)
+    let rings = (reach / cell).to_i64() + 1i64
+    for ring in 0i64..rings + 1i64 {
+        // Everything farther out is farther away than what was found.
+        let least = (ring.to_f32() - 1.0f32) * cell
+        if found != PATH_NONE && least > 0.0f32 && least * least > best { break }
+        for dz in -ring..ring + 1i64 {
+            let whole = dz == -ring || dz == ring
+            let dx = -ring
+            while dx <= ring {
+                let (x, z) = (c + dx, r + dz)
+                dx += if whole || ring == 0i64 { 1i64 } else { ring * 2i64 }
+                if x < 0i64 || z < 0i64 || x.to_u64() >= p.cols || z.to_u64() >= p.rows { continue }
+                let o = z.to_u64() * p.cols + x.to_u64()
+                for i in p.firsts[o]..p.firsts[o + 1] {
+                    let s = p.spots[i.to_u64()]
+                    if !path_good(s) || (island != 0u32 && s.island != island) { continue }
+                    let d = path_place(p, i).minus(at)
+                    if d.dot(d) < best { best = d.dot(d); found = i }
+                }
+            }
+        }
+    }
+    if found == PATH_NONE { .None } else { .Some(found) }
+}
+
+/// The nearest place where somebody can stand.
+pub fn PathGround.nearest(p: PathGround, at: V3, reach: f32 = 3.0) -> Option<V3> { if path_near(p, at, reach) is .Some(n) { .Some(path_place(p, n)) } else { .None } }
+
+/// The way from one place to another. When that cannot be reached, `whole` is false and the way ends as near to it as one gets.
+pub fn PathGround.find(mut p: PathGround, from: V3, to: V3) -> PathWay {
+    let way = PathWay {}
+    let .Some(start) = path_near(p, from, 3.0) else { return way }
+    let island = p.spots[start.to_u64()].island
+    let .Some(meant) = path_near(p, to, 3.0) else { return way }
+    let goal = meant
+    if p.spots[meant.to_u64()].island != island {
+        // No way leads there. As far as it goes then.
+        let .Some(other) = path_near(p, to, 30.0, island) else { return way }
+        goal = other
+    }
+    let end = path_place(p, goal)
+    let search = PathSearch {}
+    std.mem.swap(mut p.search, mut search)
+    path_begin(mut search, p.spots.len())
+    let least = path_place(p, start).minus(end).long()
+    path_open(mut search, start, PATH_NONE, 0.0, least)
+    let (best, there) = (start, false)
+    let cell = p.how.cell
+    while path_take(mut search) is .Some(n) {
+        let left = path_place(p, n).minus(end).long()
+        if left < least { least = left; best = n }
+        if n == goal { there = true; break }
+        let (s, cost) = (p.spots[n.to_u64()], search.cost[n.to_u64()])
+        for k in 0u64..4 {
+            let m = s.next[k]
+            if m == PATH_NONE { continue }
+            let q = p.spots[m.to_u64()]
+            if !path_good(q) { continue }
+            let up = q.mid - s.mid
+            path_open(mut search, m, n, cost + std.f32.sqrt(cell * cell + up * up) + path_shy(p, q), path_place(p, m).minus(end).long())
+            // Slanting, when both ways around the corner are free.
+            for side in if k < 2 { [2u64, 3u64] } else { [0u64, 1u64] } {
+                if k >= 2 { break }
+                let (one, two) = (q.next[side], s.next[side])
+                if one == PATH_NONE || two == PATH_NONE || !path_good(p.spots[two.to_u64()]) || p.spots[two.to_u64()].next[k] != one { continue }
+                let o = p.spots[one.to_u64()]
+                if !path_good(o) { continue }
+                let rise = o.mid - s.mid
+                path_open(mut search, one, n, cost + std.f32.sqrt(cell * cell * 2.0f32 + rise * rise) + path_shy(p, o), path_place(p, one).minus(end).long())
+            }
+        }
+    }
+    let spots = path_back(search, best)
+    std.mem.swap(mut p.search, mut search)
+    way.whole = there && goal == meant
+    let line: Vec<V3> = [path_place(p, start)]
+    let at: u64 = 0
+    let from_spot = start
+    while at + 1 < spots.len() {
+        let next = at + 1
+        while next + 1 < spots.len() && path_walk(p, from_spot, line[line.len() - 1], path_place(p, spots[next + 1])) == spots[next + 1] { next += 1 }
+        line.push(path_place(p, spots[next]))
+        from_spot = spots[next]
+        at = next
+    }
+    // Some corners were only needed because of the one before.
+    let i: u64 = 1
+    while i + 1 < line.len() {
+        if path_sees(p, line[i - 1], line[i + 1]) { for k in i..line.len() - 1 { line[k] = line[k + 1] }; line.truncate(line.len() - 1) } else { i += 1 }
+    }
+    // To the very place, when one can stand there.
+    if way.whole && line.len() > 0 && end.minus(to).long() < cell { line[line.len() - 1] = v3(to.x, end.y, to.z) }
+    way.points = path_round(line.view_of(), p.how.wide * 2.0f32) { a, b => path_sees(p, a, b) }
+    if way.points.len() > 1 { way.next = 1 }
+    way
+}
+
+/// A little dearer beside walls, so that a way goes through the middle where there is room.
+@inline
+priv fn path_shy(p: PathGround, s: PathSpot) -> f32 { if s.edge < p.how.wide * 2.0f32 { (p.how.wide * 2.0f32 - s.edge) / p.how.wide * p.how.cell * 0.4f32 } else { 0.0f32 } }
+
+/// Goes straight from a spot to a place, from square to square, as long as that is possible. Gives the last spot it came to.
+priv fn path_walk(p: PathGround, start: u32, from: V3, to: V3) -> u32 {
+    let cell = p.how.cell
+    let (ax, az, bx, bz) = ((from.x - p.left) / cell, (from.z - p.back) / cell, (to.x - p.left) / cell, (to.z - p.back) / cell)
+    let (dx, dz) = (bx - ax, bz - az)
+    let (c, r) = (std.f32.floor(ax), std.f32.floor(az))
+    let next_c = if dx.abs() < 0.00001f32 { 1000000.0f32 } else { (c + (if dx > 0.0f32 { 1.0f32 } else { 0.0f32 }) - ax) / dx }
+    let next_r = if dz.abs() < 0.00001f32 { 1000000.0f32 } else { (r + (if dz > 0.0f32 { 1.0f32 } else { 0.0f32 }) - az) / dz }
+    let (each_c, each_r) = (if dx.abs() < 0.00001f32 { 0.0f32 } else { (1.0f32 / dx).abs() }, if dz.abs() < 0.00001f32 { 0.0f32 } else { (1.0f32 / dz).abs() })
+    let at = start
+    while std.num.min(next_c, next_r) < 1.0f32 {
+        let k = if next_c < next_r { next_c += each_c; if dx > 0.0f32 { 1u64 } else { 0u64 } } else { next_r += each_r; if dz > 0.0f32 { 3u64 } else { 2u64 } }
+        let n = p.spots[at.to_u64()].next[k]
+        if n == PATH_NONE || !path_good(p.spots[n.to_u64()]) { return at }
+        at = n
+    }
+    at
+}
+
+/// The spot right under a place, free or not.
+priv fn path_under(p: PathGround, at: V3) -> Option<u32> {
+    let (c, r) = ((at.x - p.left) / p.how.cell, (at.z - p.back) / p.how.cell)
+    if c < 0.0f32 || r < 0.0f32 || c >= p.cols.to_f32() || r >= p.rows.to_f32() || p.spots.len() == 0 { return .None }
+    let o = r.to_u64() * p.cols + c.to_u64()
+    let (best, found) = (p.how.climb + p.how.cell, PATH_NONE)
+    for i in p.firsts[o]..p.firsts[o + 1] { let d = (p.spots[i.to_u64()].mid - at.y).abs(); if d < best { best = d; found = i } }
+    if found == PATH_NONE { .None } else { .Some(found) }
+}
+
+/// Whether one can walk straight from one place to another.
+priv fn path_sees(p: PathGround, a: V3, b: V3) -> bool {
+    let (.Some(from), .Some(to)) = (path_under(p, a), path_under(p, b)) else { return false }
+    path_good(p.spots[from.to_u64()]) && path_walk(p, from, a, b) == to
+}
+
+pub fn PathGround.sees(p: PathGround, from: V3, to: V3) -> bool { path_sees(p, from, to) }
+
+/// Whether what is left of a way is still free.
+pub fn PathGround.clear_way(p: PathGround, way: PathWay, place: V3) -> bool {
+    let at = place
+    for i in way.next..way.points.len() { if !path_sees(p, at, way.points[i]) { return false }; at = way.points[i] }
+    true
+}
+
+/// Where somebody ends who goes from one place straight to another: walls and edges stop him, and he slides along them. The height is that of the ground.
+pub fn PathGround.slide(p: PathGround, from: V3, to: V3) -> V3 {
+    let .Some(start) = path_under(p, from) else { return to }
+    if !path_good(p.spots[start.to_u64()]) {
+        // Something was put on top of him: he may go wherever he comes out.
+        if path_under(p, to) is .Some(n) { return v3(to.x, p.spots[n.to_u64()].mid, to.z) }
+        return from
+    }
+    let last = start
+    for goal in [to, v3(to.x, to.y, from.z), v3(from.x, to.y, to.z)] {
+        let end = path_walk(p, start, from, goal)
+        let here = path_place(p, end)
+        let half = p.how.cell * 0.5001f32
+        if (goal.x - here.x).abs() <= half && (goal.z - here.z).abs() <= half { return v3(goal.x, p.spots[end.to_u64()].mid, goal.z) }
+        last = end
+    }
+    from
+}

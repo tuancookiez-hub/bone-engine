@@ -1,0 +1,225 @@
+/// Ways on tile maps, in four or eight directions, with ground that is slower than other ground.
+///
+///     let map = games.PathMap.of(tiles) { tile => if tile == WALL { 0.0 } else if tile == MUD { 3.0 } else { 1.0 } }    // what a tile costs; 0 is closed
+///     map.diagonal = false                                       // only right, left, up and down
+///     let way = map.find(x, y, goal_x, goal_y)                   // places in the world
+///     while g.next() { let (dx, dy) = way.steer(x, y); x += dx * 90.0f32 * g.step; y += dy * 90.0f32 * g.step }
+///
+/// For a hundred who all want to go to the same place, one map of directions costs less than a hundred ways:
+///
+///     map.flow([(hero_x, hero_y)])                               // again whenever the hero has moved to another tile
+///     let (dx, dy) = map.toward(foe_x, foe_y)
+///
+/// A door that shuts: `map.set(col, row, 0.0)`, then `find` again. `map.clear_way(way, x, y)` tells whether that is needed.
+namespace games
+
+pub struct PathMap {
+    pub cols: u64
+    pub rows: u64
+    pub wide: f32
+    pub high: f32
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// What each tile costs, row by row. 1 is the least that is allowed for open ones, 0 is closed.
+    pub costs: Vec<f32>
+    /// Also slanting, but never between two walls that touch with their corners.
+    pub diagonal: bool = true
+    /// Goes straight across open ground instead of from tile to tile. Turned off, the way keeps to the middle of tiles.
+    pub straight: bool = true
+    /// Half the width of who walks, in the measure of the page, so that short cuts keep off the walls.
+    pub thick: f32 = 0.0
+    priv search: PathSearch = PathSearch {}
+    /// For `toward`: how far it is from each tile.
+    priv far: Vec<f32> = []
+}
+
+pub fn PathMap.new(cols: u64, rows: u64, wide: f32 = 1.0, high: f32 = 1.0) -> PathMap { PathMap { cols, rows, wide, high, costs: Vec.filled(cols * rows, 1.0f32) } }
+
+/// From a map of tiles. The marks for mirrored tiles are taken off before you are asked.
+pub fn PathMap.of(t: Tiles, cost: |u32| -> f32) -> PathMap {
+    let m = PathMap { cols: t.cols, rows: t.rows, wide: t.wide, high: t.high, x: t.x, y: t.y, costs: Vec.with_capacity(t.cells.len()), thick: std.num.min(t.wide, t.high) * 0.3f32 }
+    for c in t.cells { m.costs.push(cost(c & 0x1fffffffu32)) }
+    m
+}
+
+pub fn PathMap.set(mut m: PathMap, col: u64, row: u64, cost: f32) { if col < m.cols && row < m.rows { m.costs[row * m.cols + col] = cost } }
+pub fn PathMap.cost(m: PathMap, col: u64, row: u64) -> f32 { if col < m.cols && row < m.rows { m.costs[row * m.cols + col] } else { 0.0 } }
+
+/// The middle of a tile.
+pub fn PathMap.middle(m: PathMap, n: u32) -> V3 {
+    let i = n.to_u64()
+    v3(m.x + ((i % m.cols).to_f32() + 0.5f32) * m.wide, m.y + ((i / m.cols).to_f32() + 0.5f32) * m.high, 0.0)
+}
+
+/// The tile there, or the nearest one of the map.
+priv fn path_map_tile(m: PathMap, x: f32, y: f32) -> u32 { (column(y, m.y, m.high, m.rows) * m.cols + column(x, m.x, m.wide, m.cols)).to_u32() }
+
+/// The open tile nearest to a closed one, at most eight tiles off.
+priv fn path_map_open(m: PathMap, n: u32) -> u32 {
+    let i = n.to_u64()
+    if m.costs[i] > 0.0f32 { return n }
+    let (col, row) = ((i % m.cols).to_i64(), (i / m.cols).to_i64())
+    let (best, at) = (1000000i64, n)
+    for dy in -8i64..9i64 { for dx in -8i64..9i64 {
+        let (c, r) = (col + dx, row + dy)
+        if c < 0i64 || r < 0i64 || c.to_u64() >= m.cols || r.to_u64() >= m.rows { continue }
+        let k = r.to_u64() * m.cols + c.to_u64()
+        if m.costs[k] > 0.0f32 && dx * dx + dy * dy < best { best = dx * dx + dy * dy; at = k.to_u32() }
+    } }
+    at
+}
+
+/// All tiles one can go to from `n`: which, and how many tiles far that is.
+priv fn path_map_near(m: PathMap, n: u32, mut out: Vec<(u32, f32)>) {
+    out.clear()
+    let i = n.to_u64()
+    let (col, row) = (i % m.cols, i / m.cols)
+    let (left, right) = (col > 0 && m.costs[i - 1] > 0.0f32, col + 1 < m.cols && m.costs[i + 1] > 0.0f32)
+    let (up, down) = (row > 0 && m.costs[i - m.cols] > 0.0f32, row + 1 < m.rows && m.costs[i + m.cols] > 0.0f32)
+    if left { out.push((n - 1u32, 1.0f32)) }
+    if right { out.push((n + 1u32, 1.0f32)) }
+    if up { out.push(((i - m.cols).to_u32(), 1.0f32)) }
+    if down { out.push(((i + m.cols).to_u32(), 1.0f32)) }
+    if !m.diagonal { return }
+    for (one, two, dc, dr) in [(left, up, false, false), (right, up, true, false), (left, down, false, true), (right, down, true, true)] {
+        if !one || !two { continue }
+        let beside = if dr { i + m.cols } else { i - m.cols }
+        let k = if dc { beside + 1 } else { beside - 1 }
+        if m.costs[k] > 0.0f32 { out.push((k.to_u32(), 1.4142135f32)) }
+    }
+}
+
+/// The least number of tiles between two, when nothing is in the way.
+priv fn path_map_left(m: PathMap, n: u32, goal: u32) -> f32 {
+    let (a, b) = (n.to_u64(), goal.to_u64())
+    let (dx, dy) = (((a % m.cols).to_f32() - (b % m.cols).to_f32()).abs(), ((a / m.cols).to_f32() - (b / m.cols).to_f32()).abs())
+    if !m.diagonal { return dx + dy }
+    if dx > dy { dx + dy * 0.4142135f32 } else { dy + dx * 0.4142135f32 }
+}
+
+/// A way from one place in the world to another. When the goal is closed, it leads to the open tile beside it.
+pub fn PathMap.find(mut m: PathMap, x: f32, y: f32, to_x: f32, to_y: f32) -> PathWay {
+    let way = PathWay { flat: true }
+    if m.costs.len() == 0 { return way }
+    let start = path_map_open(m, path_map_tile(m, x, y))
+    let wished = path_map_tile(m, to_x, to_y)
+    let goal = path_map_open(m, wished)
+    let search = PathSearch {}
+    std.mem.swap(mut m.search, mut search)
+    path_begin(mut search, m.costs.len())
+    path_open(mut search, start, PATH_NONE, 0.0, path_map_left(m, start, goal))
+    let near: Vec<(u32, f32)> = []
+    let (best, least) = (start, path_map_left(m, start, goal))
+    while path_take(mut search) is .Some(n) {
+        let left = path_map_left(m, n, goal)
+        if left < least { least = left; best = n }
+        if n == goal { way.whole = true; break }
+        path_map_near(m, n, mut near)
+        let (cost, own) = (search.cost[n.to_u64()], m.costs[n.to_u64()])
+        // Half of the step lies on each of the two.
+        for (k, far) in near { path_open(mut search, k, n, cost + far * (own + m.costs[k.to_u64()]) * 0.5f32, path_map_left(m, k, goal)) }
+    }
+    let line: Vec<V3> = [v3(x, y, 0.0)]
+    let tiles = path_back(search, best)
+    // Which of the corners can be left out: from each one straight on to the farthest that is seen from it.
+    let at: u64 = 0
+    while at + 1 < tiles.len() {
+        let to = at + 1
+        if m.straight {
+            let from = line[line.len() - 1]
+            while to + 1 < tiles.len() && path_map_free(m, from, m.middle(tiles[to + 1]), true) { to += 1 }
+        } else {
+            let turn = tiles[to].to_i64() - tiles[at].to_i64()
+            while to + 1 < tiles.len() && tiles[to + 1].to_i64() - tiles[to].to_i64() == turn { to += 1 }
+        }
+        line.push(m.middle(tiles[to]))
+        at = to
+    }
+    m.search = search
+    // On the last tile to the very place that was meant.
+    if way.whole && goal == wished { if line.len() > 1 { line.truncate(line.len() - 1) }; line.push(v3(to_x, to_y, 0.0)) }
+    way.points = if m.straight { path_round(line.view_of(), std.num.min(m.wide, m.high) * 0.6f32) { a, b => path_map_free(m, a, b, false) } } else { line }
+    way.next = 1
+    way
+}
+
+/// Whether one can go straight from one place to another without touching a closed tile. With `even` it must cost the same all the way, or a short cut would lead through mud.
+priv fn path_map_free(m: PathMap, a: V3, b: V3, even: bool) -> bool {
+    let way = b.minus(a)
+    let long = way.long()
+    if long <= 0.0f32 { return true }
+    let side = v3(-way.y / long * m.thick, way.x / long * m.thick, 0.0)
+    let cost = m.costs[path_map_tile(m, a.x, a.y).to_u64()]
+    path_map_ray(m, a.plus(side), b.plus(side), cost, even) && (m.thick <= 0.0f32 || path_map_ray(m, a.minus(side), b.minus(side), cost, even))
+}
+
+/// Every tile that a line passes.
+priv fn path_map_ray(m: PathMap, a: V3, b: V3, cost: f32, even: bool) -> bool {
+    let (ax, ay, bx, by) = ((a.x - m.x) / m.wide, (a.y - m.y) / m.high, (b.x - m.x) / m.wide, (b.y - m.y) / m.high)
+    let (dx, dy) = (bx - ax, by - ay)
+    let (c, r) = (std.f32.floor(ax).to_i64(), std.f32.floor(ay).to_i64())
+    let (tc, tr) = (std.f32.floor(bx).to_i64(), std.f32.floor(by).to_i64())
+    let (sc, sr) = (if dx < 0.0f32 { -1i64 } else { 1i64 }, if dy < 0.0f32 { -1i64 } else { 1i64 })
+    // Which part of the line is over when it comes to the next column, and to the next row.
+    let next_c = if dx == 0.0f32 { 1000000.0f32 } else { ((c + (if dx > 0.0f32 { 1i64 } else { 0i64 })).to_f32() - ax) / dx }
+    let next_r = if dy == 0.0f32 { 1000000.0f32 } else { ((r + (if dy > 0.0f32 { 1i64 } else { 0i64 })).to_f32() - ay) / dy }
+    let (each_c, each_r) = (if dx == 0.0f32 { 0.0f32 } else { (1.0f32 / dx).abs() }, if dy == 0.0f32 { 0.0f32 } else { (1.0f32 / dy).abs() })
+    for _ in 0..m.cols + m.rows + 4 {
+        if c < 0i64 || r < 0i64 || c.to_u64() >= m.cols || r.to_u64() >= m.rows { return false }
+        let here = m.costs[r.to_u64() * m.cols + c.to_u64()]
+        if here <= 0.0f32 || (even && here != cost) { return false }
+        if c == tc && r == tr { return true }
+        if std.num.min(next_c, next_r) > 1.0f32 { return true }
+        if next_c < next_r { c += sc; next_c += each_c } else { r += sr; next_r += each_r }
+    }
+    true
+}
+
+/// Whether what is left of a way is still free. Ask it after a tile was closed, or now and then.
+pub fn PathMap.clear_way(m: PathMap, way: PathWay, x: f32, y: f32) -> bool {
+    let at = v3(x, y, 0.0)
+    for i in way.next..way.points.len() { if !path_map_ray(m, at, way.points[i], 0.0, false) { return false }; at = way.points[i] }
+    true
+}
+
+/// Works out for every tile how far it is to the nearest of these places, for `toward`.
+pub fn PathMap.flow(mut m: PathMap, goals: [(f32, f32)]) {
+    let count = m.costs.len()
+    m.far.clear()
+    for _ in 0..count { m.far.push(-1.0f32) }
+    if count == 0 { return }
+    let search = PathSearch {}
+    std.mem.swap(mut m.search, mut search)
+    path_begin(mut search, count)
+    for (x, y) in goals { path_open(mut search, path_map_open(m, path_map_tile(m, x, y)), PATH_NONE, 0.0, 0.0) }
+    let near: Vec<(u32, f32)> = []
+    while path_take(mut search) is .Some(n) {
+        let (cost, own) = (search.cost[n.to_u64()], m.costs[n.to_u64()])
+        m.far[n.to_u64()] = cost
+        path_map_near(m, n, mut near)
+        for (k, far) in near { path_open(mut search, k, n, cost + far * (own + m.costs[k.to_u64()]) * 0.5f32, 0.0) }
+    }
+    m.search = search
+}
+
+/// The direction to the goals of the last `flow`, of length 1. 0, 0 on the goal's own tile, and where no way leads to it.
+pub fn PathMap.toward(m: PathMap, x: f32, y: f32) -> (f32, f32) {
+    if m.far.len() != m.costs.len() || m.costs.len() == 0 { return (0.0, 0.0) }
+    let n = path_map_open(m, path_map_tile(m, x, y))
+    let (best, at) = (m.far[n.to_u64()], n)
+    if best < 0.0f32 { return (0.0, 0.0) }
+    let (i, cols) = (n.to_u64(), m.cols)
+    let (col, row) = (i % cols, i / cols)
+    for (dc, dr) in [(-1i64, 0i64), (1i64, 0i64), (0i64, -1i64), (0i64, 1i64), (-1i64, -1i64), (1i64, -1i64), (-1i64, 1i64), (1i64, 1i64)] {
+        if !m.diagonal && dc != 0i64 && dr != 0i64 { continue }
+        let (c, r) = (col.to_i64() + dc, row.to_i64() + dr)
+        if c < 0i64 || r < 0i64 || c.to_u64() >= cols || r.to_u64() >= m.rows { continue }
+        // Not through the gap between two walls.
+        if m.costs[row * cols + c.to_u64()] <= 0.0f32 || m.costs[r.to_u64() * cols + col] <= 0.0f32 { continue }
+        let far = m.far[r.to_u64() * cols + c.to_u64()]
+        if far >= 0.0f32 && far < best { best = far; at = (r.to_u64() * cols + c.to_u64()).to_u32() }
+    }
+    if at == n { return (0.0, 0.0) }
+    let d = m.middle(at).minus(v3(x, y, 0.0)).unit()
+    (d.x, d.y)
+}
