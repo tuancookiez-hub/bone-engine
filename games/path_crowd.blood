@@ -33,15 +33,15 @@ pub struct PathWalker {
     /// The goal cannot be reached. He goes as near to it as he can.
     pub lost: bool = false
     /// The next corners of his way. When there were more, he asks again at the last one.
-    priv corners: [V3; 12] = [V3 {}; 12]
-    priv count: u64 = 0
-    priv next: u64 = 0
-    priv more: bool = false
-    priv asks: bool = false
-    priv want: V3 = V3 {}
+    corners: [V3; 12] = [V3 {}; 12]
+    count: u64 = 0
+    next: u64 = 0
+    more: bool = false
+    asks: bool = false
+    want: V3 = V3 {}
     /// Seconds until he looks again whether his way is free, and for how long he has not got on.
-    priv look: f32 = 0.0
-    priv stuck: f32 = 0.0
+    look: f32 = 0.0
+    stuck: f32 = 0.0
 }
 
 pub struct PathCrowd {

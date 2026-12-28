@@ -1,0 +1,65 @@
+/// A crowd that finds its way through a yard: around walls and each other, through doors that open and shut, and over the stairs when both are shut. Some carry crates with their arms while
+/// their legs walk, one waves. L: the next language. `example_ways shot FILE.bmp SECONDS`.
+namespace example_ways
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let g = games.Game.start("Ways")
+        g.space.shadow_reach = 40.0
+        let w = g.words("words", ["en", "de", "ru"])
+        let up = games.v3(0.0, 1.0, 0.0)
+        let one = games.v3(1.0, 1.0, 1.0)
+        let floor = g.model(games.Mesh.floor(120.0, 120.0))
+        let cube = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+        let shirts = [games.tint(0.75, 0.25, 0.2), games.tint(0.9, 0.65, 0.2), games.tint(0.25, 0.5, 0.35), games.tint(0.25, 0.4, 0.7), games.tint(0.55, 0.35, 0.6), games.tint(0.85, 0.82, 0.75)]
+        let (men, arms): (Vec<games.Figure>, Vec<[games.BodyPart; 2]>) = ([], [])
+        for s in shirts {
+            let man = g.add_model(games.person(games.Clothes { shirt: s }))
+            men.push(man)
+            arms.push([g.body_part(man, "Arm.L"), g.body_part(man, "Arm.R")])
+        }
+        let man = men[0]
+        let (stand, walk, run, wave, carry) = (g.motion(man, "Stand"), g.motion(man, "Walk"), g.motion(man, "Run"), g.motion(man, "Wave"), g.motion(man, "Carry"))
+        let y = Yard.new()
+        let clock = games.Clock.new(60.0)
+        while g.next() {
+            clock.add(g.step)
+            while clock.due() { y.step(clock.size) }
+            if g.pressed(0x4Cu32) { w.other() }
+
+            g.solid(floor, games.Solid { place: games.v3(0.0, -0.01, 0.0), tint: games.tint(0.5, 0.6, 0.45), kind: games.made(0.95) })
+            g.solid(cube, games.Solid { place: games.v3(0.0, -0.05, 0.0), size: games.v3(25.0, 0.1, 17.0), tint: games.tint(0.72, 0.68, 0.6), kind: games.made(0.95) })
+            for b in y.blocks { g.solid(cube, games.Solid { place: b.place, size: b.size, tint: b.tint, kind: games.made(0.85) }) }
+            for d in y.doors { g.solid(cube, games.Solid { place: d.place.plus(games.v3(d.open * 2.15f32, 0.0, 0.22)), size: games.v3(2.3, 2.1, 0.12), tint: games.tint(0.2, 0.45, 0.6), kind: games.made(0.5) }) }
+            // The pile and what was brought.
+            for i in 0u64..5 { g.solid(cube, crate(games.v3(-11.1f32 + (i % 3).to_f32() * 0.5f32, 1.12f32 + (i / 3).to_f32() * 0.42f32, -6.8))) }
+            for i in 0..std.num.min(y.brought.to_u64(), 12) { g.solid(cube, crate(games.v3(9.7f32 + (i % 3).to_f32() * 0.5f32, 1.12f32 + (i / 6).to_f32() * 0.42f32, 6.35f32 + (i % 6 / 3).to_f32() * 0.5f32))) }
+
+            let moving: i64 = 0
+            for i in 0..y.people.len() {
+                let p = y.people[i]
+                let .Some(k) = y.crowd.list.get(p.who) else { continue }
+                let m = p.m
+                if k.pace > 0.25f32 { m.play_mix(walk, run, (k.pace - 1.4f32) / 2.1f32); m.pace = std.num.max(k.pace, 0.6f32) / std.num.max(1.4f32, std.num.min(k.pace, 3.5f32)); moving += 1i64 } else { m.play(stand, 0.25); m.pace = 1.0 }
+                for a in arms[p.look] { if p.load { m.play_on(a, carry, 0.25) } else if i != 1 || a.n == arms[p.look][0].n { m.leave(a, 0.3) } }
+                // One greets all the others.
+                if i == 1 { m.play_on(arms[p.look][1], wave, 0.3) }
+                m.step(g.step)
+                y.people[i].m = m
+                // Models look along z, walkers along -z.
+                let spin = games.Spin.around(up, k.face + 3.1415927f32)
+                g.show_moving(men[p.look], m, k.place, spin, one)
+                if p.load { g.solid(cube, games.Solid { spin, ..crate(k.place.plus(spin.turn(games.v3(0.0, 1.12, 0.42)))) }) }
+            }
+            g.space.eye = games.Eye.at(games.v3(-7.5, 14.5, 17.5), games.v3(-0.3, 0.0, 0.6))
+            g.write(w.say("title"), 40.0, 28.0, size: 30.0)
+            g.write(w.count("walking", moving), 40.0, 72.0, size: 20.0)
+            g.write(w.count("crates", y.brought), 40.0, 100.0, size: 20.0)
+            g.write(w.say_with("language", [("key", "L")]), 40.0, 672.0, size: 18.0)
+            g.show()
+        }
+    } }
+    0u8
+}
+
+fn crate(place: games.V3) -> games.Solid { games.Solid { place, size: games.v3(0.42, 0.4, 0.42), tint: games.tint(0.85, 0.6, 0.32), kind: games.made(0.8) } }

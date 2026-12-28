@@ -11,7 +11,7 @@
 ///     w.say_with("hello", [("name", "Ada")])
 ///     w.count("coins", 3)                                                // the right plural for each language, {n} written as people there write numbers
 ///     w.number(1234.5, 1u32)                                             // 1,234.5 or 1.234,5 or 1 234,5
-///     w.choose("de")                                                     // `w.now` is the language, `w.list()` all of them
+///     w.choose("de")                                                     // `w.now` is the language, `w.list()` all of them, `w.other()` goes to the next
 ///
 /// A name that a language does not have is taken from the first one, and one that nobody has is shown as it is, so that it is seen. `w.missing()` lists what is still to be translated.
 ///
@@ -74,6 +74,9 @@ pub fn Words.choose(mut w: Words, name: str) -> bool {
     }
     false
 }
+
+/// The next language of the list, for a button.
+pub fn Words.other(mut w: Words) { if w.books.len() > 0 { w.at = (w.at + 1) % w.books.len(); w.now = w.books[w.at].name.clone() } }
 
 pub fn Words.list(w: Words) -> Vec<str> { let out: Vec<str> = []; for b in w.books { out.push(b.name.clone()) }; out }
 /// What the first language has and this one has not, plurals (`coins.one`) left out.

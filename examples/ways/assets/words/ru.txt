@@ -1,0 +1,8 @@
+title = Двор
+walking.one = {n} человек в пути
+walking.few = {n} человека в пути
+walking.many = {n} человек в пути
+crates.one = Принесён {n} ящик
+crates.few = Принесено {n} ящика
+crates.many = Принесено {n} ящиков
+language = {key}: English
