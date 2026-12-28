@@ -1,0 +1,108 @@
+/// Two who play together and collect coins.
+///
+///     example_together                         the host. Only this computer can join
+///     example_together join                    the second window
+///     example_together open                    the host for the whole network. Windows asks once whether that is allowed
+///     example_together join 192.168.1.20       from another computer
+///     example_together shot FILE.bmp SECONDS   both sides in one program, side by side, talking over the network all the same
+///
+/// WASD or the arrows walk.
+namespace example_together
+
+const PORT: u32 = 47811
+
+struct Looks { cube: games.Model, pillar: games.Model, coin: games.Model, men: Vec<games.Figure>, stand: games.Motion, walk: games.Motion, run: games.Motion }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let a = std.os.args()
+        // `shot FILE.bmp SECONDS host` and `... join` in two programs do the same without a window.
+        let first = if a.len() > 3 && a[0] == "shot" { a[3].clone() } else if a.len() > 0 { a[0].clone() } else { "" }
+        let g = games.Game.start(if first == "join" { "Together: the one who joins" } else { "Together: the host" })
+        g.space.shadow_reach = 70.0
+        let men: Vec<games.Figure> = []
+        for s in [games.tint(0.85, 0.35, 0.2), games.tint(0.2, 0.45, 0.75), games.tint(0.3, 0.6, 0.35), games.tint(0.85, 0.7, 0.25)] { men.push(g.add_model(games.person(games.Clothes { shirt: s }))) }
+        let looks = Looks {
+            cube: g.model(games.Mesh.box(1.0, 1.0, 1.0)), pillar: g.model(games.Mesh.cylinder(0.5, 1.6)), coin: g.model(games.Mesh.cylinder(0.24, 0.06)),
+            stand: g.motion(men[0], "Stand"), walk: g.motion(men[0], "Walk"), run: g.motion(men[0], "Run"), men,
+        }
+        let how = games.NetHow { game: 20261228u32, open: first == "open" }
+        let sides: Vec<Party> = []
+        if g.posing() && first == "shot" {
+            // Any free port, so that a game that runs already is not disturbed.
+            sides.push(Party.new(games.Net.host(0u32, how)))
+            let place = "127.0.0.1:${sides[0].net.port}"
+            sides.push(Party.new(games.Net.join(place, how)))
+        } else if first == "join" {
+            sides.push(Party.new(games.Net.join(if a.len() > 1 && !g.posing() { "${a[1]}:$PORT" } else { "127.0.0.1:$PORT" }, how)))
+        } else { sides.push(Party.new(games.Net.host(PORT, how))) }
+
+        let clock = games.Clock.new(60.0)
+        while g.next() {
+            // Pictures without a window come as fast as they can; two programs have to go by the same clock.
+            if g.posing() && first != "shot" { games.os_pause(16u32) }
+            clock.add(g.step)
+            for i in 0..sides.len() { sides[i].hear(g.time) }
+            while clock.due() { for i in 0..sides.len() { let m = if g.posing() { by_itself(sides[i], if first == "join" { 1 } else { i }) } else { by_hand(g) }; sides[i].step(m) } }
+            for i in 0..sides.len() { sides[i].tell(g.time) }
+
+            g.solid(looks.cube, games.Solid { place: games.v3(0.0, -0.6, 0.0), size: games.v3(200.0, 1.0, 200.0), tint: games.tint(0.42, 0.5, 0.42), kind: games.made(0.95) })
+            for i in 0..sides.len() {
+                let x = if sides.len() == 1 { 0.0f32 } else { i.to_f32() * 14.6f32 - 7.3f32 }
+                show(mut g, looks, mut sides[i], games.v3(x, 0.0, 0.0))
+                let left = if sides.len() == 1 { 40.0f32 } else { 40.0f32 + i.to_f32() * 640.0f32 }
+                let n = sides[i].net
+                let title = match n.state {
+                    .Hosting => "The host, ${sides[i].men.len()} playing"
+                    .Joining => "Looking for the host..."
+                    .Joined => "Player ${n.me.n + 1u32}, ${(n.ping(games.HOST) * 1000.0f32).round().to_u32()} ms there and back"
+                    _ => "Not together: ${n.why}"
+                }
+                g.write(title, left, 30.0, size: 24.0)
+                let line: f32 = 66.0
+                for m in sides[i].men { g.write("Player ${m.who.n + 1u32}: ${m.points}", left, line, size: 20.0, tint: if m.who == n.me { games.tint(1.0, 0.85, 0.4) } else { games.WHITE }); line += 28.0f32 }
+            }
+            g.space.eye = if sides.len() == 1 { games.Eye.at(games.v3(0.0, 9.5, 9.5), games.v3(0.0, 0.0, 0.4)) } else { games.Eye.at(games.v3(0.0, 17.0, 15.0), games.v3(0.0, 0.0, -0.4)) }
+            g.show()
+        }
+        for i in 0..sides.len() { sides[i].net.close() }
+    } }
+    0u8
+}
+
+fn on(g: games.Game, a: u32, b: u32) -> f32 { if g.held(a) || g.held(b) { 1.0 } else { 0.0 } }
+
+fn by_hand(g: games.Game) -> Move {
+    Move { x: on(g, games.KEY_D, games.KEY_RIGHT) - on(g, games.KEY_A, games.KEY_LEFT), z: on(g, games.KEY_S, games.KEY_DOWN) - on(g, games.KEY_W, games.KEY_UP) }
+}
+
+/// For the picture: each runs to a coin near him.
+fn by_itself(p: Party, side: u64) -> Move {
+    let .Some(i) = p.men.find_index({ m => m.who == p.net.me }) else { return Move {} }
+    let (at, best, far) = (p.men[i].place, games.V3 {}, 1000.0f32)
+    for c in 0..COINS { let d = p.coins[c].minus(at); if p.coins[c].y >= 0.0f32 && d.long() + (c % 2).to_f32() * (if side == 0 { 3.0f32 } else { -3.0f32 }) < far { far = d.long() + (c % 2).to_f32() * (if side == 0 { 3.0f32 } else { -3.0f32 }); best = d } }
+    if best.long() < 0.01f32 { return Move {} }
+    let d = best.unit()
+    // A little aside, so that nobody hangs on a pillar.
+    for (x, z) in PILLARS { let off = games.v3(x - at.x, 0.0, z - at.z); if off.long() < 1.1f32 && off.dot(d) > 0.3f32 { return Move { x: d.x * 0.3f32 - off.z, z: d.z * 0.3f32 + off.x } } }
+    Move { x: d.x, z: d.z }
+}
+
+/// The game as one side sees it.
+fn show(mut g: games.Game, looks: Looks, mut p: Party, at: games.V3) needs { games.Machine } {
+    g.solid(looks.cube, games.Solid { place: at.plus(games.v3(0.0, -0.05, 0.0)), size: games.v3(WIDE * 2.0f32 + 0.9f32, 0.1, DEEP * 2.0f32 + 0.9f32), tint: if p.hosts() { games.tint(0.78, 0.7, 0.58) } else { games.tint(0.62, 0.7, 0.78) }, kind: games.made(0.95) })
+    for (x, z) in PILLARS { g.solid(looks.pillar, games.Solid { place: at.plus(games.v3(x, 0.8, z)), tint: games.tint(0.6, 0.6, 0.64), kind: games.made(0.8) }) }
+    let t = g.time.to_f32()
+    for c in p.coins { if c.y >= 0.0f32 { g.solid(looks.coin, games.Solid { place: at.plus(c).plus(games.v3(0.0, 0.5, 0.0)), spin: games.Spin.around(games.v3(1.0, 0.0, 0.0), 1.5707964).then(games.Spin.around(games.v3(0.0, 1.0, 0.0), t * 2.5f32)), tint: games.tint(1.0, 0.76, 0.22), kind: games.made(0.35, 0.8) }) } }
+    p.soft.step(g.step)
+    for i in 0..p.men.len() {
+        // The host knows all places. A client knows his own, and the others' a tenth of a second ago.
+        let place = if p.hosts() { p.men[i].place } else if p.men[i].who == p.net.me { p.men[i].place.plus(p.soft.off) } else if p.men[i].track.count > 0 { p.men[i].track.at(p.net.time() - 0.1).0 } else { continue }
+        let way = place.minus(p.men[i].shown)
+        let pace = if g.step > 0.0f32 && way.long() < 1.0f32 { way.long() / g.step } else { 0.0f32 }
+        if pace > 0.4f32 { p.men[i].face = games.lerp_turn(p.men[i].face, std.f32.atan2(way.x, way.z), std.num.min(g.step * 12.0f32, 1.0f32)); p.men[i].m.play_mix(looks.walk, looks.run, (pace - 1.4f32) / 2.1f32) } else { p.men[i].m.play(looks.stand, 0.2) }
+        p.men[i].m.step(g.step)
+        p.men[i].shown = place
+        g.show_moving(looks.men[p.men[i].who.n.to_u64() % looks.men.len()], p.men[i].m, at.plus(place), games.Spin.around(games.v3(0.0, 1.0, 0.0), p.men[i].face), games.v3(1.0, 1.0, 1.0))
+    }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "example_together"
+    version: "0.1.0"
+    entry: "example_together.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "games", source: .Path { path: "../../games" }, allow_ffi: true }]
+}

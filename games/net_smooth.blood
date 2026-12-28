@@ -31,7 +31,7 @@ pub fn NetRead.moment(mut r: NetRead, now: f64) -> f64 {
 
 /// Where one thing was at the last moments. Copy, so it fits into `games.Parts`.
 @derive(Copy)
-pub struct NetTrack { priv times: [f64; 12] = [0.0; 12], priv places: [V3; 12] = [V3 {}; 12], priv spins: [Spin; 12] = [Spin {}; 12], pub count: u64 = 0 }
+pub struct NetTrack { times: [f64; 12] = [0.0; 12], places: [V3; 12] = [V3 {}; 12], spins: [Spin; 12] = [Spin {}; 12], pub count: u64 = 0 }
 
 /// News of a place. In any order: old ones are sorted in.
 pub fn NetTrack.put(mut t: NetTrack, time: f64, place: V3, spin: Spin = Spin {}) {
