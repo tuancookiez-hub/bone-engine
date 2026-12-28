@@ -1,0 +1,211 @@
+/// Cars, ready to drive: an engine, brakes, steering, springs and tyres that grip until they slide.
+///
+///     hulls.list.put(car, games.Hull.box(games.v3(0.0, 1.0, 0.0), games.v3(1.8, 0.6, 4.0), 1100.0))       // the body, looking along -z. A `hulls.group` does as well
+///     hulls.car(car, games.HullCar.four(1.6, 2.5, 0.34, -0.25))                                        // from wheel to wheel across and along, radius, how far below the middle the axles are
+///     while clock.due() { hulls.drive(car, gas, turn, brake); hulls.step(clock.size) }              // gas and turn from -1 to 1, brake from 0 to 1. Less gas than 0 goes backwards
+///     g.solid(body, hulls.seen(i, clock.rest()))
+///     for n in 0u64..4 { g.solid(wheel, hulls.wheel(car, n, clock.rest())) }                       // the axle of the wheel lies along x
+///
+/// Everything can be set: `games.HullCar { power: 200000.0, grip: 1.4, ..games.HullCar.four(...) }`, also each wheel, up to six. `hulls.cars.get(car)` tells `pace`, `gear` and `turning` for the sound of
+/// the engine, and for each wheel whether it `slides`, for smoke and marks. A wheel is felt as a thick ray, so it needs no body of its own. For wheels that are bodies see `HullJoint.wheel`.
+namespace games
+
+@derive(Copy)
+pub struct CarWheel {
+    /// Where its axle is when the car stands, as the body sees it.
+    pub place: V3 = V3 {}
+    pub radius: f32 = 0.34
+    /// How much of the steering it takes: 1 in front, 0 behind, -0.3 for one that steers against it.
+    pub steers: f32 = 0.0
+    pub drives: bool = true
+    /// Stopped by the hand brake.
+    pub holds: bool = false
+    /// From here on the engine writes: how far it is pressed up, how it is turned, whether it stands, on what, and whether it slides.
+    pub up: f32 = 0.0
+    pub turned: f32 = 0.0
+    pub stands: bool = false
+    pub on: Entity = NOBODY
+    pub slides: bool = false
+    /// Where it touches the ground.
+    pub touch: V3 = V3 {}
+}
+
+@derive(Copy)
+pub struct HullCar {
+    pub wheels: [CarWheel; 6] = [CarWheel {}; 6]
+    pub count: u64 = 4
+    /// The engine in watts, 736 for each horsepower, and the most it pushes at the start, in metres a second for each second.
+    pub power: f32 = 90000.0
+    pub pull: f32 = 6.0
+    /// The fastest it goes, and backwards.
+    pub top: f32 = 50.0
+    pub top_back: f32 = 9.0
+    /// How hard it brakes, in metres a second for each second.
+    pub brakes: f32 = 10.0
+    /// How well the tyres hold: 1 on a road, 0.3 on ice, 1.5 for racing.
+    pub grip: f32 = 1.1
+    /// How far the front wheels turn, in radians, and how much less of it at full speed.
+    pub steers: f32 = 0.6
+    pub calm: f32 = 0.75
+    /// How far the springs give to each side, how often they swing in a second, and how quickly that calms down.
+    pub travel: f32 = 0.16
+    pub stiff: f32 = 1.7
+    pub damp: f32 = 0.5
+    pub gears: u32 = 5
+    /// What the driver does, from `Hulls.drive`.
+    pub gas: f32 = 0.0
+    pub turn: f32 = 0.0
+    pub brake: f32 = 0.0
+    pub hand: bool = false
+    /// From here on the engine writes: metres a second forwards, the gear (0 backwards), how quickly the engine turns from 0 to 1, how far the wheels are turned.
+    pub pace: f32 = 0.0
+    pub gear: u32 = 1
+    pub turning: f32 = 0.0
+    pub steer: f32 = 0.0
+}
+
+/// Four wheels: `across` and `along` from one to the other, and their axles so high above the middle of the body (below: less than 0).
+pub fn HullCar.four(across: f32, along: f32, radius: f32, high: f32) -> HullCar {
+    let c = HullCar {}
+    for i in 0u64..4 {
+        let front = i < 2
+        c.wheels[i] = CarWheel { place: v3((if i % 2 == 0 { -0.5f32 } else { 0.5f32 }) * across, high, (if front { -0.5f32 } else { 0.5f32 }) * along), radius, steers: if front { 1.0 } else { 0.0 }, holds: !front }
+    }
+    c
+}
+
+/// Makes a car of a body.
+pub fn Hulls.car(mut w: Hulls, body: Entity, how: HullCar) { w.cars.put(body, how) }
+
+/// What the driver does. It goes on until something else is said.
+pub fn Hulls.drive(mut w: Hulls, car: Entity, gas: f32, turn: f32, brake: f32 = 0.0, hand: bool = false) {
+    let .Some(i) = w.cars.find(car) else { return }
+    let c = w.cars.items[i]
+    c.gas = hull_limit(gas, -1.0, 1.0)
+    c.turn = hull_limit(turn, -1.0, 1.0)
+    c.brake = hull_limit(brake, 0.0, 1.0)
+    c.hand = hand
+    w.cars.items[i] = c
+    if c.gas != 0.0f32 { w.wake(car) }
+}
+
+/// Where to draw a wheel whose axle lies along x.
+pub fn Hulls.wheel(w: Hulls, car: Entity, n: u64, rest: f32 = 1.0) -> Solid {
+    let (.Some(i), .Some(c)) = (w.list.find(car), w.cars.get(car)) else { return Solid { place: V3 {} } }
+    let (s, k) = (w.seen(i, rest), c.wheels[std.num.min(n, 5)])
+    let turn = Spin.around(v3(1.0, 0.0, 0.0), -k.turned).then(Spin.around(v3(0.0, 1.0, 0.0), -c.steer * k.steers))
+    Solid { place: s.place.plus(s.spin.turn(k.place.plus(v3(0.0, k.up, 0.0)))), spin: turn.then(s.spin) }
+}
+
+/// Springs, tyres and engine of all cars push for this step.
+priv fn hull_do_cars(mut w: Hulls, step: f32) {
+    if w.cars.len() == 0 { return }
+    let desk = HullDesk {}
+    std.mem.swap(mut w.desk, mut desk)
+    let i: u64 = 0
+    while i < w.cars.len() {
+        let e = w.cars.owners[i]
+        let .Some(at) = w.list.find(e) else { let _ = w.cars.take(e); continue }
+        let c = w.cars.items[i]
+        if w.lights[at].inverse > 0.0f32 { hull_do_car(mut w, mut desk, mut c, e, at, step); w.cars.items[i] = c }
+        i += 1
+    }
+    std.mem.swap(mut w.desk, mut desk)
+}
+
+priv fn hull_do_car(mut w: Hulls, mut desk: HullDesk, mut c: HullCar, e: Entity, at: u64, step: f32) {
+    let (h, core, l) = (w.list.items[at], w.cores[at], w.lights[at])
+    // All wheels go by how the car moved before any of them pushed, or the first would throw the others off.
+    let was = w.moves[at]
+    let (up, ahead) = (core.y, core.z.times(-1.0))
+    let count = std.num.min(c.count, 6)
+    let part = h.weight / count.to_f32()
+    let speed = w.moves[at].speed
+    c.pace = speed.dot(ahead)
+    // The wheel is turned as quickly as a hand can, and less far when the car is fast.
+    let most = c.steers * (1.0f32 - c.calm * std.num.min(c.pace.abs() / c.top, 1.0f32))
+    c.steer += hull_limit(c.turn * most - c.steer, -3.0f32 * step, 3.0f32 * step)
+    let drives: f32 = 0.0
+    for n in 0..count { if c.wheels[n].drives { drives += 1.0f32 } }
+    // Gas against the way it rolls is a brake first.
+    let against = c.gas * c.pace < 0.0f32 && c.pace.abs() > 1.0f32
+    let brake = if against { std.num.max(c.brake, c.gas.abs()) } else if c.gas == 0.0f32 && c.pace.abs() < 0.5f32 { std.num.max(c.brake, 0.4f32) } else { c.brake }
+    let engine: f32 = 0.0
+    if !against && c.gas != 0.0f32 && drives > 0.0f32 {
+        let top = if c.gas > 0.0f32 { c.top } else { c.top_back }
+        let left = 1.0f32 - (c.pace / top) * (c.pace / top)
+        engine = c.gas * std.num.min(c.pull * h.weight, c.power / std.num.max(c.pace.abs(), 1.0f32)) * std.num.max(left, 0.0f32) / drives
+    }
+    let one = c.top / c.gears.to_f32()
+    c.gear = if c.pace < -0.5f32 { 0u32 } else { std.num.min((c.pace.abs() / one).to_u32(), c.gears - 1u32) + 1u32 }
+    let low = if c.gear > 1u32 { (c.gear - 1u32).to_f32() * one } else { 0.0f32 }
+    let want = 0.12f32 + 0.88f32 * hull_limit((c.pace.abs() - low * 0.6f32) / (one + low * 0.4f32), 0.0, 1.0)
+    c.turning += (std.num.max(want, c.gas.abs() * 0.3f32) - c.turning) * std.num.min(step * 8.0f32, 1.0f32)
+    let swing = std.f32.TAU * c.stiff
+    for n in 0..count {
+        let k = c.wheels[n]
+        // From above, half as thick as the wheel, so that it feels a kerb a little before it is there.
+        let thick = k.radius * 0.5f32
+        let own = w.list.items[at].place.plus(hull_out(core.x, core.y, core.z, k.place))
+        let from = own.plus(up.times(c.travel))
+        let reach = c.travel * 2.0f32 + k.radius - thick
+        k.stands = false
+        k.slides = false
+        k.on = NOBODY
+        let hit = hull_do_cast(w, mut desk, Hull.ball(from, thick), up.times(-reach), h.meets, e)
+        if hit is .None {
+            k.up += hull_limit(-c.travel - k.up, -2.0f32 * step, 2.0f32 * step)
+            k.turned += (if brake > 0.5f32 { 0.0f32 } else { c.pace / k.radius }) * step
+            c.wheels[n] = k
+            continue
+        }
+        let .Some(f) = hit else { continue }
+        k.stands = true
+        k.on = f.who
+        k.touch = f.place
+        // 0 when the spring is all out.
+        let press = reach * (1.0f32 - f.part)
+        k.up = press - c.travel
+        let ground = w.list.find(f.who)
+        let under = if ground is .Some(g) { HullMove { speed: w.moves[g].speed, roll: w.moves[g].roll, spin: Spin {} } } else { HullMove { speed: V3 {}, roll: V3 {}, spin: Spin {} } }
+        let r = f.place.minus(core.at)
+        let rest = if ground is .Some(g) { f.place.minus(w.cores[g].at) } else { V3 {} }
+        let v = hull_speed_at(was, r).minus(hull_speed_at(under, rest)).plus(w.pull.times(h.pull * step))
+        // The spring, its damper, and a hard stop at its end. It only pushes.
+        let closing = -v.dot(f.way)
+        let force = part * (swing * swing * press + 2.0f32 * c.damp * swing * closing)
+        if press > c.travel * 1.7f32 { force += part * 1500.0f32 * (press - c.travel * 1.7f32) }
+        force = hull_limit(force, 0.0, part * 90.0f32)
+        // Forwards and sideways along the ground.
+        let look = Spin.around(up, -c.steer * k.steers).turn(ahead)
+        let on = look.minus(f.way.times(look.dot(f.way))).unit()
+        let side = f.way.cross(on)
+        let along = v.dot(on)
+        let hand = c.hand && k.holds
+        let slow = if hand { c.brakes * 1.5f32 } else { brake * c.brakes }
+        let drive = if k.drives && !hand { engine * step } else { 0.0f32 }
+        // A brake stops, it never pushes back. Rolling costs a little too.
+        let hold = std.num.min(along.abs(), (slow + 0.12f32) * step) * part
+        let push = drive - (if along > 0.0f32 { hold } else { -hold })
+        let across = -v.dot(side) * part * 0.9f32
+        let rough = if ground is .Some(g) { w.list.items[g].rough } else { 0.6f32 }
+        let most_push = force * step * c.grip * std.f32.sqrt(rough / 0.6f32) * (if hand { 0.55f32 } else { 1.0f32 })
+        let all = std.f32.sqrt(push * push + across * across)
+        if all > most_push {
+            // It slides, and holds a little less than before.
+            k.slides = all > most_push * 1.15f32 && v.minus(f.way.times(v.dot(f.way))).long() > 1.0f32
+            let s = most_push / all * (if k.slides { 0.9f32 } else { 1.0f32 })
+            push *= s
+            across *= s
+        }
+        let m = w.moves[at]
+        hull_push(mut m, l, r, f.way.times(force * step))
+        // Pushed a little higher than the ground, or tall cars would fall over in every bend.
+        let high = r.minus(up.times(r.dot(up) * 0.45f32))
+        hull_push(mut m, l, high, on.times(push).plus(side.times(across)))
+        w.moves[at] = m
+        if ground is .Some(g) { if w.lights[g].inverse > 0.0f32 { let o = w.moves[g]; hull_push(mut o, w.lights[g], rest, f.way.times(-force * step).minus(on.times(push)).minus(side.times(across))); w.moves[g] = o } }
+        k.turned += (if hand || (brake > 0.9f32 && k.slides) { 0.0f32 } else { along / k.radius }) * step
+        c.wheels[n] = k
+    }
+}

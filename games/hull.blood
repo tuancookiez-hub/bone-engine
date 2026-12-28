@@ -112,6 +112,13 @@ pub struct Hulls {
     /// Joints that broke in the last step, see `HullJoint.snap`.
     pub snapped: Vec<Entity> = []
     pub walkers: Parts<Walker> = Parts.new()
+    /// Water, see `games/hull_water.blood`, and who is in it.
+    pub waters: Vec<HullWater> = []
+    pub wet: Parts<HullWet> = Parts.new()
+    /// Seconds since the first step.
+    pub time: f32 = 0.0
+    /// Cars, see `games/hull_car.blood`.
+    pub cars: Parts<HullCar> = Parts.new()
     priv shapes: Vec<HullShape> = []
     /// Who is near whom, seen from above; `highs` has the middle and half the height of each.
     priv near: Near = Near {}
@@ -260,6 +267,8 @@ priv fn hull_do_begin(mut w: Hulls, step: f32) {
     // The world itself, for joints that hang on it.
     w.moves.push(HullMove { speed: V3 {}, roll: V3 {}, spin: Spin {} })
     w.lights.push(HULL_NOTHING)
+    hull_do_float(mut w, step)
+    hull_do_cars(mut w, step)
     hull_do_link_up(mut w)
 }
 

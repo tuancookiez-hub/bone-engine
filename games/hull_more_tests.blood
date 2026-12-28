@@ -66,3 +66,49 @@ test "one core and all cores come to the same, to the last bit" {
         assert a.place.x == b.place.x && a.place.y == b.place.y && a.place.z == b.place.z && a.spin.w == b.spin.w && a.roll.y == b.roll.y
     }
 }
+
+test "a light crate floats as deep as it weighs, a heavy one sinks, and a river carries a ball" {
+    let (all, w) = (Entities.new(), Hulls.new())
+    w.list.put(all.spawn(), Hull.wall(v3(0.0, -5.5, 0.0), v3(60.0, 1.0, 60.0)))
+    w.waters.push(HullWater { size: v3(20.0, 5.0, 20.0) })
+    w.waters.push(HullWater { place: v3(20.0, 0.0, 0.0), size: v3(19.0, 5.0, 20.0), flow: v3(0.0, 0.0, 1.5) })
+    let (light, heavy, ball) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(light, Hull { spin: Spin.around(v3(0.3, 0.2, 1.0), 0.6), ..Hull.box(v3(0.0, 2.0, 0.0), v3(1.0, 1.0, 1.0), 300.0) })
+    w.list.put(heavy, Hull.box(v3(4.0, 2.0, 0.0), v3(1.0, 1.0, 1.0), 2000.0))
+    w.list.put(ball, Hull.ball(v3(20.0, 1.0, -5.0), 0.3, 40.0))
+    let splash = false
+    for _ in 0..500 { w.step(1.0f32 / 60.0f32); if w.wet.get(light) is .Some(d) { if d.fresh && d.hard > 3.0f32 { splash = true } } }
+    let (a, b, c) = (hull_of(w, light), hull_of(w, heavy), hull_of(w, ball))
+    assert splash && (a.place.y - 0.2f32).abs() < 0.03f32 && (b.place.y + 4.5f32).abs() < 0.03f32 && c.place.z > 4.0f32 && (c.speed.z - 1.5f32).abs() < 0.2f32
+}
+
+test "a car drives off, turns, brakes, and stands still on a slope" {
+    let (all, w) = hull_room()
+    let car = all.spawn()
+    w.list.put(car, Hull.box(v3(0.0, 0.9, 25.0), v3(1.8, 0.6, 4.0), 1100.0))
+    w.car(car, HullCar.four(1.6, 2.5, 0.34, -0.2))
+    hull_go(mut w, 90)
+    let start = hull_of(w, car)
+    assert start.speed.x.abs() + start.speed.z.abs() < 0.01f32 && start.place.y > 0.4f32 && start.place.y < 0.75f32
+    w.drive(car, 1.0, 0.0)
+    hull_go(mut w, 120)
+    let fast = hull_of(w, car)
+    assert fast.speed.z < -8.0f32 && fast.place.x.abs() < 0.05f32
+    w.drive(car, 0.2, 0.6)
+    hull_go(mut w, 60)
+    let bent = hull_of(w, car)
+    // To the right, on all four wheels.
+    assert bent.speed.x > 1.5f32 && bent.spin.turn(v3(0.0, 1.0, 0.0)).y > 0.97f32
+    w.drive(car, 0.0, 0.0, 1.0)
+    hull_go(mut w, 150)
+    assert hull_of(w, car).speed.x.abs() + hull_of(w, car).speed.z.abs() < 0.1f32
+    let slope = Spin.around(v3(1.0, 0.0, 0.0), 0.25)
+    w.list.put(all.spawn(), Hull.wall(v3(200.0, 0.0, 0.0), v3(30.0, 1.0, 60.0), slope))
+    let parked = all.spawn()
+    w.list.put(parked, Hull { spin: slope, ..Hull.box(v3(200.0, 1.4, 0.0), v3(1.8, 0.6, 4.0), 1100.0) })
+    w.car(parked, HullCar.four(1.6, 2.5, 0.34, -0.2))
+    hull_go(mut w, 60)
+    let p = hull_of(w, parked).place
+    hull_go(mut w, 120)
+    assert hull_of(w, parked).place.minus(p).long() < 0.1f32
+}
