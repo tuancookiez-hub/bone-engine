@@ -56,3 +56,26 @@ test "a way goes up the stairs, over the bridge and not under a low roof, and ar
     // On top of the wall one can stand, but nobody gets there from the floor of the pit.
     assert ground.slide(v3(5.0, 0.0, 2.0), v3(9.0, 0.0, 0.0)).z > 0.8f32
 }
+
+test "forty who cross each other's way all arrive, and nobody walks through anybody" {
+    let (all, crowd, ground) = (Entities.new(), PathCrowd.new(), PathGround.new())
+    ground.add(Mesh.floor(24.0, 24.0))
+    ground.add_solid(Mesh.box(2.0, 2.0, 2.0), v3(0.0, 1.0, 0.0))
+    ground.make()
+    let who: Vec<Entity> = []
+    for i in 0u64..40 {
+        let e = all.spawn()
+        who.push(e)
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.15707964f32)
+        crowd.add(e, v3(s * 9.0f32, 0.0, c * 9.0f32))
+        crowd.send(e, v3(-s * 9.0f32, 0.0, -c * 9.0f32))
+    }
+    let least: f32 = 10.0
+    for _ in 0u64..1800 {
+        crowd.step(mut ground, 1.0f32 / 60.0f32)
+        for i in 0u64..40 { for j in 0..i { least = std.num.min(least, crowd.list.items[i].place.minus(crowd.list.items[j].place).long()) } }
+    }
+    let there: u64 = 0
+    for i in 0u64..40 { if crowd.there(who[i]) { there += 1 } }
+    assert there == 40 && least > 0.45f32
+}
