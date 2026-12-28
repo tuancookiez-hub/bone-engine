@@ -25,7 +25,7 @@ One small test for something that is easy to get wrong (a parser, a formula) is 
 
 Everything else belongs to the lead: add only the lines that call your code, and name them on your board. The parts of the wave before are described in `F:/bone-games-swarm/board/wave3/`.
 
-`games/shaders.blood` is written by `shaders/build.py`: never settle it by hand. The engine is built with Blood 0.0.25 (`E:/blood-tools/blood-0.0.25/x/bin`). New shaders go into the list in `build.py`, one line each. New symbols of Windows go into `games/package.blood` on a line of your own.
+`games/shaders.blood` is written by `shaders/build.py`: never settle it by hand. The engine is built with Blood 0.0.26 (`E:/blood-tools/blood-0.0.26/x/bin`). New shaders go into the list in `build.py`, one line each. New symbols of Windows go into `games/package.blood` on a line of your own.
 
 **Traps already paid for:** no `as`; number suffixes `1u32`; `mut` again at the call; `let` can change, parameters cannot (`let f = before`); `move` stands before the parameter's name; generic parts need
 `T: std.Copy` and `.clone()` to push; settings by name at a call need a struct of defaults as the last parameter or a public function; a `$` in a string is `$$`; two fields of one struct can be lent side by side but

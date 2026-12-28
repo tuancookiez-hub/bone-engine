@@ -176,7 +176,7 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 
 ## Build
 
-Blood 0.0.25. Windows and Linux need a Vulkan driver, a Mac has Metal:
+Blood 0.0.26. Windows and Linux need a Vulkan driver, a Mac has Metal:
 
     blood build example_hello.main --release -o hello.exe
     blood test
