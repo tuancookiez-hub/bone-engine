@@ -33,6 +33,9 @@ pub shareable extern service OsWindows {
     priv fn desk(count: u64, size: u64) -> u64 = "calloc";
     priv fn focus() -> u64 = "GetFocus";
     priv fn inch() -> u32 = "GetDpiForSystem";
+    priv fn tongue() -> u16 = "GetUserDefaultUILanguage";
+    priv fn tongue_name(id: u32, out: u64, room: i32, how: u32) -> i32 = "LCIDToLocaleName";
+    priv fn block_free(block: u64) -> u64 = "GlobalFree";
     priv fn myself() -> u64 = "GetCurrentProcess";
     priv fn rank(process: u64, how: u32) -> i32 = "SetPriorityClass";
     @c_symbol("games_window") priv fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
@@ -178,4 +181,15 @@ priv fn windows_pads(mut g: Game) needs { OsWindows, std.Unsafe } {
         }
         g.pads[n] = pad_after(g.pads[n], get(note + 4), get(note + 8), get(note + 12))
     }
+}
+
+priv fn windows_language() -> str needs { OsWindows, std.Unsafe } {
+    let room = OsWindows.block_new(0x40u32, 256)
+    if room == 0 { return "en" }
+    let n = OsWindows.tongue_name(OsWindows.tongue().to_u32(), room, 85i32, 0u32)
+    let out: Vec<u8> = []
+    // Only plain letters and lines are in such names. The last one is a 0.
+    for i in 1i32..n { let two = get(room + ((i - 1i32) / 2i32 * 4i32).to_u64()); out.push(((if (i - 1i32) % 2i32 == 0i32 { two } else { two >> 16u32 }) & 127u32).to_u8()) }
+    let _ = OsWindows.block_free(room)
+    out.to_str() ?? "en"
 }

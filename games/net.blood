@@ -1,0 +1,314 @@
+/// Playing together over a network: one computer is the host, the others join it. Nothing is opened until a game asks for it, and a host is heard only on this very computer unless it is told otherwise.
+///
+///     let net = games.Net.host(7777)                                          // or host(7777, games.NetHow { open: true }): others in the network can join, Windows asks the player once
+///     let net = games.Net.join("192.168.1.20:7777")
+///
+///     while g.next() {
+///         net.step(g.time)
+///         while net.next() is .Some(news) {
+///             let r = news.read
+///             match news.kind {
+///                 .Joined => ...                                              // `news.who` is there. A client hears this once, when the host has let it in
+///                 .Left => ...
+///                 .Said => if r.kind == CHAT { let text = r.text(); if r.fine() { ... } }
+///             }
+///         }
+///         net.say(who, pack)                                                  // safe: arrives, in order. `net.say_all(pack)`
+///         net.quick(who, pack)                                                // sent once, for what is old in a moment anyway: places, moves. `net.quick_all(pack)`
+///         net.send(g.time)                                                    // out with it now, and not only at the next `step`
+///     }
+///     net.close()
+///
+/// A client talks to `games.HOST` only. `net.state` tells how it stands, `net.why` why it is over. How messages are made: `games/net_pack.blood`. Things that move smoothly, and one's own moves
+/// ahead of the answer: `games/net_smooth.blood`.
+///
+/// What it protects from: packets that make no sense, senders with a wrong address, strangers who do not know the talk, and more clients than wanted. What it does not: whoever sits on the way can
+/// read everything, as nothing is hidden. The host must check whether what a client wants to do is allowed.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum NetState { Off, Hosting, Joining, Joined, Lost }
+
+/// Who: a number that is never used twice while the host runs.
+@derive(Copy, Eq, Show)
+pub struct NetWho { pub n: u32 }
+pub const HOST: NetWho = NetWho { n: 0 }
+
+@derive(Copy, Eq, Show)
+pub enum NetKind { Joined, Left, Said }
+
+pub struct NetNews { pub kind: NetKind, pub who: NetWho, pub safe: bool, pub read: NetRead }
+
+@derive(Copy)
+pub struct NetHow {
+    /// Others in the network can join, not only programs on this computer.
+    pub open: bool = false
+    /// How many clients at most.
+    pub most: u64 = 16
+    /// The game and its version: whoever has another number is not let in.
+    pub game: u32 = 1
+    /// After so many seconds of silence the other one is gone.
+    pub patience: f64 = 8.0
+}
+
+priv const NET_NAME: u32 = 0x454e4f42
+priv const NET_HELLO: u8 = 1
+priv const NET_PROOF: u8 = 2
+priv const NET_ANSWER: u8 = 3
+priv const NET_WELCOME: u8 = 4
+priv const NET_DATA: u8 = 5
+priv const NET_BYE: u8 = 6
+priv const NET_FULL: u8 = 7
+/// In front of each packet of a line: what it is, the token, and the host's clock.
+priv const NET_HEAD: u64 = 13
+
+priv struct NetPeer { who: NetWho, addr: std.sys.SocketAddr, token: u64, line: NetLine, told: bool }
+
+pub struct Net {
+    pub state: NetState = .Off
+    pub why: str = ""
+    pub how: NetHow = NetHow {}
+    /// The port that this one has.
+    pub port: u32 = 0
+    /// A client: its own number.
+    pub me: NetWho = HOST
+    priv socket: i32 = -1
+    /// A host proves with this that somebody can be reached where he says. It never leaves the computer.
+    priv secret: [u8; 16] = [0; 16]
+    priv peers: Vec<NetPeer> = []
+    priv next_who: u32 = 1
+    priv news: Vec<NetNews> = []
+    /// A client: its own number for this try, what the host answered, when it asked last and since when it asks.
+    priv key: u64 = 0
+    priv token: u64 = 0
+    priv asked: f64 = -100.0
+    priv since: f64 = -1.0
+    priv now: f64 = 0.0
+    /// How far the host's clock is ahead of this one's.
+    priv ahead: f64 = 0.0
+    priv ahead_known: bool = false
+}
+
+/// Opens a port and waits for others. 0 takes any free one, see `port`.
+pub fn Net.host(port: u32, how: NetHow = NetHow {}) -> Net needs { std.sys.Net, std.sys.Random } {
+    let n = Net { how }
+    if port > 65535u32 { n.why = "there is no such port"; return n }
+    let addr = if how.open { std.sys.SocketAddr.unspecified(port.to_u16()) } else { std.sys.SocketAddr.localhost(port.to_u16()) }
+    if !net_open(mut n, addr) { return n }
+    n.state = .Hosting
+    n
+}
+
+/// Asks a host to be let in. Whether it worked, `state` tells a few pictures later. `place`: "192.168.1.20:7777".
+pub fn Net.join(place: str, how: NetHow = NetHow {}) -> Net needs { std.sys.Net, std.sys.Random } {
+    let n = Net { how }
+    let found: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(place)
+    let .Some(to) = found else { n.why = "this is no address: $place"; return n }
+    if !to.is_v4() { n.why = "only addresses like 192.168.1.20:7777 work so far"; return n }
+    if !net_open(mut n, if place.starts_with("127.") { std.sys.SocketAddr.localhost(0) } else { std.sys.SocketAddr.unspecified(0) }) { return n }
+    n.key = std.bytes.load_u64_le(n.secret, 0)
+    n.peers.push(NetPeer { who: HOST, addr: to, token: 0, line: NetLine {}, told: false })
+    n.state = .Joining
+    n
+}
+
+priv fn net_open(mut n: Net, addr: std.sys.SocketAddr) -> bool needs { std.sys.Net, std.sys.Random } {
+    let dice = std.sys.Random.bytes(16) catch { _ => { n.why = "the system gives no random numbers"; return false } }
+    for i in 0u64..16 { n.secret[i] = dice[i] }
+    let fd = std.sys.bind_udp(addr) catch { e => { n.why = "the port cannot be opened: $e"; return false } }
+    let good = true
+    std.sys.Net.set_nonblocking(fd, true) catch { _ => { good = false } }
+    n.port = (std.sys.Net.local_port(fd) catch { _ => { good = false; 0u16 } }).to_u32()
+    if !good { std.sys.Net.close_quiet(move fd); n.why = "the port cannot be used"; return false }
+    n.socket = std.os.into_raw(move fd)
+    true
+}
+
+/// Says goodbye and closes the port. The others hear of it at once.
+pub fn Net.close(mut n: Net) needs { std.sys.Net } {
+    if n.socket < 0 { return }
+    // Three times, as each may be lost.
+    for _ in 0u64..3 { for i in 0..n.peers.len() { let (to, t) = (n.peers[i].addr, n.peers[i].token); net_out(n, to, net_note(NET_BYE, t).view_of()) } }
+    let fd = std.os.from_raw(n.socket)
+    std.sys.Net.close_quiet(move fd)
+    n.socket = -1
+    n.peers.clear()
+    n.news.clear()
+    n.state = .Off
+}
+
+/// Whoever has joined, for a host. A client sees only the host.
+pub fn Net.others(n: Net) -> Vec<NetWho> { let out: Vec<NetWho> = []; for p in n.peers { if n.state == .Hosting || n.state == .Joined { out.push(p.who) } }; out }
+/// Seconds that a message needs there and back.
+pub fn Net.ping(n: Net, who: NetWho) -> f32 { for p in n.peers { if p.who == who { return p.line.ping } }; 0.0 }
+/// The host's clock, in seconds. On a client a little late: as late as news is on its way.
+pub fn Net.time(n: Net) -> f64 { n.now + n.ahead }
+
+/// Sends for sure, and in order. False when it is longer than `NET_MOST`, when nobody is there, or when far too much is waiting.
+pub fn Net.say(mut n: Net, who: NetWho, p: NetPack) -> bool { net_say(mut n, who, p, true) }
+/// Sends once. At most `NET_QUICK_MOST` bytes.
+pub fn Net.quick(mut n: Net, who: NetWho, p: NetPack) -> bool { net_say(mut n, who, p, false) }
+pub fn Net.say_all(mut n: Net, p: NetPack) { for i in 0..n.peers.len() { let who = n.peers[i].who; let _ = net_say(mut n, who, p, true) } }
+pub fn Net.quick_all(mut n: Net, p: NetPack) { for i in 0..n.peers.len() { let who = n.peers[i].who; let _ = net_say(mut n, who, p, false) } }
+
+priv fn net_say(mut n: Net, who: NetWho, p: NetPack, safe: bool) -> bool {
+    if n.state != .Hosting && n.state != .Joined { return false }
+    for i in 0..n.peers.len() { if n.peers[i].who == who { return net_put(mut n.peers[i].line, p.bytes.view_of(), safe) } }
+    false
+}
+
+/// A host sends somebody away.
+pub fn Net.kick(mut n: Net, who: NetWho) needs { std.sys.Net } {
+    let i: u64 = 0
+    while i < n.peers.len() {
+        if n.peers[i].who != who { i += 1; continue }
+        let (to, t) = (n.peers[i].addr, n.peers[i].token)
+        for _ in 0u64..3 { net_out(n, to, net_note(NET_BYE, t).view_of()) }
+        net_gone(mut n, i, "sent away")
+    }
+}
+
+/// The next thing that happened, in the order it came.
+pub fn Net.next(mut n: Net) -> Option<NetNews> { if n.news.len() == 0 { .None } else { n.news.try_remove(0) } }
+
+/// Takes in everything that has come. `now`: seconds, `g.time`.
+pub fn Net.step(mut n: Net, now: f64) needs { std.sys.Net, std.sys.Random } {
+    if n.socket < 0 { return }
+    n.now = now
+    if n.since < 0.0 { n.since = now; for i in 0..n.peers.len() { n.peers[i].line.heard = now } }
+    // Not without an end: whoever floods the port shall not stop the game.
+    let fd = std.os.from_raw(n.socket)
+    let came: Vec<(std.sys.SocketAddr, Vec<u8>)> = []
+    for _ in 0u64..1000 {
+        let room: std.bytes.Bytes = std.bytes.Bytes.new()
+        let got: Option<std.sys.DatagramInfo> = .None
+        let dry = false
+        try { got = .Some(std.sys.Net.recv_from(fd, mut room, 1400)?) } catch { e => { dry = e.kind == .WouldBlock } }
+        if dry { break }
+        if got is .Some(info) { if info.len > 0 { came.push((info.addr, room.view_of().to_vec())) } }
+    }
+    n.socket = std.os.into_raw(move fd)
+    for (from, b) in came { net_in(mut n, from, b.view_of()) }
+    // Who has not been heard of for too long is gone.
+    let i: u64 = 0
+    while i < n.peers.len() {
+        let l = n.peers[i].line.heard
+        if n.state != .Joining && now - l > n.how.patience { net_gone(mut n, i, "nothing was heard any more"); continue }
+        i += 1
+    }
+    if n.state == .Joining && now - n.since > n.how.patience { n.state = .Lost; n.why = "nobody answered"; n.peers.clear() }
+    n.send(now)
+}
+
+/// Sends what is waiting. `step` does this too.
+pub fn Net.send(mut n: Net, now: f64) needs { std.sys.Net } {
+    if n.socket < 0 { return }
+    if n.state == .Joining {
+        if now - n.asked < 0.2 || n.peers.len() == 0 { return }
+        n.asked = now
+        let b: Vec<u8> = [if n.token == 0 { NET_HELLO } else { NET_ANSWER }]
+        b.push_u32_le(NET_NAME)
+        b.push_u32_le(n.how.game)
+        b.push_u64_le(n.key)
+        // As long as the answer at least, so that nobody can use a host to flood others.
+        b.push_u64_le(n.token)
+        net_out(n, n.peers[0].addr, b.view_of())
+        return
+    }
+    let clock = ((n.now * 1000.0).to_u64() & 0xffffffff).to_u32()
+    for i in 0..n.peers.len() {
+        for _ in 0u64..64 {
+            let .Some(p) = net_write(mut n.peers[i].line, now) else { break }
+            let b: Vec<u8> = Vec.with_capacity(p.len() + NET_HEAD)
+            b.push(NET_DATA)
+            b.push_u64_le(n.peers[i].token)
+            b.push_u32_le(clock)
+            b.push_bytes(p.view_of())
+            net_out(n, n.peers[i].addr, b.view_of())
+        }
+    }
+}
+
+priv fn net_out(n: Net, to: std.sys.SocketAddr, b: [u8]) needs { std.sys.Net } {
+    let fd = std.os.from_raw(n.socket)
+    // One that does not go out is as good as lost on the way.
+    let _: Option<u64> = try std.sys.Net.send_to(fd, to, b)
+    let _ = std.os.into_raw(move fd)
+}
+
+priv fn net_note(kind: u8, token: u64) -> Vec<u8> { let b: Vec<u8> = [kind]; b.push_u64_le(token); b }
+
+/// What only somebody at this address can know.
+priv fn net_proof(n: Net, from: std.sys.SocketAddr, key: u64) -> u64 {
+    let b: Vec<u8> = []
+    b.push_bytes(std.bytes.of_str(from.text()))
+    b.push_u64_le(key)
+    std.crypto.SipKey.from_bytes(n.secret).hash24(b.view_of()) | 1
+}
+
+priv fn net_gone(mut n: Net, i: u64, why: str) {
+    let who = n.peers[i].who
+    let _ = n.peers.try_remove(i)
+    n.news.push(NetNews { kind: .Left, who, safe: true, read: NetRead {} })
+    if n.state != .Hosting { n.state = .Lost; n.why = why.clone() }
+}
+
+priv fn net_in(mut n: Net, from: std.sys.SocketAddr, b: [u8]) needs { std.sys.Net } {
+    if b.len() < 9 { return }
+    if b[0] == NET_HELLO || b[0] == NET_ANSWER {
+        if n.state != .Hosting || b.len() != 25 || std.bytes.load_u32_le(b, 1) != NET_NAME || std.bytes.load_u32_le(b, 5) != n.how.game { return }
+        let key = std.bytes.load_u64_le(b, 9)
+        let token = net_proof(n, from, key)
+        if b[0] == NET_HELLO { let r = net_note(NET_PROOF, key); r.push_u64_le(token); net_out(n, from, r.view_of()); return }
+        if std.bytes.load_u64_le(b, 17) != token { return }
+        let known: Option<NetWho> = .None
+        for p in n.peers { if p.token == token && p.addr == from { known = .Some(p.who) } }
+        if known is .None {
+            if n.peers.len() >= n.how.most { net_out(n, from, net_note(NET_FULL, key).view_of()); return }
+            let who = NetWho { n: n.next_who }
+            n.next_who += 1u32
+            let line = NetLine { heard: n.now }
+            n.peers.push(NetPeer { who, addr: from, token, line, told: true })
+            n.news.push(NetNews { kind: .Joined, who, safe: true, read: NetRead {} })
+            known = .Some(who)
+        }
+        if known is .Some(who) { let r = net_note(NET_WELCOME, token); r.push_u32_le(who.n); net_out(n, from, r.view_of()) }
+        return
+    }
+    let token = std.bytes.load_u64_le(b, 1)
+    if n.state == .Joining {
+        if n.peers.len() == 0 || n.peers[0].addr != from { return }
+        if b[0] == NET_PROOF && b.len() == 17 && token == n.key { n.token = std.bytes.load_u64_le(b, 9); n.asked = -100.0 }
+        else if b[0] == NET_FULL && token == n.key { n.state = .Lost; n.why = "the host is full"; n.peers.clear() }
+        else if b[0] == NET_WELCOME && b.len() == 13 && n.token != 0 && token == n.token {
+            n.me = NetWho { n: std.bytes.load_u32_le(b, 9) }
+            n.peers[0].token = token
+            n.peers[0].line.heard = n.now
+            n.state = .Joined
+            n.news.push(NetNews { kind: .Joined, who: HOST, safe: true, read: NetRead {} })
+        }
+        return
+    }
+    let at: Option<u64> = .None
+    for i in 0..n.peers.len() { if n.peers[i].token == token && n.peers[i].addr == from { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    if b[0] == NET_BYE { net_gone(mut n, i, "the host has gone"); return }
+    if b[0] != NET_DATA || b.len() < NET_HEAD { return }
+    let now = n.now
+    if !net_read(mut n.peers[i].line, b[NET_HEAD..b.len()], now) { return }
+    let who = n.peers[i].who
+    if n.state == .Joined { net_clock(mut n, std.bytes.load_u32_le(b, 9)) }
+    for k in 0..n.peers[i].line.got.len() {
+        let g = n.peers[i].line.got[k]
+        n.news.push(NetNews { kind: .Said, who, safe: g.safe, read: NetRead.of(g.bytes.view_of()) })
+    }
+    n.peers[i].line.got.clear()
+}
+
+/// The host's clock comes with every packet, in thousandths of a second, and begins again after 49 days.
+priv fn net_clock(mut n: Net, stamp: u32) {
+    let off = stamp.to_f64() * 0.001 - n.now
+    if !n.ahead_known || (off - n.ahead).abs() > 1.0 { n.ahead = off; n.ahead_known = true; return }
+    // Slowly, so that nothing jerks when one packet comes late.
+    n.ahead += (off - n.ahead) * 0.03
+}

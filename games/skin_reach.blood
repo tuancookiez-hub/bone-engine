@@ -43,6 +43,9 @@ pub fn Spin.between(from: V3, to: V3) -> Spin {
     hull_spin_unit(Spin { x: c.x, y: c.y, z: c.z, w: 1.0f32 + same })
 }
 
+/// Between two turns: 0 is the first, 1 the other, the short way round.
+pub fn Spin.toward(from: Spin, to: Spin, share: f32) -> Spin { from.then(skin_share(hull_back(from).then(to), share)) }
+
 /// A part of a turn, the short way round.
 priv fn skin_share(q: Spin, share: f32) -> Spin { let v = hull_spin_way(q); let long = v.long(); if long < 0.00001f32 { Spin {} } else { Spin.around(v, long * share) } }
 

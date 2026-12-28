@@ -67,3 +67,60 @@ test "values come out as they went in" {
     assert r.fine() && t == "Grüße 👋" && (n - 3.25f32).abs() < 0.0002f32 && v.z == 1000.25f32
     assert s.turn(v3(1.0, 2.0, 3.0)).minus(q.turn(v3(1.0, 2.0, 3.0))).long() < 0.02f32
 }
+
+test "two on this computer find each other, talk, and one hears that the other has gone" {
+    provide { std.sys.Host } {
+        let host = Net.host(0u32, NetHow { game: 7u32 })
+        assert host.state == .Hosting
+        let place = "127.0.0.1:${host.port}"
+        let (one, wrong) = (Net.join(place, NetHow { game: 7u32 }), Net.join(place, NetHow { game: 8u32, patience: 1.0 }))
+        let (now, heard, answered, left): (f64, u64, bool, bool) = (0.0, 0, false, false)
+        for turn in 0u64..400 {
+            now += 0.02
+            host.step(now)
+            one.step(now + 100.0)
+            wrong.step(now)
+            while host.next() is .Some(news) {
+                if news.kind == .Joined { let p = NetPack.new(3u8); p.text("welcome"); assert host.say(news.who, p) }
+                if news.kind == .Said { heard += 1 }
+                if news.kind == .Left { left = true }
+            }
+            while one.next() is .Some(news) { if news.kind == .Said { let r = news.read; if r.text() == "welcome" && r.fine() { answered = true } } }
+            if turn < 200 && one.state == .Joined && turn % 10 == 0 { let p = NetPack.new(4u8); let _ = one.quick(HOST, p) }
+            // The host's clock, although this one goes a hundred seconds ahead.
+            if turn == 250 { assert answered && host.others().len() == 1 && (one.time() - now).abs() < 0.1; one.close() }
+            std.time.sleep(std.time.millis(1))
+        }
+        assert left && heard > 10 && wrong.state == .Lost && host.others().len() == 0
+        host.close()
+        wrong.close()
+    }
+}
+
+test "things move smoothly between news, and own moves stay when the host is behind" {
+    let t = NetTrack {}
+    for i in [0u64, 2, 1, 3] { t.put(i.to_f64() * 0.05, v3(i.to_f32(), 0.0, 0.0), Spin.around(v3(0.0, 1.0, 0.0), i.to_f32() * 0.3f32)) }
+    let (p, q) = t.at(0.075)
+    assert (p.x - 1.5f32).abs() < 0.001f32 && q.turn(v3(1.0, 0.0, 0.0)).minus(Spin.around(v3(0.0, 1.0, 0.0), 0.45).turn(v3(1.0, 0.0, 0.0))).long() < 0.001f32
+    assert t.at(100.0).0.x < 9.0f32
+    let (moves, box): (NetMoves<f32>, NetInbox<f32>) = (NetMoves.new(), NetInbox.new())
+    let (him, me): (f32, f32) = (0.0, 0.0)
+    for i in 0u64..50 {
+        let m = (i % 7).to_f32()
+        me += m
+        let _ = moves.put(m)
+        // Every third packet arrives.
+        if i % 3 != 0 { continue }
+        let p = NetPack.new(1u8)
+        moves.write(mut p) { mut p, m => p.number(m) }
+        let r = NetRead.of(p.bytes.view_of())
+        box.read(mut r) { mut r => r.number() }
+        assert r.fine()
+        while box.next() is .Some(x) { him += x }
+        moves.heard(box.done)
+        let new = him
+        for x in moves.waiting() { new += x }
+        assert new == me
+    }
+    assert moves.waiting().len() == 1 && box.done == 49u32
+}

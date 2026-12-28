@@ -43,6 +43,8 @@ Package {
             "games_sound", "free", "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "CreateEventW", "SetEvent", "WaitForSingleObject", "CloseHandle", "CreateThread", "SetThreadPriority",
             // Typing and the clipboard.
             "TranslateMessage", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "GetClipboardData", "SetClipboardData", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "GlobalSize",
+            // The player's language.
+            "GetUserDefaultUILanguage", "LCIDToLocaleName", "GlobalFree",
         ]
         windows: Link { libs: ["user32", "kernel32", "winmm"] }
     }
