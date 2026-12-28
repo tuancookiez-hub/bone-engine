@@ -54,7 +54,8 @@ fn kinds(mut g: games.Game) -> Kinds needs { games.Machine } {
 fn scene() -> Scene {
     let s = Scene { grass: [], trees: [], pines: [], rocks: [], floats: [], flies: [] }
     let up = games.v3(0.0, 1.0, 0.0)
-    for n in 0i32..9000i32 {
+    // A phone gets a third of the grass.
+    for n in 0i32..(if games.on_phone() { 3000i32 } else { 9000i32 }) {
         let (a, b, c, d) = (dice(n, 1i32, 41u32), dice(n, 2i32, 41u32), dice(n, 3i32, 41u32), dice(n, 4i32, 41u32))
         let (x, z) = ((a - 0.5f32) * 52.0f32, (b - 0.5f32) * 52.0f32)
         let y = land(x, z)
@@ -64,7 +65,7 @@ fn scene() -> Scene {
         s.grass.push(games.Solid { place: games.v3(x, y - 0.03f32, z), size: games.v3(k * 1.5f32, k, k * 1.5f32), spin: games.Spin.around(up, d * 6.0f32), tint: games.tint(0.40f32 + 0.18f32 * d, 0.55f32 + 0.10f32 * c, 0.24), kind: games.made(0.8) })
     }
     for t in [(-6.4f32, 8.2f32, 1.05f32), (-13.5f32, 4.6f32, 1.25f32), (-15.0f32, -9.5f32, 1.1f32), (-3.4f32, -13.6f32, 1.0f32)] { s.trees.push((games.v3(t.0, land(t.0, t.1), t.1), t.2)) }
-    for n in 0i32..1500i32 {
+    for n in 0i32..(if games.on_phone() { 700i32 } else { 1500i32 }) {
         let (a, b, c, d) = (dice(n, 1i32, 51u32), dice(n, 2i32, 51u32), dice(n, 3i32, 51u32), dice(n, 4i32, 51u32))
         let (x, z) = ((a - 0.5f32) * 280.0f32, (b - 0.5f32) * 280.0f32)
         let far = std.f32.sqrt(x * x + z * z)

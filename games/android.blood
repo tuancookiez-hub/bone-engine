@@ -23,6 +23,7 @@ pub shareable extern service OsAndroid {
     @indirect priv fn log(f: u64, how: i32, tag: std.ffi.CStr, @ptr words: [u8]) -> i32;
     @indirect priv fn play(f: u64, box: u64) -> u64;
     @indirect priv fn why(f: u64) -> u64;
+    @indirect priv fn system(f: u64, at: u64) -> i32;
     @c_symbol("games_android_body") priv fn on_body() -> std.ffi.CFn<fn(u64) -> u64>;
     @c_symbol("games_android_log") priv fn on_log() -> std.ffi.CFn<fn(u64) -> u64>;
 

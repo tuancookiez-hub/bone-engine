@@ -31,6 +31,9 @@ pub fn on_play(box: u64) -> u64 {
 ANDROID = """
 @export("ANativeActivity_onCreate")
 pub fn start(activity: u64, saved: u64, size: u64) { provide { std.Unsafe } { provide { games.Os, Calls } { games.android_begin(activity, Calls.play().raw()) } } }
+
+@export("uname")
+pub fn system(at: u64) -> i32 { provide { std.Unsafe } { provide { games.Os } { games.android_system(at) } } }
 """
 IPHONE = """
 @export("game_main")
@@ -139,7 +142,7 @@ def ready(kind, game):
         write(to / "games/package.blood", engine.replace("        windows: Link {", '        common: Link { libs: ["android"] }\n        windows: Link {'))
     beside(to / "game/package.blood")
     write(to / "workspace.blood", 'Workspace { members: ["games", "game", "door"] }\n')
-    names = '"ANativeActivity_onCreate"' if kind == "android" else '"game_main"'
+    names = '"ANativeActivity_onCreate", "uname"' if kind == "android" else '"game_main"'
     write(to / "door/package.blood", 'Package {\n    name: "door"\n    version: "0.1.0"\n    ffi: Ffi { symbols: ["game_play", ' + names + "] }\n    deps: [\n"
           '        Dep { name: "games", source: .Path { path: "../games" }, allow_ffi: true }\n'
           '        Dep { name: "' + name + '", source: .Path { path: "../game" }, allow_ffi: true, caps: [.Fs, .Stdio, .Env] }\n    ]\n}\n')

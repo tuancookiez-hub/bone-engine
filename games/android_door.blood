@@ -21,6 +21,19 @@ pub fn android_run(box: u64, play: u64) -> bool needs { Os, std.Unsafe } {
     OsAndroid.thread_begin(mut thread, how, OsAndroid.on_body().raw(), box) == 0i32
 }
 
+/// Answers for Android's `uname`, which Blood asks for the processor. An emulator that translates a phone's programs names its own there, and Blood then waits with
+/// a system call that this one does not have, as soon as more than one core works. The program itself was made for this processor, so that is what is said.
+pub fn android_system(at: u64) -> i32 needs { OsAndroid, std.Unsafe } {
+    let f = OsAndroid.find_in(OsAndroid.library(c"libc.so", 2i32), c"uname")
+    if f == 0 { return -1i32 }
+    let done = OsAndroid.system(f, at)
+    let to = std.ffi.MutPtr.from_raw<u8>(at + 260)
+    let i: u64 = 0
+    for b in std.bytes.of_str("aarch64") { to.write_at(i, b); i += 1 }
+    to.write_at(i, 0u8)
+    done
+}
+
 /// The game's thread. When the game stops on a fault, the reason goes to the log and the app closes, instead of staying there without moving.
 @c_fn("games_android_body") @target(os = "linux")
 pub fn android_on_body(box: u64) -> u64 {
