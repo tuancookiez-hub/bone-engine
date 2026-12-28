@@ -25,9 +25,9 @@ pub struct Figure { n: u32 }
 struct FigurePart { shape: u64, tint: u32, kind: u32 }
 
 /// Everything about a loaded model, and who has it in this picture.
-struct Figured { name: str, file: Bones, parts: Vec<FigurePart>, moving: bool, low: V3, high: V3, reach: f32, cast: Vec<SkinOne> = [], melts: Vec<Vec<ModelMelt>> = [], corners: Vec<u64> = [] }
+struct Figured { name: str, file: Bones, parts: Vec<FigurePart>, moving: bool, low: V3, high: V3, reach: f32, cast: Vec<SkinOne> = [], melts: Vec<Vec<ModelMelt>> = [], corners: Vec<u64> = [], limbs: Vec<FigureLimb> = [] }
 
-priv fn figure_clear(mut s: Space) { for i in 0..s.figures.len() { s.figures[i].cast.clear() } }
+priv fn figure_clear(mut s: Space) { s.skin.given.clear(); for i in 0..s.figures.len() { s.figures[i].cast.clear() } }
 
 /// Two tints, one through the other.
 priv fn figure_tint(a: u32, b: u32) -> u32 {
@@ -109,7 +109,7 @@ pub fn Game.add_model(mut g: Game, m: ModelFile, name: str = "model") -> Figure 
         if m.moving { shape = skin_shape(mut g.painter, p, on) } else { shape = g.model_in(p.mesh, on).n.to_u64() }
         parts.push(FigurePart { shape, tint: paint.tint, kind: figure_kind(paint) })
     }
-    let new = Figured { name: name.clone(), file: m.bones.clone(), parts, moving: m.moving, low: m.low, high: m.high, reach: figure_reach(m) }
+    let new = Figured { name: name.clone(), file: m.bones.clone(), parts, moving: m.moving, low: m.low, high: m.high, reach: figure_reach(m), limbs: figure_limbs(m) }
     // Other shapes stay in memory: they are laid together for each figure that has melted into some.
     if m.bones.melts.len() > 0 { for p in m.parts { new.melts.push(p.melts.clone()); new.corners.push(p.mesh.corners.len()) } }
     g.space.figures.push(new)

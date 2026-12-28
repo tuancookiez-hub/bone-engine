@@ -1,0 +1,208 @@
+/// Rag dolls: a figure falls down in the pose it has, limb by limb, as the physics wills.
+///
+///     let doll = g.doll(mut hulls, mut all, man, m, place, spin, size)                         // m is its Mover: the doll begins in this very pose
+///     let doll = g.doll(mut hulls, mut all, man, m, place, spin, size, games.DollMaking { speed, weight: 80.0, bends: games.person_bends() })
+///     while g.next() { ...; g.show_doll(doll, hulls, clock.rest()) }                          // in place of show_moving
+///     hulls.push(doll.body("Chest"), kick, place)
+///     for e in doll.bodies() { all.remove(e) }                                                 // then sweep `hulls.list`
+///
+/// The limbs are found by themselves: every bone that holds enough of the model's corners becomes a body, small ones such as fingers go with the bone they hang on.
+namespace games
+
+/// A joint that bends around one axis only, as a knee: which bone, the axis in the figure at rest, and how far back and forth, in radians from how it stands at rest.
+pub struct DollBend { pub bone: str, pub axis: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }, pub low: f32 = 0.0, pub high: f32 = 2.2 }
+
+pub struct DollMaking {
+    /// All of it together, in kilos.
+    pub weight: f32 = 75.0
+    pub speed: V3 = V3 {}
+    pub roll: V3 = V3 {}
+    /// How far limbs lean and twist from the pose they begin in, in radians.
+    pub lean: f32 = 0.9
+    pub twist: f32 = 0.4
+    /// How stiff the joints are: 0 is a wet towel.
+    pub stiff: f32 = 2.0
+    pub bends: Vec<DollBend> = []
+    pub rough: f32 = 0.7
+    /// As in `Hull`. The limbs of one doll do not touch each other when `meets` has not the bit of `layer`.
+    pub layer: u32 = 0x40000000
+    pub meets: u32 = 0xbfffffff
+}
+
+/// The knees and elbows of `games.person()`.
+pub fn person_bends() -> Vec<DollBend> {
+    let out: Vec<DollBend> = []
+    for e in ["L", "R"] {
+        out.push(DollBend { bone: "Shin.$e", low: 0.0, high: 2.3 })
+        out.push(DollBend { bone: "Fore.$e", low: -2.4, high: 0.0 })
+    }
+    out
+}
+
+/// A bone with a body, and how the bone lies in it.
+@derive(Copy)
+priv struct DollLimb { knot: u32, body: Entity, off: SkinMatrix }
+
+pub struct Doll {
+    pub figure: Figure
+    priv limbs: Vec<DollLimb> = []
+    priv names: Vec<str> = []
+    /// How each bone without a body stands in its parent, or, when nothing above it has one, in the first body.
+    priv own: Vec<SkinMatrix> = []
+    priv size: f32 = 1.0
+}
+
+/// The box around the corners that a bone holds, as the bone sees it.
+@derive(Copy)
+struct FigureLimb { count: u64 = 0, low: V3 = V3 {}, high: V3 = V3 {} }
+
+/// For each knot what it holds. Bones that hold little hand it to the one they hang on.
+priv fn figure_limbs(m: ModelFile) -> Vec<FigureLimb> {
+    let out: Vec<FigureLimb> = []
+    for _ in m.bones.knots { out.push(FigureLimb {}) }
+    if !m.moving { return out }
+    for p in m.parts {
+        for i in 0..p.mesh.corners.len() {
+            if p.holds.len() < (i + 1) * 4 { break }
+            // To the bone that pulls it most.
+            let (best, bone) = (0u32, 0u32)
+            for k in 0u64..4 {
+                let much = (p.holds[i * 4 + 2 + k / 2] >> (k % 2 * 16).to_u32()) & 0xffffu32
+                if much > best { best = much; bone = (p.holds[i * 4 + k / 2] >> (k % 2 * 16).to_u32()) & 0xffffu32 }
+            }
+            let pull = m.bones.pulls[bone.to_u64()]
+            figure_limb_add(mut out[pull.knot.to_u64()], pull.back.put(gltf_place(p.mesh.corners[i])))
+        }
+    }
+    let stands: Vec<SkinMatrix> = []
+    for k in m.bones.knots { stands.push(if k.parent == NO_BONE { k.rest } else { stands[k.parent.to_u64()].after(k.rest) }) }
+    let whole = m.high.minus(m.low).long()
+    let i = out.len()
+    while i > 0 {
+        i -= 1
+        let (l, parent) = (out[i], m.bones.knots[i].parent)
+        if l.count == 0 || parent == NO_BONE { continue }
+        // Its size in the figure, as bones may have a measure of their own.
+        let (x, y, z) = skin_ways(stands[i])
+        let d = l.high.minus(l.low)
+        if v3(d.x * x.long(), d.y * y.long(), d.z * z.long()).long() > whole * 0.09f32 { continue }
+        for p in hull_box_points(l.low, l.high) { figure_limb_add(mut out[parent.to_u64()], m.bones.knots[i].rest.put(p)) }
+        out[i] = FigureLimb {}
+    }
+    out
+}
+
+priv fn figure_limb_add(mut l: FigureLimb, p: V3) {
+    if l.count == 0 { l.low = p; l.high = p }
+    l.low = hull_least(l.low, p)
+    l.high = hull_largest(l.high, p)
+    l.count += 1
+}
+
+priv fn doll_matrix(place: V3, spin: Spin) -> SkinMatrix { SkinMatrix.of(place, spin, v3(1.0, 1.0, 1.0)) }
+
+/// Makes bodies and joints for a figure, as it stands now with this `Mover`.
+pub fn Game.doll(mut g: Game, mut hulls: Hulls, mut all: Entities, figure: Figure, mover: Mover, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, how: DollMaking = DollMaking {}) -> Doll {
+    let doll = Doll { figure, size: std.num.max(size.x.abs(), std.num.max(size.y.abs(), size.z.abs())) }
+    let n = figure.n.to_u64()
+    let count = g.space.figures[n].file.knots.len()
+    if !g.space.figures[n].moving || count == 0 { return doll }
+    let room = skin_room(g.space.figures[n].file)
+    while g.space.skin.one.len() < room { g.space.skin.one.push(SkinMatrix {}) }
+    skin_pose(g.space.figures[n].file, mover, Solid { place, spin, size }, mut g.space.skin.one[0..room])
+    let whole = SkinMatrix.of(place, spin, size)
+    let now: Vec<SkinMatrix> = []
+    for i in 0..count { now.push(whole.after(g.space.skin.one[i])); doll.own.push(g.space.skin.one[count + i]) }
+    doll_build(mut doll, g.space.figures[n], now, mut hulls, mut all, how)
+    doll
+}
+
+priv fn doll_build(mut doll: Doll, f: Figured, now: Vec<SkinMatrix>, mut hulls: Hulls, mut all: Entities, how: DollMaking) {
+    // Which body a bone goes with: its own, or that of the next one above.
+    let (goes, rooms, sum): (Vec<u32>, Vec<f32>, f32) = ([], [], 0.0)
+    for i in 0..now.len() {
+        let (l, parent) = (f.limbs[i], f.file.knots[i].parent)
+        let above = if parent == NO_BONE { BODY_NONE } else { goes[parent.to_u64()] }
+        if l.count == 0 { goes.push(above); continue }
+        let (x, y, z) = skin_ways(now[i])
+        let (dx, dy, dz) = ((l.high.x - l.low.x) * x.long(), (l.high.y - l.low.y) * y.long(), (l.high.z - l.low.z) * z.long())
+        let middle = now[i].put(l.low.plus(l.high).times(0.5))
+        let turn = now[i].spin()
+        // Along its longest side: a pill lies along its own y.
+        let (long, thick, along) = if dx >= dy && dx >= dz { (dx, (dy + dz) * 0.5f32, Spin.around(v3(0.0, 0.0, 1.0), -1.5707964)) } else if dy >= dz { (dy, (dx + dz) * 0.5f32, Spin {}) } else { (dz, (dx + dy) * 0.5f32, Spin.around(v3(1.0, 0.0, 0.0), 1.5707964)) }
+        let pill = long > thick * 1.35f32
+        let (at, body) = (middle, all.spawn())
+        let h = if pill { Hull { spin: along.then(turn), ..Hull.pill(at, thick * 0.45f32, long * 0.97f32) } } else { Hull { spin: turn, ..Hull.box(at, v3(dx * 0.85f32, dy * 0.9f32, dz * 0.85f32)) } }
+        let holds = hull_holds(h, hulls.shapes.view_of())
+        rooms.push(holds)
+        sum += holds
+        goes.push(doll.limbs.len().to_u32())
+        hulls.list.put(body, Hull { rough: how.rough, layer: how.layer, meets: how.meets, speed: how.speed.plus(how.roll.cross(at.minus(now[0].place()))), roll: how.roll, roll_drag: 1.0, ..h })
+        doll.limbs.push(DollLimb { knot: i.to_u32(), body, off: doll_matrix(at, h.spin).back().after(now[i]) })
+        doll.names.push(f.file.names[i].clone())
+        if doll.limbs.len() == 1 { continue }
+        // It hangs where the bone turns, on the body above or else on the first one.
+        let to = doll.limbs[if above == BODY_NONE { 0 } else { above.to_u64() }].body
+        let hinge = f.file.names[i].clone()
+        let joint = HullJoint { force: how.stiff, ..HullJoint.ball(to, now[i].place(), middle.minus(now[i].place()), how.lean, how.twist) }
+        for b in how.bends {
+            if b.bone != hinge { continue }
+            // The limits count from rest, the joint begins with the pose.
+            let (stand, up) = (Spin {}, i.to_u32())
+            while up != NO_BONE { stand = stand.then(f.file.knots[up.to_u64()].rest.spin()); up = f.file.knots[up.to_u64()].parent }
+            let axis = hull_back(stand).then(turn).turn(b.axis).unit()
+            let bent = doll_bent(f, now, i, axis)
+            joint = HullJoint { force: how.stiff, ..HullJoint.hinge(to, now[i].place(), axis, b.low - bent, b.high - bent) }
+        }
+        hulls.join(body, joint)
+    }
+    for i in 0..doll.limbs.len() { if hulls.list.find(doll.limbs[i].body) is .Some(k) { hulls.list.items[k].weight = std.num.max(how.weight * rooms[i] / sum, how.weight * 0.015f32) } }
+    // What has no body above it keeps to the first one.
+    if doll.limbs.len() == 0 { return }
+    let first = doll.limbs[0]
+    let back = doll_body(hulls, first.body).back()
+    for i in 0..now.len() { if goes[i] == BODY_NONE { doll.own[i] = back.after(now[i]) } }
+}
+
+/// How far a bone is turned around an axis of the world now, against how it hangs on its parent at rest.
+priv fn doll_bent(f: Figured, now: Vec<SkinMatrix>, i: u64, axis: V3) -> f32 {
+    let parent = f.file.knots[i].parent
+    let above = if parent == NO_BONE { Spin {} } else { now[parent.to_u64()].spin() }
+    let turn = hull_back(f.file.knots[i].rest.spin().then(above)).then(now[i].spin())
+    hull_spin_way(turn).dot(axis)
+}
+
+priv fn doll_body(hulls: Hulls, e: Entity, rest: f32 = 1.0) -> SkinMatrix { if hulls.list.find(e) is .Some(i) { let s = hulls.seen(i, rest); doll_matrix(s.place, s.spin) } else { SkinMatrix {} } }
+
+/// The body of a bone, `NOBODY` when it has none of its own.
+pub fn Doll.body(d: Doll, bone: str) -> Entity { for i in 0..d.limbs.len() { if d.names[i] == bone { return d.limbs[i].body } }; NOBODY }
+pub fn Doll.bodies(d: Doll) -> Vec<Entity> { let out: Vec<Entity> = []; for l in d.limbs { out.push(l.body) }; out }
+
+/// Where the middle of it lies, for a camera.
+pub fn Doll.place(d: Doll, hulls: Hulls) -> V3 { if d.limbs.len() > 0 { if hulls.list.get(d.limbs[0].body) is .Some(h) { return h.place } }; V3 {} }
+
+/// Shows the figure as its limbs lie.
+pub fn Game.show_doll(mut g: Game, doll: Doll, hulls: Hulls, rest: f32 = 1.0, tint: u32 = WHITE) {
+    if doll.limbs.len() == 0 { return }
+    let n = doll.figure.n.to_u64()
+    let first = g.space.skin.given.len()
+    let root = doll_body(hulls, doll.limbs[0].body, rest)
+    let next: u64 = 0
+    // In the world already: parents come first.
+    let above: Vec<bool> = []
+    for i in 0..doll.own.len() {
+        let parent = g.space.figures[n].file.knots[i].parent
+        if next < doll.limbs.len() && doll.limbs[next].knot.to_u64() == i {
+            let l = doll.limbs[next]
+            next += 1
+            above.push(true)
+            g.space.skin.given.push(doll_body(hulls, l.body, rest).after(l.off))
+            continue
+        }
+        let has = parent != NO_BONE && above[parent.to_u64()]
+        above.push(has)
+        let at = if has { g.space.skin.given[first + parent.to_u64()].after(doll.own[i]) } else { root.after(doll.own[i]) }
+        g.space.skin.given.push(at)
+    }
+    g.space.figures[n].cast.push(SkinOne { mover: Mover.new(), thing: Solid { place: V3 {}, tint }, given: first.to_u32(), wide: doll.size })
+}

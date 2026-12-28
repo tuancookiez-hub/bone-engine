@@ -2,9 +2,9 @@
 /// All figures of one kind are drawn in one go for each of their parts, however different their poses are, and only those that somebody sees.
 namespace games
 
-/// One figure in this picture.
+/// One figure in this picture. A rag doll has its bones in `SkinWork.given` already, from `given` on, and is `wide` times as large as its file.
 @derive(Copy)
-struct SkinOne { mover: Mover, thing: Solid }
+struct SkinOne { mover: Mover, thing: Solid, given: u32 = 0xffffffff, wide: f32 = 1.0 }
 
 /// The figures of one kind lie from `from` on in `SkinWork.work`, `room` matrices for each, the last `pulls` of them for the card.
 @derive(Copy)
@@ -28,6 +28,8 @@ struct SkinWork {
     draws: Vec<SkinDraw> = []
     /// For each figure a ball around it, in the pose it has now.
     balls: Vec<(V3, f32)> = []
+    /// Where the bones of all rag dolls are in the world.
+    given: Vec<SkinMatrix> = []
     /// For `Game.bone_at`.
     one: Vec<SkinMatrix> = []
 }
@@ -46,11 +48,11 @@ priv fn skin_work(mut s: Space) needs { std.tasks.Tasks } {
         if count == 0 { continue }
         let (room, pulls) = (skin_room(s.figures[n].file), s.figures[n].file.pulls.len())
         while s.skin.work.len() < at + count * room { s.skin.work.push(SkinMatrix {}) }
-        skin_all(mut s.skin.work[at..at + count * room], room, s.figures[n].file, s.figures[n].cast.view_of())
+        skin_all(mut s.skin.work[at..at + count * room], room, s.figures[n].file, s.figures[n].cast.view_of(), s.skin.given.view_of())
         s.skin.rows.push(SkinRow { from: at, room, pulls, count })
         let ball = s.skin.balls.len()
         for i in 0..count {
-            let around = skin_ball(s.skin.work.view_of()[at + i * room..at + (i + 1) * room], s.figures[n].file, s.figures[n].cast[i].thing, s.figures[n].reach)
+            let around = skin_ball(s.skin.work.view_of()[at + i * room..at + (i + 1) * room], s.figures[n].file, s.figures[n].cast[i].thing, s.figures[n].reach * s.figures[n].cast[i].wide)
             s.skin.balls.push(around)
         }
         for k in 0..s.figures[n].parts.len() {
@@ -101,9 +103,15 @@ priv fn skin_ball(work: [SkinMatrix], b: Bones, t: Solid, reach: f32) -> (V3, f3
     (t.place.plus(t.spin.turn(v3(m.x * t.size.x, m.y * t.size.y, m.z * t.size.z))), (high.minus(low).long() / 2.0f32 + reach) * most)
 }
 
-priv fn skin_all(mut work: [SkinMatrix], room: u64, b: Bones, cast: [SkinOne]) needs { std.tasks.Tasks } {
+priv fn skin_all(mut work: [SkinMatrix], room: u64, b: Bones, cast: [SkinOne], given: [SkinMatrix]) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut work, room * 8) { part, mut some =>
-        for i in 0..some.len() / room { skin_pose(b, cast[part * 8 + i].mover, cast[part * 8 + i].thing, mut some[i * room..(i + 1) * room]) }
+        for i in 0..some.len() / room {
+            let one = cast[part * 8 + i]
+            if one.given == 0xffffffffu32 { skin_pose(b, one.mover, one.thing, mut some[i * room..(i + 1) * room]); continue }
+            let (from, n) = (one.given.to_u64(), b.knots.len())
+            for k in 0..n { some[i * room + k] = given[from + k] }
+            for k in 0..b.pulls.len() { let p = b.pulls[k]; some[i * room + n * 3 + k] = given[from + p.knot.to_u64()].after(p.back) }
+        }
     }
 }
 
