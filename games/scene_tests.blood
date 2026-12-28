@@ -58,3 +58,21 @@ test "things keep their parents when others come, go and move" {
     let gone = s.take(3)
     assert gone.len() == 3 && s.things.len() == 3 && gone[2].parent == .Some(1u64)
 }
+
+test "sky, joints, particles and all the other words come back" {
+    let text = "bone scene 2\n\nworld\n    air day\n    hour 18\n    clouds 0.8\n\nbox \"Pane\"\n    colour #6699cc40\n    cover through\n    both_sides yes\n\njoint \"Pin\"\n    joint rope\n    of \"Pane\"\n    thick 0.1\n\nparticles \"Rain\"\n    size 20 0.5 20\n    kind rain\n    amount 2\n\nsound \"Wind\"\n    file \"wind.wav\"\n    music yes\n\nwalker \"Me\"\n    behind 0\n"
+    let s = Scene.read(text)?
+    assert s.world.by_hour && s.world.hour == 18.0f32 && s.things[0].cover == .Through && s.things[1].tie_a == "Pane" && s.things[2].stuff == .Rain
+    assert Scene.read(s.text())?.text() == s.text()
+    assert s.text().contains("both_sides yes") && s.text().contains("behind 0") && s.text().contains("kind rain")
+}
+
+test "depth adds up, and old files keep theirs" {
+    let body = "group2 \"A\"\n    at 0 0 3\n\nsquare \"B\" in \"A\"\n    at 0 0 5\n"
+    for (form, want) in [(1u32, 5.0f32), (2, 8.0)] {
+        let s = Scene.read("bone scene $form\n\n$body")?
+        let places: Vec<ScenePlace> = []
+        scene_places(s.things.view_of(), mut places)
+        assert places[1].depth == want
+    }
+}

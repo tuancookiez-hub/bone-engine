@@ -295,7 +295,7 @@ pub fn Game.show_scene(mut g: Game, mut l: Level) needs { Machine } {
 
 /// Light, air and all things in 3D, seen by `g.space.eye`.
 pub fn Game.show_solids(mut g: Game, mut l: Level) {
-    if !l.own_air { scene_world_show(mut g, l.world.clone(), l.air_sheet) }
+    if !l.own_air { scene_world_show(mut g, l.world, l.air_sheet) }
     g.space.lamps.clear()
     for i in 0..l.things.len() {
         let (kind, p) = (l.things[i].kind, l.places[i])

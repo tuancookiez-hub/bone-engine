@@ -77,7 +77,8 @@ want, where Bevy works that out while the game runs.
     blood build editor.main --release -o editor.exe
     editor.exe                      # or: editor.exe MY-PROJECT
 
-Put shapes, pictures, lamps and a camera into a scene, move, turn and resize them with the mouse, paint tile maps, press Play, and go on where you were. `File`, `New project` makes
+Put shapes, models, pictures, lamps, particles, sounds, joints and a walker into a scene, move, turn and resize them with the mouse, paint tile maps, choose sky, sun and haze, press Play, and
+go on where you were. A thing with all on it can become a piece that stands in many places: whoever changes the piece changes all of them. `File`, `New project` makes
 a folder with a small game in 2D or 3D that builds as it is. F1 shows all keys. It is made with the engine itself.
 
 A scene is a text file that is easy to read and to compare:
@@ -95,10 +96,20 @@ A game shows it, finds things by name and changes them:
 let level = g.scene("level1.scene")
 while g.next() {
     if level.find("Door") is .Some(door) { level.things[door].turn.y += 90.0f32 * g.step }
-    level.play(g.step)                      // what is `moving` falls and is pushed
+    g.play_scene(mut level)                 // walkers, bodies, animations, particles. Without walkers: `level.play(g.step)`
     g.show_scene(mut level)
     g.show()
 }
+```
+
+One line each, while it plays:
+
+```blood
+level.world.hour = 18.0                              // the sun goes down. Also `level.world.look("night")`
+let _ = level.play_motion(fox, "Run", 0.3)           // goes over to another animation
+level.burst(sparks, 50)                              // `level.things[fire].works = false` puts it out
+g.sound_of(mut level, ding)
+if level.touching("Hero", "Goal") { ... }
 ```
 
 A broken file names its line, and what a newer engine wrote is kept.
@@ -128,6 +139,7 @@ Each file has a sample on top.
 | Sparks, smoke and rain, fewer when the PC is too slow | `particles` |
 | Buttons, saved progress | `button`, `save` |
 | Scenes from the editor: loading, showing, changing, bodies | `scene_level`, `scene_play`, `scene` |
+| In scenes: sky and light, animations, particles, sounds, joints, walkers | `scene_world`, `scene_move`, `scene_stuff`, `scene_sound`, `scene_joint`, `scene_walk` |
 | Panels, fields, sliders, lists, menus, colours for tools | `scene_ui` and the files beside it |
 | Trying a program with made-up clicks and keys | `scene_act` |
 
@@ -149,7 +161,6 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 
 - Phones compile, for Android and the iPhone, and nobody has seen a game run on one. The iPhone draws 3D the plain way so far: no sky, glow, bones or see-through things.
 - Mac and Linux. Other graphics cards than the one above were not tried.
-- In the editor and its scenes: the sky and its settings, 3D particles, sounds, and animations of models. Code has all of them.
 - 3D: things mirrored in each other, light that bounces, decals, faces that change their shape (morph targets), one animation for the legs and another for the arms.
 - Physics runs on one core, and a body is one shape, not several.
 - Finding ways around walls, and playing over a network.

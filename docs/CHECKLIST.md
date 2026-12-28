@@ -68,9 +68,9 @@ Each part: written, tested, one small example of its own, and the horde race aga
   Missing: mirrors of nearby things, light that bounces off things, decals, shafts of light, shadows of glass, sorting glass against particles
 
 ## Editor and scenes
-- [~] Scene files, loading, showing, changing, inner scenes. Missing: the new looks, particles, sounds and animations in the file
-- [~] The editor: 3D, 2D, tile maps, playing, new projects. Pressed by script, not by hand yet
-- [~] Panels and fields for tools and games (`scene_ui`). Missing: letters of other keyboards
+- [x] Scene files, loading, showing, changing, inner scenes; sky and light, surfaces, animations, particles, sounds, joints, walkers
+- [~] The editor: 3D, 2D, tile maps, playing, new projects, pieces, all of the scene file, files renamed, moved and into the bin. Pressed by script, not by hand yet
+- [x] Panels and fields for tools and games (`scene_ui`), with letters of every keyboard and the clipboard of Windows
 - [x] Trying programs with made-up clicks (`scene_act`)
 
 ## Wave 4

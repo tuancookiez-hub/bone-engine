@@ -20,6 +20,8 @@ struct SceneWalk {
     /// The camera: around it, above it, how far, and where it looks.
     round: f32 = 0.0, high: f32 = 0.3, far: f32 = 0.0, eye: V3 = V3 {}, begun: bool = false
     mouse_x: f32 = 0.0, mouse_y: f32 = 0.0
+    /// What its models play: standing, walking, running or in the air.
+    doing: u64 = 9
 }
 
 priv fn scene_walk_add(mut l: Level, i: u64) {
@@ -140,6 +142,8 @@ priv fn scene_walk_live(mut l: Level, step: f32) {
         let flat = std.f32.hypot(h.speed.x, h.speed.z)
         let (walk, run) = (l.things[i].walk, l.things[i].run)
         let what = if !h.stands { 3u64 } else if flat > (walk + run) / 2.0f32 { 2u64 } else if flat > 0.4f32 { 1u64 } else { 0u64 }
+        if what == l.stage.walks[k].doing { continue }
+        l.stage.walks[k].doing = what
         for n in i + 1..l.things.len() { if l.things[n].parent == .Some(i) && l.things[n].kind == .Model && l.things[n].motion == "" { scene_walk_motion(mut l, n, what) } }
     }
 }
