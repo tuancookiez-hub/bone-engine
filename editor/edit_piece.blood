@@ -55,6 +55,25 @@ fn make_piece(mut e: Edit, name: str) needs { games.Machine } {
     say(mut e, "$name is a piece now. Drag it out of the folder pieces as often as you like")
 }
 
+/// How deep the lowest shape of a piece reaches, so that a new one stands on the ground.
+fn piece_low(e: Edit, file: str) -> f32 needs { games.Machine } {
+    let .Ok(s) = games.scene_file(e.assets, file) else { return 0.0 }
+    let places: Vec<games.ScenePlace> = []
+    games.scene_places(s.things.view_of(), mut places)
+    let low: Option<f32> = .None
+    for i in 0..s.things.len() {
+        let (t, p) = (s.things[i].clone(), places[i])
+        if !t.kind.solid() { continue }
+        // Models, walkers and floors have their origin at their feet.
+        let half = if t.kind is .Model | .Walker | .Floor { 0.0f32 } else {
+            let h = t.size.times(p.zoom / 2.0f32)
+            (p.spin.turn(games.v3(h.x, 0.0, 0.0)).y).abs() + (p.spin.turn(games.v3(0.0, h.y, 0.0)).y).abs() + (p.spin.turn(games.v3(0.0, 0.0, h.z)).y).abs()
+        }
+        low = .Some(std.f32.min(low ?? 1000000.0f32, p.place.y - half))
+    }
+    tidy_one(low ?? 0.0f32)
+}
+
 /// The things of the piece in place of it, in a group.
 fn take_apart(mut e: Edit, i: u64) needs { games.Machine } {
     let t = e.doc.things[i].clone()

@@ -1,156 +1,173 @@
-/// What a new project begins with: a small game in 2D and one in 3D, and a sheet of tiles.
+/// What a new project begins with: a small game in 2D and one in 3D that share their code but for four lines. Their levels are in `edit_start_solid` and
+/// `edit_start_flat`; pictures and sounds are worked out here.
 namespace editor
 
-const START_CODE_SOLID: str = r#"/// Roll the ball with the arrows or WASD and collect the coins. The level is made in the editor: assets/level1.scene.
+const START_CODE_SOLID: str = r#"/// Walk with WASD, run with Shift, jump with space. Collect the coins and go through the gate. The level is made in the editor: assets/level1.scene.
 namespace PACK
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let g = games.Game.start("NAME")
-        let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
         let level = g.scene("level1.scene")
-        let score: u64 = 0
+        let (score, all, won): (u64, u64, bool) = (0, 0, false)
+        for t in level.things { if t.number("coin") is .Some(_) { all += 1 } }
         while g.next() {
-            let (dx, dy) = g.steer()
-            if level.find("Hero") is .Some(hero) {
-                let speed = (level.things[hero].number("speed") ?? 10.0).to_f32()
-                level.push(hero, games.v3(dx, 0.0, dy).times(speed * g.step))
-                let here = level.places[hero].place
-                for i in 0..level.things.len() {
-                    // Everything with a value "coin" can be collected.
-                    if level.things[i].number("coin") is .Some(worth) {
-                        level.things[i].turn.y += 120.0f32 * g.step
-                        if !level.things[i].hidden && level.places[i].place.minus(here).long() < 0.9f32 { level.things[i].hidden = true; score += worth.to_u64(); let _ = g.play(ding) }
-                    }
-                }
+            g.play_scene(mut level)
+            let Option.Some(hero) = level.find("Hero") else { break }
+            for t in level.touches() {
+                // Everything with a value "coin" is collected when the hero touches it.
+                let i = if t.a == hero { t.b } else if t.b == hero { t.a } else { continue }
+                if level.things[i].number("coin") is .None { continue }
+                if level.things[i].hidden { continue }
+                level.things[i].hidden = true
+                score += 1
+                spark(mut g, mut level, i, "Coin sound")
             }
-            level.play(g.step)
+            for i in 0..level.things.len() { if level.things[i].number("coin") is .Some(_) { level.things[i].turn.y += 120.0f32 * g.step } }
+            if !won && score == all && level.touching("Hero", "Goal") { won = true; spark(mut g, mut level, hero, "Goal sound") }
+            // From the beginning: when it fell down, or with R.
+            if level.things[hero].at.y < -4.0f32 || g.pressed(games.KEY_R) {
+                g.hush(mut level)
+                let _ = level.load(mut g, "level1.scene")
+                score = 0
+                won = false
+            }
             g.show_scene(mut level)
-            g.write("Coins: $score", 40.0, 30.0)
+            let words = if won { "You made it!  R: once more" } else if score == all { "Now to the gate" } else { "Coins: $score of $all" }
+            g.write(words, 40.0, 30.0, shadow: 2.0)
             g.show()
         }
     } }
     0u8
 }
+
+/// A sound, and sparks where a thing stands.
+fn spark(mut g: games.Game, mut level: games.Level, at: u64, sound: str) needs { games.Machine } {
+    if level.find(sound) is .Some(i) { g.sound_of(mut level, i) }
+    let Option.Some(i) = level.find("Sparks") else { return }
+    level.things[i].at = level.places[at].place
+    level.follow()
+    level.burst(i, 50)
+}
 "#
 
-const START_CODE_FLAT: str = r#"/// Walk with A and D or the arrows, jump with space, collect the coins. The level is made in the editor: assets/level1.scene.
+const START_CODE_FLAT: str = r#"/// Walk with A and D, run with Shift, jump with space. Collect the coins and go to the gate. The level is made in the editor: assets/level1.scene.
 namespace PACK
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
         let g = games.Game.start("NAME")
-        let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
         let level = g.scene("level1.scene")
-        let score: u64 = 0
+        let (score, all, won): (u64, u64, bool) = (0, 0, false)
+        for t in level.things { if t.number("coin") is .Some(_) { all += 1 } }
         while g.next() {
-            let (dx, _) = g.steer()
-            if level.find("Hero") is .Some(hero) {
-                let speed = (level.things[hero].number("speed") ?? 260.0).to_f32()
-                level.things[hero].at.x += dx * speed * g.step
-                if g.pressed(games.KEY_SPACE) && level.stands(hero) { level.push(hero, games.v3(0.0, -560.0, 0.0)) }
-                let here = level.places[hero].spot
-                for i in 0..level.things.len() {
-                    // Everything with a value "coin" can be collected.
-                    if level.things[i].number("coin") is .Some(worth) {
-                        let there = level.places[i].spot
-                        if !level.things[i].hidden && (there.x - here.x).abs() + (there.y - here.y).abs() < 50.0f32 { level.things[i].hidden = true; score += worth.to_u64(); let _ = g.play(ding) }
-                    }
-                }
+            g.play_scene(mut level)
+            let Option.Some(hero) = level.find("Hero") else { break }
+            for t in level.touches() {
+                // Everything with a value "coin" is collected when the hero touches it.
+                let i = if t.a == hero { t.b } else if t.b == hero { t.a } else { continue }
+                if level.things[i].number("coin") is .None { continue }
+                if level.things[i].hidden { continue }
+                level.things[i].hidden = true
+                score += 1
+                spark(mut g, mut level, i, "Coin sound")
             }
-            level.play(g.step)
+            for i in 0..level.things.len() { if level.things[i].number("coin") is .Some(_) { level.things[i].size.x = 28.0f32 * (0.3f32 + 0.7f32 * std.f32.sin(g.time * 3.0f32).abs()) } }
+            if !won && score == all && level.touching("Hero", "Goal") { won = true; spark(mut g, mut level, hero, "Goal sound") }
+            // From the beginning: when it fell down, or with R.
+            if level.things[hero].at.y > 1000.0f32 || g.pressed(games.KEY_R) {
+                g.hush(mut level)
+                let _ = level.load(mut g, "level1.scene")
+                score = 0
+                won = false
+            }
             g.show_scene(mut level)
-            g.write("Coins: $score", 40.0, 30.0)
+            let words = if won { "You made it!  R: once more" } else if score == all { "Now to the gate" } else { "Coins: $score of $all" }
+            g.write(words, 40.0, 30.0, shadow: 2.0)
             g.show()
         }
     } }
     0u8
 }
+
+/// A sound, and sparks where a thing stands.
+fn spark(mut g: games.Game, mut level: games.Level, at: u64, sound: str) needs { games.Machine } {
+    if level.find(sound) is .Some(i) { g.sound_of(mut level, i) }
+    let Option.Some(i) = level.find("Sparks") else { return }
+    level.things[i].at = games.v3(level.places[at].spot.x, level.places[at].spot.y, 9.0)
+    level.follow()
+    level.burst(i, 50)
+}
 "#
 
-fn start_solid() -> games.Scene {
-    let s = games.Scene.new()
-    s.world.fog = 0.008
-    let i = s.add(.Box, "Ground")
-    s.things[i].at = games.v3(0.0, -0.5, 0.0)
-    s.things[i].size = games.v3(16.0, 1.0, 16.0)
-    s.things[i].colour = 0xff6b8c73u32
-    s.things[i].rough = 0.9
-    s.things[i].body = .Still
-    let walls = s.add(.Group, "Walls")
-    for (name, x, z, w, d) in [("Wall north", 0.0f32, -8.0f32, 16.5f32, 0.5f32), ("Wall south", 0.0, 8.0, 16.5, 0.5), ("Wall west", -8.0, 0.0, 0.5, 16.5), ("Wall east", 8.0, 0.0, 0.5, 16.5)] {
-        let i = s.add(.Box, name, .Some(walls))
-        s.things[i].at = games.v3(x, 0.4, z)
-        s.things[i].size = games.v3(w, 0.8, d)
-        s.things[i].colour = 0xffa8b8c9u32
-        s.things[i].body = .Still
+/// Writes everything that lies in `assets`.
+fn start_assets(at: str, flat: bool) needs { games.Machine } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$at/pieces")?
+    std.sys.write_text("$at/level1.scene", if flat { START_LEVEL_FLAT } else { START_LEVEL_SOLID })?
+    std.sys.write_text("$at/pieces/coin.scene", if flat { START_COIN_FLAT } else { START_COIN_SOLID })?
+    std.sys.write_text("$at/pieces/torch.scene", if flat { START_TORCH_FLAT } else { START_TORCH_SOLID })?
+    if flat {
+        std.sys.Fs.write("$at/tiles.png", start_tiles().to_png())?
+        std.sys.Fs.write("$at/hero.png", start_hero().to_png())?
+    } else {
+        std.sys.write_text("$at/pieces/tree.scene", START_TREE)?
+        std.sys.Fs.write("$at/ground.png", start_ground().to_png())?
+        std.sys.Fs.write("$at/fire.wav", start_fire().wav())?
     }
-    let i = s.add(.Box, "Step")
-    s.things[i].at = games.v3(-4.0, 0.5, -3.0)
-    s.things[i].size = games.v3(3.0, 1.0, 3.0)
-    s.things[i].colour = 0xff3a54b3u32
-    s.things[i].body = .Still
-    let i = s.add(.Ball, "Hero")
-    s.things[i].at = games.v3(0.0, 2.0, 4.0)
-    s.things[i].colour = 0xff2d1ec0u32
-    s.things[i].rough = 0.25
-    s.things[i].body = .Moving
-    s.things[i].bounce = 0.45
-    s.things[i].grip = 0.1
-    s.things[i].set("speed", .Number(12.0))
-    let coins = s.add(.Group, "Coins")
-    for (x, y, z) in [(-4.0f32, 1.7f32, -3.0f32), (3.0, 0.7, -4.0), (5.0, 0.7, 2.0), (-5.0, 0.7, 4.0)] {
-        let i = s.add(.Cylinder, "Coin", .Some(coins))
-        s.things[i].at = games.v3(x, y, z)
-        s.things[i].turn = games.v3(90.0, 0.0, 0.0)
-        s.things[i].size = games.v3(0.8, 0.1, 0.8)
-        s.things[i].colour = 0xff40b8ffu32
-        s.things[i].metal = 0.4
-        s.things[i].rough = 0.3
-        s.things[i].set("coin", .Number(1.0))
+    let coin = games.Sound.make(988.0, 0.09, wave: .Triangle, volume: 0.45, end: 0.05).over(games.Sound.make(1319.0, 0.4, wave: .Triangle, volume: 0.45, end: 0.3), 0.08)
+    std.sys.Fs.write("$at/coin.wav", coin.wav())?
+    let goal = games.Sound.make(523.0, 0.5, wave: .Triangle, volume: 0.35, end: 0.4)
+    for (n, hz) in [(1.0f32, 659.0f32), (2.0, 784.0), (3.0, 1047.0)] { goal = goal.over(games.Sound.make(hz, 0.7, wave: .Triangle, volume: 0.35, end: 0.6), n * 0.12f32) }
+    std.sys.Fs.write("$at/goal.wav", goal.wav())?
+    // Waves that come and go; the end is as quiet as the beginning, so that it can go on forever.
+    let sea = games.Sound.make(0.0, 7.0, wave: .Noise, volume: 0.6, rise: 2.6, fall: 1.5, level: 0.6, end: 3.0, dark: 420.0).over(games.Sound.make(0.0, 6.0, wave: .Noise, volume: 0.4, rise: 2.0, fall: 1.0, level: 0.6, end: 3.5, dark: 900.0, seed: 77u32), 1.0)
+    std.sys.Fs.write("$at/sea.wav", sea.wav())?
+}
+/// A fire that crackles.
+priv fn start_fire() -> games.Sound {
+    let s = games.Sound.make(0.0, 4.0, wave: .Noise, volume: 0.3, rise: 0.1, level: 0.9, end: 0.1, dark: 300.0)
+    let (dice, at): (u32, f32) = (9, 0.05)
+    while at < 3.9f32 {
+        dice = dice.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+        let k = (dice >> 20u32).to_f32() / 4096.0f32
+        s = s.over(games.Sound.make(0.0, 0.02, wave: .Noise, volume: 0.15 + k * 0.5f32, rise: 0.001, fall: 0.01, level: 0.1, end: 0.008, dark: 2500.0f32 + k * 4000.0f32, seed: dice), at)
+        at += 0.04f32 + k * 0.2f32
     }
-    let i = s.add(.Lamp, "Lamp")
-    s.things[i].at = games.v3(-6.0, 3.0, 5.0)
-    let i = s.add(.Camera, "Camera")
-    s.things[i].at = games.v3(0.0, 11.0, 13.0)
-    s.things[i].turn = games.v3(-41.0, 0.0, 0.0)
     s
 }
 
-fn start_flat() -> games.Scene {
-    let s = games.Scene.new()
-    s.world.flat = true
-    s.world.back = 0xff4a352bu32
-    let i = s.add(.Tiles, "Ground")
-    s.things[i].file = "tiles.png"
-    s.things[i].crisp = true
-    s.things[i].body = .Still
-    s.things[i].walls = [1u32, 2u32, 3u32, 4u32]
-    s.things[i].cols = 40
-    s.things[i].rows = 23
-    s.things[i].cells = Vec.filled(920, 0u32)
-    for c in 0u64..40 { for r in 19u64..23 { s.things[i].cells[r * 40 + c] = if r == 19 { 1u32 } else { 2u32 } } }
-    for c in 8u64..15 { s.things[i].cells[14 * 40 + c] = 3u32 }
-    for c in 20u64..27 { s.things[i].cells[11 * 40 + c] = 3u32 }
-    for c in 30u64..36 { s.things[i].cells[15 * 40 + c] = 3u32 }
-    for (c, r) in [(4u64, 18u64), (17, 18), (29, 18)] { s.things[i].cells[r * 40 + c] = 5u32 }
-    let i = s.add(.Square, "Hero")
-    s.things[i].at = games.v3(140.0, 400.0, 2.0)
-    s.things[i].size = games.v3(36.0, 48.0, 1.0)
-    s.things[i].colour = 0xff2d1ec0u32
-    s.things[i].round = 8.0
-    s.things[i].body = .Moving
-    s.things[i].set("speed", .Number(280.0))
-    let coins = s.add(.Group2, "Coins")
-    s.things[coins].at = games.v3(0.0, 0.0, 1.0)
-    for (x, y) in [(370.0f32, 410.0f32), (752.0, 310.0), (1056.0, 440.0), (560.0, 570.0)] {
-        let i = s.add(.Circle, "Coin", .Some(coins))
-        s.things[i].at = games.v3(x, y, 1.0)
-        s.things[i].size = games.v3(26.0, 26.0, 1.0)
-        s.things[i].colour = 0xff40b8ffu32
-        s.things[i].set("coin", .Number(1.0))
-    }
-    s
+/// Soft light and dark spots, which any colour can lie under. It fits onto itself at all sides.
+fn start_ground() -> games.Image {
+    let i = games.Image.empty(256u32, 256u32)
+    for y in 0u32..256u32 { for x in 0u32..256u32 {
+        let v: f32 = 0.0
+        for (cell, much) in [(64u32, 0.35f32), (16u32, 0.35f32), (4u32, 0.3f32)] {
+            let (cx, cy, n) = (x / cell, y / cell, 256u32 / cell)
+            let (fx, fy) = ((x % cell).to_f32() / cell.to_f32(), (y % cell).to_f32() / cell.to_f32())
+            let (sx, sy) = (fx * fx * (3.0f32 - 2.0f32 * fx), fy * fy * (3.0f32 - 2.0f32 * fy))
+            let top = std.f32.lerp(start_dice(cx, cy, cell), start_dice((cx + 1u32) % n, cy, cell), sx)
+            let low = std.f32.lerp(start_dice(cx, (cy + 1u32) % n, cell), start_dice((cx + 1u32) % n, (cy + 1u32) % n, cell), sx)
+            v += std.f32.lerp(top, low, sy) * much
+        }
+        i.set(x, y, games.tint(0.72f32 + v * 0.36f32, 0.72f32 + v * 0.36f32, 0.70f32 + v * 0.36f32))
+    } }
+    i
+}
+priv fn start_dice(x: u32, y: u32, more: u32) -> f32 {
+    let h = x.wrapping_mul(374761393u32).wrapping_add(y.wrapping_mul(668265263u32)).wrapping_add(more.wrapping_mul(2147483647u32))
+    let k = (h ^ (h >> 13u32)).wrapping_mul(1274126177u32)
+    ((k ^ (k >> 16u32)) & 0xffffu32).to_f32() / 65535.0f32
+}
+
+/// The hero in 2D, 12 by 16 dots, looking to the right.
+fn start_hero() -> games.Image {
+    let rows = ["....rrrr....", "...rrrrrr...", "..rrrrrrrr..", "..ddddddddd.", "..hssssss...", "..hsskssk...", "..hssssss...", "...ssssss...", "...rrrrr....", "..rrryrrr...", ".srrryrrrs..", ".srrryrrrs..", "...bbbbb....", "...bb.bb....", "...bb.bb....", "...kkk.kkk.."]
+    let i = games.Image.empty(12u32, 16u32)
+    for y in 0u32..16u32 { for x in 0u32..12u32 {
+        let c: u32 = match rows[y.to_u64()].byte(x.to_u64()) { 114u8 => 0xff2b39c0, 100u8 => 0xff202a90, 104u8 => 0xff2c4a78, 115u8 => 0xffa8cff2, 107u8 => 0xff2c2420, 121u8 => 0xff4cc8f0, 98u8 => 0xff8a5a3c, _ => 0 }
+        i.set(x, y, c)
+    } }
+    i
 }
 
 /// Eight tiles of 16 by 16 dots: grass, earth, planks, stone, a bush, water, sand and brick.

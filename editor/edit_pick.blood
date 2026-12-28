@@ -78,7 +78,8 @@ fn under(e: Edit, g: games.Game, x: f32, y: f32) -> Option<u64> {
                 // Through its holes the mouse reaches what lies behind.
                 if c >= t.cols || r >= t.rows || t.cells[r * t.cols + c] == 0u32 { continue }
             } else if px.abs() > std.f32.max(w / 2.0f32, 3.0) || py.abs() > std.f32.max(h / 2.0f32, 3.0) { continue }
-            if best is .None || t.at.z >= best_z { best = .Some(i); best_z = t.at.z }
+            let z = stands(e, i).depth
+            if best is .None || z >= best_z { best = .Some(i); best_z = z }
         }
         return best
     }

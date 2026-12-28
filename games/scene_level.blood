@@ -319,5 +319,5 @@ pub fn Game.show_solids(mut g: Game, mut l: Level) {
     }
     for s in l.streams { if !s.flat { g.particles3(s.solid) } }
 }
-/// A colour as solid as the file says, not multiplied by it, as things in 3D want it.
-priv fn scene_solid_tint(t: SceneThing) -> u32 { if t.cover == .Solid { t.colour | 0xff000000u32 } else { t.colour } }
+/// Only what may be seen through is.
+priv fn scene_solid_tint(t: SceneThing) -> u32 { if t.cover == .Solid { t.colour | 0xff000000u32 } else { scene_tint(t.colour) } }

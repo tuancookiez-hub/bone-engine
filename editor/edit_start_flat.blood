@@ -1,0 +1,267 @@
+/// The 2D level of a new project and its pieces, as the editor writes them.
+namespace editor
+
+const START_LEVEL_FLAT: str = r#"bone scene 2
+
+world
+    view 2d
+    back #7fb4d6
+
+group2 "Far away"
+    at 0 0 -10
+
+circle "Hill 1" in "Far away"
+    at 200 900 0
+    size 900 900
+    colour #6fa3bd
+
+circle "Hill 2" in "Far away"
+    at 900 980 0
+    size 1100 1100
+    colour #6fa3bd
+
+circle "Hill 3" in "Far away"
+    at 1700 940 0
+    size 1000 1000
+    colour #6fa3bd
+
+circle "Hill 4" in "Far away"
+    at 2400 920 0
+    size 950 950
+    colour #6fa3bd
+
+circle "Hill 5" in "Far away"
+    at 520 1000 1
+    size 900 900
+    colour #5f9688
+
+circle "Hill 6" in "Far away"
+    at 1300 1040 1
+    size 1000 1000
+    colour #5f9688
+
+circle "Hill 7" in "Far away"
+    at 2100 1020 1
+    size 1000 1000
+    colour #5f9688
+
+circle "Sun" in "Far away"
+    at 980 130 -1
+    size 110 110
+    colour #fff0b8
+
+tiles "Ground"
+    file "tiles.png"
+    crisp yes
+    body still
+    tile 16 16
+    walls 1 2 3 4
+    map 80 23
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . 3 3 3 3 3 . . . . . . . . . . . 3 3 3 3 3 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 3 3 3 3 3 . . . . . . . . 3 3 3 3 . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 3 3 3 3 3 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . 3 3 3 3 3 3 . . . . . . . . . . . . . 3 3 3 3 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5 . . . . . . . . . . . 5 . . . . .
+    row . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5 . . . . . . . . . 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+    row . . . . 5 . . . . . . . . . . . 5 . . . . . . . 5 . . . . . . . . . . . 5 . . . 1 1 1 1 1 1 1 1 1 1 1 1 1 1 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+    row 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 . . . . 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+    row 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+    row 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+    row 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 . . . . 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+
+walker2 "Hero"
+    at 140 560 5
+    size 36 60
+
+picture "Hero look" in "Hero"
+    at 0 -2 1
+    size 48 64
+    file "hero.png"
+    crisp yes
+
+square "Seesaw"
+    at 1330 430 3
+    size 190 18
+    colour #a8743c
+    round 4
+    body moving
+    loose yes
+    weight 3
+
+joint2 "Pin"
+    at 1330 430 4
+    of "Seesaw"
+
+square "Crate 1"
+    at 700 588 3
+    size 40 40
+    colour #b98a55
+    round 4
+    body moving
+    loose yes
+    weight 1
+
+square "Crate 2"
+    at 742 588 3
+    size 40 40
+    colour #b98a55
+    round 4
+    body moving
+    loose yes
+    weight 1
+
+square "Crate 3"
+    at 720 546 3
+    size 40 40
+    colour #b98a55
+    round 4
+    body moving
+    loose yes
+    weight 1
+
+group2 "Coins"
+    at 0 0 4
+
+scene2 "Coin 1" in "Coins"
+    at 350 430
+    file "pieces/coin.scene"
+
+scene2 "Coin 2" in "Coins"
+    at 624 335
+    file "pieces/coin.scene"
+
+scene2 "Coin 3" in "Coins"
+    at 928 430
+    file "pieces/coin.scene"
+
+scene2 "Coin 4" in "Coins"
+    at 1136 335
+    file "pieces/coin.scene"
+
+scene2 "Coin 5" in "Coins"
+    at 1520 400
+    file "pieces/coin.scene"
+
+scene2 "Coin 6" in "Coins"
+    at 1776 366
+    file "pieces/coin.scene"
+
+scene2 "Coin 7" in "Coins"
+    at 2176 366
+    file "pieces/coin.scene"
+
+scene2 "Torch 1"
+    at 300 608 2
+    file "pieces/torch.scene"
+
+scene2 "Torch 2"
+    at 1450 576 2
+    file "pieces/torch.scene"
+
+scene2 "Torch 3"
+    at 2330 544 2
+    file "pieces/torch.scene"
+
+group2 "Gate"
+    at 2460 544 2
+
+square "Post left" in "Gate"
+    at -46 -60
+    size 16 120
+    colour #6f5236
+    round 3
+
+square "Post right" in "Gate"
+    at 46 -60
+    size 16 120
+    colour #6f5236
+    round 3
+
+square "Beam" in "Gate"
+    at 0 -124 1
+    size 132 18
+    colour #8d6a48
+    round 4
+
+square "Goal" in "Gate"
+    at 0 -55
+    size 60 110
+    body hollow
+    only_body yes
+
+particles2 "Gate glitter" in "Gate"
+    at 0 -60
+    size 70 100
+    kind magic
+    amount 2
+
+particles2 "Sparks"
+    at 0 0 9
+    kind sparks
+    works no
+
+sound2 "Coin sound"
+    file "coin.wav"
+    works no
+    again no
+    near 2000
+    far 9000
+
+sound2 "Goal sound"
+    file "goal.wav"
+    works no
+    again no
+    near 2000
+    far 9000
+
+sound2 "Wind"
+    file "sea.wav"
+    volume 0.3
+    music yes
+"#
+
+const START_COIN_FLAT: str = r#"bone scene 2
+
+world
+    view 2d
+
+circle "Coin"
+    size 28 28
+    colour #ffc23c
+    body hollow
+    value "coin" 1
+"#
+
+const START_TORCH_FLAT: str = r#"bone scene 2
+
+world
+    view 2d
+
+square "Pole"
+    at 0 -30
+    size 8 60
+    colour #5c452f
+
+square "Bowl"
+    at 0 -62 1
+    size 22 10
+    colour #4a4c52
+    round 3
+
+particles2 "Fire"
+    at 0 -70 2
+    size 14 4
+    grain 0.6
+"#

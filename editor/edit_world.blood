@@ -30,7 +30,10 @@ priv fn solid_world(mut e: Edit, mut g: games.Game, mut p: Pen, mut w: games.Sce
     let row = games.area(p.x, p.y, p.w, FIELD)
     p.y += LINE
     let names = ["Morning", "Noon", "Dusk", "Night", "Studio"]
-    for k in 0u64..5 { if e.ui.button(mut g, names[k], row.column(k, 5, 4.0), name: "look ${games.SCENE_LOOKS[k]}", hint: "Sky, sun, haze and colours all at once") { let _ = w.look(games.SCENE_LOOKS[k]); c = true } }
+    // As wide as their words want it.
+    let wide: [f32; 5] = [68.0, 51.0, 49.0, 51.0, 53.0]
+    let x = row.x
+    for k in 0u64..5 { let a = games.area(x, row.y, wide[k] * (row.w - 16.0f32) / 272.0f32, row.h); x += a.w + 4.0f32; if e.ui.button(mut g, names[k], a, name: "look ${games.SCENE_LOOKS[k]}", hint: "Sky, sun, haze and colours all at once") { let _ = w.look(games.SCENE_LOOKS[k]); c = true } }
 
     if head(mut e, mut g, mut p, "Sky") {
         label(e, mut g, p, "Kind")

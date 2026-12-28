@@ -155,7 +155,15 @@ pub fn Scene.read(text: str) -> Scene fails { SceneFault } {
         while s.things[i].cells.len() < t { s.things[i].cells.push(0u32) }
     }
     scene_tie(mut s, ties)?
+    if begun && s.form < 2u32 { scene_depths(mut s) }
     s
+}
+
+/// In the first form of the file the depth of a 2D thing did not count from what it hangs on.
+priv fn scene_depths(mut s: Scene) {
+    let k = s.things.len()
+    // From the end, so that parents still have their old one.
+    while k > 0 { k -= 1; if s.things[k].parent is .Some(p) { if s.things[k].kind.flat() && s.things[p].kind.flat() { s.things[k].at.z -= s.things[p].at.z } } }
 }
 
 /// Finds the parents, and brings all into the order of the tree.

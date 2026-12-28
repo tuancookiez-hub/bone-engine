@@ -27,7 +27,10 @@ priv fn scene_mesh_turned(line: [(f32, f32, f32, f32)], round: u32) -> Mesh {
 }
 
 priv fn scene_mesh_cylinder() -> Mesh {
-    scene_mesh_turned([(0.0f32, 0.5f32, 0.0f32, 1.0f32), (0.5f32, 0.5f32, 0.0f32, 1.0f32), (0.5f32, 0.5f32, 1.0f32, 0.0f32), (0.5f32, -0.5f32, 1.0f32, 0.0f32), (0.5f32, -0.5f32, 0.0f32, -1.0f32), (0.0f32, -0.5f32, 0.0f32, -1.0f32)], 32u32)
+    let m = scene_mesh_turned([(0.0f32, 0.5f32, 0.0f32, 1.0f32), (0.5f32, 0.5f32, 0.0f32, 1.0f32), (0.5f32, 0.5f32, 1.0f32, 0.0f32), (0.5f32, -0.5f32, 1.0f32, 0.0f32), (0.5f32, -0.5f32, 0.0f32, -1.0f32), (0.0f32, -0.5f32, 0.0f32, -1.0f32)], 32u32)
+    // A picture lies flat on both lids.
+    for k in 0..m.corners.len() { if m.corners[k].ny.abs() > 0.99f32 { m.corners[k].u = m.corners[k].x + 0.5f32; m.corners[k].v = m.corners[k].z + 0.5f32 } }
+    m
 }
 priv fn scene_mesh_cone() -> Mesh {
     let line: Vec<(f32, f32, f32, f32)> = []

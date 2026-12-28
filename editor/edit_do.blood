@@ -64,7 +64,7 @@ priv fn eye_now(e: Edit) -> games.Eye {
 }
 
 /// A file from the list below, at a place of the window. A picture that falls on a shape is wrapped around it.
-fn add_file(mut e: Edit, g: games.Game, file: str, x: f32, y: f32) {
+fn add_file(mut e: Edit, g: games.Game, file: str, x: f32, y: f32) needs { games.Machine } {
     let kind = file_kind(file)
     let name = file_stem(file)
     let on = under(e, g, x, y)
@@ -82,7 +82,7 @@ fn add_file(mut e: Edit, g: games.Game, file: str, x: f32, y: f32) {
     if kind == .Picture { if on is .Some(i) { if e.doc.things[i].kind is .Tiles && e.doc.things[i].file == "" { e.doc.things[i].file = file.clone(); touch(mut e, "Tiles"); return } } }
     let i = add(mut e, what, name)
     e.doc.things[i].file = file.clone()
-    let above = if what == .Sound { 1.0f32 } else { 0.0f32 }
+    let above = if what == .Sound { 1.0f32 } else if what == .Inner { -piece_low(e, file) } else { 0.0f32 }
     if e.flat {
         let (wx, wy) = page_camera(e, g).to_world(x, y)
         let s = games.Spot { x: wx, y: wy }.told_from(stands_up(e, i).spot)

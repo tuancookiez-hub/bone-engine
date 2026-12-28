@@ -87,7 +87,7 @@ fn surface_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneT
     if t.bumps != "" { if slide(mut e, mut g, mut p, "How strong", mut t.bump, 0.0, 2.0) { gave(mut e, t, .Bump) } }
     label(e, mut g, p, "Rough, metal")
     if file_choice(mut e, mut g, field(mut p), .Picture, mut t.parts, "parts of it") { gave(mut e, t, .Parts); if t.parts != "" { t.rough = 1.0; t.metal = 1.0; gave(mut e, t, .Rough); gave(mut e, t, .Metal) } }
-    label(e, mut g, p, "Glow")
+    label(e, mut g, p, "Glow picture")
     if file_choice(mut e, mut g, field(mut p), .Picture, mut t.glows, "glows of it") { gave(mut e, t, .Glows) }
     if ticks(mut e, mut g, mut p, "Seen from both sides", mut t.both_sides) { gave(mut e, t, .BothSides) }
     let plain = !t.lit

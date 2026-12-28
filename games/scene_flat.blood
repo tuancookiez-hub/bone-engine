@@ -1,4 +1,4 @@
-/// The 2D things of a scene: pictures, shapes, words and maps, in the order of their `z` and then of the tree.
+/// The 2D things of a scene: pictures, shapes, words and maps, in the order of their depth, which adds up along the tree, and then of the tree.
 namespace games
 
 /// Draws them as `c` sees them. Afterwards places are places on the page again.
@@ -9,8 +9,8 @@ pub fn Game.show_flats(mut g: Game, mut l: Level, c: Camera) needs { Machine } {
     // Mostly in order already, and then this is one walk.
     for k in 1..l.order.len() {
         let (at, i) = (k, l.order[k])
-        let z = l.things[i].at.z
-        while at > 0 && l.things[l.order[at - 1]].at.z > z { l.order[at] = l.order[at - 1]; at -= 1 }
+        let z = l.places[i].depth
+        while at > 0 && l.places[l.order[at - 1]].depth > z { l.order[at] = l.order[at - 1]; at -= 1 }
         l.order[at] = i
     }
     g.look(c)

@@ -189,8 +189,7 @@ fn make_project(folder: str, name: str, flat: bool) -> Result<str, str> needs { 
         std.sys.write_text("$folder/build.cmd", "@echo off\r\nrem Needs Blood 0.0.25: https://blood-lang.org\r\ncd /d \"%~dp0\"\r\nblood build $pack.main --release -o \"$name.exe\" || pause\r\n")?
         std.sys.write_text("$folder/$pack/package.blood", "Package {\n    name: \"$pack\"\n    version: \"0.1.0\"\n    entry: \"$pack.main\"\n    ffi: Ffi {}\n    deps: [Dep { name: \"games\", source: .Path { path: \"../games\" }, allow_ffi: true }]\n}\n")?
         std.sys.write_text("$folder/$pack/main.blood", (if flat { START_CODE_FLAT } else { START_CODE_SOLID }).replace("PACK", pack).replace("NAME", scene_word(name)))?
-        std.sys.write_text("$folder/assets/level1.scene", (if flat { start_flat() } else { start_solid() }).text())?
-        std.sys.Fs.write("$folder/assets/tiles.png", start_tiles().to_png())?
+        start_assets("$folder/assets", flat)?
     } catch { _ => return .Err("$folder could not be written") }
     .Ok(folder.clone())
 }
