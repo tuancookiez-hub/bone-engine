@@ -1,0 +1,41 @@
+/// The few orders that 3D is made of, for whichever way of speaking the card has. `solid_draw`, `sky`, `glow`, `skin_card` and `particles3` give their orders
+/// only through these and the functions of `solid_make.blood`, so what they draw looks the same with Vulkan and with Metal.
+///
+/// `orders` is the list that is being written. Handles (programs, passes, frames, sets) are numbers that only the card's own files understand.
+namespace games
+
+/// Which program draws from now on.
+priv fn card_use(mut p: Painter, orders: u64, program: u64) needs { Card, std.Unsafe } {
+    match std.os.target() { .MacOs => metal_use(mut p, program), _ => { let _ = Card.c3(p.v.bind, orders, 0, program) } }
+}
+/// The end of a pass.
+priv fn card_pass_end(mut p: Painter, orders: u64) needs { Card } {
+    match std.os.target() { .MacOs => metal_pass_end(mut p), _ => { let _ = Card.c1(p.v.pass_end, orders) } }
+}
+/// A set of images and buffers, under its number in the shaders.
+priv fn card_set(mut p: Painter, orders: u64, layout: u64, n: u64, set: u64) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { metal_set(p, n, set); return }
+    let at = p.desk.long(set)
+    let _ = Card.c8(p.v.bind_set, orders, 0, layout, n, 1, at, 0, 0)
+}
+/// A few numbers for the corners' program, or with `dots` for that of the dots: `bytes` of them, from the byte `from` on.
+priv fn card_numbers(mut p: Painter, orders: u64, layout: u64, dots: bool, from: u64, bytes: u64, at: u64) needs { Card, std.Unsafe } {
+    match std.os.target() { .MacOs => metal_push(p, dots, from, bytes, at), _ => { let _ = Card.c6(p.v.constants, orders, layout, if dots { 16 } else { 1 }, from, bytes, at) } }
+}
+/// The rows of memory that corners and things come from.
+priv fn card_rows(mut p: Painter, orders: u64, buffers: [u64]) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { metal_rows(p, buffers); return }
+    let list = p.desk.block(buffers.len() * 8, 0u32)
+    for i in 0..buffers.len() { put_long(list + i * 8, buffers[i]) }
+    let from = p.desk.block(buffers.len() * 8, 0u32)
+    let _ = Card.c5(p.v.bind_corners, orders, 0, buffers.len(), list, from)
+}
+priv fn card_draw(p: Painter, orders: u64, corners: u64, things: u64, first: u64) needs { Card } {
+    match std.os.target() { .MacOs => metal_draw(p, corners, things, first), _ => { let _ = Card.c5(p.v.draw, orders, corners, things, 0, first) } }
+}
+/// The same with the corners in the order that `order` has.
+priv fn card_draw_order(p: Painter, orders: u64, order: u64, corners: u64, things: u64, first: u64) needs { Card } {
+    if std.os.target() is .MacOs { metal_draw_order(p, order, corners, things, first); return }
+    let _ = Card.c4(p.solids.bind_order, orders, order, 0, 1)
+    let _ = Card.c6(p.solids.draw, orders, corners, things, 0, 0, first)
+}

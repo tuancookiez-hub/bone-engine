@@ -1,0 +1,87 @@
+/// The orders of 3D in Metal: what `card_orders.blood` and the passes of `solid_make.blood` do on Apple's systems.
+namespace games
+
+/// A part of the image: left, top, width, height, and from which to which distance.
+@repr(C) @derive(Copy)
+struct MetalWindow { x: f64, y: f64, w: f64, h: f64, near: f64, far: f64 }
+@repr(C) @derive(Copy)
+struct MetalCut { x: u64, y: u64, w: u64, h: u64 }
+
+/// Metal's words for how an image begins and ends: Vulkan has 0 keep, 1 clear, 2 whatever; and 0 keep, 1 whatever.
+priv fn metal_begins(how: u32) -> u64 { match how { 0u32 => 1, 1u32 => 2, _ => 0 } }
+
+/// `clear` has 16 bytes for each image that asks for it.
+priv fn metal_pass_begin(mut p: Painter, orders: u64, pass: u64, frame: u64, clear: u64) needs { Card, std.Unsafe } {
+    let (m, f) = (p.metal.passes[pass - 1], p.metal.frames[frame - 1])
+    let d = Card.metal_pass(Card.metal_class(c"MTLRenderPassDescriptor"))
+    if m.colour < 9 {
+        let c = Card.metal_at(Card.metal_colours(d), 0)
+        Card.metal_set_image(c, Apple { raw: f.images[m.colour] })
+        Card.metal_set_begin(c, metal_begins(m.begins[m.colour]))
+        if m.whole < 9 { Card.metal_set_whole(c, Apple { raw: f.images[m.whole] }); Card.metal_set_keep(c, 2) } else { Card.metal_set_keep(c, 1) }
+        if m.begins[m.colour] == 1u32 && clear != 0 {
+            let at = clear + m.colour * 16
+            Card.metal_set_clear(c, MetalFour { a: get_float(at).to_f64(), b: get_float(at + 4).to_f64(), c: get_float(at + 8).to_f64(), d: get_float(at + 12).to_f64() })
+        }
+    }
+    if m.far < 9 {
+        let c = Card.metal_fars(d)
+        Card.metal_set_image(c, Apple { raw: f.images[m.far] })
+        Card.metal_set_begin(c, metal_begins(m.begins[m.far]))
+        Card.metal_set_keep(c, if m.keeps[m.far] == 0u32 { 1 } else { 0 })
+        if m.begins[m.far] == 1u32 && clear != 0 { Card.metal_set_clear_far(c, get_float(clear + m.far * 16).to_f64()) }
+    }
+    p.metal.now = Card.metal_drawing(Apple { raw: orders }, d).raw
+    p.metal.on = f
+    p.metal.program = 0
+}
+priv fn metal_pass_end(mut p: Painter) needs { Card } { Card.metal_end_part(Apple { raw: p.metal.now }); p.metal.now = 0 }
+
+priv fn metal_window_part(p: Painter, x: u32, y: u32, w: u32, h: u32) needs { Card } {
+    let e = Apple { raw: p.metal.now }
+    Card.metal_window(e, MetalWindow { x: x.to_f64(), y: y.to_f64(), w: w.to_f64(), h: h.to_f64(), near: 0.0, far: 1.0 })
+    Card.metal_cut(e, MetalCut { x: x.to_u64(), y: y.to_u64(), w: w.to_u64(), h: h.to_u64() })
+}
+
+priv fn metal_use(mut p: Painter, program: u64) needs { Card } {
+    let (m, e) = (p.metal.programs[program - 1], Apple { raw: p.metal.now })
+    p.metal.program = program
+    Card.metal_use(e, Apple { raw: m.state })
+    Card.metal_use_nearer(e, Apple { raw: m.fars })
+    // Seen from outside its corners run against the clock.
+    Card.metal_front(e, 1)
+    Card.metal_leave_out(e, if m.outside { 2 } else { 0 })
+    if m.off { Card.metal_farther(e, 1.0, 1.5, 0.0) } else { Card.metal_farther(e, 0.0, 0.0, 0.0) }
+}
+
+priv fn metal_set(p: Painter, n: u64, set: u64) needs { Card } {
+    let (s, e, first) = (p.metal.sets[set - 1], Apple { raw: p.metal.now }, metal_slot(n))
+    for i in 0u64..9 {
+        if s.buffers[i] != 0 {
+            Card.metal_vertices(e, Apple { raw: s.buffers[i] }, 0, first + i)
+            Card.metal_for_dots(e, Apple { raw: s.buffers[i] }, 0, first + i)
+        }
+        let image = s.images[i]
+        // What is being drawn on cannot be read at the same time, and nobody does: the set only has it for other passes.
+        if image == 0 || image == p.metal.on.images[0] || image == p.metal.on.images[1] || image == p.metal.on.images[2] { continue }
+        Card.metal_sheet(e, Apple { raw: image }, first + i)
+        Card.metal_reads(e, Apple { raw: s.reads[i] }, first + i)
+        if n == 1 { Card.metal_sheet_corners(e, Apple { raw: image }, first + i); Card.metal_reads_corners(e, Apple { raw: s.reads[i] }, first + i) }
+    }
+}
+
+/// Metal takes all numbers at once, so what was given before is kept beside.
+priv fn metal_push(p: Painter, dots: bool, from: u64, bytes: u64, at: u64) needs { Card, std.Unsafe } {
+    let i: u64 = 0
+    while i < bytes { put(p.metal.push + from + i, get(at + i)); i += 4 }
+    let e = Apple { raw: p.metal.now }
+    if dots { Card.metal_numbers_dots(e, p.metal.push, 128, METAL_PUSH) } else { Card.metal_numbers(e, p.metal.push, 128, METAL_PUSH) }
+}
+priv fn metal_rows(p: Painter, buffers: [u64]) needs { Card } { for i in 0..buffers.len() { Card.metal_vertices(Apple { raw: p.metal.now }, Apple { raw: buffers[i] }, 0, METAL_ROWS + i) } }
+
+priv fn metal_kind(p: Painter) -> u64 { if p.metal.programs[p.metal.program - 1].strip { 4 } else { 3 } }
+priv fn metal_draw(p: Painter, corners: u64, things: u64, first: u64) needs { Card } { Card.metal_draw(Apple { raw: p.metal.now }, metal_kind(p), 0, corners, things, first) }
+priv fn metal_draw_order(p: Painter, order: u64, corners: u64, things: u64, first: u64) needs { Card } {
+    // 1: numbers of 32 bits.
+    Card.metal_draw_order(Apple { raw: p.metal.now }, metal_kind(p), corners, 1, Apple { raw: order }, 0, things, 0i64, first)
+}

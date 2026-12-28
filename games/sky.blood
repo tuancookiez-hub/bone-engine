@@ -100,11 +100,11 @@ priv fn sky_orders(mut p: Painter, s: Space, orders: u64) needs { Card, std.Unsa
         p.desk.used = used
         let (w, h): (u32, u32) = if soft { (128u32, 384u32) } else { (512u32, 256u32) }
         solid_pass_begin(mut p, orders, p.solids.paint_pass, if soft { p.solids.sky_soft_frame } else { p.solids.sky_sharp_frame }, w, h, 0, 0u32)
-        let _ = Card.c3(p.v.bind, orders, 0, if soft { p.solids.sky_soft_program } else { p.solids.sky_globe })
+        card_use(mut p, orders, if soft { p.solids.sky_soft_program } else { p.solids.sky_globe })
         solid_bind(mut p, orders, 0, sky_set(p, s))
         solid_bind(mut p, orders, 1, p.solids.turns[p.turn].set)
-        let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
-        let _ = Card.c1(p.v.pass_end, orders)
+        card_draw(p, orders, 3, 1, 0)
+        card_pass_end(mut p, orders)
     }
     p.desk.used = used
 }

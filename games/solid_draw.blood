@@ -84,12 +84,11 @@ priv fn solid_back(back: (f32, f32, f32), f: Finish) -> V3 { v3(glow_unfilm(back
 priv fn solid_view(mut p: Painter, orders: u64, m: [f32; 16]) needs { Card, std.Unsafe } {
     let at = p.desk.block(64, 0u32)
     for i in 0u64..16 { put_float(at + i * 4, m[i]) }
-    let _ = Card.c6(p.v.constants, orders, p.solids.layout, 1, 0, 64, at)
+    card_numbers(mut p, orders, p.solids.layout, false, 0, 64, at)
 }
 
 /// Draws what one view sees. `kind`: 0 distances for a light, 1 distances for the camera, 2 with its light, 3 what can be seen through.
 priv fn solid_things(mut p: Painter, orders: u64, view: u64, kind: u32) needs { Card, std.Unsafe } {
-    let v = p.v
     let t = p.solids.turns[p.turn]
     let used = p.desk.used
     let program: u64 = 0
@@ -102,15 +101,10 @@ priv fn solid_things(mut p: Painter, orders: u64, view: u64, kind: u32) needs { 
             else if kind == 1u32 { if m.cut { p.solids.fars_cut } else { p.solids.fars[side] } }
             else if kind == 2u32 { if m.cut { p.solids.solid_cut } else { p.solids.solid[side] } }
             else { p.solids.solid[2 + side] }
-        if wanted != program { let _ = Card.c3(v.bind, orders, 0, wanted); program = wanted }
+        if wanted != program { card_use(mut p, orders, wanted); program = wanted }
         if kind >= 2u32 || m.cut { solid_wear(mut p, orders, m.dress, m.paint, kind == 3u32) }
-        let buffers = p.desk.block(16, 0u32)
-        put_long(buffers, m.corners.buffer)
-        put_long(buffers + 8, t.things.buffer)
-        let offsets = p.desk.block(16, 0u32)
-        let _ = Card.c5(v.bind_corners, orders, 0, 2, buffers, offsets)
-        let _ = Card.c4(p.solids.bind_order, orders, m.order.buffer, 0, 1)
-        let _ = Card.c6(p.solids.draw, orders, m.count.to_u64(), run.count.to_u64(), 0, 0, run.first.to_u64())
+        card_rows(mut p, orders, [m.corners.buffer, t.things.buffer])
+        card_draw_order(p, orders, m.order.buffer, m.count.to_u64(), run.count.to_u64(), run.first.to_u64())
     }
     p.desk.used = used
 }
@@ -120,7 +114,7 @@ priv fn solid_wear(mut p: Painter, orders: u64, dress: Dress, paint: [f32; 8], t
     let at = p.desk.block(32, 0u32)
     for i in 0u64..8 { put_float(at + i * 4, paint[i]) }
     if through { put_float(at + 4, paint[1] + 16.0f32) }
-    let _ = Card.c6(p.v.constants, orders, p.solids.layout, 16, 64, 32, at)
+    card_numbers(mut p, orders, p.solids.layout, true, 64, 32, at)
 }
 
 /// Writes the orders of all passes. `page` is the image of the window. Afterwards it holds the finished 3D picture, ready for the 2D pass.
@@ -153,7 +147,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
         solid_things(mut p, orders, SEEN_LAMPS + i, 0u32)
         skin_orders(mut p, s, orders, SEEN_LAMPS + i, 0u32)
     }
-    let _ = Card.c1(p.v.pass_end, orders)
+    card_pass_end(mut p, orders)
 
     // How far everything is, and what that says about corners.
     let far = solid_wants_far(p, s)
@@ -165,7 +159,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
         solid_view(mut p, orders, see)
         solid_things(mut p, orders, 0, 1u32)
         skin_orders(mut p, s, orders, 0, 1u32)
-        let _ = Card.c1(p.v.pass_end, orders)
+        card_pass_end(mut p, orders)
     }
     let corners = s.finish.occlusion > 0.0f32
     solid_from_far(mut p, orders, p.solids.metres_pass, p.solids.metre_frame, w, h, if far { p.solids.metres } else { 0 }, s.finish)
@@ -183,29 +177,27 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
     solid_things(mut p, orders, 0, 2u32)
     skin_orders(mut p, s, orders, 0, 2u32)
     if s.air.kind is .Plain {} else {
-        let _ = Card.c3(p.v.bind, orders, 0, p.solids.sky)
+        card_use(mut p, orders, p.solids.sky)
         solid_bind(mut p, orders, 0, sky_set(p, s))
-        let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
+        card_draw(p, orders, 3, 1, 0)
     }
     solid_things(mut p, orders, SEEN_THROUGH, 3u32)
     skin_orders(mut p, s, orders, SEEN_THROUGH, 3u32)
     fleck_orders(mut p, orders, p.solids.turns[p.turn].flecks)
-    let _ = Card.c1(p.v.pass_end, orders)
+    card_pass_end(mut p, orders)
 
     p.desk.used = used
     glow_orders(mut p, s.finish, orders)
     solid_pass_begin(mut p, orders, p.solids.finish_pass, p.solids.frames[page], w, h, 0, 0u32)
     glow_finish(mut p, s.finish, orders)
     if s.lines.len() > 0 {
-        let _ = Card.c3(p.v.bind, orders, 0, p.solids.line)
+        card_use(mut p, orders, p.solids.line)
         solid_bind(mut p, orders, 0, p.solids.plain_dress.set)
         solid_bind(mut p, orders, 1, set)
-        let buffer = p.desk.long(p.solids.turns[p.turn].lines.buffer)
-        let from = p.desk.long(0)
-        let _ = Card.c5(p.v.bind_corners, orders, 0, 1, buffer, from)
-        let _ = Card.c5(p.v.draw, orders, 4, s.lines.len(), 0, 0)
+        card_rows(mut p, orders, [p.solids.turns[p.turn].lines.buffer])
+        card_draw(p, orders, 4, s.lines.len(), 0)
     }
-    let _ = Card.c1(p.v.pass_end, orders)
+    card_pass_end(mut p, orders)
     p.desk.used = used
 }
 
@@ -217,14 +209,14 @@ priv fn solid_from_far(mut p: Painter, orders: u64, pass: u64, frame: u64, w: u3
     put_float(clear + 4, 60000.0)
     solid_pass_begin(mut p, orders, pass, frame, w, h, clear, 1u32)
     if program != 0 {
-        let _ = Card.c3(p.v.bind, orders, 0, program)
+        card_use(mut p, orders, program)
         solid_bind(mut p, orders, 1, p.solids.turns[p.turn].set)
         let how = p.desk.block(32, 0u32)
         put_float(how, f.occlusion_reach)
         put_float(how + 4, f.occlusion)
-        let _ = Card.c6(p.v.constants, orders, p.solids.layout, 16, 64, 32, how)
-        let _ = Card.c5(p.v.draw, orders, 3, 1, 0, 0)
+        card_numbers(mut p, orders, p.solids.layout, true, 64, 32, how)
+        card_draw(p, orders, 3, 1, 0)
     }
-    let _ = Card.c1(p.v.pass_end, orders)
+    card_pass_end(mut p, orders)
     p.desk.used = used
 }

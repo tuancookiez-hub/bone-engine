@@ -4252,3 +4252,38 @@ pub const SKY_SOFT_DOTS: [u32; 961] = [
     0x00000002, 0x00070050, 0x000000b0, 0x00000103, 0x00000100, 0x00000101, 0x00000102, 0x0000002e, 0x0003003e, 0x000000fb, 0x00000103, 0x000100fd,
     0x00010038,
 ]
+
+/// A program for the card; `.Nothing` where none is wanted.
+@derive(Copy)
+enum Shader { Nothing, PictureCorners, PictureDots, ShapeCorners, ShapeDots, SolidCorners, SolidDots, SolidCutDots, ShadeCorners, CutDots, SkinCorners, SkinShadeCorners, LineCorners, LineDots, FullCorners, FarDots, CornerDots, CornerSoftDots, GlowDownDots, GlowUpDots, FinishDots, FleckCorners, FleckDots, SkyDots, SkyGlobeDots, SkySoftDots }
+
+priv fn shader_vulkan(mut p: Painter, s: Shader) -> u64 needs { Card, std.Unsafe } {
+    match s {
+        .Nothing => 0
+        .PictureCorners => solid_shader(mut p, PICTURE_CORNERS)
+        .PictureDots => solid_shader(mut p, PICTURE_DOTS)
+        .ShapeCorners => solid_shader(mut p, SHAPE_CORNERS)
+        .ShapeDots => solid_shader(mut p, SHAPE_DOTS)
+        .SolidCorners => solid_shader(mut p, SOLID_CORNERS)
+        .SolidDots => solid_shader(mut p, SOLID_DOTS)
+        .SolidCutDots => solid_shader(mut p, SOLID_CUT_DOTS)
+        .ShadeCorners => solid_shader(mut p, SHADE_CORNERS)
+        .CutDots => solid_shader(mut p, CUT_DOTS)
+        .SkinCorners => solid_shader(mut p, SKIN_CORNERS)
+        .SkinShadeCorners => solid_shader(mut p, SKIN_SHADE_CORNERS)
+        .LineCorners => solid_shader(mut p, LINE_CORNERS)
+        .LineDots => solid_shader(mut p, LINE_DOTS)
+        .FullCorners => solid_shader(mut p, FULL_CORNERS)
+        .FarDots => solid_shader(mut p, FAR_DOTS)
+        .CornerDots => solid_shader(mut p, CORNER_DOTS)
+        .CornerSoftDots => solid_shader(mut p, CORNER_SOFT_DOTS)
+        .GlowDownDots => solid_shader(mut p, GLOW_DOWN_DOTS)
+        .GlowUpDots => solid_shader(mut p, GLOW_UP_DOTS)
+        .FinishDots => solid_shader(mut p, FINISH_DOTS)
+        .FleckCorners => solid_shader(mut p, FLECK_CORNERS)
+        .FleckDots => solid_shader(mut p, FLECK_DOTS)
+        .SkyDots => solid_shader(mut p, SKY_DOTS)
+        .SkyGlobeDots => solid_shader(mut p, SKY_GLOBE_DOTS)
+        .SkySoftDots => solid_shader(mut p, SKY_SOFT_DOTS)
+    }
+}

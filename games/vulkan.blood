@@ -42,7 +42,10 @@ pub shareable extern service Card {
     @objc("newCommandQueue") priv fn metal_queue(o: Apple) -> u64;
     @objc("newBufferWithLength:options:") priv fn metal_buffer(o: Apple, bytes: u64, how: u64) -> u64;
     @objc("contents") priv fn metal_inside(o: Apple) -> u64;
-    @objc("newLibraryWithSource:options:error:") priv fn metal_library(o: Apple, code: Apple, how: u64, mut error: u64) -> u64;
+    @objc("newLibraryWithSource:options:error:") priv fn metal_library(o: Apple, code: Apple, how: Apple, mut error: u64) -> u64;
+    @objc("setPreserveInvariance:") priv fn metal_set_exact(o: Apple, on: bool);
+    @objc("supportsFamily:") priv fn metal_family(o: Apple, family: i64) -> bool;
+    priv fn metal_setting(name: std.ffi.CStr) -> u64 = "getenv";
     @objc("newFunctionWithName:") priv fn metal_function(o: Apple, name: Apple) -> u64;
     @objc("newRenderPipelineStateWithDescriptor:error:") priv fn metal_pipeline(o: Apple, d: Apple, mut error: u64) -> u64;
     @objc("newDepthStencilStateWithDescriptor:") priv fn metal_far_state(o: Apple, d: Apple) -> u64;
@@ -71,6 +74,13 @@ pub shareable extern service Card {
     @objc("setRasterSampleCount:") priv fn metal_set_samples(o: Apple, n: u64);
     @objc("setMinFilter:") priv fn metal_set_small(o: Apple, n: u64);
     @objc("setMagFilter:") priv fn metal_set_large(o: Apple, n: u64);
+    @objc("setMipFilter:") priv fn metal_set_steps(o: Apple, n: u64);
+    @objc("setMaxAnisotropy:") priv fn metal_set_sharp(o: Apple, n: u64);
+    @objc("setSAddressMode:") priv fn metal_set_across(o: Apple, n: u64);
+    @objc("setTAddressMode:") priv fn metal_set_down(o: Apple, n: u64);
+    @objc("setMipmapLevelCount:") priv fn metal_set_levels(o: Apple, n: u64);
+    @objc("generateMipmapsForTexture:") priv fn metal_make_steps(o: Apple, image: Apple);
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:") priv fn metal_dots(image: Apple, @ptr mut to: [u32], row: u64, move part: MetalBox, level: u64);
     @objc("setCompareFunction:") priv fn metal_set_compare(o: Apple, n: u64);
     @objc("setDepthCompareFunction:") priv fn metal_set_nearer(o: Apple, n: u64);
     @objc("setDepthWriteEnabled:") priv fn metal_set_far_write(o: Apple, on: bool);
@@ -110,6 +120,11 @@ pub shareable extern service Card {
     @objc("setDepthBias:slopeScale:clamp:") priv fn metal_farther(o: Apple, by: f32, slope: f32, most: f32);
     @objc("setVertexBuffer:offset:atIndex:") priv fn metal_vertices(o: Apple, buffer: Apple, at: u64, i: u64);
     @objc("setVertexBytes:length:atIndex:") priv fn metal_numbers(o: Apple, at: u64, bytes: u64, i: u64);
+    @objc("setFragmentBytes:length:atIndex:") priv fn metal_numbers_dots(o: Apple, at: u64, bytes: u64, i: u64);
+    @objc("setVertexTexture:atIndex:") priv fn metal_sheet_corners(o: Apple, image: Apple, i: u64);
+    @objc("setVertexSamplerState:atIndex:") priv fn metal_reads_corners(o: Apple, sampler: Apple, i: u64);
+    @objc("setViewport:") priv fn metal_window(o: Apple, move part: MetalWindow);
+    @objc("setScissorRect:") priv fn metal_cut(o: Apple, move part: MetalCut);
     @objc("setFragmentBuffer:offset:atIndex:") priv fn metal_for_dots(o: Apple, buffer: Apple, at: u64, i: u64);
     @objc("setFragmentTexture:atIndex:") priv fn metal_sheet(o: Apple, image: Apple, i: u64);
     @objc("setFragmentSamplerState:atIndex:") priv fn metal_reads(o: Apple, sampler: Apple, i: u64);
@@ -122,6 +137,7 @@ priv fn put(at: u64, n: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>
 priv fn put_long(at: u64, n: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(n) }
 priv fn put_float(at: u64, n: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(at).write(n) }
 priv fn get(at: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(at).read() }
+priv fn get_float(at: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(at).read() }
 priv fn get_long(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
 
 /// Memory for orders, used from the front again for every order. What one order points to has to come from the same `clean`.
@@ -158,6 +174,8 @@ struct Vk {
     barrier: u64 = 0, to_image: u64 = 0, to_memory: u64 = 0
 }
 priv fn vk(v: Vk, name: std.ffi.CStr) -> u64 needs { Card } {
+    // Apple's systems have none.
+    if std.os.target() is .MacOs { return 0 }
     let f = Card.find(v.get, v.instance, name)
     assert f != 0
     f
@@ -243,12 +261,14 @@ priv fn card_room(mut p: Painter, before: Room, bytes: u64, use_: u32) -> Room n
 }
 priv fn card_free(p: Painter, room: Room) needs { Card } {
     if room.buffer == 0 { return }
+    if std.os.target() is .MacOs { metal_free(room.buffer); return }
     let _ = Card.c3(vk(p.v, c"vkDestroyBuffer"), p.v.device, room.buffer, 0)
     let _ = Card.c3(vk(p.v, c"vkFreeMemory"), p.v.device, room.memory, 0)
 }
 
 /// A buffer the program can write into: its handle, its memory and where it is.
 priv fn card_buffer(mut p: Painter, bytes: u64, use_: u32, wants: u32) -> (u64, u64, u64) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_buffer(p, bytes) }
     let v = p.v
     p.desk.used = 0
     let made = p.desk.block(56, 12u32)

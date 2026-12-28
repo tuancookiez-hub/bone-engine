@@ -19,73 +19,76 @@ fn hills() -> games.Mesh {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
-        let g = games.Game.start("Models")
-        g.back = (0.62, 0.74, 0.86)
-        g.space.fog = 0.006
-        g.space.shadow_reach = 16.0
-        let up = games.v3(0.0, 1.0, 0.0)
-
-        let fox = g.load_model("fox.glb")
-        let crate = g.load_model("crate.gltf")
-        let (stand, walk, run) = (g.motion(fox, "Survey"), g.motion(fox, "Walk"), g.motion(fox, "Run"))
-        // Between the ears, as the fox stands at rest.
-        let head = g.hook(fox, "b_Head_05", games.v3(0.0, 71.0, 47.0), games.Spin.around(games.v3(1.0, 0.0, 0.0), -0.25))
-        let paving = g.surface("paving.jpg")
-        let ground = g.model(games.Mesh.floor(200.0, 200.0).tiled(100.0, 100.0), .Some(paving))
-        let far = g.model(hills())
-        let hat = g.model(games.Mesh.cone(0.13, 0.26))
-        let brim = g.model(games.Mesh.torus(0.13, 0.025))
-        let shapes = [g.model(games.Mesh.capsule(0.3, 1.2)), g.model(games.Mesh.cylinder(0.35, 1.0)), g.model(games.Mesh.torus(0.4, 0.14)), g.model(games.Mesh.cone(0.4, 1.0))]
-
-        // The file is in centimetres.
-        let small = games.v3(0.01, 0.01, 0.01)
-        let me = games.Mover.new()
-        let wish: u64 = 0
-        let crowd: Vec<games.Mover> = []
-        for i in 0..FOXES {
-            let m = games.Mover.new()
-            m.play(if i / 40 < 4 { walk } else { run }, 0.0, at: (i * 37 % 100).to_f32() / 100.0f32, speed: 0.85f32 + (i * 53 % 30).to_f32() / 100.0f32)
-            crowd.push(m)
-        }
-
-        while g.next() {
-            let t = g.time.to_f32()
-            for n in 1u64..4 { if g.pressed((48 + n).to_u32()) { wish = n } }
-            let now = if wish > 0 { wish - 1 } else { (g.time / 2.0).to_u64() % 3 }
-            // From one to the next within a third of a second. The feet keep their beat from walk to run.
-            if now == 0 { me.play(stand, 0.35) } else if now == 1 { me.play(walk, 0.35, in_step: true) } else { me.play(run, 0.35, in_step: true) }
-            me.step(g.step)
-
-            g.space.eye = games.Eye.at(games.v3(1.7, 1.75, 3.4), games.v3(0.45, 0.62, -0.6))
-            g.solid(ground, games.Solid { place: games.v3(0.0, 0.0, -60.0), kind: games.made(0.85) })
-            g.solid(far, games.Solid { place: games.v3(0.0, 0.0, -85.0), tint: games.tint(0.42, 0.55, 0.36), kind: games.made(1.0) })
-
-            let place = games.v3(-0.1, 0.0, 0.2)
-            let turn = games.Spin.around(up, 1.3)
-            g.show_moving(fox, me, place, turn, small)
-            let at = g.bone_at(fox, me, head, place, turn, small)
-            g.solid(hat, games.Solid { tint: games.tint(0.75, 0.16, 0.2), kind: games.made(0.8), place: at.place.plus(at.spin.turn(games.v3(0.0, 0.13, 0.0))), spin: at.spin })
-            g.solid(brim, games.Solid { tint: games.tint(0.95, 0.85, 0.5), kind: games.made(0.35, 1.0), ..at })
-
-            for i in 0u64..3 { g.show_model(crate, [games.v3(-1.9, 0.0, -1.5), games.v3(-0.75, 0.0, -2.0), games.v3(-1.35, 1.0, -1.75)][i], games.Spin.around(up, 0.5f32 + i.to_f32() * 0.35f32)) }
-            for i in 0u64..4 {
-                let tint = [games.tint(0.36, 0.6, 0.85), games.tint(0.9, 0.62, 0.25), games.tint(0.5, 0.75, 0.45), games.tint(0.7, 0.45, 0.75)][i]
-                g.solid(shapes[i], games.Solid { place: games.v3(0.35f32 + i.to_f32() * 0.92f32, [0.6f32, 0.5f32, 0.52f32, 0.5f32][i], -2.0), spin: games.Spin.around(games.v3(1.0, 0.2, 0.0), if i == 2 { 1.3f32 } else { 0.0f32 }), tint, kind: games.made(0.4) })
-            }
-
-            // Ten rings of foxes, forty in each: the inner ones walk, the outer ones run.
-            for i in 0..FOXES {
-                crowd[i].step(g.step)
-                let wide = 12.0f32 + (i / 40).to_f32() * 1.9f32
-                let fast = if i / 40 < 4 { 1.2f32 } else { 4.0f32 }
-                let a = (i % 40).to_f32() * 0.15708f32 + (i * 71 % 17).to_f32() * 0.004f32 + t * fast / wide
-                let (s, c) = std.f32.sin_cos(a)
-                g.show_moving(fox, crowd[i], games.v3(s * wide, 0.0, c * wide - 34.5f32), games.Spin.around(up, a + 1.5707964f32), small)
-            }
-            g.write("Models: ${["standing", "walking", "running"][now]}, and $FOXES more", 40.0, 30.0)
-            g.show()
-        }
-    } }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
     0u8
+}
+
+/// The game itself. Phones begin here.
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Models")
+    g.back = (0.62, 0.74, 0.86)
+    g.space.fog = 0.006
+    g.space.shadow_reach = 16.0
+    let up = games.v3(0.0, 1.0, 0.0)
+
+    let fox = g.load_model("fox.glb")
+    let crate = g.load_model("crate.gltf")
+    let (stand, walk, run) = (g.motion(fox, "Survey"), g.motion(fox, "Walk"), g.motion(fox, "Run"))
+    // Between the ears, as the fox stands at rest.
+    let head = g.hook(fox, "b_Head_05", games.v3(0.0, 71.0, 47.0), games.Spin.around(games.v3(1.0, 0.0, 0.0), -0.25))
+    let paving = g.surface("paving.jpg")
+    let ground = g.model(games.Mesh.floor(200.0, 200.0).tiled(100.0, 100.0), .Some(paving))
+    let far = g.model(hills())
+    let hat = g.model(games.Mesh.cone(0.13, 0.26))
+    let brim = g.model(games.Mesh.torus(0.13, 0.025))
+    let shapes = [g.model(games.Mesh.capsule(0.3, 1.2)), g.model(games.Mesh.cylinder(0.35, 1.0)), g.model(games.Mesh.torus(0.4, 0.14)), g.model(games.Mesh.cone(0.4, 1.0))]
+
+    // The file is in centimetres.
+    let small = games.v3(0.01, 0.01, 0.01)
+    let me = games.Mover.new()
+    let wish: u64 = 0
+    let crowd: Vec<games.Mover> = []
+    for i in 0..FOXES {
+        let m = games.Mover.new()
+        m.play(if i / 40 < 4 { walk } else { run }, 0.0, at: (i * 37 % 100).to_f32() / 100.0f32, speed: 0.85f32 + (i * 53 % 30).to_f32() / 100.0f32)
+        crowd.push(m)
+    }
+
+    while g.next() {
+        let t = g.time.to_f32()
+        for n in 1u64..4 { if g.pressed((48 + n).to_u32()) { wish = n } }
+        let now = if wish > 0 { wish - 1 } else { (g.time / 2.0).to_u64() % 3 }
+        // From one to the next within a third of a second. The feet keep their beat from walk to run.
+        if now == 0 { me.play(stand, 0.35) } else if now == 1 { me.play(walk, 0.35, in_step: true) } else { me.play(run, 0.35, in_step: true) }
+        me.step(g.step)
+
+        g.space.eye = games.Eye.at(games.v3(1.7, 1.75, 3.4), games.v3(0.45, 0.62, -0.6))
+        g.solid(ground, games.Solid { place: games.v3(0.0, 0.0, -60.0), kind: games.made(0.85) })
+        g.solid(far, games.Solid { place: games.v3(0.0, 0.0, -85.0), tint: games.tint(0.42, 0.55, 0.36), kind: games.made(1.0) })
+
+        let place = games.v3(-0.1, 0.0, 0.2)
+        let turn = games.Spin.around(up, 1.3)
+        g.show_moving(fox, me, place, turn, small)
+        let at = g.bone_at(fox, me, head, place, turn, small)
+        g.solid(hat, games.Solid { tint: games.tint(0.75, 0.16, 0.2), kind: games.made(0.8), place: at.place.plus(at.spin.turn(games.v3(0.0, 0.13, 0.0))), spin: at.spin })
+        g.solid(brim, games.Solid { tint: games.tint(0.95, 0.85, 0.5), kind: games.made(0.35, 1.0), ..at })
+
+        for i in 0u64..3 { g.show_model(crate, [games.v3(-1.9, 0.0, -1.5), games.v3(-0.75, 0.0, -2.0), games.v3(-1.35, 1.0, -1.75)][i], games.Spin.around(up, 0.5f32 + i.to_f32() * 0.35f32)) }
+        for i in 0u64..4 {
+            let tint = [games.tint(0.36, 0.6, 0.85), games.tint(0.9, 0.62, 0.25), games.tint(0.5, 0.75, 0.45), games.tint(0.7, 0.45, 0.75)][i]
+            g.solid(shapes[i], games.Solid { place: games.v3(0.35f32 + i.to_f32() * 0.92f32, [0.6f32, 0.5f32, 0.52f32, 0.5f32][i], -2.0), spin: games.Spin.around(games.v3(1.0, 0.2, 0.0), if i == 2 { 1.3f32 } else { 0.0f32 }), tint, kind: games.made(0.4) })
+        }
+
+        // Ten rings of foxes, forty in each: the inner ones walk, the outer ones run.
+        for i in 0..FOXES {
+            crowd[i].step(g.step)
+            let wide = 12.0f32 + (i / 40).to_f32() * 1.9f32
+            let fast = if i / 40 < 4 { 1.2f32 } else { 4.0f32 }
+            let a = (i % 40).to_f32() * 0.15708f32 + (i * 71 % 17).to_f32() * 0.004f32 + t * fast / wide
+            let (s, c) = std.f32.sin_cos(a)
+            g.show_moving(fox, crowd[i], games.v3(s * wide, 0.0, c * wide - 34.5f32), games.Spin.around(up, a + 1.5707964f32), small)
+        }
+        g.write("Models: ${["standing", "walking", "running"][now]}, and $FOXES more", 40.0, 30.0)
+        g.show()
+    }
 }
