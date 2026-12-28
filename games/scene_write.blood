@@ -1,6 +1,6 @@
 /// Scene files, written. One thing after the other, only what differs from a new one, so that two versions are easy to compare:
 ///
-///     bone scene 1
+///     bone scene 2
 ///
 ///     world
 ///         back #8c9fb8
@@ -71,25 +71,6 @@ priv fn scene_line_f(mut out: str, word: str, v: f32, usual: f32) { if v != usua
 priv fn scene_line_yes(mut out: str, word: str, v: bool, usual: bool) { if v != usual { scene_line(mut out, word, if v { "yes" } else { "no" }) } }
 priv fn scene_line_colour(mut out: str, word: str, v: u32, usual: u32) { if v != usual { scene_line(mut out, word, scene_colour_text(v)) } }
 
-priv fn scene_world_text(w: SceneWorld) -> str {
-    let (out, n): (str, SceneWorld) = ("", SceneWorld {})
-    if w.flat { scene_line(mut out, "view", "2d") }
-    if w.page_w != n.page_w || w.page_h != n.page_h { scene_line(mut out, "page", "${scene_number(w.page_w)} ${scene_number(w.page_h)}") }
-    scene_line_colour(mut out, "back", w.back, n.back)
-    if w.sun_high != n.sun_high || w.sun_round != n.sun_round { scene_line(mut out, "sun", "${scene_number(w.sun_high)} ${scene_number(w.sun_round)}") }
-    scene_line_colour(mut out, "sun_colour", w.sun_colour, n.sun_colour)
-    scene_line_f(mut out, "sun_power", w.sun_power, n.sun_power)
-    scene_line_yes(mut out, "shadows", w.shadows, n.shadows)
-    scene_line_f(mut out, "shadow_reach", w.shadow_reach, n.shadow_reach)
-    scene_line_colour(mut out, "sky", w.sky, n.sky)
-    scene_line_colour(mut out, "ground", w.ground, n.ground)
-    scene_line_f(mut out, "fog", w.fog, n.fog)
-    scene_line_f(mut out, "pull", w.pull, n.pull)
-    scene_line_f(mut out, "pull2", w.pull2, n.pull2)
-    for l in w.later { out.push(l); out.push("\n") }
-    out
-}
-
 priv fn scene_thing_text(mut out: str, t: SceneThing) {
     let n = SceneThing.new(t.kind, "")
     let flat = t.kind.flat()
@@ -117,6 +98,7 @@ priv fn scene_thing_text(mut out: str, t: SceneThing) {
     scene_line_f(mut out, "weight", t.weight, n.weight)
     scene_line_f(mut out, "grip", t.grip, n.grip)
     scene_line_f(mut out, "bounce", t.bounce, n.bounce)
+    scene_more_text(mut out, t, n)
     if t.kind == .Tiles { scene_tiles_text(mut out, t) }
     for v in t.values {
         let what = match v.value { .Number(x) => { let s: str = ""; s.push_f64_shortest_compact(x); s }, .Text(s) => scene_quoted(s), .Yes(y) => if y { "yes" } else { "no" } }

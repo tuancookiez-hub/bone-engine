@@ -206,26 +206,6 @@ priv fn scene_tie(mut s: Scene, ties: Vec<Option<SceneTie>>) fails { SceneFault 
 }
 
 /// False when it does not know the word.
-priv fn scene_read_world(mut o: SceneWorld, w: [SceneWord], line: u64) -> bool fails { SceneFault } {
-    match w[0].text {
-        "view" => { o.flat = w.len() > 1 && w[1].text == "2d" }
-        "page" => { o.page_w = std.f32.max(scene_f(w, 1, line)?, 1.0); o.page_h = std.f32.max(scene_f(w, 2, line)?, 1.0) }
-        "back" => { o.back = scene_c(w, line)? }
-        "sun" => { o.sun_high = scene_f(w, 1, line)?; o.sun_round = scene_f(w, 2, line)? }
-        "sun_colour" => { o.sun_colour = scene_c(w, line)? }
-        "sun_power" => { o.sun_power = scene_f(w, 1, line)? }
-        "shadows" => { o.shadows = scene_yes(w, line)? }
-        "shadow_reach" => { o.shadow_reach = scene_f(w, 1, line)? }
-        "sky" => { o.sky = scene_c(w, line)? }
-        "ground" => { o.ground = scene_c(w, line)? }
-        "fog" => { o.fog = scene_f(w, 1, line)? }
-        "pull" => { o.pull = scene_f(w, 1, line)? }
-        "pull2" => { o.pull2 = scene_f(w, 1, line)? }
-        _ => { return false }
-    }
-    true
-}
-
 priv fn scene_read_thing(mut t: SceneThing, w: [SceneWord], line: u64) -> bool fails { SceneFault } {
     let flat = t.kind.flat()
     match w[0].text {
@@ -269,7 +249,7 @@ priv fn scene_read_thing(mut t: SceneThing, w: [SceneWord], line: u64) -> bool f
                 else { .Number(std.num.parse_f64(w[2].text) catch { _ => fail SceneFault { line, why: "\"${w[2].text}\" is not a number" } }) }
             t.set(w[1].text, move v)
         }
-        _ => { return false }
+        _ => { return scene_read_more(mut t, w, line)? }
     }
     true
 }

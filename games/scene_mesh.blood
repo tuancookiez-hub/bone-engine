@@ -45,12 +45,24 @@ priv fn scene_mesh_capsule() -> Mesh {
     scene_mesh_turned(line.view_of(), 32u32)
 }
 
+/// A pill for a walker 0.7 wide and 1.8 high, pressed into a box of one metre, with its feet at 0.
+priv fn scene_mesh_walker() -> Mesh {
+    let m = Mesh.capsule(0.35, 1.8, 10u32)
+    for k in 0..m.corners.len() {
+        let c = m.corners[k]
+        let n = v3(c.nx * 0.7f32, c.ny * 1.8f32, c.nz * 0.7f32).unit()
+        m.corners[k] = Corner { x: c.x / 0.7f32, y: c.y / 1.8f32 + 0.5f32, z: c.z / 0.7f32, nx: n.x, ny: n.y, nz: n.z, u: c.u, v: c.v }
+    }
+    m
+}
+
 /// The shape of a kind. A model has its own; until it is there a box stands for it.
 pub fn SceneKind.mesh(k: SceneKind) -> Mesh {
     match k {
         .Ball => Mesh.ball(0.5, 24u32)
         .Floor => Mesh.floor(1.0, 1.0)
-        .Cylinder => scene_mesh_cylinder()
+        .Cylinder | .Joint => scene_mesh_cylinder()
+        .Walker => scene_mesh_walker()
         .Cone => scene_mesh_cone()
         .Capsule => scene_mesh_capsule()
         _ => Mesh.box(1.0, 1.0, 1.0)

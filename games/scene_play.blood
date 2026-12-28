@@ -2,6 +2,7 @@
 ///
 ///     level.play(g.step)                          // once for each picture; the rules go 60 times a second whatever the screen does
 ///     level.push(ball, games.v3(0.0, 5.0, 0.0))   // its speed, added
+///     if level.touching("Walker", "Goal") { ... }
 ///     for t in level.touches() { if t.fresh && level.things[t.a].name == "Hero" { ... } }
 ///
 /// A thing may be put somewhere else at any time by changing its `at`.
@@ -24,6 +25,8 @@ struct SceneStage {
     /// For each number of an entity the thing it belongs to.
     things: Vec<u64> = []
     solids: SceneFall = SceneFall {}
+    ties: Vec<SceneTied> = []
+    walks: Vec<SceneWalk> = []
 }
 
 priv fn scene_stage_begin(mut l: Level) {
@@ -33,6 +36,7 @@ priv fn scene_stage_begin(mut l: Level) {
     l.stage.solids.pull = l.world.pull
     l.follow()
     for i in 0..l.things.len() {
+        if l.things[i].kind is .Walker | .Walker2 { if !l.things[i].hidden { scene_walk_add(mut l, i) }; continue }
         let body = l.things[i].body
         if body == .None || l.things[i].hidden { continue }
         if !l.things[i].kind.flat() { if l.things[i].kind.solid() { scene_fall_add(mut l, i) }; continue }
@@ -42,8 +46,10 @@ priv fn scene_stage_begin(mut l: Level) {
         let b = if l.things[i].kind == .Circle { Body.ball(s.x, s.y, w * s.size / 2.0f32) } else { Body { turn: s.turn, ..Body.box(s.x, s.y, w * s.size, h * s.size) } }
         b.weight = if body == .Moving { std.f32.max(l.things[i].weight, 0.001) } else { 0.0f32 }
         b.hollow = body == .Hollow
+        if l.things[i].loose { b = b.loose() }
         scene_stage_put(mut l, i, b, body == .Moving)
     }
+    scene_joints_begin(mut l)
 }
 priv fn scene_stage_put(mut l: Level, i: u64, body: Body, moves: bool) {
     let b = body
@@ -78,6 +84,7 @@ priv fn scene_stage_walls(mut l: Level, i: u64) {
 /// The rules go on by the time since the last picture.
 pub fn Level.play(mut l: Level, step: f32) {
     if !l.stage.begun { scene_stage_begin(mut l) }
+    l.live(step)
     l.stage.clock.add(step)
     if l.stage.actors.len() == 0 && scene_fall_empty(l.stage.solids) { return }
     l.follow()
@@ -85,10 +92,11 @@ pub fn Level.play(mut l: Level, step: f32) {
     for k in 0..l.stage.actors.len() {
         let a = l.stage.actors[k]
         if l.things[a.thing].kind == .Tiles || scene_same(a.at, l.things[a.thing].at) { continue }
-        if l.stage.flats.list.find(a.who) is .Some(n) { let s = l.places[a.thing].spot; l.stage.flats.list.items[n].x = s.x; l.stage.flats.list.items[n].y = s.y }
+        if l.stage.flats.list.find(a.who) is .Some(n) { let s = l.places[a.thing].spot; l.stage.flats.list.items[n].x = s.x; l.stage.flats.list.items[n].y = s.y; l.stage.flats.wake(a.who) }
     }
     while l.stage.clock.due() {
         let size = l.stage.clock.size
+        scene_walk_step(mut l, size)
         l.stage.flats.step(size)
         scene_fall_step(mut l.stage.solids, size)
     }
@@ -96,13 +104,15 @@ pub fn Level.play(mut l: Level, step: f32) {
         let a = l.stage.actors[k]
         if a.moves { if l.stage.flats.list.get(a.who) is .Some(b) {
             let up = if l.things[a.thing].parent is .Some(p) { l.places[p].spot } else { Spot {} }
-            let s = Spot { x: b.x, y: b.y }.told_from(up)
+            let s = Spot { x: b.x, y: b.y, turn: b.turn }.told_from(up)
             l.things[a.thing].at.x = s.x
             l.things[a.thing].at.y = s.y
+            if b.tips { l.things[a.thing].turn.z = s.turn / SCENE_DEGREE }
         } }
         l.stage.actors[k].at = l.things[a.thing].at
     }
     scene_fall_back(mut l)
+    scene_walk_live(mut l, step)
 }
 
 /// Adds to the speed of a body: metres a second, or dots in 2D.
@@ -116,6 +126,12 @@ pub fn Level.push(mut l: Level, i: u64, by: V3) {
 pub fn Level.stands(l: Level, i: u64) -> bool {
     for a in l.stage.actors { if a.thing == i { if l.stage.flats.list.get(a.who) is .Some(b) { return b.stands } } }
     scene_fall_stands(l, i)
+}
+
+/// Whether two things touch, by their names. With `fresh` only in the step in which it began. A goal is a thing whose body only tells who touches it.
+pub fn Level.touching(l: Level, a: str, b: str, fresh: bool = false) -> bool {
+    for t in l.touches() { if (t.fresh || !fresh) && ((l.things[t.a].name == a && l.things[t.b].name == b) || (l.things[t.a].name == b && l.things[t.b].name == a)) { return true } }
+    false
 }
 
 /// Who touched whom in the last step.

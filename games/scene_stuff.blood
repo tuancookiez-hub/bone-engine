@@ -1,0 +1,156 @@
+/// Particles that stand in a scene: fire, smoke, rain, sparks, snow, mist, a fountain, magic, in 3D and on the page.
+///
+///     level.things[fire].works = false             // it goes out, and what is there already burns on
+///     level.things[rain].amount = 2.0              // from the next `take` on
+///     level.burst(sparks, 60)                      // all at once
+///
+/// `amount`, `grain`, `hurry` and `life` are 1 as usual; a colour other than white tints them. They come out of a box as large as the thing.
+namespace games
+
+struct SceneStream { thing: u64, name: str, key: str, flat: bool, solid: Particles3, from: Emitter3, page: Particles, from2: Emitter, begun: bool = false }
+
+/// The usual box they come out of.
+pub fn SceneStuff.room(s: SceneStuff, flat: bool) -> V3 {
+    if flat { return match s { .Fire => v3(40.0, 8.0, 1.0), .Smoke => v3(20.0, 8.0, 1.0), .Rain | .Snow => v3(1280.0, 10.0, 1.0), .Sparks | .Fountain => v3(6.0, 6.0, 1.0), .Mist => v3(900.0, 60.0, 1.0), .Magic => v3(120.0, 120.0, 1.0) } }
+    match s { .Fire => v3(0.4, 0.1, 0.4), .Smoke => v3(0.3, 0.1, 0.3), .Rain => v3(20.0, 0.5, 20.0), .Snow => v3(20.0, 0.5, 20.0), .Sparks | .Fountain => v3(0.1, 0.1, 0.1), .Mist => v3(10.0, 0.4, 10.0), .Magic => v3(1.2, 1.2, 1.2) }
+}
+/// How many come out in a second from the usual box.
+priv fn scene_stuff_rate(s: SceneStuff, flat: bool) -> f32 {
+    if flat { return match s { .Fire => 60.0, .Smoke => 9.0, .Rain => 260.0, .Sparks => 50.0, .Snow => 26.0, .Mist => 7.0, .Fountain => 170.0, .Magic => 32.0 } }
+    match s { .Fire => 75.0, .Smoke => 11.0, .Rain => 1500.0, .Sparks => 45.0, .Snow => 170.0, .Mist => 9.0, .Fountain => 420.0, .Magic => 42.0 }
+}
+
+priv fn scene_shade(r: f32, g: f32, b: f32, solid: f32) -> Shade { Shade { r, g, b, solid } }
+priv fn scene_shade_in(s: Shade, c: V3, solid: f32) -> Shade { Shade { r: s.r * c.x, g: s.g * c.y, b: s.b * c.z, solid: s.solid * solid } }
+
+priv fn scene_look3(s: SceneStuff) -> Look3 {
+    match s {
+        .Fire => Look3 { first: scene_shade(1.0, 0.62, 0.2, 0.7), middle: .Some(scene_shade(1.0, 0.36, 0.08, 0.15)), last: scene_shade(0.9, 0.16, 0.03, 0.0), glow: 1.0, bright: 2.2, puff: true, size: 0.46, size_last: 0.42, life: 0.35, life_most: 0.85, speed: 0.7, speed_most: 1.6, spread: 0.25, spin: 2.0, soft: 0.15 }
+        .Smoke => Look3 { first: scene_shade(0.5, 0.49, 0.48, 0.0), middle: .Some(scene_shade(0.62, 0.61, 0.61, 0.24)), last: scene_shade(0.75, 0.75, 0.76, 0.0), light: 1.0, puff: true, size: 0.35, size_last: 2.2, life: 3.0, life_most: 5.5, speed: 0.7, speed_most: 1.1, spread: 0.15, spin: 0.4, stir: 0.12, soft: 0.6 }
+        .Rain => Look3 { first: scene_shade(0.75, 0.83, 0.95, 0.5), last: scene_shade(0.75, 0.83, 0.95, 0.5), light: 0.8, size: 0.02, size_last: 0.02, life: 0.85, life_most: 1.0, speed: 10.0, speed_most: 12.0, way: V3 { y: -1.0 }, spread: 0.03, stretch: 0.05, soft: 0.0 }
+        .Sparks => Look3 { first: scene_shade(1.0, 0.78, 0.4, 1.0), last: scene_shade(1.0, 0.25, 0.05, 0.0), glow: 1.0, bright: 6.0, size: 0.035, size_last: 0.015, life: 0.6, life_most: 1.6, speed: 1.8, speed_most: 4.2, spread: 0.6, pull: V3 { y: -5.0 }, stretch: 0.03, soft: 0.0 }
+        .Snow => Look3 { first: scene_shade(1.0, 1.0, 1.0, 0.95), last: scene_shade(1.0, 1.0, 1.0, 0.85), light: 1.0, size: 0.055, size_last: 0.055, vary: 0.45, life: 7.0, life_most: 10.0, speed: 0.8, speed_most: 1.3, way: V3 { y: -1.0 }, spread: 0.3, stir: 0.35, drag: 0.02, soft: 0.05 }
+        .Mist => Look3 { first: scene_shade(0.9, 0.93, 0.96, 0.0), middle: .Some(scene_shade(0.9, 0.93, 0.96, 0.10)), last: scene_shade(0.9, 0.93, 0.96, 0.0), light: 1.0, puff: true, size: 3.0, size_last: 5.0, life: 5.0, life_most: 9.0, speed: 0.02, speed_most: 0.12, spread: 3.2, spin: 0.08, soft: 1.2 }
+        .Fountain => Look3 { first: scene_shade(0.8, 0.92, 1.0, 0.65), last: scene_shade(0.85, 0.95, 1.0, 0.1), light: 0.9, size: 0.05, size_last: 0.11, life: 1.0, life_most: 1.2, speed: 4.8, speed_most: 5.6, spread: 0.14, pull: V3 { y: -9.81 }, stretch: 0.02, soft: 0.05 }
+        .Magic => Look3 { first: scene_shade(0.45, 0.75, 1.0, 0.0), middle: .Some(scene_shade(0.6, 0.6, 1.0, 1.0)), last: scene_shade(0.9, 0.4, 1.0, 0.0), glow: 1.0, bright: 3.0, size: 0.07, size_last: 0.02, life: 1.0, life_most: 2.4, speed: 0.1, speed_most: 0.4, spread: 3.2, pull: V3 { y: 0.25 }, stir: 0.8, soft: 0.05 }
+    }
+}
+/// For the page. Which of the four small pictures they are comes with it.
+priv fn scene_look2(s: SceneStuff) -> (Look, u64) {
+    let up: f32 = -1.5707964
+    let l = Look { from: 0u32, to: 0u32 }
+    match s {
+        .Fire => (Look { first: scene_shade(1.0, 0.62, 0.2, 0.7), middle: .Some(scene_shade(1.0, 0.36, 0.08, 0.35)), last: scene_shade(0.9, 0.16, 0.03, 0.0), glow: 1.0, size: 52.0, size_last: 30.0, life: 0.4, life_most: 0.95, speed: 60.0, speed_most: 140.0, turn: up, spread: 0.3, spin: 2.0, ..l }, 1)
+        .Smoke => (Look { first: scene_shade(0.5, 0.49, 0.48, 0.0), middle: .Some(scene_shade(0.6, 0.6, 0.6, 0.35)), last: scene_shade(0.75, 0.75, 0.76, 0.0), size: 36.0, size_last: 140.0, life: 2.0, life_most: 4.0, speed: 40.0, speed_most: 75.0, turn: up, spread: 0.2, spin: 0.5, ..l }, 1)
+        .Rain => (Look { first: scene_shade(0.72, 0.82, 0.95, 0.5), last: scene_shade(0.72, 0.82, 0.95, 0.5), size: 34.0, size_last: 34.0, life: 0.9, life_most: 1.1, speed: 800.0, speed_most: 960.0, turn: -up, spread: 0.02, ..l }, 2)
+        .Sparks => (Look { first: scene_shade(1.0, 0.8, 0.45, 1.0), last: scene_shade(1.0, 0.25, 0.05, 0.0), glow: 1.0, size: 9.0, size_last: 3.0, life: 0.5, life_most: 1.2, speed: 150.0, speed_most: 340.0, turn: up, spread: 0.6, pull_y: 520.0, ..l }, 3)
+        .Snow => (Look { first: scene_shade(1.0, 1.0, 1.0, 0.95), last: scene_shade(1.0, 1.0, 1.0, 0.8), size: 9.0, size_last: 9.0, vary: 0.5, life: 10.0, life_most: 15.0, speed: 45.0, speed_most: 90.0, turn: -up, spread: 0.5, ..l }, 3)
+        .Mist => (Look { first: scene_shade(0.9, 0.93, 0.96, 0.0), middle: .Some(scene_shade(0.9, 0.93, 0.96, 0.10)), last: scene_shade(0.9, 0.93, 0.96, 0.0), size: 260.0, size_last: 340.0, life: 5.0, life_most: 9.0, speed: 4.0, speed_most: 18.0, spin: 0.08, ..l }, 1)
+        .Fountain => (Look { first: scene_shade(0.75, 0.9, 1.0, 0.75), last: scene_shade(0.85, 0.95, 1.0, 0.15), size: 9.0, size_last: 14.0, life: 1.15, life_most: 1.4, speed: 400.0, speed_most: 470.0, turn: up, spread: 0.14, pull_y: 720.0, ..l }, 3)
+        .Magic => (Look { first: scene_shade(0.45, 0.75, 1.0, 0.0), middle: .Some(scene_shade(0.6, 0.6, 1.0, 0.9)), last: scene_shade(0.9, 0.4, 1.0, 0.0), glow: 1.0, size: 16.0, size_last: 4.0, life: 0.8, life_most: 2.2, speed: 8.0, speed_most: 45.0, pull_y: -14.0, ..l }, 0)
+    }
+}
+
+/// Four pictures of 64 by 64 dots: a soft dot, a puff, a drop, a round flake.
+priv fn scene_dots(mut g: Game) -> Sheet needs { Machine } {
+    let dots: Vec<u32> = []
+    for y in 0u32..64u32 { for x in 0u32..256u32 {
+        let (n, px) = (x / 64u32, x % 64u32)
+        let (dx, dy) = ((px.to_f32() - 31.5f32) / 31.0f32, (y.to_f32() - 31.5f32) / 31.0f32)
+        let far = std.f32.sqrt(dx * dx + dy * dy)
+        let round = std.f32.clamp(1.0f32 - far, 0.0, 1.0)
+        let k = if n == 0u32 { let s = std.f32.max(1.0f32 - far * far, 0.0); s * s }
+            else if n == 1u32 { let c = std.f32.clamp((round + (fleck_noise(px.to_f32() / 9.0f32, y.to_f32() / 9.0f32) - 0.5f32) * 0.9f32 * far) * 1.5f32, 0.0, 1.0) * std.f32.clamp(round * 6.0f32, 0.0, 1.0); c * c * (3.0f32 - 2.0f32 * c) }
+            else if n == 2u32 { std.f32.clamp(1.0f32 - (dx * 22.0f32).abs(), 0.0, 1.0) * std.f32.clamp((1.0f32 - dy.abs()) * 3.0f32, 0.0, 1.0) * (0.35f32 + 0.65f32 * (dy + 1.0f32) / 2.0f32) }
+            else { std.f32.clamp(round * 3.0f32, 0.0, 1.0) }
+        dots.push(tint(1.0, 1.0, 1.0, k))
+    } }
+    g.painter.add_sheet(dots.view_of(), 256u32, 64u32)
+}
+
+priv fn scene_stream_key(t: SceneThing) -> str { "${t.stuff} ${t.amount} ${t.grain} ${t.hurry} ${t.life} ${t.colour} ${t.size.x} ${t.size.y} ${t.size.z}" }
+
+priv fn scene_streams(mut l: Level, keep: bool) {
+    let old: Vec<Option<SceneStream>> = []
+    for s in move std.mem.take(mut l.streams) { if keep { old.push(.Some(s)) } }
+    for i in 0..l.things.len() {
+        if !(l.things[i].kind is .Particles | .Particles2) { continue }
+        let (name, key) = (l.things[i].name.clone(), scene_stream_key(l.things[i]))
+        let had: Option<SceneStream> = .None
+        for n in 0..old.len() { if had is .None { if old[n] is .Some(o) { if o.name == name && o.key == key { had = std.mem.replace(mut old[n], .None) } } } }
+        let s = if had is .Some(o) { o.clone() } else { scene_stream(l, i, name, key) }
+        s.thing = i
+        l.streams.push(s)
+    }
+}
+priv fn scene_stream(l: Level, i: u64, name: str, key: str) -> SceneStream {
+    let t = l.things[i]
+    let flat = t.kind.flat()
+    let (tone, clear) = (scene_light(t.colour), (t.colour >> 24u32).to_f32() / 255.0f32)
+    let (life, hurry, grain) = (std.f32.max(t.life, 0.05), t.hurry, std.f32.max(t.grain, 0.01))
+    let usual = t.stuff.room(flat)
+    // Weather keeps its thickness when its box is made larger.
+    let wide = if t.stuff is .Rain | .Snow | .Mist { if flat { t.size.x / usual.x } else { t.size.x * t.size.z / (usual.x * usual.z) } } else { 1.0f32 }
+    let rate = std.f32.clamp(scene_stuff_rate(t.stuff, flat) * t.amount * wide, 0.0, 20000.0)
+    let s = SceneStream { thing: i, name: name.clone(), key: key.clone(), flat, solid: Particles3.new(1), from: Emitter3 { look: 0u32, size: t.size, rate }, page: Particles.new(1), from2: Emitter { look: 0u32, wide: t.size.x, high: t.size.y, rate } }
+    if flat {
+        let (k, part) = scene_look2(t.stuff)
+        k.first = scene_shade_in(k.first, tone, clear)
+        if k.middle is .Some(m) { k.middle = .Some(scene_shade_in(m, tone, clear)) }
+        k.last = scene_shade_in(k.last, tone, clear)
+        k.size *= grain; k.size_last *= grain
+        k.speed *= hurry; k.speed_most *= hurry
+        k.life *= life; k.life_most *= life
+        if l.dots is .Some(d) { let c = d.cell(part, 64u32, 64u32); k.from = c.from; k.to = c.to }
+        s.page = Particles.new(std.f32.min(rate * k.life_most * 1.3f32 + 300.0f32, 20000.0).to_u64())
+        s.from2.look = s.page.look(k)
+        return s
+    }
+    let k = scene_look3(t.stuff)
+    k.first = scene_shade_in(k.first, tone, clear)
+    if k.middle is .Some(m) { k.middle = .Some(scene_shade_in(m, tone, clear)) }
+    k.last = scene_shade_in(k.last, tone, clear)
+    k.size *= grain; k.size_last *= grain
+    k.speed *= hurry; k.speed_most *= hurry
+    k.life *= life; k.life_most *= life
+    s.solid = Particles3.new(std.f32.min(rate * k.life_most * 1.3f32 + 300.0f32, 20000.0).to_u64())
+    s.from.look = s.solid.look(k)
+    s
+}
+
+priv fn scene_streams_live(mut l: Level, step: f32) {
+    for n in 0..l.streams.len() {
+        let i = l.streams[n].thing
+        let (p, on) = (l.places[i], l.things[i].works && l.seen(i))
+        l.streams[n].from.place = p.place
+        l.streams[n].from.spin = p.spin
+        l.streams[n].from.on = on
+        l.streams[n].from2.x = p.spot.x
+        l.streams[n].from2.y = p.spot.y
+        l.streams[n].from2.turn = p.spot.turn
+        l.streams[n].from2.on = on
+        // What stands there from the start looks as if it had been there for a while.
+        if !l.streams[n].begun && on { for _ in 0..60 { scene_stream_step(mut l.streams[n], 0.1) } }
+        l.streams[n].begun = true
+        scene_stream_step(mut l.streams[n], step)
+    }
+}
+priv fn scene_stream_step(mut s: SceneStream, step: f32) {
+    if s.flat { s.page.pour(mut s.from2, step); s.page.live(step) } else { s.solid.pour(mut s.from, step); s.solid.live(step) }
+}
+
+/// Many at once out of a particle thing, whether it works or not.
+pub fn Level.burst(mut l: Level, i: u64, count: u64) {
+    for n in 0..l.streams.len() {
+        if l.streams[n].thing != i { continue }
+        let p = l.places[i]
+        let look = l.streams[n].from.look
+        if l.streams[n].flat { let _ = l.streams[n].page.burst(l.streams[n].from2.look, p.spot.x, p.spot.y, count, p.spot.turn) } else { let _ = l.streams[n].solid.burst(look, p.place, count, p.spin) }
+    }
+}
+
+/// Those of one flat thing, in the order of the page.
+priv fn scene_stream_flat(mut g: Game, l: Level, i: u64) {
+    let .Some(d) = l.dots else { return }
+    for s in l.streams { if s.thing == i && s.flat { g.on(d); s.page.draw(mut g.pictures) } }
+}

@@ -19,8 +19,10 @@ namespace games
 @derive(Copy)
 struct SceneLook { model: Option<u64> = .None, cut: Option<Cut> = .None }
 /// A shape, or a figure from a file; `mesh` is then the box around it.
-priv struct SceneOnCard { key: str, model: Option<Model>, figure: Option<Figure>, mesh: Mesh }
-priv struct SceneCut { key: str, cut: Cut, found: bool }
+/// `form`: what of it cannot be changed any more once it is on the card. `moves`: the animations of a figure.
+struct SceneOnCard { key: str, form: str, model: Option<Model>, figure: Option<Figure>, mesh: Mesh, moves: Vec<(str, Motion)> = [] }
+struct SceneCut { key: str, cut: Cut }
+priv struct SceneRead { name: str, scene: Scene }
 
 pub struct Level {
     pub things: Vec<SceneThing> = []
@@ -35,12 +37,26 @@ pub struct Level {
     pub from: Vec<u64> = []
     /// Asks for `show_scene` without a camera of the scene: the camera of the game stays.
     pub own_eye: bool = false
+    /// The world of the scene is not given to `g.space`: the game has a sky and colours of its own.
+    pub own_air: bool = false
+    /// Its sounds are not heard.
+    pub silent: bool = false
+    /// For tools: what only stops things is shown as glass.
+    pub sketch: bool = false
     priv looks: Vec<SceneLook> = []
     priv models: Vec<SceneOnCard> = []
     priv cuts: Vec<SceneCut> = []
     priv styles: Vec<(f32, TextStyle)> = []
     priv order: Vec<u64> = []
     priv stage: SceneStage = SceneStage {}
+    /// Scenes that were read already, for those inside this one.
+    priv drafts: Vec<SceneRead> = []
+    priv air_sheet: Option<Sheet> = .None
+    priv movers: Vec<SceneMover> = []
+    priv streams: Vec<SceneStream> = []
+    priv dots: Option<Sheet> = .None
+    priv voices: Vec<SceneVoice> = []
+    priv songs: Vec<(str, u32)> = []
 }
 
 pub fn Level.new(folder: str = "") -> Level { Level { folder: folder.clone() } }
@@ -56,6 +72,7 @@ pub fn Game.scene(mut g: Game, name: str) -> Level needs { Machine } {
 pub fn Level.load(mut l: Level, mut g: Game, name: str) -> bool needs { Machine } {
     let read = scene_file(l.folder, name)
     l.trouble = ""
+    l.drafts.clear()
     match read {
         .Ok(s) => { l.take(mut g, s); true }
         .Err(why) => {
@@ -77,8 +94,13 @@ pub fn scene_file(folder: str, name: str) -> Result<Scene, str> needs { Machine 
     .Ok(s)
 }
 
-/// Shows `s` from now on. Models and pictures that are there already are used again.
-pub fn Level.take(mut l: Level, mut g: Game, s: Scene) needs { Machine } {
+/// Shows `s` from now on, from its beginning. Models and pictures that are there already are used again.
+pub fn Level.take(mut l: Level, mut g: Game, s: Scene) needs { Machine } { scene_take(mut l, mut g, s, false) }
+/// The same after small changes: animations and particles go on where they are. For tools.
+pub fn Level.again(mut l: Level, mut g: Game, s: Scene) needs { Machine } { scene_take(mut l, mut g, s, true) }
+
+priv fn scene_take(mut l: Level, mut g: Game, s: Scene, keep: bool) needs { Machine } {
+    g.hush(mut l)
     l.things.clear()
     l.from.clear()
     l.looks.clear()
@@ -86,11 +108,18 @@ pub fn Level.take(mut l: Level, mut g: Game, s: Scene) needs { Machine } {
     l.world = s.world.clone()
     let path: Vec<str> = []
     scene_expand(mut l, s, .None, "", .None, mut path)
+    // What nobody wears any more may be painted anew.
+    let worn: Vec<str> = []
+    for t in l.things { worn.push(scene_paint_key(t)) }
     for i in 0..l.things.len() {
-        let look = scene_dress(mut l, mut g, i)
+        let look = scene_dress(mut l, mut g, i, worn)
         l.looks.push(look)
     }
+    let air = l.world.air_file.clone()
+    l.air_sheet = if l.world.air == .Picture && air != "" { .Some(scene_surface(mut l, mut g, air, false)) } else { .None }
     l.follow()
+    scene_movers(mut l, keep)
+    scene_streams(mut l, keep)
 }
 
 /// Puts the things of a scene in, and after each scene inside it those of that one.
@@ -100,7 +129,7 @@ priv fn scene_expand(mut l: Level, s: Scene, parent: Option<u64>, before: str, f
     for i in 0..s.things.len() {
         let t = s.things[i].clone()
         t.parent = if t.parent is .Some(p) { Option.Some(now[p]) } else { parent }
-        if before != "" { t.name = "$before${t.name}" }
+        if before != "" { t.name = "$before${t.name}"; if t.tie_a != "" { t.tie_a = "$before${t.tie_a}" }; if t.tie_b != "" { t.tie_b = "$before${t.tie_b}" } }
         let at = l.things.len()
         now.push(at)
         let own = from ?? i
@@ -112,7 +141,12 @@ priv fn scene_expand(mut l: Level, s: Scene, parent: Option<u64>, before: str, f
         l.things.push(t)
         if !inner { continue }
         if path.contains(file) || path.len() >= 16 { l.trouble = "$file: a scene cannot stand inside itself"; continue }
-        match scene_file(l.folder, file) {
+        let read: Result<Scene, str> = .Err("")
+        if l.drafts.find_index({ d => d.name == file }) is .Some(n) { read = .Ok(l.drafts[n].scene.clone()) } else {
+            read = scene_file(l.folder, file)
+            if read is .Ok(more) { l.drafts.push(SceneRead { name: file.clone(), scene: more.clone() }) }
+        }
+        match read {
             .Ok(more) => {
                 path.push(file)
                 scene_expand(mut l, more, .Some(at), "$name/", .Some(own), mut path)
@@ -124,41 +158,51 @@ priv fn scene_expand(mut l: Level, s: Scene, parent: Option<u64>, before: str, f
 }
 
 /// Brings what a thing needs to the card, or finds it there.
-priv fn scene_dress(mut l: Level, mut g: Game, i: u64) -> SceneLook needs { Machine } {
+priv fn scene_dress(mut l: Level, mut g: Game, i: u64, worn: Vec<str>) -> SceneLook needs { Machine } {
     let (kind, file, crisp) = (l.things[i].kind, l.things[i].file.clone(), l.things[i].crisp)
     if kind is .Picture | .Tiles { return if file == "" { SceneLook {} } else { SceneLook { cut: .Some(scene_cut(mut l, mut g, file, crisp)) } } }
-    if !kind.solid() { return SceneLook {} }
-    let key = "${kind.word()}|$file|$crisp"
+    if kind == .Particles2 && l.dots is .None { l.dots = .Some(scene_dots(mut g)) }
+    if !kind.solid() && !(kind == .Joint && l.things[i].thick > 0.0f32) { return SceneLook {} }
+    let key = scene_paint_key(l.things[i])
     if (l.models.find_index { m => m.key == key }) is .Some(n) { return SceneLook { model: .Some(n) } }
-    let sheet: Option<Sheet> = .None
-    if file != "" && kind != .Model { sheet = .Some(scene_cut(mut l, mut g, file, crisp).sheet) }
     if kind == .Model && file != "" {
         let figure = g.load_model(scene_path(l.folder, file))
         let (low, high) = g.model_box(figure)
-        l.models.push(SceneOnCard { key, model: .None, figure: .Some(figure), mesh: scene_mesh_box(low, high) })
+        let moves: Vec<(str, Motion)> = []
+        let names = g.motions(figure)
+        for n in 0..names.len() { moves.push((names[n].clone(), g.motion_at(figure, n))) }
+        l.models.push(SceneOnCard { key, form: "", model: .None, figure: .Some(figure), mesh: scene_mesh_box(low, high), moves })
         return SceneLook { model: .Some(l.models.len() - 1) }
     }
+    let (form, paint) = (scene_paint_form(l.things[i]), scene_paint(mut l, mut g, i))
+    for n in 0..l.models.len() {
+        if l.models[n].form != form || form == "" || worn.contains(l.models[n].key) { continue }
+        if l.models[n].model is .Some(m) { solid_repaint(mut g.painter, m.n.to_u64(), paint); l.models[n].key = key; return SceneLook { model: .Some(n) } }
+    }
     let mesh = kind.mesh()
-    let model = g.model(mesh, sheet)
-    l.models.push(SceneOnCard { key, model: .Some(model), figure: .None, mesh })
+    let model = g.model_in(mesh, paint)
+    l.models.push(SceneOnCard { key, form, model: .Some(model), figure: .None, mesh })
     SceneLook { model: .Some(l.models.len() - 1) }
 }
+/// A picture for the page, PNG or JPEG.
 priv fn scene_cut(mut l: Level, mut g: Game, file: str, crisp: bool) -> Cut needs { Machine } {
     let key = "$file|$crisp"
     if (l.cuts.find_index { c => c.key == key }) is .Some(n) { return l.cuts[n].cut }
-    let cut = g.image(scene_path(l.folder, file), !crisp)
-    l.cuts.push(SceneCut { key, cut, found: true })
+    let path = scene_path(l.folder, file)
+    let cut = if std.text.lower(file).ends_with(".png") { g.image(path, !crisp) } else { g.surface(path, Wrap { across: .Stay, down: .Stay, soft: !crisp }).whole() }
+    l.cuts.push(SceneCut { key, cut })
     cut
 }
 
-/// Forgets a picture, so that a file that was changed is read again. The card keeps the old one until the end.
+/// Forgets a picture, a model or an inner scene, so that a file that was changed is read again. The card keeps the old one until the end.
 pub fn Level.forget(mut l: Level, file: str) {
     let kept: Vec<SceneCut> = []
     for c in move std.mem.take(mut l.cuts) { if !c.key.starts_with("$file|") { kept.push(c) } }
     l.cuts = kept
     let models: Vec<SceneOnCard> = []
-    for m in move std.mem.take(mut l.models) { if m.key.contains("|$file|") && file != "" { models.push(SceneOnCard { key: "", model: m.model, figure: m.figure, mesh: m.mesh }) } else { models.push(m) } }
+    for m in move std.mem.take(mut l.models) { if m.key.contains("|$file|") && file != "" { models.push(SceneOnCard { key: "", form: "", model: m.model, figure: m.figure, mesh: m.mesh }) } else { models.push(m) } }
     l.models = models
+    l.drafts.retain { d => d.name != file }
 }
 
 pub fn Level.find(l: Level, name: str) -> Option<u64> { l.things.find_index { t => t.name == name } }
@@ -206,8 +250,9 @@ pub fn Level.solid_size(l: Level, i: u64) -> V3 {
     v3(s.x * k, if l.things[i].kind == .Floor { k } else { s.y * k }, s.z * k)
 }
 
-/// The first camera that is seen, in 3D.
+/// The camera behind the walker that leads, otherwise the first camera that is seen, in 3D.
 pub fn Level.eye(l: Level) -> Option<Eye> {
+    if scene_walk_eye(l) is .Some(e) { return .Some(e) }
     for i in 0..l.things.len() { if l.things[i].kind == .Camera && l.seen(i) { return .Some(l.eye_of(i)) } }
     .None
 }
@@ -231,6 +276,7 @@ pub fn Level.camera(l: Level, wide: f32, high: f32) -> Camera {
         c.zoom *= if s.size > 0.0001f32 { 1.0f32 / s.size } else { 1.0f32 }
         break
     }
+    scene_walk_camera(l, mut c)
     c
 }
 
@@ -241,34 +287,34 @@ pub fn Game.show_scene(mut g: Game, mut l: Level) needs { Machine } {
     g.show_solids(mut l)
     let c = l.camera(g.wide, g.high)
     g.show_flats(mut l, c)
+    scene_sounds(mut g, mut l, c)
 }
 
 /// Light, air and all things in 3D, seen by `g.space.eye`.
 pub fn Game.show_solids(mut g: Game, mut l: Level) {
-    let w = l.world.clone()
-    g.back = scene_rgb(w.back)
-    // The sky of a scene is one colour, until its file can say more.
-    g.space.air.kind = .Plain
-    g.space.sun = w.sun()
-    g.space.sun_colour = scene_light(w.sun_colour)
-    g.space.sun_power = w.sun_power
-    g.space.shadows = w.shadows
-    g.space.shadow_reach = w.shadow_reach
-    g.space.sky = scene_light(w.sky)
-    g.space.ground = scene_light(w.ground)
-    g.space.fog = w.fog
+    if !l.own_air { scene_world_show(mut g, l.world.clone(), l.air_sheet) }
     g.space.lamps.clear()
     for i in 0..l.things.len() {
         let (kind, p) = (l.things[i].kind, l.places[i])
-        if !(kind.solid() || kind == .Lamp) || !l.seen(i) { continue }
+        if !(kind.solid() || (kind is .Lamp | .Joint)) || !l.seen(i) { continue }
         if kind == .Lamp {
-            g.space.lamps.push(Lamp { place: p.place, colour: scene_light(l.things[i].colour), power: l.things[i].power * p.zoom, reach: l.things[i].reach * p.zoom })
+            let t = l.things[i]
+            g.space.lamps.push(Lamp {
+                place: p.place, colour: scene_light(t.colour), power: t.power * p.zoom, reach: t.reach * p.zoom
+                way: p.spin.turn(v3(0.0, -1.0, 0.0)), wide: std.f32.clamp(t.cone, 0.0, 170.0) * SCENE_DEGREE, soft: t.soft, shadows: t.shadows
+            })
             continue
         }
         let .Some(n) = l.looks[i].model else { continue }
+        if kind == .Joint { scene_joint_show(mut g, l, i, n); continue }
+        if kind == .Walker && !scene_walk_shown(l, i) { continue }
+        if l.things[i].only_body && !l.sketch { continue }
         let size = l.solid_size(i)
-        if l.models[n].figure is .Some(f) { g.show_model(f, p.place, p.spin, size, scene_tint(l.things[i].colour)) }
-        if l.models[n].model is .Some(m) { g.solid(m, Solid { place: p.place, spin: p.spin, size, tint: scene_tint(l.things[i].colour), kind: made(l.things[i].rough, l.things[i].metal, l.things[i].glow) }) }
+        let tint = if l.things[i].only_body { games.tint(0.45, 0.8, 1.0, 0.25) } else { scene_solid_tint(l.things[i]) }
+        if l.models[n].figure is .Some(f) { g.show_moving(f, l.movers[i].mover, p.place, p.spin, size, tint) }
+        if l.models[n].model is .Some(m) { g.solid(m, Solid { place: p.place, spin: p.spin, size, tint, kind: made(l.things[i].rough, l.things[i].metal, l.things[i].glow) }) }
     }
+    for s in l.streams { if !s.flat { g.particles3(s.solid) } }
 }
-priv fn scene_light(c: u32) -> V3 { let (r, g, b) = scene_rgb(c); v3(r, g, b) }
+/// A colour as solid as the file says, not multiplied by it, as things in 3D want it.
+priv fn scene_solid_tint(t: SceneThing) -> u32 { if t.cover == .Solid { t.colour | 0xff000000u32 } else { t.colour } }

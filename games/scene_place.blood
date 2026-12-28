@@ -60,10 +60,3 @@ pub fn SceneThing.stay(mut t: SceneThing, at: ScenePlace, up: ScenePlace) {
     t.turn = scene_degrees(at.spin.then(scene_back(up.spin)))
     t.zoom = if up.zoom == 0.0f32 { at.zoom } else { at.zoom / up.zoom }
 }
-
-/// The way to the sun.
-pub fn SceneWorld.sun(w: SceneWorld) -> V3 {
-    let (sh, ch) = std.f32.sin_cos(w.sun_high * SCENE_DEGREE)
-    let (sr, cr) = std.f32.sin_cos(w.sun_round * SCENE_DEGREE)
-    v3(sr * ch, sh, cr * ch)
-}

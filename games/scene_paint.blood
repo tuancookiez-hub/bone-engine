@@ -1,0 +1,34 @@
+/// Surfaces of the shapes in a scene: pictures for colour, bumps, rough and metal, and glow; glass, holes, both sides, without light.
+namespace games
+
+/// What of a surface is fixed once it is on the card: its shape and its pictures.
+priv fn scene_paint_form(t: SceneThing) -> str {
+    if t.kind == .Joint { return "joint" }
+    "${t.kind.word()}|${t.file}|${t.bumps}|${t.parts}|${t.glows}|${t.crisp}"
+}
+/// All of it. Things with the same key share a model. Of a model from a file only the file counts: it has surfaces of its own.
+priv fn scene_paint_key(t: SceneThing) -> str {
+    if t.kind == .Model && t.file != "" { return "model|${t.file}|" }
+    if t.kind == .Joint { return "joint" }
+    "${scene_paint_form(t)}|${t.bump} ${t.cut} ${t.times} ${t.deep} ${t.cover} ${t.both_sides} ${t.lit} ${t.throws} ${t.glows != "" && t.glow > 0.0f32}"
+}
+
+/// A picture that repeats, PNG or JPEG.
+priv fn scene_surface(mut l: Level, mut g: Game, file: str, crisp: bool) -> Sheet needs { Machine } {
+    let key = "$file|surface|$crisp"
+    if (l.cuts.find_index { c => c.key == key }) is .Some(n) { return l.cuts[n].cut.sheet }
+    let sheet = g.surface(scene_path(l.folder, file), soft: !crisp)
+    l.cuts.push(SceneCut { key, cut: sheet.whole() })
+    sheet
+}
+priv fn scene_paint(mut l: Level, mut g: Game, i: u64) -> Paint needs { Machine } {
+    let t = l.things[i].clone()
+    if t.kind == .Joint { return Paint {} }
+    let p = Paint { bump: t.bump, cut: t.cut, both_sides: t.both_sides, lit: t.lit, throws_shadows: t.throws, times: std.f32.max(t.times, 0.01), deep: t.deep }
+    p.cover = match t.cover { .Solid => .Solid, .Cut => .Cut, .Through => .Through }
+    if t.file != "" && t.kind != .Model { p.sheet = .Some(scene_surface(mut l, mut g, t.file, t.crisp)) }
+    if t.bumps != "" { p.bumps = .Some(scene_surface(mut l, mut g, t.bumps, false)) }
+    if t.parts != "" { p.parts = .Some(scene_surface(mut l, mut g, t.parts, false)) }
+    if t.glows != "" { p.glows = .Some(scene_surface(mut l, mut g, t.glows, false)) }
+    p
+}

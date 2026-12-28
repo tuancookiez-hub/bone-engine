@@ -1,0 +1,108 @@
+/// Joints of a scene: a thing of its own that ties one body to another, or to the world. In the file:
+///
+///     joint "Door hinge"
+///         at 1 1 0
+///         of "Door"
+///         to "Frame"                     // without this line it hangs on the world
+///         low -90
+///         high 90
+///
+/// A hinge turns around the joint's own upright axis, and sits where the joint stands; so do `ball` and `fixed`. `rope`, `rod` and `spring` go from the middle of
+/// the one to the middle of the other, or to where the joint stands, and are drawn when they are `thick`.
+namespace games
+
+@derive(Copy)
+struct SceneTied { thing: u64, owner: Entity }
+
+priv fn scene_tie_long(k: SceneJoint) -> bool { k is .Rope | .Rod | .Spring }
+
+priv fn scene_joints_begin(mut l: Level) {
+    for i in 0..l.things.len() {
+        let t = l.things[i].clone()
+        if !(t.kind is .Joint | .Joint2) || t.hidden || t.tie_a == "" { continue }
+        let .Some(a) = l.find(t.tie_a) else { l.trouble = "${t.name}: there is nothing called \"${t.tie_a}\""; continue }
+        let b = l.find(t.tie_b)
+        if t.tie_b != "" && b is .None { l.trouble = "${t.name}: there is nothing called \"${t.tie_b}\""; continue }
+        let free = t.low == 0.0f32 && t.high == 0.0f32
+        let (low, high): (f32, f32) = if free { (-1000000.0f32, 1000000.0f32) } else { (t.low * SCENE_DEGREE, t.high * SCENE_DEGREE) }
+        if t.kind == .Joint {
+            let .Some(who) = scene_fall_who(l, a) else { l.trouble = "${t.name}: ${t.tie_a} has no body"; continue }
+            let (to, there) = scene_joint_other(l, b, l.places[i].place)
+            let here = if l.stage.solids.hulls.list.get(who) is .Some(h) { h.place } else { there }
+            let (at, up) = (l.places[i].place, l.places[i].spin.turn(v3(0.0, 1.0, 0.0)))
+            let j = match t.joint {
+                .Hinge => HullJoint.hinge(to, at, up, low, high)
+                .Ball => HullJoint.ball(to, at)
+                .Fixed => HullJoint.fixed(to, at)
+                .Rope => HullJoint.rope(to, here, there)
+                .Rod => HullJoint.rod(to, here, there)
+                .Spring => HullJoint.spring(to, here, there, t.stiff)
+            }
+            if t.joint == .Hinge { j.drive = t.drive * SCENE_DEGREE; j.force = t.force }
+            let owner = l.stage.solids.all.spawn()
+            l.stage.solids.hulls.join_as(owner, who, j)
+            l.stage.ties.push(SceneTied { thing: i, owner })
+            continue
+        }
+        let .Some(who) = scene_stage_who(l, a) else { l.trouble = "${t.name}: ${t.tie_a} has no body"; continue }
+        let s = l.places[i].spot
+        let (to, x, y) = if b is .Some(b) { if scene_stage_who(l, b) is .Some(e) { (e, l.places[b].spot.x, l.places[b].spot.y) } else { (NOBODY, l.places[b].spot.x, l.places[b].spot.y) } } else { (NOBODY, s.x, s.y) }
+        let h = l.places[a].spot
+        let j = match t.joint {
+            .Hinge | .Ball => BodyJoint.hinge(to, s.x, s.y, low, high)
+            .Fixed => BodyJoint.fixed(to, s.x, s.y)
+            .Rope => BodyJoint.rope(to, h.x, h.y, x, y)
+            .Rod => BodyJoint.rod(to, h.x, h.y, x, y)
+            .Spring => BodyJoint.spring(to, h.x, h.y, x, y, t.stiff)
+        }
+        if t.joint == .Hinge { j.drive = t.drive * SCENE_DEGREE; j.force = t.force }
+        // Only what may tip turns around a hinge.
+        if l.stage.flats.list.find(who) is .Some(n) { l.stage.flats.list.items[n].tips = true; l.stage.flats.list.items[n].sleeps = true }
+        let owner = l.stage.all.spawn()
+        l.stage.flats.join_as(owner, who, j)
+        l.stage.ties.push(SceneTied { thing: i, owner })
+    }
+}
+/// The other body and its middle, or the world and `place`.
+priv fn scene_joint_other(l: Level, b: Option<u64>, place: V3) -> (Entity, V3) {
+    let .Some(b) = b else { return (NOBODY, place) }
+    let .Some(e) = scene_fall_who(l, b) else { return (NOBODY, l.places[b].place) }
+    if l.stage.solids.hulls.list.get(e) is .Some(h) { (e, h.place) } else { (NOBODY, place) }
+}
+priv fn scene_fall_who(l: Level, i: u64) -> Option<Entity> { for f in l.stage.solids.list { if f.thing == i { return .Some(f.who) } }; .None }
+priv fn scene_stage_who(l: Level, i: u64) -> Option<Entity> { for a in l.stage.actors { if a.thing == i { return .Some(a.who) } }; .None }
+
+/// Both ends of a rope, rod or spring, in the world or on the page (then `z` is 0).
+pub fn Level.ends(l: Level, i: u64) -> Option<(V3, V3)> {
+    let t = l.things[i]
+    if !scene_tie_long(t.joint) { return .None }
+    for k in l.stage.ties {
+        if k.thing != i { continue }
+        if t.kind == .Joint2 { return if l.stage.flats.ends(k.owner) is .Some((ax, ay, bx, by)) { .Some((v3(ax, ay, 0.0), v3(bx, by, 0.0))) } else { .None } }
+        let .Some(j) = l.stage.solids.hulls.joints.get(k.owner) else { return .None }
+        let .Some(h) = l.stage.solids.hulls.list.get(j.who) else { return .None }
+        let from = if l.stage.solids.hulls.list.get(j.to) is .Some(o) { o.place.plus(o.spin.turn(j.set.a)) } else { j.set.a }
+        return .Some((from, h.place.plus(h.spin.turn(j.set.b))))
+    }
+    // Not played yet: from thing to thing.
+    let .Some(a) = l.find(t.tie_a) else { return .None }
+    let b = l.find(t.tie_b) ?? i
+    if t.kind == .Joint2 { let (p, q) = (l.places[a].spot, l.places[b].spot); .Some((v3(q.x, q.y, 0.0), v3(p.x, p.y, 0.0))) } else { .Some((l.places[b].place, l.places[a].place)) }
+}
+/// Lets go of a joint while it plays: a rope that is cut.
+pub fn Level.untie(mut l: Level, i: u64) {
+    for k in l.stage.ties.clone() { if k.thing == i { if l.things[i].kind == .Joint { l.stage.solids.hulls.unjoin(k.owner) } else { l.stage.flats.unjoin(k.owner) } } }
+    l.things[i].hidden = true
+}
+
+priv fn scene_joint_show(mut g: Game, l: Level, i: u64, n: u64) {
+    let .Some((a, b)) = l.ends(i) else { return }
+    let .Some(m) = l.models[n].model else { return }
+    let way = b.minus(a)
+    let long = way.long()
+    if long < 0.001f32 { return }
+    let up = v3(0.0, 1.0, 0.0)
+    let side = up.cross(way)
+    let spin = if side.long() < 0.0001f32 { Spin {} } else { Spin.around(side, std.f32.acos(std.f32.clamp(way.y / long, -1.0, 1.0))) }
+    g.solid(m, Solid { place: a.plus(b).times(0.5), spin, size: v3(l.things[i].thick, long, l.things[i].thick), tint: l.things[i].colour | 0xff000000u32, kind: made(0.8) })
+}

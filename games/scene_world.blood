@@ -1,0 +1,217 @@
+/// The world of a scene: sky, sun, haze, colours and page. `level.world` may change at any time:
+///
+///     level.world.hour = 18.0                          // the sun goes down
+///     level.world.clouds = 0.8
+///     level.world.look("night")                        // also morning, noon, dusk, studio
+///
+/// In a file it stands behind `world`, and only what differs from the plain light that files had before there was a sky.
+namespace games
+
+/// One plain colour, a sky that follows the hour, or a picture all around.
+@derive(Copy, Eq, Show)
+pub enum SceneAir { Plain, Day, Picture }
+
+pub struct SceneWorld {
+    /// Whether the editor opens it in 2D.
+    pub flat: bool = false
+    /// The page that a 2D scene is made for.
+    pub page_w: f32 = 1280.0
+    pub page_h: f32 = 720.0
+    pub back: u32 = 0xffb89f8c
+
+    pub air: SceneAir = .Plain
+    /// The sun stands as at `hour`, from 0 to 24, and stays `lean` degrees away from the top at noon. Otherwise `sun_high` and `sun_round` say where it is.
+    pub by_hour: bool = false
+    pub hour: f32 = 15.0
+    pub lean: f32 = 35.0
+    /// How high the sun stands and from where it shines, in degrees.
+    pub sun_high: f32 = 52.0
+    pub sun_round: f32 = 40.0
+    pub sun_colour: u32 = 0xffdbf2ff
+    pub sun_power: f32 = 3.0
+    pub shadows: bool = true
+    pub shadow_reach: f32 = 20.0
+
+    // The sky: how bright, a colour over it, dust in the air, how much of it clouds cover, the wind, stars, and how bright nights are.
+    pub air_power: f32 = 1.0
+    pub air_tint: u32 = 0xffffffff
+    pub dust: f32 = 1.0
+    pub clouds: f32 = 0.45
+    pub wind: f32 = 1.0
+    pub stars: f32 = 1.0
+    pub night: f32 = 1.0
+    /// A picture twice as wide as high, and how many degrees it is turned.
+    pub air_file: str = ""
+    pub air_turn: f32 = 0.0
+    /// Without a sky: the light from above and from below.
+    pub sky: u32 = 0xff473329
+    pub ground: u32 = 0xff0d0f12
+
+    /// How thick the haze is. Above `haze_from` it gets thinner within `haze_high` metres; 0: the same everywhere.
+    pub fog: f32 = 0.0
+    pub haze_from: f32 = 0.0
+    pub haze_high: f32 = 0.0
+
+    // The last touch on the picture, as in `games/glow.blood`.
+    pub glow: f32 = 0.10
+    pub glow_from: f32 = 1.2
+    pub brightness: f32 = 1.0
+    pub contrast: f32 = 1.0
+    pub vivid: f32 = 1.0
+    pub warmth: f32 = 0.0
+    pub rim: f32 = 0.0
+    pub corners: f32 = 1.0
+    pub corners_reach: f32 = 0.7
+
+    /// What pulls things down: metres a second for each second, and dots in 2D.
+    pub pull: f32 = 9.81
+    pub pull2: f32 = 1200.0
+    pub later: Vec<str> = []
+}
+
+/// How a new scene looks.
+pub fn SceneWorld.new() -> SceneWorld { SceneWorld { air: .Day, by_hour: true, hour: 15.0, fog: 0.0015, shadow_reach: 120.0, rim: 0.1 } }
+
+pub const SCENE_LOOKS: [str; 5] = ["morning", "noon", "dusk", "night", "studio"]
+
+/// Sun, sky, haze and colours all at once. The rest of the world stays. False for a word that is none of `SCENE_LOOKS`.
+pub fn SceneWorld.look(mut w: SceneWorld, name: str) -> bool {
+    let n = SceneWorld.new()
+    match name {
+        "morning" => { n.hour = 7.3; n.clouds = 0.35; n.fog = 0.010; n.haze_high = 12.0; n.warmth = 0.12; n.glow = 0.13 }
+        "noon" => { n.hour = 12.5; n.clouds = 0.42 }
+        "dusk" => { n.hour = 17.5; n.clouds = 0.5; n.fog = 0.004; n.haze_high = 25.0; n.warmth = 0.15; n.glow = 0.14; n.rim = 0.2 }
+        "night" => { n.hour = 23.0; n.clouds = 0.25; n.night = 1.4; n.stars = 1.3; n.glow = 0.14; n.rim = 0.25 }
+        "studio" => {
+            n.air = .Plain; n.by_hour = false; n.sun_high = 58.0; n.sun_round = 35.0; n.sun_power = 2.3; n.sun_colour = 0xfff4faff
+            n.back = 0xffc9ccce; n.sky = 0xff8f8a86; n.ground = 0xff4c4e52; n.fog = 0.0; n.shadow_reach = 40.0; n.corners = 1.2
+        }
+        _ => { return false }
+    }
+    let (flat, page_w, page_h, pull, pull2, later) = (w.flat, w.page_w, w.page_h, w.pull, w.pull2, w.later.clone())
+    let back = if name == "studio" { n.back } else { w.back }
+    w = SceneWorld { flat, page_w, page_h, pull, pull2, later, back, ..n }
+    true
+}
+
+/// The way to the sun.
+pub fn SceneWorld.sun(w: SceneWorld) -> V3 {
+    if w.by_hour { return sun_at(w.hour, w.lean * SCENE_DEGREE) }
+    let (sh, ch) = std.f32.sin_cos(w.sun_high * SCENE_DEGREE)
+    let (sr, cr) = std.f32.sin_cos(w.sun_round * SCENE_DEGREE)
+    v3(sr * ch, sh, cr * ch)
+}
+
+priv fn scene_light(c: u32) -> V3 { let (r, g, b) = scene_rgb(c); v3(r, g, b) }
+
+/// Gives all of it to the picture that is made. `picture`: the sheet of `air_file`.
+priv fn scene_world_show(mut g: Game, w: SceneWorld, picture: Option<Sheet>) {
+    g.back = scene_rgb(w.back)
+    let shown = w.air == .Picture && picture is .Some(_)
+    g.space.air = Air {
+        kind: if shown { .Picture } else if w.air == .Day { .Day } else { .Plain }
+        power: w.air_power, tint: scene_light(w.air_tint), dust: w.dust, clouds: w.clouds, wind: w.wind, stars: w.stars, night: w.night, picture, turn: w.air_turn * SCENE_DEGREE
+    }
+    g.space.sun = w.sun()
+    g.space.sun_colour = scene_light(w.sun_colour)
+    g.space.sun_power = w.sun_power
+    g.space.shadows = w.shadows
+    g.space.shadow_reach = w.shadow_reach
+    g.space.sky = scene_light(w.sky)
+    g.space.ground = scene_light(w.ground)
+    g.space.fog = w.fog
+    g.space.fog_from = w.haze_from
+    g.space.fog_high = w.haze_high
+    g.space.finish = Finish {
+        glow: w.glow, glow_from: w.glow_from, brightness: w.brightness, contrast: w.contrast, colour: w.vivid, warmth: w.warmth, rim: w.rim, occlusion: w.corners, occlusion_reach: w.corners_reach
+    }
+}
+
+/// False when it does not know the word.
+priv fn scene_read_world(mut o: SceneWorld, w: [SceneWord], line: u64) -> bool fails { SceneFault } {
+    match w[0].text {
+        "view" => { o.flat = w.len() > 1 && w[1].text == "2d" }
+        "page" => { o.page_w = std.f32.max(scene_f(w, 1, line)?, 1.0); o.page_h = std.f32.max(scene_f(w, 2, line)?, 1.0) }
+        "back" => { o.back = scene_c(w, line)? }
+        "air" => {
+            let to = if w.len() > 1 { w[1].text.clone() } else { "" }
+            o.air = if to == "plain" { .Plain } else if to == "day" { .Day } else if to == "picture" { .Picture } else { fail SceneFault { line, why: "the air is plain, day or picture" } }
+        }
+        "hour" => { o.hour = scene_f(w, 1, line)?; o.by_hour = true }
+        "lean" => { o.lean = scene_f(w, 1, line)? }
+        "sun" => { o.sun_high = scene_f(w, 1, line)?; o.sun_round = scene_f(w, 2, line)? }
+        "sun_colour" => { o.sun_colour = scene_c(w, line)? }
+        "sun_power" => { o.sun_power = scene_f(w, 1, line)? }
+        "shadows" => { o.shadows = scene_yes(w, line)? }
+        "shadow_reach" => { o.shadow_reach = scene_f(w, 1, line)? }
+        "air_power" => { o.air_power = scene_f(w, 1, line)? }
+        "air_tint" => { o.air_tint = scene_c(w, line)? }
+        "dust" => { o.dust = scene_f(w, 1, line)? }
+        "clouds" => { o.clouds = scene_f(w, 1, line)? }
+        "wind" => { o.wind = scene_f(w, 1, line)? }
+        "stars" => { o.stars = scene_f(w, 1, line)? }
+        "night" => { o.night = scene_f(w, 1, line)? }
+        "air_file" => { o.air_file = scene_t(w, line)? }
+        "air_turn" => { o.air_turn = scene_f(w, 1, line)? }
+        "sky" => { o.sky = scene_c(w, line)? }
+        "ground" => { o.ground = scene_c(w, line)? }
+        "fog" => { o.fog = scene_f(w, 1, line)? }
+        "haze_from" => { o.haze_from = scene_f(w, 1, line)? }
+        "haze_high" => { o.haze_high = scene_f(w, 1, line)? }
+        "glow" => { o.glow = scene_f(w, 1, line)? }
+        "glow_from" => { o.glow_from = scene_f(w, 1, line)? }
+        "brightness" => { o.brightness = scene_f(w, 1, line)? }
+        "contrast" => { o.contrast = scene_f(w, 1, line)? }
+        "vivid" => { o.vivid = scene_f(w, 1, line)? }
+        "warmth" => { o.warmth = scene_f(w, 1, line)? }
+        "rim" => { o.rim = scene_f(w, 1, line)? }
+        "corners" => { o.corners = scene_f(w, 1, line)? }
+        "corners_reach" => { o.corners_reach = scene_f(w, 1, line)? }
+        "pull" => { o.pull = scene_f(w, 1, line)? }
+        "pull2" => { o.pull2 = scene_f(w, 1, line)? }
+        _ => { return false }
+    }
+    true
+}
+
+priv fn scene_world_text(w: SceneWorld) -> str {
+    let (out, n): (str, SceneWorld) = ("", SceneWorld {})
+    if w.flat { scene_line(mut out, "view", "2d") }
+    if w.page_w != n.page_w || w.page_h != n.page_h { scene_line(mut out, "page", "${scene_number(w.page_w)} ${scene_number(w.page_h)}") }
+    scene_line_colour(mut out, "back", w.back, n.back)
+    if w.air != n.air { scene_line(mut out, "air", if w.air == .Day { "day" } else { "picture" }) }
+    if w.by_hour { scene_line(mut out, "hour", scene_number(w.hour)) }
+    scene_line_f(mut out, "lean", w.lean, n.lean)
+    if w.sun_high != n.sun_high || w.sun_round != n.sun_round { scene_line(mut out, "sun", "${scene_number(w.sun_high)} ${scene_number(w.sun_round)}") }
+    scene_line_colour(mut out, "sun_colour", w.sun_colour, n.sun_colour)
+    scene_line_f(mut out, "sun_power", w.sun_power, n.sun_power)
+    scene_line_yes(mut out, "shadows", w.shadows, n.shadows)
+    scene_line_f(mut out, "shadow_reach", w.shadow_reach, n.shadow_reach)
+    scene_line_f(mut out, "air_power", w.air_power, n.air_power)
+    scene_line_colour(mut out, "air_tint", w.air_tint, n.air_tint)
+    scene_line_f(mut out, "dust", w.dust, n.dust)
+    scene_line_f(mut out, "clouds", w.clouds, n.clouds)
+    scene_line_f(mut out, "wind", w.wind, n.wind)
+    scene_line_f(mut out, "stars", w.stars, n.stars)
+    scene_line_f(mut out, "night", w.night, n.night)
+    if w.air_file != "" { scene_line(mut out, "air_file", scene_quoted(w.air_file)) }
+    scene_line_f(mut out, "air_turn", w.air_turn, n.air_turn)
+    scene_line_colour(mut out, "sky", w.sky, n.sky)
+    scene_line_colour(mut out, "ground", w.ground, n.ground)
+    scene_line_f(mut out, "fog", w.fog, n.fog)
+    scene_line_f(mut out, "haze_from", w.haze_from, n.haze_from)
+    scene_line_f(mut out, "haze_high", w.haze_high, n.haze_high)
+    scene_line_f(mut out, "glow", w.glow, n.glow)
+    scene_line_f(mut out, "glow_from", w.glow_from, n.glow_from)
+    scene_line_f(mut out, "brightness", w.brightness, n.brightness)
+    scene_line_f(mut out, "contrast", w.contrast, n.contrast)
+    scene_line_f(mut out, "vivid", w.vivid, n.vivid)
+    scene_line_f(mut out, "warmth", w.warmth, n.warmth)
+    scene_line_f(mut out, "rim", w.rim, n.rim)
+    scene_line_f(mut out, "corners", w.corners, n.corners)
+    scene_line_f(mut out, "corners_reach", w.corners_reach, n.corners_reach)
+    scene_line_f(mut out, "pull", w.pull, n.pull)
+    scene_line_f(mut out, "pull2", w.pull2, n.pull2)
+    for l in w.later { out.push(l); out.push("\n") }
+    out
+}

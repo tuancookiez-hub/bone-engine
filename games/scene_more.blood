@@ -1,0 +1,120 @@
+/// The words of a scene file for surfaces, lamps, animations, particles, sounds, joints and walkers: read and written.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum SceneCover { Solid, Cut, Through }
+@derive(Copy, Eq, Show)
+pub enum SceneStuff { Fire, Smoke, Rain, Sparks, Snow, Mist, Fountain, Magic }
+@derive(Copy, Eq, Show)
+pub enum SceneJoint { Hinge, Ball, Rope, Rod, Spring, Fixed }
+
+pub const SCENE_COVERS: [(SceneCover, str); 3] = [(.Solid, "solid"), (.Cut, "cut"), (.Through, "through")]
+pub const SCENE_STUFFS: [(SceneStuff, str); 8] = [(.Fire, "fire"), (.Smoke, "smoke"), (.Rain, "rain"), (.Sparks, "sparks"), (.Snow, "snow"), (.Mist, "mist"), (.Fountain, "fountain"), (.Magic, "magic")]
+pub const SCENE_JOINTS: [(SceneJoint, str); 6] = [(.Hinge, "hinge"), (.Ball, "ball"), (.Rope, "rope"), (.Rod, "rod"), (.Spring, "spring"), (.Fixed, "fixed")]
+
+priv fn scene_pick<T: std.Copy>(all: [(T, str)], w: [SceneWord], line: u64, words: str) -> T fails { SceneFault } {
+    if w.len() > 1 { for (kind, word) in all { if word == w[1].text { return kind.clone() } } }
+    fail SceneFault { line, why: "\"${w[0].text}\" is $words" }
+}
+
+/// False when it does not know the word either.
+priv fn scene_read_more(mut t: SceneThing, w: [SceneWord], line: u64) -> bool fails { SceneFault } {
+    match w[0].text {
+        "bumps" => { t.bumps = scene_t(w, line)? }
+        "parts" => { t.parts = scene_t(w, line)? }
+        "glows" => { t.glows = scene_t(w, line)? }
+        "motion" => { t.motion = scene_t(w, line)? }
+        "of" => { t.tie_a = scene_t(w, line)? }
+        "to" => { t.tie_b = scene_t(w, line)? }
+        "bump" => { t.bump = scene_f(w, 1, line)? }
+        "cut" => { t.cut = scene_f(w, 1, line)? }
+        "times" => { t.times = scene_f(w, 1, line)? }
+        "deep" => { t.deep = scene_f(w, 1, line)? }
+        "cone" => { t.cone = scene_f(w, 1, line)? }
+        "soft" => { t.soft = scene_f(w, 1, line)? }
+        "pace" => { t.pace = scene_f(w, 1, line)? }
+        "start" => { t.start = scene_f(w, 1, line)? }
+        "amount" => { t.amount = scene_f(w, 1, line)? }
+        "grain" => { t.grain = scene_f(w, 1, line)? }
+        "hurry" => { t.hurry = scene_f(w, 1, line)? }
+        "life" => { t.life = scene_f(w, 1, line)? }
+        "volume" => { t.volume = scene_f(w, 1, line)? }
+        "pitch" => { t.pitch = scene_f(w, 1, line)? }
+        "near" => { t.near = scene_f(w, 1, line)? }
+        "far" => { t.far = scene_f(w, 1, line)? }
+        "low" => { t.low = scene_f(w, 1, line)? }
+        "high" => { t.high = scene_f(w, 1, line)? }
+        "stiff" => { t.stiff = scene_f(w, 1, line)? }
+        "drive" => { t.drive = scene_f(w, 1, line)? }
+        "force" => { t.force = scene_f(w, 1, line)? }
+        "thick" => { t.thick = scene_f(w, 1, line)? }
+        "walk" => { t.walk = scene_f(w, 1, line)? }
+        "run" => { t.run = scene_f(w, 1, line)? }
+        "jump" => { t.jump = scene_f(w, 1, line)? }
+        "behind" => { t.behind = scene_f(w, 1, line)? }
+        "loose" => { t.loose = scene_yes(w, line)? }
+        "only_body" => { t.only_body = scene_yes(w, line)? }
+        "both_sides" => { t.both_sides = scene_yes(w, line)? }
+        "lit" => { t.lit = scene_yes(w, line)? }
+        "throws_shadows" => { t.throws = scene_yes(w, line)? }
+        "shadows" => { t.shadows = scene_yes(w, line)? }
+        "again" => { t.again = scene_yes(w, line)? }
+        "works" => { t.works = scene_yes(w, line)? }
+        "music" => { t.music = scene_yes(w, line)? }
+        "leads" => { t.leads = scene_yes(w, line)? }
+        "cover" => { t.cover = scene_pick(SCENE_COVERS, w, line, "solid, cut or through")? }
+        "kind" => { t.stuff = scene_pick(SCENE_STUFFS, w, line, "fire, smoke, rain, sparks, snow, mist, fountain or magic")? }
+        "joint" => { t.joint = scene_pick(SCENE_JOINTS, w, line, "hinge, ball, rope, rod, spring or fixed")? }
+        _ => { return false }
+    }
+    true
+}
+
+/// `n` is a new thing of the same kind: only what differs is written.
+priv fn scene_more_text(mut out: str, t: SceneThing, n: SceneThing) {
+    if t.cover != n.cover { for (kind, word) in SCENE_COVERS { if kind == t.cover { scene_line(mut out, "cover", word) } } }
+    if t.stuff != n.stuff { for (kind, word) in SCENE_STUFFS { if kind == t.stuff { scene_line(mut out, "kind", word) } } }
+    if t.joint != n.joint { for (kind, word) in SCENE_JOINTS { if kind == t.joint { scene_line(mut out, "joint", word) } } }
+    if t.bumps != "" { scene_line(mut out, "bumps", scene_quoted(t.bumps)) }
+    if t.parts != "" { scene_line(mut out, "parts", scene_quoted(t.parts)) }
+    if t.glows != "" { scene_line(mut out, "glows", scene_quoted(t.glows)) }
+    if t.motion != "" { scene_line(mut out, "motion", scene_quoted(t.motion)) }
+    if t.tie_a != "" { scene_line(mut out, "of", scene_quoted(t.tie_a)) }
+    if t.tie_b != "" { scene_line(mut out, "to", scene_quoted(t.tie_b)) }
+    scene_line_f(mut out, "bump", t.bump, n.bump)
+    scene_line_f(mut out, "cut", t.cut, n.cut)
+    scene_line_f(mut out, "times", t.times, n.times)
+    scene_line_f(mut out, "deep", t.deep, n.deep)
+    scene_line_f(mut out, "cone", t.cone, n.cone)
+    scene_line_f(mut out, "soft", t.soft, n.soft)
+    scene_line_f(mut out, "pace", t.pace, n.pace)
+    scene_line_f(mut out, "start", t.start, n.start)
+    scene_line_f(mut out, "amount", t.amount, n.amount)
+    scene_line_f(mut out, "grain", t.grain, n.grain)
+    scene_line_f(mut out, "hurry", t.hurry, n.hurry)
+    scene_line_f(mut out, "life", t.life, n.life)
+    scene_line_f(mut out, "volume", t.volume, n.volume)
+    scene_line_f(mut out, "pitch", t.pitch, n.pitch)
+    scene_line_f(mut out, "near", t.near, n.near)
+    scene_line_f(mut out, "far", t.far, n.far)
+    scene_line_f(mut out, "low", t.low, n.low)
+    scene_line_f(mut out, "high", t.high, n.high)
+    scene_line_f(mut out, "stiff", t.stiff, n.stiff)
+    scene_line_f(mut out, "drive", t.drive, n.drive)
+    scene_line_f(mut out, "force", t.force, n.force)
+    scene_line_f(mut out, "thick", t.thick, n.thick)
+    scene_line_f(mut out, "walk", t.walk, n.walk)
+    scene_line_f(mut out, "run", t.run, n.run)
+    scene_line_f(mut out, "jump", t.jump, n.jump)
+    scene_line_f(mut out, "behind", t.behind, n.behind)
+    scene_line_yes(mut out, "loose", t.loose, n.loose)
+    scene_line_yes(mut out, "only_body", t.only_body, n.only_body)
+    scene_line_yes(mut out, "both_sides", t.both_sides, n.both_sides)
+    scene_line_yes(mut out, "lit", t.lit, n.lit)
+    scene_line_yes(mut out, "throws_shadows", t.throws, n.throws)
+    scene_line_yes(mut out, "shadows", t.shadows, n.shadows)
+    scene_line_yes(mut out, "again", t.again, n.again)
+    scene_line_yes(mut out, "works", t.works, n.works)
+    scene_line_yes(mut out, "music", t.music, n.music)
+    scene_line_yes(mut out, "leads", t.leads, n.leads)
+}

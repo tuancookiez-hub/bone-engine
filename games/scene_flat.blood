@@ -18,10 +18,15 @@ pub fn Game.show_flats(mut g: Game, mut l: Level, c: Camera) needs { Machine } {
         let i = l.order[k]
         let s = l.places[i].spot
         let t = l.things[i]
-        let (kind, tint, round, side) = (t.kind, scene_tint(t.colour), t.round, t.side)
+        let (kind, tone, round, side) = (t.kind, scene_tint(t.colour), t.round, t.side)
+        let tint = tone
         let (flip_x, flip_y) = (t.flip_x, t.flip_y)
         let (w, h) = l.flat_size(i)
+        if l.things[i].only_body { if !l.sketch { continue }; tint = games.tint(0.45, 0.8, 1.0, 0.3) }
         match kind {
+            .Particles2 => scene_stream_flat(mut g, l, i)
+            .Joint2 => { if l.things[i].thick > 0.0f32 { if l.ends(i) is .Some((a, b)) { g.line(a.x, a.y, b.x, b.y, l.things[i].thick, tint) } } }
+            .Walker2 => { if scene_walk_shown(l, i) { g.box(s.x, s.y, w * s.size, h * s.size, tint, round: round * s.size, turn: s.turn) } }
             .Square => g.box(s.x, s.y, w * s.size, h * s.size, tint, round: round * s.size, turn: s.turn)
             .Circle => g.circle(s.x, s.y, w * s.size / 2.0f32, tint)
             .Picture => {

@@ -1,0 +1,58 @@
+/// Sounds that stand in a scene. Those that `works` begin with the first picture; `music` is heard everywhere, all others from where they stand.
+///
+///     level.things[engine].works = true                // begins, and ends when it is false again
+///     g.sound_of(mut level, ding)                      // once more, from its beginning
+///     g.hush(mut level)                                // all of them end
+namespace games
+
+@derive(Copy)
+struct SceneVoice { voice: Playing = NOT_PLAYING, on: bool = false, song: bool = false }
+
+/// Its file as a number for `g.play`. Read when it is first needed.
+priv fn scene_song(mut g: Game, mut l: Level, file: str) -> u32 needs { Machine } {
+    for (name, n) in l.songs { if name == file { return n } }
+    let n = g.sound(scene_path(l.folder, file))
+    l.songs.push((file.clone(), n))
+    n
+}
+
+/// Once for each picture, after everything has moved.
+priv fn scene_sounds(mut g: Game, mut l: Level, c: Camera) needs { Machine } {
+    let any = false
+    for t in l.things { if t.kind is .Sound | .Sound2 { any = true } }
+    if !any { return }
+    while l.voices.len() < l.things.len() { l.voices.push(SceneVoice {}) }
+    for i in 0..l.things.len() {
+        let kind = l.things[i].kind
+        if !(kind is .Sound | .Sound2) || l.things[i].file == "" { continue }
+        let on = l.things[i].works && !l.silent && l.seen(i)
+        if on && !l.voices[i].on { g.sound_of(mut l, i) }
+        if !on && l.voices[i].on { scene_sound_end(mut g, l.voices[i]); l.voices[i] = SceneVoice {} }
+        if !on || l.voices[i].song { continue }
+        let (voice, p) = (l.voices[i].voice, l.places[i])
+        if kind == .Sound { g.move_sound(voice, p.place) } else { g.listen_page(c); g.move_sound(voice, v3(p.spot.x, p.spot.y, 0.0)) }
+        g.tune_sound(voice, l.things[i].volume, l.things[i].pitch)
+    }
+}
+priv fn scene_sound_end(mut g: Game, v: SceneVoice) { if v.song { g.music_end(0.6) } else { g.stop(v.voice, 0.15) } }
+
+/// Plays a sound of the scene from its beginning.
+pub fn Game.sound_of(mut g: Game, mut l: Level, i: u64) needs { Machine } {
+    if l.silent || l.things[i].file == "" { return }
+    while l.voices.len() < l.things.len() { l.voices.push(SceneVoice {}) }
+    let file = l.things[i].file.clone()
+    let n = scene_song(mut g, mut l, file)
+    let (volume, pitch, again, near, far, flat, song) = (l.things[i].volume, l.things[i].pitch, l.things[i].again, l.things[i].near, l.things[i].far, l.things[i].kind == .Sound2, l.things[i].music)
+    if l.voices[i].on && !l.voices[i].song { g.stop(l.voices[i].voice, 0.05) }
+    if song { g.music(n, 0.8, volume); l.voices[i] = SceneVoice { on: true, song: true }; return }
+    let p = l.places[i]
+    let how = Play { volume, pitch, again, near, far }
+    let voice = if flat { g.play_there(n, p.spot.x, p.spot.y, how) } else { g.play_at(n, p.place, how) }
+    l.voices[i] = SceneVoice { voice, on: l.things[i].works }
+}
+
+/// All sounds of the scene end.
+pub fn Game.hush(mut g: Game, mut l: Level) {
+    for v in l.voices.clone() { if v.on { scene_sound_end(mut g, v) } }
+    l.voices.clear()
+}

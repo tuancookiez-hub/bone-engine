@@ -1,0 +1,63 @@
+/// Animations of the models in a scene. Which one plays stands in the file; a game changes it in one line and it goes over softly:
+///
+///     let _ = level.play_motion(fox, "Run", 0.3)
+///     let _ = level.play_motion(fox, "Jump", 0.1, again: false)      // also `speed`, `at`, `in_step`
+///     for name in level.motions(fox) { ... }
+///
+/// `level.play` lets them go on. A game that has no bodies and does not call it says `level.live(g.step)`.
+namespace games
+
+struct SceneMover { key: str, name: str, mover: Mover }
+
+priv fn scene_mover_key(t: SceneThing) -> str { if t.kind == .Model { "${t.file}|${t.motion}|${t.start}|${t.again}" } else { "" } }
+
+/// One for each thing, also for those that do not need it.
+priv fn scene_movers(mut l: Level, keep: bool) {
+    let old = std.mem.take(mut l.movers)
+    for i in 0..l.things.len() {
+        let (name, key) = (l.things[i].name.clone(), scene_mover_key(l.things[i]))
+        let m = SceneMover { key: key.clone(), name: name.clone(), mover: Mover.new() }
+        if key != "" {
+            let was: Option<u64> = .None
+            if keep { was = old.find_index { o => o.key == key && o.name == name } }
+            if was is .Some(n) { m.mover = old[n].mover }
+        }
+        let fresh = m.mover.now() == AT_REST
+        let pace = l.things[i].pace
+        m.mover.pace = pace
+        l.movers.push(m)
+        if fresh && key != "" && l.things[i].motion != "" {
+            let (motion, start, again) = (l.things[i].motion.clone(), l.things[i].start, l.things[i].again)
+            if !l.play_motion(i, motion, 0.0, Moving { at: start, again }) { l.trouble = "$name: its file has no animation \"$motion\"" }
+        }
+    }
+}
+
+/// Goes over to an animation of its file within `fade` seconds. The one that plays already goes on. False when there is none of that name.
+pub fn Level.play_motion(mut l: Level, i: u64, name: str, fade: f32 = 0.3, how: Moving = Moving {}) -> bool {
+    let .Some(n) = l.looks[i].model else { return false }
+    for (word, motion) in l.models[n].moves { if word == name { l.movers[i].mover.play(motion, fade, how); return true } }
+    false
+}
+/// Goes back to how the model stands in its file.
+pub fn Level.rest_motion(mut l: Level, i: u64, fade: f32 = 0.3) { l.movers[i].mover.play(AT_REST, fade) }
+
+/// The names of all animations of a thing.
+pub fn Level.motions(l: Level, i: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if l.looks[i].model is .Some(n) { for (word, _) in l.models[n].moves { out.push(word.clone()) } }
+    out
+}
+/// How long one is, in seconds.
+pub fn Level.motion_long(l: Level, i: u64, name: str) -> f32 {
+    if l.looks[i].model is .Some(n) { for (word, m) in l.models[n].moves { if word == name { return m.long } } }
+    0.0
+}
+/// What it plays: for asking whether it is over, or how far it is.
+pub fn Level.mover(l: Level, i: u64) -> Mover { l.movers[i].mover }
+
+/// Animations and particles go on. `play` does it too.
+pub fn Level.live(mut l: Level, step: f32) {
+    for i in 0..l.movers.len() { if l.movers[i].key != "" { l.movers[i].mover.step(step) } }
+    scene_streams_live(mut l, step)
+}

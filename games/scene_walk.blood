@@ -1,0 +1,189 @@
+/// Walkers: ready figures with a camera that follows, in 3D and seen from the side in 2D. With one of them in a scene this is a whole game:
+///
+///     let level = g.scene("level1.scene")
+///     while g.next() {
+///         g.play_scene(mut level)                              // keys, mouse and pad for the walkers, then `level.play`
+///         g.show_scene(mut level)
+///         g.show()
+///     }
+///
+/// WASD, arrows or the left stick walk, Shift runs, Space or A jumps, a pressed mouse button or the right stick turns the camera.
+/// Hang a model on a walker and it is seen in place of the capsule; its feet are at 0 and it looks along -z. Animations with names like idle, walk, run and jump
+/// play by themselves. A game that steers for itself says `level.walk(i, way)` and `level.jump(i)` in place of `g.steer_scene(mut level)`.
+namespace games
+
+struct SceneWalk {
+    thing: u64, who: Entity, flat: bool
+    want: V3 = V3 {}
+    /// For how long a wish to jump still holds, and how long ago it stood.
+    wish: f32 = 0.0, since: f32 = 0.0
+    /// The camera: around it, above it, how far, and where it looks.
+    round: f32 = 0.0, high: f32 = 0.3, far: f32 = 0.0, eye: V3 = V3 {}, begun: bool = false
+    mouse_x: f32 = 0.0, mouse_y: f32 = 0.0
+}
+
+priv fn scene_walk_add(mut l: Level, i: u64) {
+    let t = l.things[i].clone()
+    if t.kind == .Walker2 {
+        let s = l.places[i].spot
+        scene_stage_put(mut l, i, Body.box(s.x, s.y, t.size.x * s.size, t.size.y * s.size, std.f32.max(t.weight, 0.1)), true)
+        let who = l.stage.actors[l.stage.actors.len() - 1].who
+        if l.stage.flats.list.find(who) is .Some(n) { l.stage.flats.list.items[n].rough = 0.0; l.stage.flats.list.items[n].bounce = 0.0 }
+        l.stage.walks.push(SceneWalk { thing: i, who, flat: true })
+        return
+    }
+    let (p, size) = (l.places[i], l.solid_size(i))
+    let face = scene_degrees(p.spin).y * SCENE_DEGREE
+    let who = l.stage.solids.all.spawn()
+    l.stage.solids.hulls.walker(who, p.place, Walker { radius: std.f32.max(size.x / 2.0f32, 0.05), tall: std.f32.max(size.y, size.x), weight: std.f32.max(t.weight, 1.0), jump: t.jump, face })
+    l.stage.solids.list.push(SceneFaller { thing: i, who, moves: true, at: t.at, turn: t.turn, off: v3(0.0, std.f32.max(size.y, size.x) / 2.0f32, 0.0), walks: true })
+    l.stage.walks.push(SceneWalk { thing: i, who, flat: false, round: face })
+}
+
+/// Where a walker is to go, in metres or dots a second. It goes on until it is told otherwise.
+pub fn Level.walk(mut l: Level, i: u64, way: V3) {
+    if !l.stage.begun { scene_stage_begin(mut l) }
+    for k in 0..l.stage.walks.len() { if l.stage.walks[k].thing == i { l.stage.walks[k].want = way; let who = l.stage.walks[k].who; if !l.stage.walks[k].flat { l.stage.solids.hulls.walk(who, way) } } }
+}
+/// It jumps when it stands, or did a moment ago, or will in a moment.
+pub fn Level.jump(mut l: Level, i: u64) {
+    for k in 0..l.stage.walks.len() { if l.stage.walks[k].thing == i { l.stage.walks[k].wish = 0.12; let who = l.stage.walks[k].who; if !l.stage.walks[k].flat { l.stage.solids.hulls.jump(who) } } }
+}
+
+/// Keys, mouse and pad for all walkers that `leads`, and `level.play`.
+pub fn Game.play_scene(mut g: Game, mut l: Level) { g.steer_scene(mut l); l.play(g.step) }
+
+pub fn Game.steer_scene(mut g: Game, mut l: Level) {
+    if !l.stage.begun { scene_stage_begin(mut l) }
+    let (pad, (dx, dy)) = (g.pads[0], g.steer())
+    let fast = g.held(KEY_SHIFT) || pad.held(PAD_X) || pad.trigger_right > 0.3f32
+    for k in 0..l.stage.walks.len() {
+        let i = l.stage.walks[k].thing
+        if !l.things[i].leads { continue }
+        let speed = if fast { l.things[i].run } else { l.things[i].walk }
+        let jump = g.pressed(KEY_SPACE) || pad.pressed(PAD_A)
+        if l.stage.walks[k].flat {
+            if jump || g.pressed(KEY_W) || g.pressed(KEY_UP) { l.jump(i) }
+            l.walk(i, v3(dx * speed, 0.0, 0.0))
+            continue
+        }
+        let w = l.stage.walks[k].clone()
+        if g.held(MOUSE_RIGHT) || g.touch.down {
+            w.round -= (g.touch.x - w.mouse_x) * 0.006f32
+            w.high += (g.touch.y - w.mouse_y) * 0.005f32
+        }
+        w.mouse_x = g.touch.x
+        w.mouse_y = g.touch.y
+        // Walking sideways, the camera comes round behind it by itself.
+        w.round -= (pad.look_x * 2.6f32 + dx * 0.8f32) * g.step
+        w.high = std.f32.clamp(w.high + pad.look_y * 1.8f32 * g.step, if l.things[i].behind > 0.0f32 { -0.25f32 } else { -1.4f32 }, 1.4)
+        l.stage.walks[k] = w
+        if jump { l.jump(i) }
+        let (s, c) = std.f32.sin_cos(l.stage.walks[k].round)
+        l.walk(i, v3(c * dx + s * dy, 0.0, c * dy - s * dx).times(speed))
+    }
+}
+
+/// Those in 2D get their speed for one step.
+priv fn scene_walk_step(mut l: Level, step: f32) {
+    for k in 0..l.stage.walks.len() {
+        if !l.stage.walks[k].flat { continue }
+        let w = l.stage.walks[k].clone()
+        let .Some(n) = l.stage.flats.list.find(w.who) else { continue }
+        let b = l.stage.flats.list.items[n]
+        let (run, jump) = (l.things[w.thing].run, l.things[w.thing].jump)
+        w.since = if b.stands { 0.0f32 } else { w.since + step }
+        let most = std.f32.max(run, 50.0) * (if b.stands { 11.0f32 } else { 6.0f32 }) * step
+        b.dx += std.f32.clamp(w.want.x - b.dx, -most, most)
+        if w.wish > 0.0f32 {
+            w.wish -= step
+            if w.since < 0.1f32 { b.dy = -jump; w.wish = 0.0; w.since = 1.0 }
+        }
+        l.stage.flats.list.items[n] = b
+        l.stage.walks[k] = w
+    }
+}
+
+/// After the steps: camera, which way it looks, and animations.
+priv fn scene_walk_live(mut l: Level, step: f32) {
+    for k in 0..l.stage.walks.len() {
+        let w = l.stage.walks[k].clone()
+        let i = w.thing
+        if w.flat {
+            let .Some(b) = l.stage.flats.list.get(w.who) else { continue }
+            if !w.begun { w.eye = v3(b.x, b.y, 0.0); w.begun = true }
+            let c = Camera { x: w.eye.x, y: w.eye.y, ..Camera.new(1.0, 1.0) }
+            c.follow(b.x + w.want.x * 0.12f32, b.y, step, 7.0)
+            w.eye = v3(c.x, c.y, 0.0)
+            if w.want.x != 0.0f32 {
+                l.things[i].flip_x = w.want.x < 0.0f32
+                for n in i + 1..l.things.len() { if l.things[n].parent == .Some(i) && l.things[n].kind == .Picture { l.things[n].flip_x = w.want.x < 0.0f32 } }
+            }
+            l.stage.walks[k] = w
+            continue
+        }
+        let .Some(h) = l.stage.solids.hulls.list.get(w.who) else { continue }
+        let tall = h.size.y
+        let head = h.place.plus(v3(0.0, tall * 0.36f32, 0.0))
+        // Over steps the camera goes up softly.
+        w.eye = if w.begun { v3(head.x, w.eye.y + (head.y - w.eye.y) * (1.0f32 - std.f32.exp(-14.0f32 * step)), head.z) } else { head }
+        let want = std.f32.max(l.things[i].behind, 0.0)
+        if !w.begun { w.far = want }
+        w.begun = true
+        if want > 0.0f32 {
+            // Never behind a wall.
+            let free = want
+            if l.stage.solids.hulls.cast(Hull.ball(w.eye, 0.18), scene_walk_back(w).times(want), 0xffffffffu32, w.who) is .Some(hit) { free = std.f32.max(want * hit.part, 0.5) }
+            w.far = if free < w.far { free } else { w.far + (free - w.far) * (1.0f32 - std.f32.exp(-5.0f32 * step)) }
+        }
+        l.stage.walks[k] = w
+        let flat = std.f32.hypot(h.speed.x, h.speed.z)
+        let (walk, run) = (l.things[i].walk, l.things[i].run)
+        let what = if !h.stands { 3u64 } else if flat > (walk + run) / 2.0f32 { 2u64 } else if flat > 0.4f32 { 1u64 } else { 0u64 }
+        for n in i + 1..l.things.len() { if l.things[n].parent == .Some(i) && l.things[n].kind == .Model && l.things[n].motion == "" { scene_walk_motion(mut l, n, what) } }
+    }
+}
+priv fn scene_walk_back(w: SceneWalk) -> V3 {
+    let ((s, c), (up, flat)) = (std.f32.sin_cos(w.round), std.f32.sin_cos(w.high))
+    v3(s * flat, up, c * flat)
+}
+/// Standing, walking, running and jumping, by the names that people give them.
+priv fn scene_walk_motion(mut l: Level, n: u64, what: u64) {
+    let words: Vec<str> = match what { 0 => ["idle", "stand", "survey", "breath"], 1 => ["walk"], 2 => ["run", "sprint", "walk"], _ => ["jump", "fall", "air"] }
+    let names = l.motions(n)
+    for word in words { for name in names { if std.text.lower(name).contains(word) { let _ = l.play_motion(n, name, 0.2); return } } }
+    if what == 0 { l.rest_motion(n, 0.2) }
+}
+
+/// Whether its own shape is seen: not when something hangs on it, and not when one looks through its eyes.
+priv fn scene_walk_shown(l: Level, i: u64) -> bool {
+    if i + 1 < l.things.len() && l.things[i + 1].parent == .Some(i) { return false }
+    !(l.stage.begun && l.things[i].kind == .Walker && l.things[i].leads && l.things[i].behind <= 0.0f32)
+}
+
+priv fn scene_walk_eye(l: Level) -> Option<Eye> {
+    for w in l.stage.walks {
+        if w.flat || !w.begun || !l.things[w.thing].leads { continue }
+        let back = scene_walk_back(w)
+        if l.things[w.thing].behind <= 0.0f32 { return .Some(Eye { wide: 1.1, ..Eye.at(w.eye, w.eye.minus(back)) }) }
+        return .Some(Eye { wide: 0.95, ..Eye.at(w.eye.plus(back.times(w.far)), w.eye) })
+    }
+    .None
+}
+/// The camera on the page stays within the page and all maps.
+priv fn scene_walk_camera(l: Level, mut c: Camera) {
+    for w in l.stage.walks {
+        if !w.flat || !w.begun || !l.things[w.thing].leads { continue }
+        let (left, top, right, bottom): (f32, f32, f32, f32) = (0.0, 0.0, l.world.page_w, l.world.page_h)
+        for i in 0..l.things.len() {
+            if l.things[i].kind != .Tiles { continue }
+            let (s, (wide, high)) = (l.places[i].spot, l.flat_size(i))
+            left = std.f32.min(left, s.x); top = std.f32.min(top, s.y)
+            right = std.f32.max(right, s.x + wide * s.size); bottom = std.f32.max(bottom, s.y + high * s.size)
+        }
+        c.x = w.eye.x
+        c.y = w.eye.y
+        c.keep_inside(left, top, right, bottom)
+        return
+    }
+}

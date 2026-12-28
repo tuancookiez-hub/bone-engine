@@ -3,7 +3,7 @@ namespace games
 
 /// Which thing a body stands for, and where it put it last.
 @derive(Copy)
-struct SceneFaller { thing: u64, who: Entity, moves: bool, at: V3, turn: V3, off: V3 }
+struct SceneFaller { thing: u64, who: Entity, moves: bool, at: V3, turn: V3, off: V3, walks: bool = false }
 struct SceneFall { pull: f32 = 9.81, hulls: Hulls = Hulls {}, all: Entities = Entities.new(), list: Vec<SceneFaller> = [] }
 
 priv fn scene_fall_empty(f: SceneFall) -> bool { f.list.len() == 0 }
@@ -49,13 +49,14 @@ priv fn scene_fall_back(mut l: Level) {
         if !scene_same(f.at, l.things[f.thing].at) || !scene_same(f.turn, l.things[f.thing].turn) {
             let p = l.places[f.thing]
             l.stage.solids.hulls.list.items[n].place = p.place.plus(p.spin.turn(f.off))
-            l.stage.solids.hulls.list.items[n].spin = p.spin
+            if f.walks { if l.stage.solids.hulls.walkers.find(f.who) is .Some(w) { l.stage.solids.hulls.walkers.items[w].face = scene_degrees(p.spin).y * SCENE_DEGREE } } else { l.stage.solids.hulls.list.items[n].spin = p.spin }
             l.stage.solids.hulls.wake(f.who)
         } else if f.moves {
             let up = if l.things[f.thing].parent is .Some(p) { l.places[p] } else { ScenePlace {} }
             let h = l.stage.solids.hulls.list.items[n]
             l.things[f.thing].at = up.told(h.place.minus(h.spin.turn(f.off)))
-            l.things[f.thing].turn = scene_degrees(h.spin.then(scene_back(up.spin)))
+            let spin = if f.walks { l.stage.solids.hulls.facing(f.who) } else { h.spin }
+            l.things[f.thing].turn = scene_degrees(spin.then(scene_back(up.spin)))
         }
         f.at = l.things[f.thing].at
         f.turn = l.things[f.thing].turn

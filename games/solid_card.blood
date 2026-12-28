@@ -118,16 +118,23 @@ priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.
     let _ = Card.copy_dots(order.at, mesh.order.view_of(), mesh.order.len() * 4)
     let dress = solid_dress(mut p, [solid_sheet(p, paint.sheet), solid_sheet(p, paint.bumps), solid_sheet(p, paint.parts), solid_sheet(p, paint.glows)])
     let (middle, radius) = solid_ball(mesh)
+    p.solids.models.push(ModelRoom { corners, order, count: mesh.order.len().to_u32(), dress, middle, radius, cut: false, through: false, both_sides: false, shades: true, paint: [0.0; 8] })
+    solid_repaint(mut p, p.solids.models.len() - 1, paint)
+}
+/// Other numbers and covers for a model that is there already. Its sheets stay.
+priv fn solid_repaint(mut p: Painter, n: u64, paint: Paint) {
+    if std.os.target() is .MacOs { return }
     let has: u32 = 0
     if paint.bumps is .Some(_) { has |= 1u32 }
     if paint.parts is .Some(_) { has |= 2u32 }
     if paint.glows is .Some(_) { has |= 4u32 }
     if !paint.lit { has |= 8u32 }
     let (cut, through) = (paint.cover is .Cut, paint.cover is .Through)
-    p.solids.models.push(ModelRoom {
-        corners, order, count: mesh.order.len().to_u32(), dress, middle, radius, cut, through, both_sides: paint.both_sides, shades: paint.throws_shadows
-        paint: [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, paint.deep, 0.0, 0.0]
-    })
+    p.solids.models[n].cut = cut
+    p.solids.models[n].through = through
+    p.solids.models[n].both_sides = paint.both_sides
+    p.solids.models[n].shades = paint.throws_shadows
+    p.solids.models[n].paint = [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, paint.deep, 0.0, 0.0]
     if paint.deep > 0.0f32 { p.solids.deep = true }
 }
 /// A ball around all corners.

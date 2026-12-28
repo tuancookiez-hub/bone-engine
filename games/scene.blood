@@ -17,23 +17,24 @@
 namespace games
 
 /// The form of the file. Raise it when files get something that this engine would not understand.
-pub const SCENE_FORM: u32 = 1
+pub const SCENE_FORM: u32 = 2
 
 @derive(Copy, Eq, Show)
 pub enum SceneKind {
     // In 3D.
-    Group, Box, Ball, Floor, Cylinder, Cone, Capsule, Model, Lamp, Camera, Inner
+    Group, Box, Ball, Floor, Cylinder, Cone, Capsule, Model, Lamp, Camera, Inner, Particles, Sound, Joint, Walker
     // In 2D.
-    Group2, Square, Circle, Picture, Words, Tiles, Camera2, Inner2
+    Group2, Square, Circle, Picture, Words, Tiles, Camera2, Inner2, Particles2, Sound2, Joint2, Walker2
     // From a newer engine: kept, not shown.
     Later
 }
 
 /// The words of the file.
-const SCENE_KINDS: [(SceneKind, str); 19] = [
+const SCENE_KINDS: [(SceneKind, str); 27] = [
     (.Group, "group"), (.Box, "box"), (.Ball, "ball"), (.Floor, "floor"), (.Cylinder, "cylinder"), (.Cone, "cone"), (.Capsule, "capsule"), (.Model, "model"), (.Lamp, "lamp"),
     (.Camera, "camera"), (.Inner, "scene"), (.Group2, "group2"), (.Square, "square"), (.Circle, "circle"), (.Picture, "picture"), (.Words, "words"), (.Tiles, "tiles"),
-    (.Camera2, "camera2"), (.Inner2, "scene2"),
+    (.Camera2, "camera2"), (.Inner2, "scene2"), (.Particles, "particles"), (.Sound, "sound"), (.Joint, "joint"), (.Walker, "walker"),
+    (.Particles2, "particles2"), (.Sound2, "sound2"), (.Joint2, "joint2"), (.Walker2, "walker2"),
 ]
 
 pub fn SceneKind.word(k: SceneKind) -> str {
@@ -45,9 +46,9 @@ pub fn SceneKind.of(word: str) -> Option<SceneKind> {
     .None
 }
 /// Whether it lies on the page and not in the world.
-pub fn SceneKind.flat(k: SceneKind) -> bool { k is .Group2 | .Square | .Circle | .Picture | .Words | .Tiles | .Camera2 | .Inner2 }
-/// Shapes made of triangles.
-pub fn SceneKind.solid(k: SceneKind) -> bool { k is .Box | .Ball | .Floor | .Cylinder | .Cone | .Capsule | .Model }
+pub fn SceneKind.flat(k: SceneKind) -> bool { k is .Group2 | .Square | .Circle | .Picture | .Words | .Tiles | .Camera2 | .Inner2 | .Particles2 | .Sound2 | .Joint2 | .Walker2 }
+/// Shapes made of triangles. A walker is seen as a capsule until something hangs on it.
+pub fn SceneKind.solid(k: SceneKind) -> bool { k is .Box | .Ball | .Floor | .Cylinder | .Cone | .Capsule | .Model | .Walker }
 
 /// A colour as in the file, `#rrggbb` or `#rrggbbaa`: red in the lowest byte, then green, blue and how solid, not multiplied by it.
 pub const SCENE_BONE: u32 = 0xffd6e3e9
@@ -102,6 +103,76 @@ pub struct SceneThing {
     pub weight: f32 = 1.0
     pub grip: f32 = 0.4
     pub bounce: f32 = 0.0
+    /// In 2D: it tips over and rolls. In 3D everything does.
+    pub loose: bool = false
+    /// It stops things and is not seen in the game.
+    pub only_body: bool = false
+
+    // What a surface has besides its picture: `games/scene_paint.blood`.
+    pub bumps: str = ""
+    pub bump: f32 = 1.0
+    /// How rough in green, how much of a metal in blue.
+    pub parts: str = ""
+    pub glows: str = ""
+    pub cover: SceneCover = .Solid
+    pub cut: f32 = 0.5
+    pub both_sides: bool = false
+    pub lit: bool = true
+    pub throws: bool = true
+    /// How often the pictures repeat.
+    pub times: f32 = 1.0
+    /// Of water: it is clear where it is less deep than this.
+    pub deep: f32 = 0.0
+    /// Of a lamp: from one edge of its cone to the other, in degrees. 0: to all sides. It shines down until it is turned.
+    pub cone: f32 = 0.0
+    pub soft: f32 = 0.3
+    pub shadows: bool = false
+
+    /// Which animation of a model plays, how fast, and from which second on. Also `again` below.
+    pub motion: str = ""
+    pub pace: f32 = 1.0
+    pub start: f32 = 0.0
+    /// An animation or a sound begins again at its end.
+    pub again: bool = true
+
+    /// Of particles, `games/scene_stuff.blood`: what they are, and how many, large, fast and long-lived, each 1 as usual. `size` is where they come out.
+    pub stuff: SceneStuff = .Fire
+    pub amount: f32 = 1.0
+    pub grain: f32 = 1.0
+    pub hurry: f32 = 1.0
+    pub life: f32 = 1.0
+    /// They come out, or a sound begins by itself.
+    pub works: bool = true
+
+    /// Of a sound, `games/scene_sound.blood`. `near` and `far` are metres; music is heard everywhere.
+    pub volume: f32 = 1.0
+    pub pitch: f32 = 1.0
+    pub near: f32 = 2.0
+    pub far: f32 = 30.0
+    pub music: bool = false
+
+    /// Of a joint, `games/scene_joint.blood`: what hangs, and on what. Nothing in `tie_b`: on the world.
+    pub joint: SceneJoint = .Hinge
+    pub tie_a: str = ""
+    pub tie_b: str = ""
+    /// How far a hinge turns, in degrees. Both 0: as far as it likes.
+    pub low: f32 = 0.0
+    pub high: f32 = 0.0
+    /// How often a spring swings in a second.
+    pub stiff: f32 = 2.0
+    /// The motor of a hinge: degrees a second, and how strong.
+    pub drive: f32 = 0.0
+    pub force: f32 = 0.0
+    /// A rope, a rod or a spring is drawn so thick, in metres or dots.
+    pub thick: f32 = 0.0
+
+    /// Of a walker, `games/scene_walk.blood`: metres or dots a second, and how far the camera stays behind it. 0: it looks through its own eyes.
+    pub walk: f32 = 3.5
+    pub run: f32 = 6.5
+    pub jump: f32 = 5.5
+    pub behind: f32 = 5.0
+    /// The camera follows it.
+    pub leads: bool = true
 
     /// Of a tile map: the size of a tile in its picture, columns and rows, one number for each, row by row, and which tiles stop things. `size` is that of a tile on the page.
     pub tile_w: u32 = 16
@@ -117,30 +188,6 @@ pub struct SceneThing {
     pub above: Vec<str> = []
 }
 
-/// Sky, sun, air and page of a scene.
-pub struct SceneWorld {
-    /// Whether the editor opens it in 2D.
-    pub flat: bool = false
-    /// The page that a 2D scene is made for.
-    pub page_w: f32 = 1280.0
-    pub page_h: f32 = 720.0
-    pub back: u32 = 0xffb89f8c
-    /// How high the sun stands and from where it shines, in degrees.
-    pub sun_high: f32 = 52.0
-    pub sun_round: f32 = 40.0
-    pub sun_colour: u32 = 0xffdbf2ff
-    pub sun_power: f32 = 3.0
-    pub shadows: bool = true
-    pub shadow_reach: f32 = 20.0
-    pub sky: u32 = 0xff473329
-    pub ground: u32 = 0xff0d0f12
-    pub fog: f32 = 0.0
-    /// What pulls things down: metres a second for each second, and dots in 2D.
-    pub pull: f32 = 9.81
-    pub pull2: f32 = 1200.0
-    pub later: Vec<str> = []
-}
-
 pub struct Scene {
     pub form: u32 = 1
     pub world: SceneWorld = SceneWorld {}
@@ -148,7 +195,8 @@ pub struct Scene {
     pub later: Vec<str> = []
 }
 
-pub fn Scene.new() -> Scene { Scene {} }
+/// With a sky, an afternoon and soft haze. A file without these has the plain light it always had.
+pub fn Scene.new() -> Scene { Scene { world: SceneWorld.new() } }
 
 /// A thing as it is when it is new.
 pub fn SceneThing.new(kind: SceneKind, name: str) -> SceneThing {
@@ -162,6 +210,12 @@ pub fn SceneThing.new(kind: SceneKind, name: str) -> SceneThing {
         .Tiles => { t.size = v3(32.0, 32.0, 1.0); t.cols = 40; t.rows = 22; t.cells = Vec.filled(880, 0u32) }
         .Lamp => { t.colour = 0xff99d9ffu32 }
         .Floor => { t.size = v3(10.0, 1.0, 10.0) }
+        .Particles => { t.size = SceneStuff.Fire.room(false) }
+        .Particles2 => { t.size = SceneStuff.Fire.room(true) }
+        .Joint2 => { t.thick = 3.0; t.colour = 0xff6b8aa6u32 }
+        .Joint => { t.thick = 0.03; t.colour = 0xff425c73u32 }
+        .Walker => { t.size = v3(0.7, 1.8, 0.7); t.colour = 0xff5a8cd9u32; t.weight = 80.0 }
+        .Walker2 => { t.size = v3(36.0, 60.0, 1.0); t.colour = 0xff5a8cd9u32; t.walk = 220.0; t.run = 380.0; t.jump = 620.0; t.round = 10.0 }
         _ => {}
     }
     t
@@ -288,12 +342,18 @@ pub fn Scene.twin(s: Scene, i: u64) -> Vec<SceneThing> {
 /// Puts in what `take` or `twin` gave: before the thing at `before`, otherwise as the last one of `parent`. Names that are taken get a number. Where the first one stands.
 pub fn Scene.insert(mut s: Scene, move some: Vec<SceneThing>, parent: Option<u64> = .None, before: Option<u64> = .None) -> u64 {
     let at = if before is .Some(b) { b } else if parent is .Some(p) { s.end_of(p) } else { s.things.len() }
-    let fresh: Vec<SceneThing> = []
+    let (fresh, were): (Vec<SceneThing>, Vec<str>) = ([], [])
     for t in move some {
         let t = t
+        were.push(t.name.clone())
         t.parent = if t.parent is .Some(p) { .Some(p + at) } else { parent }
         t.name = scene_free(s.things.view_of(), fresh.view_of(), t.name)
         fresh.push(t)
+    }
+    // A joint that was copied with its things holds the copies.
+    for k in 0..fresh.len() {
+        let (a, b) = (fresh[k].tie_a.clone(), fresh[k].tie_b.clone())
+        for n in 0..were.len() { if were[n] != "" { if a == were[n] { fresh[k].tie_a = fresh[n].name.clone() }; if b == were[n] { fresh[k].tie_b = fresh[n].name.clone() } } }
     }
     scene_put_in(mut s, move fresh, at)
     at
@@ -314,8 +374,9 @@ pub fn Scene.move_to(mut s: Scene, i: u64, parent: Option<u64>, before: Option<u
 /// Gives another name, with a number when somebody has it already.
 pub fn Scene.rename(mut s: Scene, i: u64, name: str) {
     if s.things[i].name == name { return }
-    let free = s.free_name(name)
-    s.things[i].name = free
+    let (free, was) = (s.free_name(name), s.things[i].name.clone())
+    s.things[i].name = free.clone()
+    for k in 0..s.things.len() { if s.things[k].tie_a == was { s.things[k].tie_a = free.clone() }; if s.things[k].tie_b == was { s.things[k].tie_b = free.clone() } }
 }
 
 priv fn scene_value_at(t: SceneThing, name: str) -> Option<u64> { t.values.find_index { v => v.name == name } }
