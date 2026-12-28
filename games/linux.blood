@@ -1,0 +1,208 @@
+/// Linux' part of `os.blood`: a window through X11, which every desktop has, those with Wayland too. X11 and the sound are looked for when the game starts, so
+/// nothing is needed to build a game, and without a loudspeaker it is simply silent. Game pads and sound: `linux_pads.blood`.
+namespace games
+
+pub shareable extern service OsLinux {
+    priv fn library(name: std.ffi.CStr, how: i32) -> u64 = "dlopen";
+    priv fn find_in(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    priv fn nap(us: u32) -> i32 = "usleep";
+    priv fn room(count: u64, size: u64) -> u64 = "calloc";
+    priv fn give_back(at: u64) = "free";
+    priv fn setting(name: std.ffi.CStr) -> u64 = "getenv";
+    priv fn set_setting(name: std.ffi.CStr, @ptr value: [u8], over: i32) -> i32 = "setenv";
+    priv fn there(@ptr path: [u8], how: i32) -> i32 = "access";
+    priv fn language(what: i32, name: std.ffi.CStr) -> u64 = "setlocale";
+    priv fn pad_open(@ptr path: [u8], how: i32) -> i32 = "open";
+    priv fn pad_close(file: i32) -> i32 = "close";
+    priv fn pad_read(file: i32, at: u64, bytes: u64) -> i64 = "read";
+    @indirect priv fn x1(f: u64, a: u64) -> u64;
+    @indirect priv fn x2(f: u64, a: u64, b: u64) -> u64;
+    @indirect priv fn x3(f: u64, a: u64, b: u64, c: u64) -> u64;
+    @indirect priv fn x4(f: u64, a: u64, b: u64, c: u64, d: u64) -> u64;
+    @indirect priv fn x5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
+    @indirect priv fn x6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> u64;
+    @indirect priv fn x7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> u64;
+    @indirect priv fn x8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> u64;
+    @indirect priv fn x9(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64) -> u64;
+    @indirect priv fn x12(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64, m: u64) -> u64;
+    @indirect priv fn sound_open(f: u64, mut line: u64, name: std.ffi.CStr, side: i32, how: i32) -> i32;
+    @indirect priv fn sound_ask(f: u64, line: u64) -> i64;
+    @indirect priv fn sound_write(f: u64, line: u64, @ptr dots: [i16], frames: u64) -> i64;
+    @indirect priv fn sound_again(f: u64, line: u64, fault: i32, quiet: i32) -> i32;
+}
+
+priv fn linux_x(name: std.ffi.CStr) -> u64 needs { OsLinux } {
+    let f = OsLinux.find_in(OsLinux.library(c"libX11.so.6", 2i32), name)
+    assert f != 0
+    f
+}
+priv fn linux_atom(display: u64, name: std.ffi.CStr) -> u64 needs { OsLinux } { OsLinux.x3(linux_x(c"XInternAtom"), display, name.as_ptr(), 0) }
+
+const LINUX_EVENT: u64 = 1024
+const LINUX_LETTERS: u64 = 2048
+/// The display's number, for the clipboard, which is asked without the game.
+const LINUX_DISPLAY: std.ffi.CStr = c"BONE_X11"
+/// The words that the game put on the clipboard. X11 has no place for them: whoever copies keeps them.
+const LINUX_CLIP: std.ffi.CStr = c"BONE_CLIP"
+
+/// `window` is X11's window, `module` the connection to the screen.
+priv fn linux_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs { OsLinux, std.Unsafe } {
+    let note = OsLinux.room(1, 8192)
+    // For typing in other writings than English.
+    let _ = OsLinux.language(6i32, c"")
+    // Vulkan speaks to the screen from threads of its own.
+    let _ = OsLinux.x1(linux_x(c"XInitThreads"), 0)
+    let display = OsLinux.x1(linux_x(c"XOpenDisplay"), 0)
+    // No screen: DISPLAY is not set.
+    assert display != 0
+    let root = OsLinux.x1(linux_x(c"XDefaultRootWindow"), display)
+    let window = OsLinux.x9(linux_x(c"XCreateSimpleWindow"), display, root, 80, 60, w.to_u64(), h.to_u64(), 0, 0, 0)
+    let name = phone_text(title)
+    let at = std.ffi.MutPtr.from_raw<u8>(note + LINUX_LETTERS)
+    for i in 0..name.len() { at.write_at(i, name[i]) }
+    let _ = OsLinux.x3(linux_x(c"XStoreName"), display, window, note + LINUX_LETTERS)
+    // The same in UTF-8, for titles beyond English.
+    let _ = OsLinux.x8(linux_x(c"XChangeProperty"), display, window, linux_atom(display, c"_NET_WM_NAME"), linux_atom(display, c"UTF8_STRING"), 8, 0, note + LINUX_LETTERS, name.len() - 1)
+    // Keys, buttons, the mouse, its size and whether it is listened to.
+    let _ = OsLinux.x3(linux_x(c"XSelectInput"), display, window, 0x22004f)
+    // The close button sends a message instead of cutting the connection.
+    put_long(note, linux_atom(display, c"WM_DELETE_WINDOW"))
+    let _ = OsLinux.x4(linux_x(c"XSetWMProtocols"), display, window, note, 1)
+    // A held key repeats its going down only.
+    let _ = OsLinux.x3(linux_x(c"XkbSetDetectableAutoRepeat"), display, 1, 0)
+    let _ = OsLinux.x2(linux_x(c"XMapWindow"), display, window)
+    let _ = OsLinux.x1(linux_x(c"XSetLocaleModifiers"), c"".as_ptr())
+    let input = OsLinux.x4(linux_x(c"XOpenIM"), display, 0, 0, 0)
+    let typing: u64 = 0
+    // No window of its own for accents: 0x408.
+    if input != 0 { typing = OsLinux.x6(linux_x(c"XCreateIC"), input, c"inputStyle".as_ptr(), 0x408, c"clientWindow".as_ptr(), window, 0) }
+    let _ = OsLinux.x1(linux_x(c"XFlush"), display)
+    let _ = OsLinux.set_setting(LINUX_DISPLAY, phone_text("$display").view_of(), 1i32)
+    let _ = OsLinux.set_setting(c"BONE_X11_WINDOW", phone_text("$window").view_of(), 1i32)
+    OsState { window, module: display, note, typing, w: w.to_f32(), h: h.to_f32() }
+}
+priv fn linux_close(o: OsState) needs { OsLinux } { let _ = OsLinux.x2(linux_x(c"XDestroyWindow"), o.module, o.window) }
+priv fn linux_pause(ms: u32) needs { OsLinux } { let _ = OsLinux.nap(ms * 1000u32) }
+
+priv fn linux_news(mut g: Game) -> bool needs { OsLinux, std.Unsafe } {
+    let (display, e) = (g.os.module, g.os.note + LINUX_EVENT)
+    let (many, next, filter) = (linux_x(c"XPending"), linux_x(c"XNextEvent"), linux_x(c"XFilterEvent"))
+    while OsLinux.x1(many, display) & 0xffffffff != 0 {
+        let _ = OsLinux.x2(next, display, e)
+        let kind = get(e)
+        // Part of an accent, or of a sign made of several keys.
+        let eaten = OsLinux.x2(filter, e, 0) & 0xffffffff != 0
+        if kind == 2u32 || kind == 3u32 { linux_key(mut g, e, kind == 2u32, eaten); continue }
+        if kind == 4u32 || kind == 5u32 { linux_button(mut g, e, kind == 4u32) }
+        if kind == 6u32 { system_mouse(mut g, FINGER_MOVE, get_int(e + 64).to_f32(), get_int(e + 68).to_f32(), g.os.w, g.os.h) }
+        if kind == 22u32 { g.os.w = get(e + 56).to_f32(); g.os.h = get(e + 60).to_f32() }
+        if kind == 9u32 { g.os.listens = true }
+        if kind == 10u32 { g.os.listens = false; g.keys.let_go(); fingers_let_go(mut g) }
+        if kind == 30u32 { linux_clip_give(display, e) }
+        if kind == 17u32 || (kind == 33u32 && get_long(e + 56) == get_long(g.os.note)) { linux_sound_end(mut g.os.sound); return false }
+    }
+    true
+}
+
+priv fn linux_key(mut g: Game, e: u64, down: bool, eaten: bool) needs { OsLinux, std.Unsafe } {
+    let code = get(e + 84)
+    let control = get(e + 80) & 4u32 != 0u32
+    if code >= 8u32 { system_key_turns(mut g, code - 8u32, down, control) }
+    if !down || eaten || control { return }
+    let to = g.os.note + LINUX_LETTERS
+    let n = if g.os.typing != 0 {
+        OsLinux.x6(linux_x(c"Xutf8LookupString"), g.os.typing, e, to, 255, to + 512, to + 520)
+    } else { OsLinux.x5(linux_x(c"XLookupString"), e, to, 255, to + 512, 0) }
+    n = n & 0xffffffff
+    if n == 0 || n > 255 { return }
+    std.ffi.MutPtr.from_raw<u8>(to + n).write(0u8)
+    system_letters(mut g, phone_words(to))
+}
+
+priv fn linux_button(mut g: Game, e: u64, down: bool) needs { std.Unsafe } {
+    let button = get(e + 84)
+    // The wheel is two buttons.
+    if button == 4u32 || button == 5u32 { if down { g.wheel += if button == 4u32 { 1.0f32 } else { -1.0f32 } }; return }
+    let key = match button { 1u32 => MOUSE_LEFT, 2u32 => MOUSE_MIDDLE, 3u32 => MOUSE_RIGHT, 8u32 => MOUSE_BACK, 9u32 => MOUSE_FORWARD, _ => { return } }
+    g.keys.turn(key, down)
+    if button == 1u32 { system_mouse(mut g, if down { FINGER_DOWN } else { FINGER_UP }, get_int(e + 64).to_f32(), get_int(e + 68).to_f32(), g.os.w, g.os.h) }
+}
+
+/// A font that nearly every Linux has.
+priv fn linux_font() -> str needs { OsLinux } {
+    for f in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf"
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation/LiberationSans-Regular.ttf"
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/google-noto/NotoSans-Regular.ttf"
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf", "/usr/share/fonts/truetype/freefont/FreeSans.ttf"
+    ] { if OsLinux.there(phone_text(f).view_of(), 4i32) == 0i32 { return f.clone() } }
+    ""
+}
+
+priv fn linux_number(name: std.ffi.CStr) -> u64 needs { OsLinux, std.Unsafe } { std.num.parse_u64(phone_words(OsLinux.setting(name))) ?? 0 }
+
+/// Another program wants the words that this one copied.
+priv fn linux_clip_give(display: u64, e: u64) needs { OsLinux, std.Unsafe } {
+    let (who, target, place) = (get_long(e + 40), get_long(e + 56), get_long(e + 64))
+    let words = OsLinux.setting(LINUX_CLIP)
+    let utf8 = linux_atom(display, c"UTF8_STRING")
+    let answer = OsLinux.room(1, 256)
+    put(answer, 31u32)
+    put_long(answer + 24, display)
+    put_long(answer + 32, who)
+    put_long(answer + 40, get_long(e + 48))
+    put_long(answer + 48, target)
+    if target == utf8 && words != 0 {
+        let n: u64 = 0
+        while std.ffi.Ptr.from_raw<u8>(words + n).read() != 0u8 { n += 1 }
+        let _ = OsLinux.x8(linux_x(c"XChangeProperty"), display, who, place, utf8, 8, 0, words, n)
+        put_long(answer + 56, place)
+    }
+    if target == linux_atom(display, c"TARGETS") {
+        // What it can be had as. 4 is a list of names, 32 their size in bits.
+        put_long(answer + 200, utf8)
+        let _ = OsLinux.x8(linux_x(c"XChangeProperty"), display, who, place, 4, 32, 0, answer + 200, 1)
+        put_long(answer + 56, place)
+    }
+    let _ = OsLinux.x5(linux_x(c"XSendEvent"), display, who, 0, 0, answer)
+    let _ = OsLinux.x1(linux_x(c"XFlush"), display)
+    OsLinux.give_back(answer)
+}
+
+priv fn linux_clip_write(words: str) needs { OsLinux, std.Unsafe } {
+    let (display, window) = (linux_number(LINUX_DISPLAY), linux_number(c"BONE_X11_WINDOW"))
+    if display == 0 { return }
+    let _ = OsLinux.set_setting(LINUX_CLIP, phone_text(words).view_of(), 1i32)
+    let _ = OsLinux.x4(linux_x(c"XSetSelectionOwner"), display, linux_atom(display, c"CLIPBOARD"), window, 0)
+}
+
+/// Asks whoever copied last, and waits a fifth of a second at most.
+priv fn linux_clip_read() -> str needs { OsLinux, std.Unsafe } {
+    let (display, window) = (linux_number(LINUX_DISPLAY), linux_number(c"BONE_X11_WINDOW"))
+    if display == 0 { return "" }
+    let board = linux_atom(display, c"CLIPBOARD")
+    if OsLinux.x2(linux_x(c"XGetSelectionOwner"), display, board) == window { return phone_words(OsLinux.setting(LINUX_CLIP)) }
+    let (place, utf8) = (linux_atom(display, c"BONE_PASTE"), linux_atom(display, c"UTF8_STRING"))
+    let _ = OsLinux.x6(linux_x(c"XConvertSelection"), display, board, utf8, place, window, 0)
+    let _ = OsLinux.x1(linux_x(c"XFlush"), display)
+    let e = OsLinux.room(1, 512)
+    let out = ""
+    for _ in 0..100 {
+        if OsLinux.x4(linux_x(c"XCheckTypedWindowEvent"), display, window, 31, e) & 0xffffffff == 0 { linux_pause(2u32); continue }
+        if get_long(e + 56) == 0 { break }
+        out = linux_clip_take(display, window, place, e + 256)
+        break
+    }
+    OsLinux.give_back(e)
+    out
+}
+priv fn linux_clip_take(display: u64, window: u64, place: u64, at: u64) -> str needs { OsLinux, std.Unsafe } {
+    // A million letters at most, and gone from the window afterwards. The last five are answers: kind, size, how many, how many more, and where.
+    let _ = OsLinux.x12(linux_x(c"XGetWindowProperty"), display, window, place, 0, 1000000, 1, 0, at, at + 8, at + 16, at + 24, at + 32)
+    let words = get_long(at + 32)
+    if words == 0 { return "" }
+    let b = std.bytes.Bytes.new()
+    for i in 0..get_long(at + 16) { b.push_byte(std.ffi.Ptr.from_raw<u8>(words + i).read()) }
+    let _ = OsLinux.x1(linux_x(c"XFree"), words)
+    b.to_str() ?? ""
+}

@@ -102,6 +102,12 @@ def copy(source, to):
             write(to / inside, file.read_bytes().decode().replace("\r\n", "\n"))
 
 
+def mark(engine):
+    """This copy of the engine is for a phone. Blood itself counts the iPhone as a Mac and Android as Linux."""
+    file = engine / "phone_mark.blood"
+    write(file, file.read_bytes().decode().replace("PHONE_APP: bool = false", "PHONE_APP: bool = true"))
+
+
 def called(game):
     """The game's package, and the namespace that `play` is in."""
     if not (game / "package.blood").is_file():
@@ -135,6 +141,7 @@ def ready(kind, game):
     to = root / "out/phone" / f"{game.name}-{kind}"
     shutil.rmtree(to, ignore_errors=True)
     copy(root / "games", to / "games")
+    mark(to / "games")
     copy(game, to / "game")
     if kind == "android":
         # Android's own library, which Blood does not link by itself.

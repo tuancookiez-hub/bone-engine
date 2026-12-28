@@ -1,5 +1,6 @@
 /// Everything that the engine asks the system for goes through the few functions of this file. Each system has a file of its own behind them:
-/// `windows.blood`, `android.blood` and `iphone.blood`. The code of the other two is left out when a game is built.
+/// `windows.blood`, `mac.blood`, `linux.blood`, `android.blood` and `iphone.blood`. The code of the others is left out when a game is built.
+/// Which one it is says `system()` in `system.blood`; here `std.os.target()` is asked first, because only after that question does Blood leave code out.
 ///
 /// | What | Function |
 /// |---|---|
@@ -9,12 +10,12 @@
 /// | A little rest | `os_pause` |
 /// | A file of the game. Where saved progress belongs, a phone's door writes into the setting `BONE_HOME` | `os_file` |
 /// | A font that is always there | `os_font` |
-/// | Sound on phones; on Windows it is `sound_windows.blood` | `os_sound`, `os_sound_end` |
+/// | Sound; on Windows it is `sound_windows.blood` | `os_sound`, `os_sound_end` |
 ///
-/// The graphics card is apart from this: `vulkan.blood` on Windows and Android, `metal.blood` on the iPhone.
+/// The graphics card is apart from this: `vulkan.blood` on Windows, Linux and Android, `metal.blood` on Apple's systems.
 namespace games
 
-pub bundle Os = { OsWindows, OsAndroid, OsIphone }
+pub bundle Os = { OsWindows, OsAndroid, OsIphone, OsMac, OsLinux }
 
 /// What a system's file has to remember for the game.
 struct OsState {
@@ -26,6 +27,9 @@ struct OsState {
     pads_ask: u64 = 0
     pads_next: f64 = 0.0
     ahead: bool = false
+    /// Linux: what makes letters of keys. Mac: whether Command is held.
+    typing: u64 = 0
+    command: bool = false
     /// Whether the window has the keyboard.
     listens: bool = false
     /// Phones: the box between the phone's own thread and the game's, `games/phone_box.blood`, and what was taken from it.
@@ -41,43 +45,59 @@ struct OsState {
     sound: PhoneSound = PhoneSound {}
 }
 
-/// Whether this is a phone.
-pub fn on_phone() -> bool { match std.os.target() { .Linux => true, .MacOs => true, _ => false } }
-
 priv fn os_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs { Os, std.Unsafe } {
-    match std.os.target() { .Windows => windows_open(title, w, h, waits), _ => phone_open() }
+    if PHONE_APP { return phone_open() }
+    match std.os.target() { .Windows => windows_open(title, w, h, waits), .MacOs => mac_open(title, w, h, waits), _ => linux_open(title, w, h, waits) }
 }
 
-priv fn os_close(o: OsState) needs { Os } { if std.os.target() is .Windows { windows_close(o) } }
+priv fn os_close(o: OsState) needs { Os } {
+    if PHONE_APP { return }
+    match std.os.target() { .Windows => windows_close(o), .MacOs => mac_close(o), _ => linux_close(o) }
+}
 
 /// Everything that happened since the last picture. False once the game is to end.
 priv fn os_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
-    match std.os.target() { .Windows => windows_news(mut g), _ => phone_news(mut g) }
+    if PHONE_APP { return phone_news(mut g) }
+    match std.os.target() { .Windows => windows_news(mut g), .MacOs => mac_news(mut g), _ => linux_news(mut g) }
 }
 
-priv fn os_pads(mut g: Game) needs { Os, std.Unsafe } { if std.os.target() is .Windows { windows_pads(mut g) } }
+priv fn os_pads(mut g: Game) needs { Os, std.Unsafe } {
+    if PHONE_APP { return }
+    match std.os.target() { .Windows => windows_pads(mut g), .MacOs => mac_pads(mut g), _ => linux_pads(mut g) }
+}
 
 pub fn os_pause(ms: u32) needs { Os } {
-    match std.os.target() { .Windows => windows_pause(ms), .Linux => android_pause(ms), _ => iphone_pause(ms) }
+    match std.os.target() { .Windows => windows_pause(ms), .MacOs => iphone_pause(ms), _ => linux_pause(ms) }
 }
 
-/// A file that came with the game on a phone. Names are those in `assets`. None on Windows, where files are looked for in folders.
+/// A file that came with the game inside its app, on a phone or a Mac. Names are those in `assets`. None elsewhere: there files are looked for in folders.
 priv fn os_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.Unsafe } {
     // A file of the system, such as a font.
     if name.starts_with("/") { let file: Option<Vec<u8>> = try std.sys.Fs.read(name); return file }
     let inside = if name.starts_with("assets/") { name[7..name.len()].clone() } else { name.clone() }
-    match std.os.target() { .Linux => android_file(inside), .MacOs => iphone_file(inside), _ => .None }
+    match std.os.target() { .MacOs => iphone_file(inside), .Linux => if PHONE_APP { android_file(inside) } else { .None }, _ => .None }
 }
 
 /// The font of the words, as long as the game brings none.
 priv fn os_font() -> str needs { Os, std.Unsafe } {
-    match std.os.target() { .Windows => "C:/Windows/Fonts/segoeui.ttf", .Linux => "/system/fonts/Roboto-Regular.ttf", _ => iphone_font() }
+    match std.os.target() { .Windows => "C:/Windows/Fonts/segoeui.ttf", .MacOs => iphone_font(), _ => if PHONE_APP { "/system/fonts/Roboto-Regular.ttf" } else { linux_font() } }
 }
 
-/// Phones: sends what the mixer has to the loudspeaker, once for each picture.
+/// Sends what the mixer has to the loudspeaker, once for each picture. Windows has a thread for that.
 priv fn os_sound(mut line: PhoneSound, mut m: Mixer) needs { Os, std.Unsafe } {
-    match std.os.target() { .Linux => android_sound(mut line, mut m), .MacOs => iphone_sound(mut line, mut m), _ => {} }
+    match std.os.target() { .Windows => {}, .MacOs => iphone_sound(mut line, mut m), _ => if PHONE_APP { android_sound(mut line, mut m) } else { linux_sound(mut line, mut m) } }
 }
 priv fn os_sound_end(mut line: PhoneSound) needs { Os, std.Unsafe } {
-    match std.os.target() { .Linux => android_sound_end(mut line), .MacOs => iphone_sound_end(mut line), _ => {} }
+    match std.os.target() { .Windows => {}, .MacOs => iphone_sound_end(mut line), _ => if PHONE_APP { android_sound_end(mut line) } else { linux_sound_end(mut line) } }
+}
+
+/// Where programs keep what belongs to a player, or nothing.
+priv fn os_home() -> str needs { std.sys.Env } {
+    let user = std.sys.Env.var_non_empty("HOME") ?? ""
+    match system() {
+        .Windows => std.sys.Env.var_non_empty("APPDATA") ?? ""
+        .Mac => if user == "" { "" } else { "$user/Library/Application Support" }
+        .Linux => std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? (if user == "" { "" } else { "$user/.local/share" })
+        _ => std.sys.Env.var_non_empty("BONE_HOME") ?? ""
+    }
 }

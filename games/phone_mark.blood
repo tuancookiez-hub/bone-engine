@@ -1,0 +1,4 @@
+namespace games
+
+/// Whether this engine is built into an app for a phone. `phone/app.py` and `phone/view.py` write true here, into their own copy of the engine.
+pub const PHONE_APP: bool = false

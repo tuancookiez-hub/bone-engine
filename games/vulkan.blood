@@ -14,8 +14,6 @@ pub shareable extern service Card {
     /// The same on Android.
     priv fn library_on_phone(name: std.ffi.CStr, how: i32) -> u64 = "dlopen";
     priv fn find_in_on_phone(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
-    priv fn window_wide(window: u64) -> i32 = "ANativeWindow_getWidth";
-    priv fn window_high(window: u64) -> i32 = "ANativeWindow_getHeight";
     @indirect priv fn find(f: u64, instance: u64, name: std.ffi.CStr) -> u64;
     @indirect priv fn c1(f: u64, a: u64) -> i32;
     @indirect priv fn c2(f: u64, a: u64, b: u64) -> i32;
@@ -306,7 +304,7 @@ priv fn card_open(window: u64, module: u64, waits: bool) -> Painter needs { Card
     put_long(make + 24, app)
     let parts = d.block(16, 0u32)
     put_long(parts, c"VK_KHR_surface".as_ptr())
-    put_long(parts + 8, if std.os.target() is .Windows { c"VK_KHR_win32_surface".as_ptr() } else { c"VK_KHR_android_surface".as_ptr() })
+    put_long(parts + 8, match system() { .Windows => c"VK_KHR_win32_surface".as_ptr(), .Linux => c"VK_KHR_xlib_surface".as_ptr(), _ => c"VK_KHR_android_surface".as_ptr() })
     put(make + 48, 2u32)
     put_long(make + 56, parts)
     good(Card.c3(vk(v, c"vkCreateInstance"), make, 0, out))
@@ -373,7 +371,7 @@ priv fn card_open(window: u64, module: u64, waits: bool) -> Painter needs { Card
     let (format, space) = (get(formats), get(formats + 4))
     for i in 0u64..get(count).to_u64() {
         // Blue in the lowest byte, as Windows has it, or red, as Android does.
-        let wanted = if std.os.target() is .Windows { 44u32 } else { 37u32 }
+        let wanted = if system() == .Android { 37u32 } else { 44u32 }
         if get(formats + i * 8) == wanted { format = wanted; space = get(formats + i * 8 + 4); break }
     }
 

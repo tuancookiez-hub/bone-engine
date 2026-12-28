@@ -1,10 +1,11 @@
-/// The clipboard of Windows, for words: `games.clip_read()` and `games.clip_write("...")`.
+/// The clipboard of Windows, the Mac and Linux, for words: `games.clip_read()` and `games.clip_write("...")`.
 namespace games
 
 /// The words on the clipboard, or nothing when there are none.
 pub fn clip_read() -> str needs { Os, std.Unsafe } {
     let s = ""
-    if !(std.os.target() is .Windows) { return s }
+    if PHONE_APP { return s }
+    match std.os.target() { .Windows => {}, .MacOs => { return mac_clip_read() }, _ => { return linux_clip_read() } }
     if OsWindows.clip_open(0) == 0i32 { return s }
     let block = OsWindows.clip_get(13u32)
     let at = if block == 0 { 0u64 } else { OsWindows.block_hold(block) }
@@ -25,7 +26,8 @@ pub fn clip_read() -> str needs { Os, std.Unsafe } {
 }
 
 pub fn clip_write(words: str) needs { Os, std.Unsafe } {
-    if !(std.os.target() is .Windows) { return }
+    if PHONE_APP { return }
+    match std.os.target() { .Windows => {}, .MacOs => { mac_clip_write(words); return }, _ => { linux_clip_write(words); return } }
     if OsWindows.clip_open(0) == 0i32 { return }
     let _ = OsWindows.clip_empty()
     // Memory that may be moved, as the clipboard wants it. It belongs to Windows afterwards.

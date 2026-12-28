@@ -33,6 +33,7 @@ def put(game, to):
     name, space = phone.called(game)
     shutil.rmtree(to / "parts", ignore_errors=True)
     phone.copy(phone.root / "games", to / "parts/games")
+    phone.mark(to / "parts/games")
     phone.copy(game, to / "parts/game")
     phone.beside(to / "parts/game/package.blood")
     phone.write(to / "game_door.blood", DOOR % (phone.PROVIDE, space))

@@ -7,7 +7,7 @@ found = set()
 for file in games.glob("*.blood"):
     text = file.read_text("utf-8")
     found |= set(re.findall(r'@objc\("([^"]+)"\)', text)) | set(re.findall(r'@c_symbol\("([^"]+)"\)', text)) | set(re.findall(r'@c_fn\("([^"]+)"\)', text))
-    if file.name in ("android.blood", "iphone.blood", "vulkan.blood"):
+    if file.name in ("android.blood", "iphone.blood", "mac.blood", "linux.blood", "vulkan.blood"):
         found |= set(re.findall(r'^\s*(?:priv )?fn .*= "([^"]+)";', text, re.M))
 package = games / "package.blood"
 text = package.read_bytes().decode().replace("\r\n", "\n")
