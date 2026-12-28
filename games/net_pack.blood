@@ -1,0 +1,101 @@
+/// Messages between computers: values one after the other, and taken out again in the same order with a check at each step.
+///
+///     let p = games.NetPack.new(SHOT)                                // the first byte says what it is
+///     p.place(from)
+///     p.small(power, 0.0, 10.0)                                      // two bytes for a number between two others
+///     host.say_all(p)
+///
+///     let r = games.NetRead.of(bytes.view_of())
+///     if r.kind == SHOT {
+///         let (from, power) = (r.place(), r.small(0.0, 10.0))
+///         if r.fine() { shoot(from, power) }                         // nothing was missing, too much, or no number at all
+///     }
+///
+/// Whoever sends may lie: after a wrong step every value is 0 and `fine` says no, so nothing has to be asked before the end. What a place or a number means for the game, only the game can check.
+namespace games
+
+pub struct NetPack { pub bytes: Vec<u8> }
+
+pub fn NetPack.new(kind: u8) -> NetPack { let p = NetPack { bytes: [] }; p.bytes.push(kind); p }
+pub fn NetPack.byte(mut p: NetPack, v: u8) { p.bytes.push(v) }
+pub fn NetPack.yes(mut p: NetPack, v: bool) { p.bytes.push(if v { 1u8 } else { 0u8 }) }
+pub fn NetPack.whole(mut p: NetPack, v: u32) { p.bytes.push_u32_le(v) }
+pub fn NetPack.long(mut p: NetPack, v: u64) { p.bytes.push_u64_le(v) }
+pub fn NetPack.number(mut p: NetPack, v: f32) { p.bytes.push_u32_le(v.to_bits()) }
+/// Up to 65535.
+pub fn NetPack.short(mut p: NetPack, v: u32) { p.bytes.push((v & 255u32).to_u8()); p.bytes.push(((v >> 8u32) & 255u32).to_u8()) }
+/// A number between two others, in 65536 steps.
+pub fn NetPack.small(mut p: NetPack, v: f32, low: f32, high: f32) { p.short((hull_limit((v - low) / (high - low), 0.0, 1.0) * 65535.0f32 + 0.5f32).to_u32()) }
+pub fn NetPack.place(mut p: NetPack, v: V3) { p.number(v.x); p.number(v.y); p.number(v.z) }
+/// How something is turned, in four bytes: the largest of the four numbers follows from the others.
+pub fn NetPack.spin(mut p: NetPack, q: Spin) {
+    let u = hull_spin_unit(q)
+    let all = [u.x, u.y, u.z, u.w]
+    let top: u64 = 0
+    for i in 1u64..4 { if all[i].abs() > all[top].abs() { top = i } }
+    let (bits, sign) = (top.to_u32(), if all[top] < 0.0f32 { -1.0f32 } else { 1.0f32 })
+    for i in 0u64..4 { if i != top { bits = (bits << 10u32) | (hull_limit((all[i] * sign / 0.70710677f32 + 1.0f32) * 0.5f32, 0.0, 1.0) * 1023.0f32 + 0.5f32).to_u32() } }
+    p.whole(bits)
+}
+/// Up to 1000 bytes of it.
+pub fn NetPack.text(mut p: NetPack, v: str) {
+    let b = std.bytes.of_str(v)
+    let n = std.num.min(b.len(), 1000)
+    // Not in the middle of a letter.
+    while n > 0 && n < b.len() && (b[n] & 0xc0u8) == 0x80u8 { n -= 1 }
+    p.short(n.to_u32())
+    for i in 0..n { p.bytes.push(b[i]) }
+}
+
+pub struct NetRead { pub kind: u8 = 0, priv bytes: Vec<u8> = [], priv at: u64 = 1, priv bad: bool = false }
+
+pub fn NetRead.of(bytes: [u8]) -> NetRead { if bytes.len() == 0 { return NetRead { bad: true } }; NetRead { kind: bytes[0], bytes: bytes.to_vec() } }
+/// Whether all that was asked for was there, made sense, and nothing is left.
+pub fn NetRead.fine(r: NetRead) -> bool { !r.bad && r.at == r.bytes.len() }
+/// The same when more may follow.
+pub fn NetRead.good(r: NetRead) -> bool { !r.bad }
+pub fn NetRead.left(r: NetRead) -> u64 { if r.bad { 0 } else { r.bytes.len() - r.at } }
+
+pub fn NetRead.byte(mut r: NetRead) -> u8 {
+    if r.bad || r.at >= r.bytes.len() { r.bad = true; return 0 }
+    r.at += 1
+    r.bytes[r.at - 1]
+}
+pub fn NetRead.yes(mut r: NetRead) -> bool { let b = r.byte(); if b > 1u8 { r.bad = true }; b == 1u8 }
+pub fn NetRead.short(mut r: NetRead) -> u32 { let low = r.byte().to_u32(); low | (r.byte().to_u32() << 8u32) }
+pub fn NetRead.whole(mut r: NetRead) -> u32 { let low = r.short(); low | (r.short() << 16u32) }
+pub fn NetRead.long(mut r: NetRead) -> u64 { let low = r.whole().to_u64(); low | (r.whole().to_u64() << 32u64) }
+/// Neither endless nor something that is no number.
+pub fn NetRead.number(mut r: NetRead) -> f32 {
+    let v = std.f32.from_bits(r.whole())
+    if !(v.abs() < 1.0e30f32) { r.bad = true }
+    if r.bad { 0.0 } else { v }
+}
+pub fn NetRead.small(mut r: NetRead, low: f32, high: f32) -> f32 { let v = r.short(); if r.bad { return low }; low + v.to_f32() / 65535.0f32 * (high - low) }
+/// `most`: farther away than so many metres is a lie.
+pub fn NetRead.place(mut r: NetRead, most: f32 = 1000000.0) -> V3 {
+    let v = v3(r.number(), r.number(), r.number())
+    if v.x.abs() > most || v.y.abs() > most || v.z.abs() > most { r.bad = true }
+    if r.bad { V3 {} } else { v }
+}
+pub fn NetRead.spin(mut r: NetRead) -> Spin {
+    let bits = r.whole()
+    if r.bad { return Spin {} }
+    let (top, all, sum): (u64, [f32; 4], f32) = ((bits >> 30u32).to_u64(), [0.0, 0.0, 0.0, 0.0], 0.0)
+    let shift: u32 = 20
+    for i in 0u64..4 { if i != top {
+        let v = (((bits >> shift) & 1023u32).to_f32() / 1023.0f32 * 2.0f32 - 1.0f32) * 0.70710677f32
+        all[i] = v
+        sum += v * v
+        if shift > 0u32 { shift -= 10u32 }
+    } }
+    all[top] = std.f32.sqrt(std.num.max(1.0f32 - sum, 0.0f32))
+    hull_spin_unit(Spin { x: all[0], y: all[1], z: all[2], w: all[3] })
+}
+pub fn NetRead.text(mut r: NetRead) -> str {
+    let n = r.short().to_u64()
+    if r.bad || n > 1000 || r.bytes.len() - r.at < n { r.bad = true; return "" }
+    let v: Vec<u8> = r.bytes.view_of()[r.at..r.at + n].to_vec()
+    r.at += n
+    v.to_str() catch { _ => { r.bad = true; "" } }
+}
