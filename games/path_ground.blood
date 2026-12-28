@@ -115,6 +115,7 @@ priv fn path_add_hull(mut p: PathGround, w: Hulls, h: Hull) {
         .Pill => p.add_solid(Mesh.capsule(h.size.x * 0.5f32, h.size.y, 4u32), h.place, h.spin)
         _ => {
             let s = w.shapes[h.shape.to_u64()]
+            if s.parts.len() > 0 { let c = hull_core(h, w.shapes.view_of()); for q in s.parts { path_add_hull(mut p, w, hull_piece(c, h.spin, q)) }; return }
             if s.threes.len() == 0 { p.add_solid(w.skin(h.shape), h.place, h.spin); return }
             for t in s.threes { p.threes.push(PathThree { a: h.place.plus(h.spin.turn(t.a)), b: h.place.plus(h.spin.turn(t.b)), c: h.place.plus(h.spin.turn(t.c)), group: 0u32 }) }
         }

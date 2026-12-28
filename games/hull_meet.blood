@@ -33,6 +33,7 @@ priv fn hull_face(c: HullCore, shapes: [HullShape], way: V3, mut out: Vec<V3>) -
             for p in [c.x, c.y, c.z] { out.push(c.at.plus(p)) }
             c.half
         }
+        .Group => way
         .Box => {
             let (x, y, z) = (c.x.dot(way), c.y.dot(way), c.z.dot(way))
             let (n, u, v) = if x.abs() >= y.abs() && x.abs() >= z.abs() { (c.x.times(if x < 0.0f32 { -c.half.x } else { c.half.x }), c.y.times(c.half.y), c.z.times(c.half.z)) }

@@ -48,7 +48,7 @@ priv fn hull_three(g: HullCore, t: HullThree) -> HullCore {
 /// The upright box around it: its middle and half its size.
 priv fn hull_around(c: HullCore, shapes: [HullShape]) -> (V3, V3) {
     let (at, half) = (c.at, c.half)
-    if c.form == .Points || c.form == .Ground {
+    if c.form == .Points || c.form == .Ground || c.form == .Group {
         let s = shapes[c.shape.to_u64()]
         at = at.plus(hull_out(c.x, c.y, c.z, s.box_at))
         half = s.box_half
@@ -77,6 +77,8 @@ priv fn hull_far(c: HullCore, shapes: [HullShape], way: V3) -> V3 {
             let (a, b, d) = (c.x.dot(way), c.y.dot(way), c.z.dot(way))
             if a >= b && a >= d { c.x } else if b >= d { c.y } else { c.z }
         }
+        // A group is always looked at piece by piece.
+        .Group => V3 {}
     }
 }
 
@@ -210,7 +212,7 @@ priv fn hull_side(c: HullCore, shapes: [HullShape], i: u64) -> V3 {
     match c.form { .Box => if i == 0 { c.x } else if i == 1 { c.y } else { c.z }, .Points => hull_out(c.x, c.y, c.z, shapes[c.shape.to_u64()].sides[i].way), _ => c.half }
 }
 priv fn hull_count_edges(c: HullCore, shapes: [HullShape]) -> u64 {
-    match c.form { .Box | .Ground => 3, .Pill => 1, .Points => shapes[c.shape.to_u64()].edges.len(), .Ball => 0 }
+    match c.form { .Box | .Ground => 3, .Pill => 1, .Points => shapes[c.shape.to_u64()].edges.len(), .Ball | .Group => 0 }
 }
 priv fn hull_edge(c: HullCore, shapes: [HullShape], i: u64) -> V3 {
     match c.form {

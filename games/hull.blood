@@ -10,7 +10,9 @@
 ///     for t in hulls.touches { if t.fresh && t.hard > 3.0f32 { thud(t.place) } }
 ///     hulls.list.sweep(all)                                             // after entities were removed
 ///
-/// Convex shapes are in `hull_shape`, ground from a mesh in `hull_ground`, joints in `hull_joint`, a character that walks in `hull_walk`, rays and other questions in `hull_ask`.
+/// With hundreds of things call `step_all` in place of `step`: it does the same on all cores of the processor.
+///
+/// Convex shapes, and bodies of several pieces, are in `hull_shape`, ground from a mesh in `hull_ground`, joints in `hull_joint`, a character that walks in `hull_walk`, rays and other questions in `hull_ask`.
 ///
 /// What has weight 0 is not pushed by anything; with a speed it is a lift or a moving platform and carries what stands on it. Things that have come to rest sleep until something
 /// comes to them. Changing their speed wakes them; after moving one by hand, or the wall it leans on, call `hulls.wake(e)`.
@@ -122,6 +124,15 @@ pub struct Hulls {
     priv links: Vec<HullLink> = []
     priv tied: Vec<u32> = []
     priv desk: HullDesk = HullDesk {}
+    /// For several cores: what each finds, and the portions of the work.
+    priv buckets: Vec<HullBucket> = []
+    priv islands: Vec<HullIsland> = []
+    priv costs: Vec<u32> = []
+    priv homes: Vec<u32> = []
+    priv locals: Vec<(u32, u32)> = []
+    /// For each body the fixed ones beside it, as a chain.
+    priv beside: Vec<(u32, u32)> = []
+    priv beside_first: Vec<u32> = []
     priv old: Vec<HullOld> = []
     priv old_points: Vec<HullOldPoint> = []
     priv new_old: Vec<HullOld> = []
@@ -187,13 +198,58 @@ pub fn Hulls.blast(mut w: Hulls, at: V3, reach: f32, speed: f32) {
 /// One step. Give it the same time each step.
 pub fn Hulls.step(mut w: Hulls, step: f32) {
     if step <= 0.0f32 { return }
+    hull_do_begin(mut w, step)
+    let o = HullBucket {}
+    if w.buckets.len() == 0 { w.buckets.push(HullBucket {}) }
+    std.mem.swap(mut w.buckets[0], mut o)
+    o.met.clear()
+    o.points.clear()
+    for k in 0..w.near.pairs.len() { let p = w.near.pairs[k]; if hull_do_level(w, p) { hull_do_meet(w, mut o, p.a.to_u64(), p.b.to_u64(), step) } }
+    std.mem.swap(mut w.met, mut o.met)
+    std.mem.swap(mut w.points, mut o.points)
+    std.mem.swap(mut w.buckets[0], mut o)
+    let count = hull_do_split(mut w)
+    let pace = HullPace { step, parts: std.num.max(w.parts, 1u32), slack: w.slack, pull: w.pull }
+    for i in 0..count { hull_island_solve(mut w.islands[i], pace) }
+    hull_do_end(mut w, count, step)
+}
+
+/// The same on all cores, for hundreds of things that move. The result is the same as that of `step`, to the last bit, on every PC with any number of cores.
+pub fn Hulls.step_all(mut w: Hulls, step: f32) needs { std.tasks.Tasks } {
+    if step <= 0.0f32 { return }
+    hull_do_begin(mut w, step)
+    let portions = (w.near.pairs.len() + HULL_PAIRS - 1) / HULL_PAIRS
+    let buckets: Vec<HullBucket> = []
+    std.mem.swap(mut w.buckets, mut buckets)
+    while buckets.len() < portions { buckets.push(HullBucket {}) }
+    hull_do_meet_wide(w, mut buckets[0..portions], step)
+    w.met.clear()
+    w.points.clear()
+    hull_do_gather(mut w, buckets.view_of(), portions)
+    std.mem.swap(mut w.buckets, mut buckets)
+    let count = hull_do_split(mut w)
+    let pace = HullPace { step, parts: std.num.max(w.parts, 1u32), slack: w.slack, pull: w.pull }
+    std.tasks.par_for_chunks_mut(mut w.islands[0..count], 1) { _, mut some => hull_island_solve(mut some[0], pace) }
+    hull_do_end(mut w, count, step)
+}
+
+priv fn hull_do_meet_wide(w: Hulls, mut buckets: [HullBucket], step: f32) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut buckets, 1) { n, mut some =>
+        some[0].met.clear()
+        some[0].points.clear()
+        for k in n * HULL_PAIRS..std.num.min((n + 1) * HULL_PAIRS, w.near.pairs.len()) { let p = w.near.pairs[k]; if hull_do_level(w, p) { hull_do_meet(w, mut some[0], p.a.to_u64(), p.b.to_u64(), step) } }
+    }
+}
+
+/// Everything before anybody looks closely at two bodies.
+priv fn hull_do_begin(mut w: Hulls, step: f32) {
     w.was.clear()
     for i in 0..w.list.items.len() { w.was.push(HullWas { who: w.list.owners[i], place: w.list.items[i].place, spin: w.list.items[i].spin }) }
     hull_do_wake_who_must(mut w)
     hull_do_sort(mut w, step)
     if hull_do_wake_near(mut w) { hull_do_sort(mut w, step) }
     if w.walkers.len() > 0 { hull_do_walk_all(mut w, step) }
-    let shapes = w.shapes.view_of()
+    hull_do_beside(mut w)
     w.moves.clear()
     w.lights.clear()
     for i in 0..w.list.items.len() {
@@ -204,16 +260,18 @@ pub fn Hulls.step(mut w: Hulls, step: f32) {
     // The world itself, for joints that hang on it.
     w.moves.push(HullMove { speed: V3 {}, roll: V3 {}, spin: Spin {} })
     w.lights.push(HULL_NOTHING)
-    w.met.clear()
-    w.points.clear()
     hull_do_link_up(mut w)
-    for k in 0..w.near.pairs.len() { let p = w.near.pairs[k]; if hull_do_level(w, p) { hull_do_meet(mut w, p.a.to_u64(), p.b.to_u64(), step) } }
-    hull_do_solve(mut w, step)
+}
+
+/// Everything after all pushes are known.
+priv fn hull_do_end(mut w: Hulls, count: u64, step: f32) {
+    hull_do_unite_all(mut w, count)
+    hull_do_snap_links(mut w, step / std.num.max(w.parts, 1u32).to_f32())
     for i in 0..w.list.items.len() {
         let (h, m) = (w.list.items[i], w.moves[i])
         if h.asleep || h.form == .Ground { continue }
         h.stands = false
-        if h.form == .Points {
+        if h.form == .Points || h.form == .Group {
             let s = w.shapes[h.shape.to_u64()].middle
             h.place = w.cores[i].at.plus(m.gone).minus(m.spin.turn(s))
         } else { h.place = h.place.plus(m.gone) }
@@ -226,32 +284,6 @@ pub fn Hulls.step(mut w: Hulls, step: f32) {
     hull_do_rest(mut w, step)
 }
 
-priv fn hull_do_solve(mut w: Hulls, step: f32) {
-    let parts = std.num.max(w.parts, 1u32)
-    let h = step / parts.to_f32()
-    let each = 0.25f32 / h
-    let (loose, stiff) = (body_soft(std.num.min(each, 0.5f32 / step), h), body_soft(std.num.min(each * 2.0f32, 1.0f32 / step), h))
-    for _ in 0u32..parts {
-        for i in 0..w.list.items.len() {
-            if w.lights[i].inverse == 0.0f32 { continue }
-            let b = w.list.items[i]
-            let m = w.moves[i]
-            m.speed = m.speed.plus(w.pull.times(b.pull * h)).times(1.0f32 / (1.0f32 + h * b.drag))
-            m.roll = m.roll.times(1.0f32 / (1.0f32 + h * b.roll_drag))
-            w.moves[i] = m
-        }
-        hull_warm(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), w.points.view_of())
-        hull_do_pull_links(mut w, h, .Again)
-        hull_do_pull_links(mut w, h, .Back)
-        hull_round(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), mut w.points.view_of_mut(), h, loose, stiff, w.slack, true)
-        hull_go_on(mut w.moves.view_of_mut(), h)
-        hull_do_pull_links(mut w, h, .Calm)
-        hull_round(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), mut w.points.view_of_mut(), h, loose, stiff, w.slack, false)
-    }
-    hull_bounce(mut w.moves.view_of_mut(), w.lights.view_of(), w.met.view_of(), mut w.points.view_of_mut(), w.pull.long() * step * 2.0f32 + 0.1f32)
-    hull_do_snap_links(mut w, h)
-}
-
 /// One that has gone out of all bounds takes no part, or its numbers would spoil those of others.
 priv fn hull_sane(h: Hull) -> bool { hull_sizes(h.place).dot(v3(1.0, 1.0, 1.0)) + hull_sizes(h.speed).dot(v3(1.0, 1.0, 1.0)) + hull_sizes(h.roll).dot(v3(1.0, 1.0, 1.0)) < 1000000.0f32 }
 
@@ -259,8 +291,14 @@ priv fn hull_light(h: Hull, c: HullCore, shapes: [HullShape]) -> HullLight {
     if h.weight <= 0.0f32 || h.form == .Ground { return HULL_NOTHING }
     let inverse = 1.0f32 / h.weight
     if h.upright { return HullLight { inverse, mass: HullMass {} } }
+    let undone = hull_undone(hull_mass_of(h, shapes))
+    HullLight { inverse, mass: hull_mass_turned(HullMass { xx: undone.xx * inverse, yy: undone.yy * inverse, zz: undone.zz * inverse, xy: undone.xy * inverse, xz: undone.xz * inverse, yz: undone.yz * inverse }, c.x, c.y, c.z) }
+}
+
+/// How hard it is to turn, for each kilo, as it sees itself.
+priv fn hull_mass_of(h: Hull, shapes: [HullShape]) -> HullMass {
     let s = h.size
-    let mass = match h.form {
+    match h.form {
         .Ball => { let k = 0.1f32 * s.x * s.x; HullMass { xx: k, yy: k, zz: k } }
         .Pill => {
             // A drum and two halves of a ball.
@@ -271,9 +309,7 @@ priv fn hull_light(h: Hull, c: HullCore, shapes: [HullShape]) -> HullLight {
             let x = d * (long * long / 12.0f32 + r * r * 0.25f32) + b * (r * r * 0.4f32 + long * long * 0.25f32 + long * r * 0.375f32)
             HullMass { xx: x, yy: y, zz: x }
         }
-        .Points => shapes[h.shape.to_u64()].mass
+        .Points | .Group => shapes[h.shape.to_u64()].mass
         _ => HullMass { xx: (s.y * s.y + s.z * s.z) / 12.0f32, yy: (s.x * s.x + s.z * s.z) / 12.0f32, zz: (s.x * s.x + s.y * s.y) / 12.0f32 }
     }
-    let undone = hull_undone(mass)
-    HullLight { inverse, mass: hull_mass_turned(HullMass { xx: undone.xx * inverse, yy: undone.yy * inverse, zz: undone.zz * inverse, xy: undone.xy * inverse, xz: undone.xz * inverse, yz: undone.yz * inverse }, c.x, c.y, c.z) }
 }

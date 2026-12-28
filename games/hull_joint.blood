@@ -179,19 +179,6 @@ priv fn hull_do_is_tied(w: Hulls, a: u64, b: u64) -> bool {
     false
 }
 
-priv fn hull_do_pull_links(mut w: Hulls, h: f32, turn: HullTurn) {
-    for k in 0..w.links.len() {
-        let l = w.links[k]
-        let (ia, ib) = (l.a.to_u64(), l.b.to_u64())
-        let (la, lb) = (w.lights[ia], w.lights[ib])
-        if la.inverse + lb.inverse == 0.0f32 { continue }
-        let p = HullPull { a: w.moves[ia], b: w.moves[ib], la, lb, h, turn, soft: hull_soft(std.num.min(0.25f32 / h, 60.0f32), 2.0, h) }
-        hull_link(mut p, mut w.joints.items[l.n.to_u64()], l.between)
-        w.moves[ia] = p.a
-        w.moves[ib] = p.b
-    }
-}
-
 priv fn hull_do_snap_links(mut w: Hulls, h: f32) {
     let any = false
     for l in w.links {

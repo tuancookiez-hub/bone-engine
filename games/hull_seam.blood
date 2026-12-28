@@ -1,0 +1,91 @@
+/// Pieces of bodies, and floors of many boxes that do not bump at their seams. Not for use in games: `Hulls.step` calls it.
+namespace games
+
+priv fn hull_piece_count(h: Hull, shapes: [HullShape]) -> u64 { if h.form == .Group { shapes[h.shape.to_u64()].parts.len() } else { 1 } }
+/// Piece `i` of a body at its place in the world, or the body itself. `c` is the core of the whole.
+priv fn hull_piece_core(h: Hull, c: HullCore, shapes: [HullShape], i: u64) -> HullCore { if h.form == .Group { hull_core(hull_piece(c, h.spin, shapes[h.shape.to_u64()].parts[i]), shapes) } else { c } }
+
+/// Whether any piece of one lies in any piece of the other.
+priv fn hull_overlap_all(ha: Hull, hb: Hull, a: HullCore, b: HullCore, shapes: [HullShape], mut d: HullDesk) -> bool {
+    for i in 0..hull_piece_count(ha, shapes) { for j in 0..hull_piece_count(hb, shapes) {
+        let (p, q) = (hull_piece_core(ha, a, shapes, i), hull_piece_core(hb, b, shapes, j))
+        if hull_overlap(p, q, shapes, mut d) { return true }
+    } }
+    false
+}
+
+/// Notes for each body that moves which fixed ones are near it.
+priv fn hull_do_beside(mut w: Hulls) {
+    w.beside.clear()
+    w.beside_first.clear()
+    for _ in 0..w.list.items.len() { w.beside_first.push(BODY_NONE) }
+    for p in w.near.pairs {
+        for (one, other) in [(p.a.to_u64(), p.b), (p.b.to_u64(), p.a)] {
+            let (h, o) = (w.list.items[one], w.list.items[other.to_u64()])
+            if h.weight <= 0.0f32 || o.weight > 0.0f32 || o.hollow || h.asleep || (o.form != .Box && o.form != .Points && o.form != .Group) { continue }
+            w.beside.push((other, w.beside_first[one]))
+            w.beside_first[one] = (w.beside.len() - 1).to_u32()
+        }
+    }
+}
+
+/// Whether a place lies in a box or convex shape, or on its skin.
+priv fn hull_has(c: HullCore, shapes: [HullShape], p: V3) -> bool {
+    let at = hull_in(c.x, c.y, c.z, p.minus(c.at))
+    if c.form == .Box { return at.x.abs() <= c.half.x + 0.002f32 && at.y.abs() <= c.half.y + 0.002f32 && at.z.abs() <= c.half.z + 0.002f32 }
+    if c.form != .Points { return false }
+    for s in shapes[c.shape.to_u64()].sides { if at.dot(s.way) > s.far + 0.002f32 { return false } }
+    true
+}
+
+/// Whether a place lies in one of the fixed bodies near `ib`, or in another piece of `ia`.
+priv fn hull_do_covered(w: Hulls, ia: u64, ib: u64, p: V3) -> bool {
+    let shapes = w.shapes.view_of()
+    let whole = w.list.items[ia]
+    if whole.form == .Group { for i in 0..hull_piece_count(whole, shapes) { if hull_has(hull_piece_core(whole, w.cores[ia], shapes, i), shapes, p) { return true } } }
+    let at = w.beside_first[ib]
+    while at != BODY_NONE {
+        let (n, next) = w.beside[at.to_u64()]
+        at = next
+        let o = n.to_u64()
+        if o == ia { continue }
+        let h = w.list.items[o]
+        for i in 0..hull_piece_count(h, shapes) { if hull_has(hull_piece_core(h, w.cores[o], shapes, i), shapes, p) { return true } }
+    }
+    false
+}
+
+@inline
+priv fn hull_part_of(v: V3, i: u64) -> f32 { if i == 0 { v.x } else if i == 1 { v.y } else { v.z } }
+priv fn hull_with(v: V3, i: u64, to: f32) -> V3 { if i == 0 { v3(to, v.y, v.z) } else if i == 1 { v3(v.x, to, v.z) } else { v3(v.x, v.y, to) } }
+
+/// The way in which a fixed box `a` pushes `b`, without sides that nobody can touch because another box lies flush against them: the seams in a floor, or in a wall of blocks.
+/// None when no side is left: the neighbour does the pushing then.
+priv fn hull_do_unseam(w: Hulls, ia: u64, ib: u64, a: HullCore, b: HullCore, g: HullGap) -> Option<HullGap> {
+    let whole = w.list.items[ia].form == .Group
+    // Alone here: no seams.
+    if !whole { let first = w.beside_first[ib]; if first == BODY_NONE || w.beside[first.to_u64()].1 == BODY_NONE { return .Some(g) } }
+    let shapes = w.shapes.view_of()
+    let n = hull_in(a.x, a.y, a.z, g.way)
+    let mid = hull_in(a.x, a.y, a.z, b.at.minus(a.at))
+    // For each direction where they touch: on that side, or in the middle of what they share.
+    let at = V3 {}
+    for i in 0u64..3 {
+        let (axis, half, m) = (if i == 0 { a.x } else if i == 1 { a.y } else { a.z }, hull_part_of(a.half, i), hull_part_of(mid, i))
+        let k = hull_part_of(n, i)
+        if k.abs() > 0.02f32 { at = hull_with(at, i, (if k > 0.0f32 { 1.0f32 } else { -1.0f32 }) * (half - std.num.min(0.015f32, half))); continue }
+        let reach = hull_reach(b, shapes, axis) + b.r
+        at = hull_with(at, i, (std.num.max(m - reach, -half) + std.num.min(m + reach, half)) * 0.5f32)
+    }
+    let (left, gone) = (n, false)
+    for i in 0u64..3 {
+        let k = hull_part_of(n, i)
+        if k.abs() <= 0.02f32 { continue }
+        let out = hull_with(at, i, (if k > 0.0f32 { 1.0f32 } else { -1.0f32 }) * (hull_part_of(a.half, i) + 0.01f32))
+        if hull_do_covered(w, ia, ib, a.at.plus(hull_out(a.x, a.y, a.z, out))) { left = hull_with(left, i, 0.0); gone = true }
+    }
+    if !gone { return .Some(g) }
+    if left.dot(left) < 0.0025f32 { return .None }
+    let way = hull_out(a.x, a.y, a.z, left.unit())
+    .Some(HullGap { way, far: b.at.minus(a.at).dot(way) - hull_reach(a, shapes, way) - hull_reach(b, shapes, way.times(-1.0)) - b.r })
+}

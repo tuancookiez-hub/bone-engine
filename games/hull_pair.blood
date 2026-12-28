@@ -5,8 +5,9 @@ namespace games
 priv fn hull_do_wake_who_must(mut w: Hulls) {
     for i in 0..w.list.items.len() {
         let h = w.list.items[i]
-        // `Hull.of` does not know which of the two it was given.
+        // `Hull.of` does not know which of the three it was given.
         if h.form == .Points && w.shapes[h.shape.to_u64()].threes.len() > 0 { w.list.items[i].form = .Ground; w.list.items[i].weight = 0.0 }
+        if h.form == .Points && w.shapes[h.shape.to_u64()].parts.len() > 0 { w.list.items[i].form = .Group }
         if h.asleep && (h.speed.dot(h.speed) > 0.0f32 || h.roll.dot(h.roll) > 0.0f32) { hull_do_wake_pile(mut w, h.pile) }
     }
     for k in 0..w.old.len() {
@@ -63,21 +64,22 @@ priv fn hull_do_wake_near(mut w: Hulls) -> bool {
     any
 }
 
-/// Looks closely at two, and notes where they press on each other.
-priv fn hull_do_meet(mut w: Hulls, one: u64, two: u64, step: f32) {
+/// Looks closely at two, and notes in `o` where they press on each other. Reads the world only, so that all cores can do this at once.
+priv fn hull_do_meet(w: Hulls, mut o: HullBucket, one: u64, two: u64, step: f32) {
     let (ia, ib) = (one, two)
-    // Always the same one first, whatever order they were found in; ground before everything.
+    // Always the same one first, whatever order they were found in: ground before everything, and what is fixed before what moves.
     let (fa, fb) = (w.list.items[ia].form == .Ground, w.list.items[ib].form == .Ground)
     if fa && fb { return }
-    if fb || (!fa && w.list.owners[ib].n < w.list.owners[ia].n) { ia = two; ib = one }
+    let (sa, sb) = (w.list.items[ia].weight <= 0.0f32, w.list.items[ib].weight <= 0.0f32)
+    if fb || (!fa && (if sa != sb { sb } else { w.list.owners[ib].n < w.list.owners[ia].n })) { ia = two; ib = one }
     let (ha, hb) = (w.list.items[ia], w.list.items[ib])
     let (la, lb) = (w.lights[ia].inverse, w.lights[ib].inverse)
     let blank = V3 {}
     let t = HullTouch { a: ia.to_u32(), b: ib.to_u32(), way: blank, side: blank, up: blank, rough: 0.0, bounce: 0.0, from: 0u32, count: 0u32, fixed: false, hollow: true, a_moves: true, b_moves: true }
+    let shapes = w.shapes.view_of()
     if ha.hollow || hb.hollow {
-        let shapes = w.shapes.view_of()
         let (a, b) = (hull_core(ha, shapes), hull_core(hb, shapes))
-        if hull_overlap(a, b, shapes, mut w.desk) { t.way = b.at.minus(a.at).unit(); t.side = a.at.plus(b.at).times(0.5); w.met.push(t) }
+        if hull_overlap_all(ha, hb, a, b, shapes, mut o.desk) { t.way = b.at.minus(a.at).unit(); t.side = a.at.plus(b.at).times(0.5); o.met.push(t) }
         return
     }
     if la + lb == 0.0f32 || hull_do_is_tied(w, ia, ib) { return }
@@ -88,18 +90,25 @@ priv fn hull_do_meet(mut w: Hulls, one: u64, two: u64, step: f32) {
     // As `a` sees it, only `b` moves.
     let way = vb.minus(va).times(step)
     let most = w.slack * 2.0f32
-    w.desk.spots.clear()
-    let shapes = w.shapes.view_of()
-    if a.form == .Ground {
-        hull_near_threes(a, b, way, shapes, mut w.desk)
-        for k in 0..w.desk.near.len() {
-            let flat = w.shapes[a.shape.to_u64()].threes[w.desk.near[k].to_u64()]
-            let three = hull_three(a, flat)
-            if b.at.minus(three.at).dot(three.half) < 0.0f32 { continue }
-            hull_meet_two(three, b, w.shapes.view_of(), way, most, flat.sharp, mut w.desk)
+    o.desk.spots.clear()
+    if ha.form == .Group || hb.form == .Group {
+        // Every piece of one with every piece of the other, if they are near enough at all.
+        let far = way.long() + most
+        for i in 0..hull_piece_count(ha, shapes) {
+            let p = hull_piece_core(ha, a, shapes, i)
+            let (mid, half) = if p.form == .Ground { (V3 {}, V3 {}) } else { hull_around(p, shapes) }
+            for j in 0..hull_piece_count(hb, shapes) {
+                let q = hull_piece_core(hb, b, shapes, j)
+                if p.form != .Ground {
+                    let (there, size) = hull_around(q, shapes)
+                    let gap = hull_sizes(there.minus(mid)).minus(size).minus(half)
+                    if gap.x > far || gap.y > far || gap.z > far { continue }
+                }
+                hull_do_meet_pieces(w, ia, ib, p, q, way, most, mut o.desk)
+            }
         }
-    } else { hull_meet_two(a, b, shapes, way, most, 7u32, mut w.desk) }
-    if w.desk.spots.len() == 0 { return }
+    } else { hull_do_meet_pieces(w, ia, ib, a, b, way, most, mut o.desk) }
+    if o.desk.spots.len() == 0 { return }
     t.hollow = false
     t.rough = std.f32.sqrt(std.num.max(ha.rough * hb.rough, 0.0f32))
     t.bounce = std.num.max(ha.bounce, hb.bounce)
@@ -108,19 +117,36 @@ priv fn hull_do_meet(mut w: Hulls, one: u64, two: u64, step: f32) {
     // Two that are too heavy for each other push each other all the same.
     if !t.a_moves && !t.b_moves { t.a_moves = true; t.b_moves = true }
     t.fixed = la == 0.0f32 || lb == 0.0f32 || !t.a_moves || !t.b_moves
-    for k in 0..w.desk.spots.len() {
-        if w.desk.spots[k].way.dot(w.desk.spots[k].way) < 0.5f32 { continue }
-        hull_choose(mut w.desk, k)
-        hull_do_press(mut w, t, a, b, way)
+    for k in 0..o.desk.spots.len() {
+        if o.desk.spots[k].way.dot(o.desk.spots[k].way) < 0.5f32 { continue }
+        hull_choose(mut o.desk, k)
+        hull_do_press(w, mut o, t, a, b)
+    }
+}
+
+/// Two pieces of two bodies, or the bodies themselves.
+priv fn hull_do_meet_pieces(w: Hulls, ia: u64, ib: u64, a: HullCore, b: HullCore, way: V3, most: f32, mut d: HullDesk) {
+    let shapes = w.shapes.view_of()
+    // Only things that stand still can have seams that bump.
+    let seams = a.form == .Box && w.list.items[ia].weight <= 0.0f32
+    if a.form != .Ground { hull_meet_two(w, ia, ib, seams, a, b, way, most, 7u32, mut d); return }
+    hull_near_threes(a, b, way, shapes, mut d)
+    for k in 0..d.near.len() {
+        let flat = shapes[a.shape.to_u64()].threes[d.near[k].to_u64()]
+        let three = hull_three(a, flat)
+        if b.at.minus(three.at).dot(three.half) < 0.0f32 { continue }
+        hull_meet_two(w, ia, ib, false, three, b, way, most, flat.sharp, mut d)
     }
 }
 
 /// Fills `d.spots`. What is still apart counts only when it gets there within the step.
-priv fn hull_meet_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, most: f32, sharp: u32, mut d: HullDesk) {
+priv fn hull_meet_two(w: Hulls, ia: u64, ib: u64, seams: bool, a: HullCore, b: HullCore, way: V3, most: f32, sharp: u32, mut d: HullDesk) {
+    let shapes = w.shapes.view_of()
     // Farther than it can go in this step: nothing to do, as for most pairs.
     let .Some(found) = hull_gap(a, b, shapes, most + way.long()) else { return }
     if found.far <= most {
         let g = if a.form == .Ground { hull_smooth(a, sharp, b, shapes, found) } else { found }
+        if seams { let .Some(even) = hull_do_unseam(w, ia, ib, a, b, g) else { return }; g = even }
         if g.far <= most { hull_spots(a, b, shapes, g, mut d) }
         return
     }
@@ -129,6 +155,7 @@ priv fn hull_meet_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, mo
     let (n, c, first) = (m.way, b, d.spots.len())
     c.at = b.at.plus(way.times(m.far))
     if a.form == .Ground { n = hull_smooth(a, sharp, c, shapes, HullGap { way: n, far: 0.0 }).way }
+    if seams { let .Some(even) = hull_do_unseam(w, ia, ib, a, c, HullGap { way: n, far: 0.0 }) else { return }; n = even.way }
     let closing = -way.dot(n) * m.far
     if closing <= 0.0f32 { return }
     hull_spots(a, c, shapes, HullGap { way: n, far: 0.0007 }, mut d)
@@ -137,28 +164,28 @@ priv fn hull_meet_two(a: HullCore, b: HullCore, shapes: [HullShape], way: V3, mo
 }
 
 /// Notes the places in `desk.best` for the solver, with what is known from the last step.
-priv fn hull_do_press(mut w: Hulls, plain: HullTouch, a: HullCore, b: HullCore, way: V3) {
+priv fn hull_do_press(w: Hulls, mut o: HullBucket, plain: HullTouch, a: HullCore, b: HullCore) {
     let t = plain
     let (ia, ib) = (t.a.to_u64(), t.b.to_u64())
     let (na, nb) = (w.list.owners[ia], w.list.owners[ib])
-    t.way = w.desk.best[0].way
+    t.way = o.desk.best[0].way
     let (side, up) = hull_sides(t.way)
     t.side = side
     t.up = up
-    t.from = w.points.len().to_u32()
-    t.count = w.desk.best.len().to_u32()
+    t.from = o.points.len().to_u32()
+    t.count = o.desk.best.len().to_u32()
     let (la, lb) = (if t.a_moves { w.lights[ia] } else { HULL_NOTHING }, if t.b_moves { w.lights[ib] } else { HULL_NOTHING })
     let (ma, mb) = (w.moves[ia], w.moves[ib])
     let known: Option<HullOld> = .None
     if na.n.to_u64() < w.first.len() {
         let at = w.first[na.n.to_u64()]
         while at != BODY_NONE {
-            let o = w.old[at.to_u64()]
-            if o.a == na && o.b == nb && o.way.dot(t.way) > 0.9f32 && o.count > 0u32 { known = .Some(o); break }
-            at = o.next
+            let was = w.old[at.to_u64()]
+            if was.a == na && was.b == nb && was.way.dot(t.way) > 0.9f32 && was.count > 0u32 { known = .Some(was); break }
+            at = was.next
         }
     }
-    for s in w.desk.best {
+    for s in o.desk.best {
         let mid = s.a.plus(s.b).times(0.5)
         // For one that is still on its way, `s.b` is where the place on `b` is now.
         let (ra, rb) = if s.far > 0.02f32 { (s.a.minus(a.at), s.b.minus(b.at)) } else { (mid.minus(a.at), mid.minus(b.at)) }
@@ -166,9 +193,9 @@ priv fn hull_do_press(mut w: Hulls, plain: HullTouch, a: HullCore, b: HullCore, 
             a: ra, b: rb, far: s.far, mass: hull_weight_at(la, lb, ra, rb, t.way), mass_side: hull_weight_at(la, lb, ra, rb, side), mass_up: hull_weight_at(la, lb, ra, rb, up),
             speed: hull_speed_at(mb, rb).minus(hull_speed_at(ma, ra)).dot(t.way), own: hull_in(a.x, a.y, a.z, ra), other: hull_in(b.x, b.y, b.z, rb),
         }
-        if known is .Some(o) {
-            let (best, least): (Option<HullOldPoint>, f32) = (.None, if o.count == 1u32 && t.count == 1u32 { 1.0f32 } else { 0.0009f32 })
-            for k in o.from..o.from + o.count {
+        if known is .Some(was) {
+            let (best, least): (Option<HullOldPoint>, f32) = (.None, if was.count == 1u32 && t.count == 1u32 { 1.0f32 } else { 0.0009f32 })
+            for k in was.from..was.from + was.count {
                 let q = w.old_points[k.to_u64()]
                 let (da, db) = (q.own.minus(p.own), q.other.minus(p.other))
                 let d = std.num.min(da.dot(da), db.dot(db))
@@ -176,9 +203,9 @@ priv fn hull_do_press(mut w: Hulls, plain: HullTouch, a: HullCore, b: HullCore, 
             }
             if best is .Some(q) { p.press = q.press; p.rub_side = q.rub.dot(side); p.rub_up = q.rub.dot(up) }
         }
-        w.points.push(p)
+        o.points.push(p)
     }
-    w.met.push(t)
+    o.met.push(t)
 }
 
 /// Fills `touches` and `partings`, and keeps what the next step wants to know.

@@ -1,0 +1,68 @@
+namespace games
+
+test "a table of five pieces stands on its legs, tips over the edge, and a ray finds the gap between them" {
+    let (all, w) = hull_room()
+    let pieces: Vec<Hull> = [Hull.box(v3(0.0, 0.75, 0.0), v3(1.2, 0.06, 0.8), 12.0)]
+    for x in [-0.5f32, 0.5] { for z in [-0.3f32, 0.3] { pieces.push(Hull.box(v3(x, 0.36, z), v3(0.08, 0.72, 0.08), 1.0)) } }
+    let shape = w.group(pieces.view_of())
+    let s = w.shapes[shape.to_u64()]
+    assert (s.middle.y - 0.6525f32).abs() < 0.001f32 && (s.whole - 0.076032f32).abs() < 0.0001f32
+    let (table, lying, ball) = (all.spawn(), all.spawn(), all.spawn())
+    w.list.put(table, Hull.of(shape, v3(0.0, 0.3, 0.0), 16.0))
+    w.list.put(lying, Hull { spin: Spin.around(v3(0.0, 0.0, 1.0), 1.2), ..Hull.of(shape, v3(6.0, 1.5, 0.0), 16.0) })
+    w.list.put(ball, Hull.ball(v3(0.0, 1.6, 0.0), 0.1, 2.0))
+    hull_go(mut w, 300)
+    let (a, b) = (hull_of(w, table), hull_of(w, lying))
+    assert a.place.y.abs() < 0.01f32 && a.asleep && b.asleep && b.place.y > 0.3f32
+    assert (hull_of(w, ball).place.y - 0.88f32).abs() < 0.02f32
+    assert w.ray(v3(0.0, 0.4, 3.0), v3(0.0, 0.0, -6.0)) is .None
+    let .Some(hit) = w.ray(v3(0.5, 0.4, 3.0), v3(0.0, 0.0, -6.0)) else { assert false; return }
+    assert hit.who == table && (hit.place.z - 0.34f32).abs() < 0.005f32
+}
+
+test "a floor of many boxes is as smooth as one, and a wall on it still stops things" {
+    let (all, w) = (Entities.new(), Hulls.new())
+    for x in 0u64..40 { for z in 0u64..3 { w.list.put(all.spawn(), Hull.wall(v3(x.to_f32() * 0.5f32, -0.25, z.to_f32() - 1.0f32), v3(0.5, 0.5, 1.0))) } }
+    // And one that is a group.
+    let row: Vec<Hull> = []
+    for x in 0u64..40 { row.push(Hull.box(v3(x.to_f32() * 0.5f32, -0.25, 0.0), v3(0.5, 0.5, 2.0))) }
+    let shape = w.group(row.view_of())
+    w.list.put(all.spawn(), Hull.of(shape, v3(0.0, 0.0, 10.0), 0.0))
+    w.list.put(all.spawn(), Hull.wall(v3(18.0, 0.0, 0.0), v3(0.5, 1.0, 24.0)))
+    let who: Vec<Entity> = []
+    for i in 0u64..6 {
+        let e = all.spawn()
+        who.push(e)
+        let at = v3(0.4, 0.3, (if i < 3 { -0.9f32 } else { 9.2f32 }) + (i % 3).to_f32() * 0.8f32)
+        w.list.put(e, Hull { speed: v3(4.0, 0.0, 0.05), rough: 0.0, roll_drag: 0.0, ..if i % 3 == 0 { Hull.ball(at, 0.3) } else if i % 3 == 1 { Hull.box(at, v3(0.6, 0.6, 0.6)) } else { Hull.pill(at, 0.2, 0.6) } })
+    }
+    let most: f32 = 0.0
+    for _ in 0..200 { w.step(1.0f32 / 60.0f32); for e in who { most = std.num.max(most, hull_of(w, e).speed.y.abs()) } }
+    for e in who { assert (hull_of(w, e).speed.x - 4.0f32).abs() < 0.05f32 }
+    assert most < 0.25f32
+    hull_go(mut w, 120)
+    for e in who { assert hull_of(w, e).place.x < 17.8f32 }
+}
+
+test "one core and all cores come to the same, to the last bit" {
+    let (one, two) = (Hulls.new(), Hulls.new())
+    let all = Entities.new()
+    let floor = all.spawn()
+    for w in 0u64..2 { let h = Hull.wall(v3(0.0, -0.5, 0.0), v3(80.0, 1.0, 80.0)); if w == 0 { one.list.put(floor, h) } else { two.list.put(floor, h) } }
+    let last = NOBODY
+    for i in 0u64..260 {
+        let e = all.spawn()
+        let at = v3((i % 13).to_f32() * 1.7f32 - 10.0f32, 1.0f32 + (i / 26).to_f32() * 1.1f32, (i % 26 / 13).to_f32() * 3.0f32 + (i % 7).to_f32() * 0.13f32)
+        let h = if i % 3 == 0 { Hull.ball(at, 0.5, 3.0) } else { Hull { roll: v3(1.0, 0.0, i.to_f32() * 0.1f32), ..Hull.box(at, v3(1.0, 0.8, 0.9), 5.0) } }
+        one.list.put(e, h)
+        two.list.put(e, h)
+        if i % 20 == 1 { one.join(e, HullJoint.ball(last, at)); two.join(e, HullJoint.ball(last, at)) }
+        last = e
+    }
+    provide { std.tasks.PoolTasks } { for _ in 0..150 { one.step(1.0f32 / 60.0f32); two.step_all(1.0f32 / 60.0f32) } }
+    assert two.islands.len() > 1
+    for i in 0..one.list.len() {
+        let (a, b) = (one.list.items[i], two.list.items[i])
+        assert a.place.x == b.place.x && a.place.y == b.place.y && a.place.z == b.place.z && a.spin.w == b.spin.w && a.roll.y == b.roll.y
+    }
+}
