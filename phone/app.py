@@ -24,12 +24,16 @@ pub fn on_play(box: u64) -> u64 {
         %s.play()
         games.phone_ended(box)
     } }
-    0
+    // What comes back when the game stopped on a fault is 0.
+    1
 }
 """
 ANDROID = """
 @export("ANativeActivity_onCreate")
 pub fn start(activity: u64, saved: u64, size: u64) { provide { std.Unsafe } { provide { games.Os, Calls } { games.android_begin(activity, Calls.play().raw()) } } }
+
+@export("uname")
+pub fn system(at: u64) -> i32 { provide { std.Unsafe } { provide { games.Os } { games.android_system(at) } } }
 """
 IPHONE = """
 @export("game_main")
@@ -98,6 +102,12 @@ def copy(source, to):
             write(to / inside, file.read_bytes().decode().replace("\r\n", "\n"))
 
 
+def mark(engine):
+    """This copy of the engine is for a phone. Blood itself counts the iPhone as a Mac and Android as Linux."""
+    file = engine / "phone_mark.blood"
+    write(file, file.read_bytes().decode().replace("PHONE_APP: bool = false", "PHONE_APP: bool = true"))
+
+
 def called(game):
     """The game's package, and the namespace that `play` is in."""
     if not (game / "package.blood").is_file():
@@ -131,6 +141,7 @@ def ready(kind, game):
     to = root / "out/phone" / f"{game.name}-{kind}"
     shutil.rmtree(to, ignore_errors=True)
     copy(root / "games", to / "games")
+    mark(to / "games")
     copy(game, to / "game")
     if kind == "android":
         # Android's own library, which Blood does not link by itself.
@@ -138,7 +149,7 @@ def ready(kind, game):
         write(to / "games/package.blood", engine.replace("        windows: Link {", '        common: Link { libs: ["android"] }\n        windows: Link {'))
     beside(to / "game/package.blood")
     write(to / "workspace.blood", 'Workspace { members: ["games", "game", "door"] }\n')
-    names = '"ANativeActivity_onCreate"' if kind == "android" else '"game_main"'
+    names = '"ANativeActivity_onCreate", "uname"' if kind == "android" else '"game_main"'
     write(to / "door/package.blood", 'Package {\n    name: "door"\n    version: "0.1.0"\n    ffi: Ffi { symbols: ["game_play", ' + names + "] }\n    deps: [\n"
           '        Dep { name: "games", source: .Path { path: "../games" }, allow_ffi: true }\n'
           '        Dep { name: "' + name + '", source: .Path { path: "../game" }, allow_ffi: true, caps: [.Fs, .Stdio, .Env] }\n    ]\n}\n')

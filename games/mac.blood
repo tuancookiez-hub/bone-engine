@@ -1,0 +1,205 @@
+/// The Mac's part of `os.blood`: a window through AppKit, keys, mouse, typing, game pads and the clipboard. Blood sends the Objective-C messages itself.
+/// Sound, fonts and the pictures are the same as on the iPhone: `iphone.blood` and `metal.blood`.
+namespace games
+
+pub shareable extern service OsMac {
+    @objc("sharedApplication") priv fn app(class: Apple) -> Apple;
+    @objc("setActivationPolicy:") priv fn app_kind(o: Apple, kind: i64) -> bool;
+    @objc("finishLaunching") priv fn app_ready(o: Apple);
+    @objc("activateIgnoringOtherApps:") priv fn app_front(o: Apple, on: bool);
+    @objc("isHidden") priv fn app_hidden(o: Apple) -> bool;
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next(app: Apple, mask: u64, until: u64, mode: Apple, take: bool) -> u64;
+    @objc("sendEvent:") priv fn pass_on(app: Apple, event: Apple);
+
+    @objc("alloc") priv fn alloc(class: Apple) -> Apple;
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn window(o: Apple, move inside: AppleFour, style: u64, backing: u64, later: bool) -> Apple;
+    @objc("setReleasedWhenClosed:") priv fn set_gone(o: Apple, on: bool);
+    @objc("setTitle:") priv fn set_title(o: Apple, s: Apple);
+    @objc("setAcceptsMouseMovedEvents:") priv fn set_moves(o: Apple, on: bool);
+    @objc("setTabbingMode:") priv fn set_tabs(o: Apple, how: i64);
+    @objc("center") priv fn centre(o: Apple);
+    @objc("makeKeyAndOrderFront:") priv fn show(o: Apple, by: u64);
+    @objc("orderBack:") priv fn show_behind(o: Apple, by: u64);
+    @objc("close") priv fn close(o: Apple);
+    @objc("isVisible") priv fn seen(o: Apple) -> bool;
+    @objc("isMiniaturized") priv fn small(o: Apple) -> bool;
+    @objc("isKeyWindow") priv fn listens(o: Apple) -> bool;
+    @objc("backingScaleFactor") priv fn sharp(o: Apple) -> f64;
+    @objc("contentView") priv fn inside(o: Apple) -> Apple;
+    @objc("bounds") priv fn bounds(o: Apple) -> AppleFour;
+    @objc("setLayer:") priv fn set_layer(o: Apple, layer: Apple);
+    @objc("setWantsLayer:") priv fn set_layered(o: Apple, on: bool);
+    @objc("setContentsScale:") priv fn set_sharp(o: Apple, k: f64);
+
+    @objc("type") priv fn kind(event: Apple) -> u64;
+    @objc("window") priv fn window_of(event: Apple) -> u64;
+    @objc("keyCode") priv fn key(event: Apple) -> u16;
+    @objc("characters") priv fn typed(event: Apple) -> u64;
+    @objc("modifierFlags") priv fn with(event: Apple) -> u64;
+    @objc("locationInWindow") priv fn place(event: Apple) -> AppleTwo;
+    @objc("buttonNumber") priv fn button(event: Apple) -> i64;
+    @objc("scrollingDeltaY") priv fn wheel(event: Apple) -> f64;
+    @objc("hasPreciseScrollingDeltas") priv fn wheel_fine(event: Apple) -> bool;
+
+    // Game pads. What a pad does not have is 0.
+    @objc("controllers") priv fn pads(class: Apple) -> Apple;
+    @objc("count") priv fn count(o: Apple) -> u64;
+    @objc("objectAtIndex:") priv fn item(o: Apple, i: u64) -> Apple;
+    @objc("extendedGamepad") priv fn pad(o: Apple) -> u64;
+    @objc("valueForKeyPath:") priv fn pad_part(o: Apple, path: Apple) -> u64;
+    @objc("floatValue") priv fn number(o: Apple) -> f32;
+
+    @objc("generalPasteboard") priv fn clip(class: Apple) -> Apple;
+    @objc("stringForType:") priv fn clip_get(o: Apple, kind: Apple) -> u64;
+    @objc("clearContents") priv fn clip_clear(o: Apple) -> i64;
+    @objc("setString:forType:") priv fn clip_set(o: Apple, s: Apple, kind: Apple) -> bool;
+}
+
+/// `window` is the layer that Metal draws into, `module` the window around it.
+priv fn mac_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs { OsMac, OsIphone, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let app = OsMac.app(OsIphone.class(c"NSApplication"))
+    // A program of its own with a place in the Dock, also when it was started from a terminal.
+    let _ = OsMac.app_kind(app, 0i64)
+    OsMac.app_ready(app)
+    // Title, close, minimise, resize.
+    let window = OsMac.window(OsMac.alloc(OsIphone.class(c"NSWindow")), AppleFour { a: 0.0, b: 0.0, c: w.to_f64(), d: h.to_f64() }, 15, 2, false)
+    OsMac.set_gone(window, false)
+    OsMac.set_title(window, iphone_text(title))
+    OsMac.set_moves(window, true)
+    OsMac.set_tabs(window, 2i64)
+    let layer = OsIphone.make(OsIphone.class(c"CAMetalLayer"))
+    let view = OsMac.inside(window)
+    OsMac.set_layer(view, layer)
+    OsMac.set_layered(view, true)
+    OsMac.centre(window)
+    if waits { OsMac.show(window, 0); OsMac.app_front(app, true) } else { OsMac.show_behind(window, 0) }
+    let o = OsState { window: layer.raw, module: window.raw }
+    mac_size(mut o)
+    OsIphone.pool_end(pool)
+    o
+}
+
+priv fn mac_size(mut o: OsState) needs { OsMac } {
+    let window = Apple { raw: o.module }
+    let (k, size) = (OsMac.sharp(window), OsMac.bounds(OsMac.inside(window)))
+    OsMac.set_sharp(Apple { raw: o.window }, k)
+    o.w = (size.c * k).round().to_f32()
+    o.h = (size.d * k).round().to_f32()
+}
+
+priv fn mac_close(o: OsState) needs { OsMac } { OsMac.close(Apple { raw: o.module }) }
+
+priv fn mac_news(mut g: Game) -> bool needs { OsMac, OsIphone, Card, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let (app, window) = (OsMac.app(OsIphone.class(c"NSApplication")), Apple { raw: g.os.module })
+    let mode = Apple { raw: get_long(OsIphone.constant(-2i64, c"NSDefaultRunLoopMode")) }
+    let on = true
+    loop {
+        let event = OsMac.next(app, 0xffffffffffffffff, 0, mode, true)
+        if event == 0 { break }
+        if !mac_one(mut g, app, Apple { raw: event }) { on = false; break }
+    }
+    // Closed with its red button. Minimised, or hidden with the whole program, it goes on.
+    if !OsMac.seen(window) && !OsMac.small(window) && !OsMac.app_hidden(app) { on = false }
+    let listens = OsMac.listens(window)
+    if g.os.listens && !listens { g.keys.let_go(); fingers_let_go(mut g) }
+    g.os.listens = listens
+    mac_size(mut g.os)
+    let (w, h) = (g.os.w.to_u32(), g.os.h.to_u32())
+    if w > 0u32 && h > 0u32 { metal_size(mut g.painter, w, h) }
+    if !on { iphone_sound_end(mut g.os.sound) }
+    OsIphone.pool_end(pool)
+    on
+}
+
+/// One event. False when the game is to end.
+priv fn mac_one(mut g: Game, app: Apple, e: Apple) -> bool needs { OsMac, OsIphone, std.Unsafe } {
+    let kind = OsMac.kind(e)
+    if kind == 10 || kind == 11 {
+        let (code, command) = (OsMac.key(e).to_u32(), OsMac.with(e) & 0x100000 != 0)
+        let down = kind == 10
+        // Command with Q ends a program, with W it closes a window.
+        if down && command && (code == 12u32 || code == 13u32) { return false }
+        system_key_turns(mut g, code, down, command || OsMac.with(e) & 0x40000 != 0)
+        if down && !command && OsMac.with(e) & 0x40000 == 0 { system_letters(mut g, iphone_words(OsMac.typed(e))) }
+        // Passed on, a key that nobody wants makes the Mac beep.
+        return true
+    }
+    if kind == 12 {
+        let with = OsMac.with(e)
+        // While Command is held nobody says that another key went up.
+        if g.os.command && with & 0x100000 == 0 { g.keys.let_go() }
+        g.os.command = with & 0x100000 != 0
+        g.keys.turn(KEY_SHIFT, with & 0x20000 != 0)
+        g.keys.turn(KEY_CONTROL, with & 0x40000 != 0)
+        g.keys.turn(KEY_ALT, with & 0x80000 != 0)
+        return true
+    }
+    if OsMac.window_of(e) == g.os.module { mac_mouse(mut g, kind, e) }
+    OsMac.pass_on(app, e)
+    true
+}
+
+priv fn mac_mouse(mut g: Game, kind: u64, e: Apple) needs { OsMac } {
+    if kind == 22 {
+        // A wheel gives lines, a touch pad dots.
+        g.wheel += (OsMac.wheel(e) * (if OsMac.wheel_fine(e) { 0.03 } else { 1.0 })).to_f32()
+        return
+    }
+    let down = kind == 1 || kind == 3 || kind == 25
+    let up = kind == 2 || kind == 4 || kind == 26
+    if !down && !up && kind != 5 && kind != 6 && kind != 7 && kind != 27 { return }
+    let (at, size) = (OsMac.place(e), OsMac.bounds(OsMac.inside(Apple { raw: g.os.module })))
+    let (x, y) = (at.x.to_f32(), (size.d - at.y).to_f32())
+    // The title is not the game's.
+    if down && y < 0.0f32 { return }
+    if down || up {
+        let button = match OsMac.button(e) { 0i64 => MOUSE_LEFT, 1i64 => MOUSE_RIGHT, 2i64 => MOUSE_MIDDLE, 3i64 => MOUSE_BACK, _ => MOUSE_FORWARD }
+        g.keys.turn(button, down)
+    }
+    system_mouse(mut g, if kind == 1 { FINGER_DOWN } else if kind == 2 { FINGER_UP } else { FINGER_MOVE }, x, y, size.c.to_f32(), size.d.to_f32())
+}
+
+priv fn mac_part(pad: Apple, path: str) -> f32 needs { OsMac, OsIphone } {
+    let n = OsMac.pad_part(pad, iphone_text("$path.value"))
+    if n == 0 { 0.0f32 } else { OsMac.number(Apple { raw: n }) }
+}
+priv fn mac_pads(mut g: Game) needs { OsMac, OsIphone, std.Unsafe } {
+    let class = OsIphone.class_if(c"GCController")
+    if class == 0 { return }
+    let pool = OsIphone.pool()
+    let all = OsMac.pads(Apple { raw: class })
+    let many = OsMac.count(all)
+    for n in 0u64..4 {
+        let raw = if n < many { OsMac.pad(OsMac.item(all, n)) } else { 0 }
+        if raw == 0 { g.pads[n] = Pad { before: g.pads[n].now }; continue }
+        if !g.os.listens { g.pads[n] = pad_silent(g.pads[n]); continue }
+        let p = Apple { raw }
+        let buttons: u32 = 0
+        for b in [
+            ("dpad.up", PAD_UP), ("dpad.down", PAD_DOWN), ("dpad.left", PAD_LEFT), ("dpad.right", PAD_RIGHT), ("buttonMenu", PAD_START), ("buttonOptions", PAD_BACK),
+            ("leftThumbstickButton", PAD_STICK_LEFT), ("rightThumbstickButton", PAD_STICK_RIGHT), ("leftShoulder", PAD_SHOULDER_LEFT), ("rightShoulder", PAD_SHOULDER_RIGHT),
+            ("buttonA", PAD_A), ("buttonB", PAD_B), ("buttonX", PAD_X), ("buttonY", PAD_Y)
+        ] { if mac_part(p, b.0) > 0.3f32 { buttons = buttons | b.1 } }
+        let (lt, rt) = ((mac_part(p, "leftTrigger") * 255.0f32).to_u32(), (mac_part(p, "rightTrigger") * 255.0f32).to_u32())
+        let left = ((mac_part(p, "leftThumbstick.xAxis") * 32767.0f32).to_i32(), (mac_part(p, "leftThumbstick.yAxis") * 32767.0f32).to_i32())
+        let right = ((mac_part(p, "rightThumbstick.xAxis") * 32767.0f32).to_i32(), (mac_part(p, "rightThumbstick.yAxis") * 32767.0f32).to_i32())
+        g.pads[n] = system_pad(g.pads[n], buttons, (lt, rt), left, right)
+    }
+    OsIphone.pool_end(pool)
+}
+
+priv fn mac_clip_read() -> str needs { OsMac, OsIphone, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let s = iphone_words(OsMac.clip_get(OsMac.clip(OsIphone.class(c"NSPasteboard")), iphone_text("public.utf8-plain-text")))
+    OsIphone.pool_end(pool)
+    s
+}
+priv fn mac_clip_write(words: str) needs { OsMac, OsIphone } {
+    let pool = OsIphone.pool()
+    let board = OsMac.clip(OsIphone.class(c"NSPasteboard"))
+    let _ = OsMac.clip_clear(board)
+    let _ = OsMac.clip_set(board, iphone_text(words), iphone_text("public.utf8-plain-text"))
+    OsIphone.pool_end(pool)
+}

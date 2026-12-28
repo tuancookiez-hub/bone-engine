@@ -77,6 +77,8 @@ priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys
         let file: Option<Vec<u8>> = try std.sys.Fs.read(p)
         if file is .Some(_) { return file }
     }
+    // A Mac's app has them inside.
+    if system() == .Mac { return os_file(name) }
     .None
 }
 

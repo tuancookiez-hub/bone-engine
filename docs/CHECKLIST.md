@@ -59,10 +59,10 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Camera, turns, shapes (box, ball, floor), many things for each model, depth, 4 samples for each dot, sun with soft shadows, 16 lamps, metal and paint, haze, 2D over it
   (`space`, `mesh`, `solid`, `solid_card`, `examples/solid`)
 - [-] Race: Bevy's `many_cubes` against the same scene here: no more numbers (owner)
-- [x] Models from glTF files, with their pictures; pictures that repeat and get smaller far away. Missing: morph targets, colours of corners, packed shapes
-- [x] Figures with bones that move, on all cores, one animation going over into the next. Missing: legs and arms apart
+- [x] Models from glTF files, with their pictures; pictures that repeat and get smaller far away. Also faces that change (morph targets) and colours of corners. Missing: packed shapes
+- [x] Figures with bones that move, on all cores, one animation going over into the next, legs and arms apart, looking, reaching
 - [x] Leaving out what the camera, the sun and lamps do not see (`solid_see`)
-- [x] Physics, rays, joints and a character that walks, in 3D. Missing: bodies of several shapes, more than one core. Not played by hand
+- [x] Physics, rays, joints and a character that walks, in 3D. Also bodies of several shapes, all cores, water, cars, rag dolls. Not played by hand
 - [x] Sky for every hour or from a picture, light and mirroring from it, glow, grading, see-through and cut-out things, bumps, 1024 lamps with cones and shadows, sun shadows in four steps,
   shade in corners, haze near the ground, particles in 3D, lines and rays (`sky`, `glow`, `solid*`, `particles3`, `examples/looks`). Seen in pictures it took of itself.
   Missing: mirrors of nearby things, light that bounces off things, decals, shafts of light, shadows of glass, sorting glass against particles
@@ -74,5 +74,9 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Trying programs with made-up clicks (`scene_act`)
 
 ## Wave 4
-- [~] Phones, also inside a Bone Native screen: compiles for both, never run. Metal lacks the new looks and bones
+- [~] Phones, also inside a Bone Native screen: seen in Android's emulator and the iPhone's simulator with all looks. Missing: a real phone. After coming back, `models` was black once in the emulator
+- [~] Mac and Linux: seen on cloud machines. Missing: game pads, sound heard
+- [x] Finding ways, crowds, moods and plans, several languages (`path*`, `mood`, `plan`, `words`)
+- [~] Network (`net*`): two programs on one computer. Missing: two computers, encryption
+- [~] After joining on 28 December only Windows was run again; the phones were compiled
 - [-] Upgrades, menus and sounds for the survivors game, match three as a finished game: the engine comes first (owner)

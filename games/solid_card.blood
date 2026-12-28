@@ -110,7 +110,6 @@ priv fn solid_dress_again(mut p: Painter, before: Dress) -> Dress needs { Card, 
 }
 
 priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.Unsafe } {
-    if std.os.target() is .MacOs { let n = solid_sheet(p, paint.sheet); metal_model(mut p, mesh, n); return }
     assert mesh.corners.len() > 0 && mesh.order.len() > 0
     let corners = card_room(mut p, Room {}, mesh.corners.len() * CORNER_SIZE, 0x80u32)
     let order = card_room(mut p, Room {}, mesh.order.len() * 4, 0x40u32)
@@ -152,8 +151,6 @@ priv fn solid_ball(mesh: Mesh) -> (V3, f32) {
 }
 
 priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
-    // The iPhone has its own way: `metal_solid.blood`.
-    if std.os.target() is .MacOs { p.solids.plain = p.add_sheet([0xffffffffu32], 1u32, 1u32); p.solids.ready = true; return }
     p.solids.bind_order = vk(p.v, c"vkCmdBindIndexBuffer")
     p.solids.draw = vk(p.v, c"vkCmdDrawIndexed")
     // The scene: 0 its numbers, 1 shadows, 2 lamps, 3 and 4 the sky, 5 shade in corners, 6 metres, 7 distances, 8 the raw shade.
@@ -244,47 +241,50 @@ priv fn solid_programs(mut p: Painter) needs { Card, std.Unsafe } {
     let (layout, pass, shade, far, paint) = (p.solids.layout, p.solids.pass, p.solids.shade_pass, p.solids.far_pass, p.solids.paint_pass)
     for i in 0u64..4 {
         let through = i >= 2
-        p.solids.solid[i] = solid_program(mut p, SOLID_CORNERS, SOLID_DOTS, SOLID_ROWS, SOLID_FIELDS,
+        p.solids.solid[i] = solid_program(mut p, .SolidCorners, .SolidDots, SOLID_ROWS, SOLID_FIELDS,
             SolidPlan { pass, layout, samples: 4, outside: i % 2 == 0, far_test: 6, keep_far: !through, mix: if through { 1u32 } else { 0u32 } })
     }
-    p.solids.solid_cut = solid_program(mut p, SOLID_CORNERS, SOLID_CUT_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass, layout, samples: 4, far_test: 6, keep_far: true })
+    p.solids.solid_cut = solid_program(mut p, .SolidCorners, .SolidCutDots, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass, layout, samples: 4, far_test: 6, keep_far: true })
     for i in 0u64..2 {
-        p.solids.fars[i] = solid_program(mut p, SHADE_CORNERS, [], SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, outside: i == 0, colours: 0, far_test: 6, keep_far: true })
+        p.solids.fars[i] = solid_program(mut p, .ShadeCorners, .Nothing, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, outside: i == 0, colours: 0, far_test: 6, keep_far: true })
     }
-    p.solids.fars_cut = solid_program(mut p, SHADE_CORNERS, CUT_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, colours: 0, far_test: 6, keep_far: true })
-    p.solids.shade = solid_program(mut p, SHADE_CORNERS, [], SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
-    p.solids.shade_cut = solid_program(mut p, SHADE_CORNERS, CUT_DOTS, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
+    p.solids.fars_cut = solid_program(mut p, .ShadeCorners, .CutDots, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, colours: 0, far_test: 6, keep_far: true })
+    p.solids.shade = solid_program(mut p, .ShadeCorners, .Nothing, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
+    p.solids.shade_cut = solid_program(mut p, .ShadeCorners, .CutDots, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
     // What covers a whole image.
-    p.solids.sky = solid_program(mut p, FULL_CORNERS, SKY_DOTS, [], [], SolidPlan { pass, layout, samples: 4, far_test: 6 })
-    p.solids.sky_globe = solid_program(mut p, FULL_CORNERS, SKY_GLOBE_DOTS, [], [], SolidPlan { pass: paint, layout })
-    p.solids.sky_soft_program = solid_program(mut p, FULL_CORNERS, SKY_SOFT_DOTS, [], [], SolidPlan { pass: paint, layout })
+    p.solids.sky = solid_program(mut p, .FullCorners, .SkyDots, [], [], SolidPlan { pass, layout, samples: 4, far_test: 6 })
+    p.solids.sky_globe = solid_program(mut p, .FullCorners, .SkyGlobeDots, [], [], SolidPlan { pass: paint, layout })
+    p.solids.sky_soft_program = solid_program(mut p, .FullCorners, .SkySoftDots, [], [], SolidPlan { pass: paint, layout })
     let (metres_pass, corner_pass) = (p.solids.metres_pass, p.solids.corner_pass)
-    p.solids.metres = solid_program(mut p, FULL_CORNERS, FAR_DOTS, [], [], SolidPlan { pass: metres_pass, layout })
-    p.solids.corner = solid_program(mut p, FULL_CORNERS, CORNER_DOTS, [], [], SolidPlan { pass: corner_pass, layout })
-    p.solids.corner_soft = solid_program(mut p, FULL_CORNERS, CORNER_SOFT_DOTS, [], [], SolidPlan { pass: corner_pass, layout })
+    p.solids.metres = solid_program(mut p, .FullCorners, .FarDots, [], [], SolidPlan { pass: metres_pass, layout })
+    p.solids.corner = solid_program(mut p, .FullCorners, .CornerDots, [], [], SolidPlan { pass: corner_pass, layout })
+    p.solids.corner_soft = solid_program(mut p, .FullCorners, .CornerSoftDots, [], [], SolidPlan { pass: corner_pass, layout })
     let (glow_layout, over, finish_pass) = (p.solids.glow_layout, p.solids.over_pass, p.solids.finish_pass)
-    p.solids.glow_down = solid_program(mut p, FULL_CORNERS, GLOW_DOWN_DOTS, [], [], SolidPlan { pass: paint, layout: glow_layout })
-    p.solids.glow_up = solid_program(mut p, FULL_CORNERS, GLOW_UP_DOTS, [], [], SolidPlan { pass: over, layout: glow_layout, mix: 2 })
-    p.solids.finish = solid_program(mut p, FULL_CORNERS, FINISH_DOTS, [], [], SolidPlan { pass: finish_pass, layout: glow_layout })
-    p.solids.line = solid_program(mut p, LINE_CORNERS, LINE_DOTS, [0u32, 32u32, 1u32], [0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 37u32, 12u32, 2u32, 0u32, 106u32, 16u32, 3u32, 0u32, 100u32, 28u32],
+    p.solids.glow_down = solid_program(mut p, .FullCorners, .GlowDownDots, [], [], SolidPlan { pass: paint, layout: glow_layout })
+    p.solids.glow_up = solid_program(mut p, .FullCorners, .GlowUpDots, [], [], SolidPlan { pass: over, layout: glow_layout, mix: 2 })
+    p.solids.finish = solid_program(mut p, .FullCorners, .FinishDots, [], [], SolidPlan { pass: finish_pass, layout: glow_layout })
+    p.solids.line = solid_program(mut p, .LineCorners, .LineDots, [0u32, 32u32, 1u32], [0u32, 0u32, 106u32, 0u32, 1u32, 0u32, 37u32, 12u32, 2u32, 0u32, 106u32, 16u32, 3u32, 0u32, 100u32, 28u32],
         SolidPlan { pass: finish_pass, layout, strip: true, mix: 1 })
 }
 
 /// The images in the size of the window go with the window's own.
 priv fn solid_forget(mut p: Painter) needs { Card } {
     if p.solids.frames.len() == 0 { return }
-    for f in p.solids.frames { solid_frame_free(p, f) }
-    for f in p.solids.glow_frames { solid_frame_free(p, f) }
-    for f in [p.solids.light_frame, p.solids.far_frame, p.solids.metre_frame, p.solids.corner_raw_frame, p.solids.corner_frame] { solid_frame_free(p, f) }
+    for i in 0..p.solids.frames.len() { let f = p.solids.frames[i]; solid_frame_free(mut p, f) }
+    for i in 0..p.solids.glow_frames.len() { let f = p.solids.glow_frames[i]; solid_frame_free(mut p, f) }
+    for f in [p.solids.light_frame, p.solids.far_frame, p.solids.metre_frame, p.solids.corner_raw_frame, p.solids.corner_frame] { solid_frame_free(mut p, f) }
     for i in p.solids.glows { solid_image_free(p, i) }
     for i in [p.solids.colours, p.solids.depths, p.solids.light, p.solids.metre, p.solids.corner_raw, p.solids.corners] { solid_image_free(p, i) }
-    let _ = Card.c3(vk(p.v, c"vkDestroyDescriptorPool"), p.v.device, p.solids.page_pool, 0)
+    let pool = p.solids.page_pool
+    solid_pool_free(mut p, pool)
     p.solids.frames.clear()
     p.solids.glow_frames.clear()
     p.solids.glows.clear()
     p.solids.glow_sets.clear()
 }
-priv fn solid_frame_free(p: Painter, f: u64) needs { Card } { let _ = Card.c3(vk(p.v, c"vkDestroyFramebuffer"), p.v.device, f, 0) }
+priv fn solid_frame_free(mut p: Painter, f: u64) needs { Card } {
+    match std.os.target() { .MacOs => { p.metal.frames[f - 1] = MetalFrame {} }, _ => { let _ = Card.c3(vk(p.v, c"vkDestroyFramebuffer"), p.v.device, f, 0) } }
+}
 
 /// One image to paint on and read from, and its frame.
 priv fn solid_paper(mut p: Painter, format: u32, pass: u64, w: u32, h: u32) -> (CardImage, u64) needs { Card, std.Unsafe } {
@@ -299,7 +299,7 @@ priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
     let dots = std.num.clamp(s.shadow_dots / 8u32 * 8u32, 256u32, 4096u32)
     if p.solids.shade_dots != dots {
         p.rest()
-        if p.solids.shade_dots != 0u32 { solid_frame_free(p, p.solids.shade_frame); solid_image_free(p, p.solids.shades) }
+        if p.solids.shade_dots != 0u32 { let f = p.solids.shade_frame; solid_frame_free(mut p, f); solid_image_free(p, p.solids.shades) }
         p.solids.shades = solid_image(mut p, FAR_FORMAT, 0x24u32, 1u32, 2u32, dots * 2u32, dots * 5u32 / 2u32)
         p.desk.used = 0
         p.solids.shade_frame = solid_frame(mut p, p.solids.shade_pass, [p.solids.shades.view], dots * 2u32, dots * 5u32 / 2u32)

@@ -65,6 +65,10 @@ pub shareable extern service OsIphone {
     @objc("setCategory:error:") priv fn session_kind(o: Apple, name: Apple, error: u64) -> bool;
     @objc("setActive:error:") priv fn session_on(o: Apple, on: bool, error: u64) -> bool;
 
+    @indirect priv fn play(f: u64, box: u64) -> u64;
+    @indirect priv fn why(f: u64) -> u64;
+    priv fn print(letters: u64) -> i32 = "puts";
+    @c_symbol("games_iphone_body") priv fn on_body() -> std.ffi.CFn<fn(u64) -> u64>;
     @indirect priv fn tell_app(f: u64, with: u64);
     // The page.
     @objc("window") priv fn window_of(o: Apple) -> u64;

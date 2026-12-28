@@ -3,6 +3,7 @@ namespace games
 
 /// An image that the card draws on. `side`: 1 for colours, 2 for distances.
 priv fn solid_image(mut p: Painter, format: u32, use_: u32, samples: u32, side: u32, w: u32, h: u32) -> CardImage needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_solid_image(p, format, use_, samples, w, h) }
     let v = p.v
     p.desk.used = 0
     let out = p.desk.block(8, 0u32)
@@ -39,6 +40,7 @@ priv fn solid_image(mut p: Painter, format: u32, use_: u32, samples: u32, side: 
 
 priv fn solid_image_free(p: Painter, i: CardImage) needs { Card } {
     if i.image == 0 { return }
+    if std.os.target() is .MacOs { metal_free(i.image); return }
     let _ = Card.c3(vk(p.v, c"vkDestroyImageView"), p.v.device, i.view, 0)
     let _ = Card.c3(vk(p.v, c"vkDestroyImage"), p.v.device, i.image, 0)
     let _ = Card.c3(vk(p.v, c"vkFreeMemory"), p.v.device, i.memory, 0)
@@ -46,6 +48,7 @@ priv fn solid_image_free(p: Painter, i: CardImage) needs { Card } {
 
 /// A pass with `images` (nine numbers each), its one part, and what has to be done before and after (seven numbers each).
 priv fn solid_pass(mut p: Painter, images: [u32], part: u64, waits: [u32]) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_solid_pass(mut p, images, part) }
     let order = p.desk.block(64, 38u32)
     put(order + 20, (images.len() / 9).to_u32())
     put_long(order + 24, p.desk.numbers(images))
@@ -59,6 +62,7 @@ priv fn solid_pass(mut p: Painter, images: [u32], part: u64, waits: [u32]) -> u6
 }
 
 priv fn solid_frame(mut p: Painter, pass: u64, views: [u64], w: u32, h: u32) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_solid_frame(mut p, views) }
     let list = p.desk.block(views.len() * 8, 0u32)
     for i in 0..views.len() { put_long(list + i * 8, views[i]) }
     let frame = p.desk.block(64, 37u32)
@@ -108,18 +112,20 @@ priv fn solid_shader(mut p: Painter, code: [u32]) -> u64 needs { Card, std.Unsaf
 const SOLID_ROWS: [u32; 6] = [0, 36, 0, 1, 48, 1]
 const SOLID_FIELDS: [u32; 36] = [0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 1, 106, 0, 4, 1, 37, 12, 5, 1, 109, 16, 6, 1, 106, 32, 7, 1, 37, 44, 11, 0, 37, 32]
 
-/// A program for the card. `dots` may be empty when only distances are kept. `rows` has three numbers for each buffer, `fields` four for each input.
-priv fn solid_program(mut p: Painter, corners: [u32], dots: [u32], rows: [u32], fields: [u32], how: SolidPlan) -> u64 needs { Card, std.Unsafe } {
+/// A program for the card. `dots` is `.Nothing` when only distances are kept. `rows` has three numbers for each buffer, `fields` four for each input.
+priv fn solid_program(mut p: Painter, corners: Shader, dots: Shader, rows: [u32], fields: [u32], how: SolidPlan) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_solid_program(mut p, corners, dots, rows, fields, how) }
+    let two = if dots is .Nothing { false } else { true }
     let v = p.v
     p.desk.used = 0
     let stages = p.desk.block(96, 18u32)
     put(stages + 20, 1u32)
-    put_long(stages + 24, solid_shader(mut p, corners))
+    put_long(stages + 24, shader_vulkan(mut p, corners))
     put_long(stages + 32, c"main".as_ptr())
-    if dots.len() > 0 {
+    if two {
         put(stages + 48, 18u32)
         put(stages + 68, 16u32)
-        put_long(stages + 72, solid_shader(mut p, dots))
+        put_long(stages + 72, shader_vulkan(mut p, dots))
         put_long(stages + 80, c"main".as_ptr())
     }
     let input = p.desk.block(48, 19u32)
@@ -158,7 +164,7 @@ priv fn solid_program(mut p: Painter, corners: [u32], dots: [u32], rows: [u32], 
     put(dynamic + 20, 2u32)
     put_long(dynamic + 24, later)
     let order = p.desk.block(144, 28u32)
-    put(order + 20, if dots.len() > 0 { 2u32 } else { 1u32 })
+    put(order + 20, if two { 2u32 } else { 1u32 })
     put_long(order + 24, stages)
     put_long(order + 32, input)
     put_long(order + 40, shape)
@@ -191,6 +197,7 @@ priv fn solid_paint_pass(mut p: Painter, format: u32, load: u32, shown: bool) ->
 
 /// Begins a pass on the whole of a frame, and draws on all of it. `clear` lies on the desk, 16 bytes for each of `clears` images, or is 0.
 priv fn solid_pass_begin(mut p: Painter, orders: u64, pass: u64, frame: u64, w: u32, h: u32, clear: u64, clears: u32) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { metal_pass_begin(mut p, orders, pass, frame, clear); return }
     let b = p.desk.block(64, 43u32)
     put_long(b + 16, pass)
     put_long(b + 24, frame)
@@ -202,6 +209,7 @@ priv fn solid_pass_begin(mut p: Painter, orders: u64, pass: u64, frame: u64, w: 
     solid_window_part(mut p, orders, 0u32, 0u32, w, h)
 }
 priv fn solid_window_part(mut p: Painter, orders: u64, x: u32, y: u32, w: u32, h: u32) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { metal_window_part(p, x, y, w, h); return }
     let view = p.desk.block(24, 0u32)
     put_float(view, x.to_f32())
     put_float(view + 4, y.to_f32())
@@ -213,26 +221,31 @@ priv fn solid_window_part(mut p: Painter, orders: u64, x: u32, y: u32, w: u32, h
     let _ = Card.c4(p.v.cut, orders, 0, 1, cut)
 }
 /// Set 0 is the dress of a surface, set 1 the scene.
-priv fn solid_bind(mut p: Painter, orders: u64, n: u64, set: u64) needs { Card, std.Unsafe } {
-    let at = p.desk.long(set)
-    let _ = Card.c8(p.v.bind_set, orders, 0, p.solids.layout, n, 1, at, 0, 0)
-}
+priv fn solid_bind(mut p: Painter, orders: u64, n: u64, set: u64) needs { Card, std.Unsafe } { let layout = p.solids.layout; card_set(mut p, orders, layout, n, set) }
 
 /// Room for `count` sets with `images` pictures each. `more` has two numbers for each other kind.
 priv fn solid_pool(mut p: Painter, count: u32, images: u32, more: [u32]) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_solid_pool(mut p) }
     p.desk.used = 0
     let sizes = p.desk.block(64, 1u32)
     put(sizes + 4, count * images)
-    for i in 0..more.len() { put(sizes + 8 + i * 4, more[i]) }
+    // Each kind that is named has to be wanted at least once.
+    let first: u64 = if images == 0u32 { 0 } else { 8 }
+    for i in 0..more.len() { put(sizes + first + i * 4, more[i]) }
     let order = p.desk.block(40, 33u32)
     put(order + 20, count)
-    put(order + 24, 1u32 + (more.len() / 2).to_u32())
+    put(order + 24, (more.len() / 2 + first / 8).to_u32())
     put_long(order + 32, sizes)
     let out = p.desk.block(8, 0u32)
     good(Card.c4(vk(p.v, c"vkCreateDescriptorPool"), p.v.device, order, 0, out))
     get_long(out)
 }
+/// Gives a pool back with all its sets.
+priv fn solid_pool_free(mut p: Painter, pool: u64) needs { Card } {
+    match std.os.target() { .MacOs => metal_solid_pool_free(mut p, pool), _ => { let _ = Card.c3(vk(p.v, c"vkDestroyDescriptorPool"), p.v.device, pool, 0) } }
+}
 priv fn solid_set(mut p: Painter, pool: u64, layout: u64) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_solid_set(mut p, pool) }
     let layouts = p.desk.long(layout)
     let order = p.desk.block(40, 34u32)
     put_long(order + 16, pool)
@@ -244,6 +257,7 @@ priv fn solid_set(mut p: Painter, pool: u64, layout: u64) -> u64 needs { Card, s
 }
 /// Names an image in a set. `how`: 5 for colours, 4 for distances that are also being tested against.
 priv fn solid_name_image(mut p: Painter, set: u64, n: u32, reads: u64, view: u64, how: u32 = 5) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { metal_solid_name_image(mut p, set, n, reads, view); return }
     let used = p.desk.used
     let image = p.desk.block(24, 0u32)
     put_long(image, reads)
@@ -253,6 +267,7 @@ priv fn solid_name_image(mut p: Painter, set: u64, n: u32, reads: u64, view: u64
     p.desk.used = used
 }
 priv fn solid_name(mut p: Painter, set: u64, n: u32, kind: u32, image: u64, block: u64) needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { if block != 0 { metal_solid_name(mut p, set, n, get_long(block)) }; return }
     let write = p.desk.block(64, 35u32)
     put_long(write + 16, set)
     put(write + 24, n)
@@ -264,6 +279,7 @@ priv fn solid_name(mut p: Painter, set: u64, n: u32, kind: u32, image: u64, bloc
 }
 /// The names a program can be given: four numbers for each, its place, kind, count and who reads it (1 corners, 16 dots).
 priv fn solid_names(mut p: Painter, all: [u32]) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return 1 }
     p.desk.used = 0
     let parts = p.desk.block(all.len() / 4 * 24, 0u32)
     for i in 0..all.len() / 4 { for k in 0u64..4 { put(parts + i * 24 + k * 4, all[i * 4 + k]) } }
@@ -276,6 +292,7 @@ priv fn solid_names(mut p: Painter, all: [u32]) -> u64 needs { Card, std.Unsafe 
 }
 /// Which names and which numbers (three each: who reads them, from where, how many bytes) a program is given.
 priv fn solid_layout(mut p: Painter, names: [u64], numbers: [u32]) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return 1 }
     p.desk.used = 0
     let all = p.desk.block(names.len() * 8, 0u32)
     for i in 0..names.len() { put_long(all + i * 8, names[i]) }
@@ -290,6 +307,7 @@ priv fn solid_layout(mut p: Painter, names: [u64], numbers: [u32]) -> u64 needs 
 }
 /// How images are read. `soft` between dots, `round_` begins again at the left when it ends at the right (and `down` at the top), `near` answers whether something is nearer.
 priv fn solid_reads(mut p: Painter, soft: bool, round_: bool, down: bool, near: bool) -> u64 needs { Card, std.Unsafe } {
+    if std.os.target() is .MacOs { return metal_sampler(p.metal.device, soft, if round_ { 0u32 } else { 2u32 }, if down { 0u32 } else { 2u32 }, !near, near, false) }
     p.desk.used = 0
     let order = p.desk.block(80, 31u32)
     let s: u32 = if soft { 1 } else { 0 }

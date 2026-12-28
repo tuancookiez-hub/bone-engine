@@ -1,0 +1,94 @@
+/// Linux: game pads, read from `/dev/input/js0` to `js3`, and sound through ALSA, which PipeWire and PulseAudio answer too.
+namespace games
+
+/// In `note`, for each pad 64 bytes: the open file plus one, its buttons, and eight axes.
+const LINUX_PADS: u64 = 4096
+
+priv fn linux_pads(mut g: Game) needs { OsLinux, std.Unsafe } {
+    let look = g.time >= g.os.pads_next
+    if look { g.os.pads_next = g.time + 1.0 }
+    for n in 0u64..4 {
+        let at = g.os.note + LINUX_PADS + n * 64
+        if get(at) == 0u32 {
+            if !look { g.pads[n] = Pad { before: g.pads[n].now }; continue }
+            // 0x800: without waiting.
+            let file = OsLinux.pad_open(phone_text("/dev/input/js$n").view_of(), 0x800i32)
+            if file < 0i32 { g.pads[n] = Pad { before: g.pads[n].now }; continue }
+            for i in 0u64..16 { put(at + i * 4, 0u32) }
+            // Triggers rest at their lowest.
+            for i in [2u64, 5] { put(at + 8 + i * 4, (-32767i32).to_u32()) }
+            put(at, file.to_u32() + 1u32)
+        }
+        let file = (get(at) - 1u32).to_i32()
+        let event = g.os.note + LINUX_EVENT
+        let gone = false
+        loop {
+            let n = OsLinux.pad_read(file, event, 8)
+            if n != 8i64 { break }
+            let (value, kind) = ((get(event + 4) & 0xffffu32).to_u16().to_i16().to_i32(), get(event + 4) >> 16u32)
+            let part = kind >> 8u32
+            if kind & 1u32 != 0u32 && part < 32u32 { put(at + 4, if value != 0i32 { get(at + 4) | (1u32 << part) } else { get(at + 4) & ~(1u32 << part) }) }
+            if kind & 2u32 != 0u32 && part < 8u32 { std.ffi.MutPtr.from_raw<i32>(at + 8 + part.to_u64() * 4).write(value) }
+        }
+        // Pulled out: the file is no longer there to be opened.
+        if look && OsLinux.there(phone_text("/dev/input/js$n").view_of(), 4i32) != 0i32 { gone = true }
+        if gone { let _ = OsLinux.pad_close(file); put(at, 0u32); g.pads[n] = Pad { before: g.pads[n].now }; continue }
+        if !g.os.listens { g.pads[n] = pad_silent(g.pads[n]); continue }
+        let (all, buttons): (u32, u32) = (get(at + 4), 0)
+        for b in [(0u32, PAD_A), (1u32, PAD_B), (2u32, PAD_X), (3u32, PAD_Y), (4u32, PAD_SHOULDER_LEFT), (5u32, PAD_SHOULDER_RIGHT), (6u32, PAD_BACK), (7u32, PAD_START), (9u32, PAD_STICK_LEFT), (10u32, PAD_STICK_RIGHT)] {
+            if all & (1u32 << b.0) != 0u32 { buttons = buttons | b.1 }
+        }
+        let axis: [i32; 8] = [0; 8]
+        for i in 0u64..8 { axis[i] = get_int(at + 8 + i * 4) }
+        if axis[6] < -16000i32 { buttons = buttons | PAD_LEFT }
+        if axis[6] > 16000i32 { buttons = buttons | PAD_RIGHT }
+        if axis[7] < -16000i32 { buttons = buttons | PAD_UP }
+        if axis[7] > 16000i32 { buttons = buttons | PAD_DOWN }
+        // Here down is more than 0.
+        g.pads[n] = system_pad(g.pads[n], buttons, (((axis[2] + 32767i32) / 257i32).to_u32(), ((axis[5] + 32767i32) / 257i32).to_u32()), (axis[0], -axis[1]), (axis[3], -axis[4]))
+    }
+}
+
+priv fn linux_audio(name: std.ffi.CStr) -> u64 needs { OsLinux } { OsLinux.find_in(OsLinux.library(c"libasound.so.2", 2i32), name) }
+
+/// Pieces of 512 samples, written without waiting, as on the phones. `room` is how many the line holds.
+priv fn linux_sound(mut s: PhoneSound, mut m: Mixer) needs { OsLinux } {
+    let now = std.perf.now_ns()
+    let depth = phone_depth(mut s, now).to_i64()
+    if s.line == 0 {
+        if now < s.ask { return }
+        s.ask = now + 1000000000
+        linux_sound_open(mut s)
+        if s.line == 0 { return }
+    }
+    let free = OsLinux.sound_ask(linux_audio(c"snd_pcm_avail_update"), s.line)
+    if free < 0i64 {
+        // It ran dry, or the computer slept.
+        if OsLinux.sound_again(linux_audio(c"snd_pcm_recover"), s.line, free.to_i32(), 1i32) < 0i32 { linux_sound_end(mut s); return }
+        free = s.room.to_i64()
+    }
+    let waits = s.room.to_i64() - free
+    let write = linux_audio(c"snd_pcm_writei")
+    while waits + PHONE_PIECE.to_i64() <= depth {
+        m.mix(PHONE_PIECE)
+        if OsLinux.sound_write(write, s.line, m.out.view_of(), PHONE_PIECE) < 0i64 { return }
+        waits += PHONE_PIECE.to_i64()
+    }
+}
+priv fn linux_sound_open(mut s: PhoneSound) needs { OsLinux } {
+    if OsLinux.library(c"libasound.so.2", 2i32) == 0 { return }
+    let line: u64 = 0
+    if OsLinux.sound_open(linux_audio(c"snd_pcm_open"), mut line, c"default", 0i32, 1i32) < 0i32 { return }
+    s.line = line
+    // Whole numbers of 16 bits, two sides, side by side, a sixth of a second at most.
+    let _ = OsLinux.x7(linux_audio(c"snd_pcm_set_params"), line, 2, 3, 2, SOUND_RATE.to_u64(), 1, 171000)
+    let free = OsLinux.sound_ask(linux_audio(c"snd_pcm_avail_update"), line)
+    if free < PHONE_PIECE.to_i64() { linux_sound_end(mut s); return }
+    s.room = free.to_u64()
+}
+priv fn linux_sound_end(mut s: PhoneSound) needs { OsLinux } {
+    if s.line != 0 { let _ = OsLinux.x1(linux_audio(c"snd_pcm_close"), s.line) }
+    s.line = 0
+    s.room = 0
+    s.fed = 0
+}

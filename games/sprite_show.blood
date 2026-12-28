@@ -4,7 +4,7 @@ namespace games
 /// Draws all pictures, one go for each run, and shows them. They are placed on a page of `wide` by `high`, fitted into the window. With `keep` the
 /// finished image also comes back as dots, for checking. None when there was nothing to draw on.
 pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
-    match std.os.target() { .MacOs => metal_show(mut p, pictures, runs, views, space, wide, high, back), _ => card_show(mut p, pictures, runs, views, space, wide, high, back, keep) }
+    match std.os.target() { .MacOs => metal_show(mut p, pictures, runs, views, space, wide, high, back, keep), _ => card_show(mut p, pictures, runs, views, space, wide, high, back, keep) }
 }
 priv fn card_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
     // A phone took the window away.

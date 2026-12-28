@@ -124,7 +124,9 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
     let os = os_open(title, w, h, waits)
     let painter = Painter.open(os.window, os.module, waits)
     let now = std.perf.now_ns()
-    Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter, os, began: now, last: now }
+    let g = Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter, os, began: now, last: now }
+    if on_phone() { g.looks(.Phone) }
+    g
 }
 
 /// Reads what happened, and starts the next picture. False once the window is closed.

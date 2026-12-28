@@ -1,0 +1,144 @@
+/// What 3D asks the card to make, in Metal: the functions of `solid_make.blood` come here on Apple's systems. Metal has no passes, frames and sets of its
+/// own kind, so they are kept as records, and a handle is the place in its list plus one. Numbers for formats are those of Vulkan and are translated here.
+namespace games
+
+/// The images of a pass: which one takes the colours, the four samples put together, and the distances. 9 is none. For each image its format and how it begins.
+@derive(Copy)
+struct MetalPass { colour: u64 = 9, whole: u64 = 9, far: u64 = 9, formats: [u32; 3] = [0, 0, 0], begins: [u32; 3] = [0, 0, 0], keeps: [u32; 3] = [0, 0, 0] }
+@derive(Copy)
+struct MetalFrame { used: bool = false, images: [u64; 3] = [0, 0, 0] }
+/// Up to nine things for the programs: an image with how it is read, or a buffer.
+@derive(Copy)
+struct MetalSet { pool: u64 = 0, images: [u64; 9] = [0; 9], reads: [u64; 9] = [0; 9], buffers: [u64; 9] = [0; 9] }
+@derive(Copy)
+struct MetalProgram { state: u64, fars: u64, outside: bool, off: bool, strip: bool }
+
+/// Where the rows of memory for corners begin, and the few numbers of `push_constant`.
+const METAL_ROWS: u64 = 26
+const METAL_PUSH: u64 = 30
+
+/// The first number of a set of the shaders, as in shaders/build_metal.py.
+priv fn metal_slot(n: u64) -> u64 { if n == 0 { 0 } else if n == 1 { 4 } else { 13 } }
+
+priv fn metal_pixels(format: u32) -> u64 {
+    match format { 37u32 => 70, 44u32 => 80, 83u32 => 65, 97u32 => 115, 100u32 => 55, 126u32 => 252, _ => { assert false; 0 } }
+}
+priv fn metal_field(format: u32) -> u64 {
+    match format { 37u32 => 9, 91u32 => 21, 95u32 => 15, 98u32 => 36, 100u32 => 28, 103u32 => 29, 106u32 => 30, 109u32 => 31, _ => { assert false; 0 } }
+}
+
+priv fn metal_solid_image(p: Painter, format: u32, use_: u32, samples: u32, w: u32, h: u32) -> CardImage needs { Card } {
+    let how: u64 = if use_ & 4u32 != 0u32 { 5 } else { 4 }
+    // What is only needed within one pass has no memory at all on Apple's own cards.
+    let image = metal_image(p.metal.device, metal_pixels(format), w, h, samples.to_u64(), how, 1u32, if use_ & 0x40u32 != 0u32 && p.metal.tiles { 3 } else { 2 })
+    CardImage { image, memory: 0, view: image }
+}
+
+/// Reads the same blocks that Vulkan is given: `part` says which of `images` is for what.
+priv fn metal_solid_pass(mut p: Painter, images: [u32], part: u64) -> u64 needs { std.Unsafe } {
+    let m = MetalPass {}
+    for i in 0..images.len() / 9 { m.formats[i] = images[i * 9 + 1]; m.begins[i] = images[i * 9 + 3]; m.keeps[i] = images[i * 9 + 4] }
+    if get_long(part + 32) != 0 { m.colour = get(get_long(part + 32)).to_u64() }
+    if get_long(part + 40) != 0 { m.whole = get(get_long(part + 40)).to_u64() }
+    if get_long(part + 48) != 0 { m.far = get(get_long(part + 48)).to_u64() }
+    p.metal.passes.push(m)
+    p.metal.passes.len()
+}
+
+priv fn metal_solid_frame(mut p: Painter, views: [u64]) -> u64 {
+    let f = MetalFrame { used: true }
+    for i in 0..views.len() { f.images[i] = views[i] }
+    for n in 0..p.metal.frames.len() { if !p.metal.frames[n].used { p.metal.frames[n] = f; return n + 1 } }
+    p.metal.frames.push(f)
+    p.metal.frames.len()
+}
+
+priv fn metal_solid_program(mut p: Painter, corners: Shader, dots: Shader, rows: [u32], fields: [u32], how: SolidPlan) -> u64 needs { Card, std.Unsafe } {
+    let pool = Card.metal_pool()
+    let device = p.metal.device
+    let pass = p.metal.passes[how.pass - 1]
+    let d = Card.metal_new(Card.metal_class(c"MTLRenderPipelineDescriptor"))
+    let v = metal_shader(device, shader_metal(corners))
+    Card.metal_set_corners(d, v)
+    metal_free(v.raw)
+    if dots is .Nothing {} else {
+        let f = metal_shader(device, shader_metal(dots))
+        Card.metal_set_dots(d, f)
+        metal_free(f.raw)
+    }
+    if rows.len() > 0 {
+        let (list, all): (Vec<(u64, u64, u64)>, Vec<(u64, u64, u64)>) = ([], [])
+        // Shaders of shadows leave numbers out, so each field goes to the place that it names.
+        for i in 0..fields.len() / 4 {
+            assert fields[i * 4].to_u64() == i
+            list.push((metal_field(fields[i * 4 + 2]), fields[i * 4 + 3].to_u64(), METAL_ROWS + fields[i * 4 + 1].to_u64()))
+        }
+        for i in 0..rows.len() / 3 { all.push((METAL_ROWS + rows[i * 3].to_u64(), rows[i * 3 + 1].to_u64(), if rows[i * 3 + 2] == 1u32 { 2 } else { 1 })) }
+        let inputs = metal_fields(list.view_of(), all.view_of())
+        Card.metal_set_fields(d, inputs)
+        metal_free(inputs.raw)
+    }
+    if pass.colour < 9 {
+        let colour = Card.metal_at(Card.metal_colours(d), 0)
+        Card.metal_set_pixels(colour, metal_pixels(pass.formats[pass.colour]))
+        if how.mix > 0u32 { metal_mixes(colour, if how.mix == 1u32 { 5 } else { 1 }) }
+    }
+    if pass.far < 9 { Card.metal_set_far_pixels(d, METAL_FAR) }
+    Card.metal_set_samples(d, how.samples.to_u64())
+    let state = metal_state(device, d)
+    let f = Card.metal_new(Card.metal_class(c"MTLDepthStencilDescriptor"))
+    Card.metal_set_nearer(f, how.far_test.to_u64())
+    Card.metal_set_far_write(f, how.keep_far)
+    let fars = Card.metal_far_state(Apple { raw: device }, f)
+    metal_free(f.raw)
+    Card.metal_pool_end(pool)
+    p.metal.programs.push(MetalProgram { state, fars, outside: how.outside, off: how.off, strip: how.strip })
+    p.metal.programs.len()
+}
+
+priv fn metal_solid_pool(mut p: Painter) -> u64 { p.metal.pools += 1; p.metal.pools }
+priv fn metal_solid_pool_free(mut p: Painter, pool: u64) { for i in 0..p.metal.sets.len() { if p.metal.sets[i].pool == pool { p.metal.sets[i] = MetalSet {} } } }
+priv fn metal_solid_set(mut p: Painter, pool: u64) -> u64 {
+    for i in 0..p.metal.sets.len() { if p.metal.sets[i].pool == 0 { p.metal.sets[i].pool = pool; return i + 1 } }
+    p.metal.sets.push(MetalSet { pool })
+    p.metal.sets.len()
+}
+priv fn metal_solid_name_image(mut p: Painter, set: u64, n: u32, reads: u64, view: u64) {
+    let s = p.metal.sets[set - 1]
+    s.images[n.to_u64()] = view
+    s.reads[n.to_u64()] = reads
+    p.metal.sets[set - 1] = s
+}
+priv fn metal_solid_name(mut p: Painter, set: u64, n: u32, buffer: u64) { let s = p.metal.sets[set - 1]; s.buffers[n.to_u64()] = buffer; p.metal.sets[set - 1] = s }
+
+/// How images are read. `across` and `down`: 0 again, 1 mirrored, 2 stays, as Vulkan counts. `sharp`: finer from the side.
+priv fn metal_sampler(device: u64, soft: bool, across: u32, down: u32, steps: bool, near: bool, sharp: bool) -> u64 needs { Card } {
+    let d = Card.metal_new(Card.metal_class(c"MTLSamplerDescriptor"))
+    let how: u64 = if soft { 1 } else { 0 }
+    Card.metal_set_small(d, if steps { 1 } else { how })
+    Card.metal_set_large(d, how)
+    if steps { Card.metal_set_steps(d, 2) }
+    if sharp { Card.metal_set_sharp(d, 8) }
+    Card.metal_set_across(d, metal_edge(across))
+    Card.metal_set_down(d, metal_edge(down))
+    if near { Card.metal_set_compare(d, 3) }
+    let s = Card.metal_sampler(Apple { raw: device }, d)
+    metal_free(d.raw)
+    s
+}
+priv fn metal_edge(e: u32) -> u64 { match e { 0u32 => 2, 1u32 => 3, _ => 0 } }
+
+/// Everything of 3D goes back.
+priv fn metal_solid_end(mut p: Painter) needs { Card } {
+    if !p.solids.ready { return }
+    solid_forget(mut p)
+    for m in p.solids.models { metal_free(m.corners.buffer); metal_free(m.order.buffer) }
+    for m in p.solids.skins.shapes { for r in [m.corners, m.order, m.holds] { metal_free(r.buffer) } }
+    for t in p.solids.turns { for r in [t.scene, t.lamps, t.things, t.lines, t.flecks] { metal_free(r.buffer) } }
+    for t in p.solids.skins.turns { for r in [t.bones, t.things, t.firsts] { metal_free(r.buffer) } }
+    for i in [p.solids.sky_sharp, p.solids.sky_soft, p.solids.shades] { metal_free(i.image) }
+    for o in [p.solids.near_reads, p.solids.globe_reads, p.solids.dress_reads] { metal_free(o) }
+    for r in p.surfaces.reads { metal_free(r.1) }
+    for o in p.metal.programs { metal_free(o.state); metal_free(o.fars) }
+    p.solids = SpaceCard {}
+}

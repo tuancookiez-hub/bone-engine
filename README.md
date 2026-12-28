@@ -1,9 +1,10 @@
 # Bone Engine
 
-**A 2D and 3D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to Windows and to the graphics
+**A 2D and 3D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to the system and to the graphics
 card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
-Early work. It runs on Windows with a Vulkan graphics card. Phones, inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) screen, compile for Android and the iPhone but have not run on one yet: see [phone/README.md](phone/README.md).
+Early work. Windows is where it is made and tried most. Mac and Linux run too, and Android and the iPhone in an emulator and a simulator, not yet on a real phone, also as a view inside a
+[Bone Native](https://github.com/tuancookiez-hub/bone-native) app: see [phone/README.md](phone/README.md).
 
 ## A whole game
 
@@ -138,6 +139,13 @@ Each file has a sample on top.
 | Physics in 3D: bodies, ground from a mesh, rays; joints, cars, rag dolls; a character that walks | `hull`, `hull_shape`, `hull_ground`, `hull_ask`, `hull_joint`, `hull_walk` |
 | Sparks, smoke and rain, fewer when the PC is too slow | `particles` |
 | Buttons, saved progress | `button`, `save` |
+| Finding ways on tile maps and in 3D, crowds that keep apart, doors that shut | `path`, `path_map`, `path_crowd` and the files beside them |
+| Walk and run mixed, legs and arms apart, looking and reaching, faces, footsteps | `skin_move`, `skin_reach` |
+| A car, water that carries, rag dolls | `hull_car`, `hull_water`, `skin_doll` |
+| How a figure decides: moods, and plans as data | `mood`, `plan` |
+| Playing together over a network | `net` and the files beside it |
+| One game in several languages | `words` |
+| Which system this is, and how much a weak one draws | `system`, `phone_looks` |
 | Scenes from the editor: loading, showing, changing, bodies | `scene_level`, `scene_play`, `scene` |
 | In scenes: sky and light, animations, particles, sounds, joints, walkers | `scene_world`, `scene_move`, `scene_stuff`, `scene_sound`, `scene_joint`, `scene_walk` |
 | Panels, fields, sliders, lists, menus, colours for tools | `scene_ui` and the files beside it |
@@ -146,7 +154,7 @@ Each file has a sample on top.
 ## Speed
 
 A horde that chases the player, pushes itself apart, is shot at and leaves sparks, with the same rules in both engines. Pictures a second on one PC (RTX 3070, 12 threads),
-28 December 2026, median of 3 rounds in turns, while other programs also used the PC.
+28 December 2026, median of 3 rounds in turns, while other programs also used the PC. The engine has grown since, and was not measured again.
 
 | Enemies | Ours, with entities | Bevy 0.20.1 |
 |---|---|---|
@@ -159,17 +167,16 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 
 ## Not yet
 
-- Phones compile, for Android and the iPhone, and nobody has seen a game run on one. The iPhone draws 3D the plain way so far: no sky, glow, bones or see-through things.
-- Mac and Linux. Other graphics cards than the one above were not tried.
-- 3D: things mirrored in each other, light that bounces, decals, faces that change their shape (morph targets), one animation for the legs and another for the arms.
-- Physics runs on one core, and a body is one shape, not several.
-- Finding ways around walls, and playing over a network.
+- A real phone. Sound was never listened to on any system but by its numbers, and game pads were not tried.
+- 3D: things mirrored in each other, light that bounces, decals, shafts of light.
+- Network: nothing is encrypted, only plain IPv4 addresses, no finding of games. Two programs on one computer played together, two computers not yet.
+- Models: files packed with Draco or meshopt, more than four bones for a corner.
 - Sound: Opus. Text: a dictionary for Thai, the spelling rules of Khmer, Burmese and Tibetan.
-- Most of it was tried by tests, made-up clicks and pictures that programs take of themselves. Few hands have played with it, and few ears have heard it.
+- Most of it was tried by tests, made-up clicks and pictures that programs take of themselves. Few hands have played with it.
 
 ## Build
 
-Blood 0.0.25, with a Vulkan driver:
+Blood 0.0.25. Windows and Linux need a Vulkan driver, a Mac has Metal:
 
     blood build example_hello.main --release -o hello.exe
     blood test

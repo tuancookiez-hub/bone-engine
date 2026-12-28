@@ -1,4 +1,4 @@
-/// Where Vulkan comes from and what it draws into, on Windows and on Android. A phone takes the window away when the game goes out of sight and gives
+/// Where Vulkan comes from and what it draws into, on Windows, Linux and Android. A phone takes the window away when the game goes out of sight and gives
 /// another one later; everything else on the card stays.
 namespace games
 
@@ -6,7 +6,10 @@ namespace games
 priv fn card_door() -> u64 needs { Card } {
     match std.os.target() {
         .Windows => card_door_windows()
-        .Linux => Card.find_in_on_phone(Card.library_on_phone(c"libvulkan.so", 2i32), c"vkGetInstanceProcAddr")
+        .Linux => {
+            let library = Card.library_on_phone(if PHONE_APP { c"libvulkan.so" } else { c"libvulkan.so.1" }, 2i32)
+            if library == 0 { 0 } else { Card.find_in_on_phone(library, c"vkGetInstanceProcAddr") }
+        }
         _ => 0
     }
 }
@@ -23,6 +26,11 @@ priv fn card_surface(mut d: Desk, v: Vk, window: u64, module: u64) -> u64 needs 
         put_long(look + 24, module)
         put_long(look + 32, window)
         good(Card.c4(vk(v, c"vkCreateWin32SurfaceKHR"), v.instance, look, 0, out))
+    } else if system() == .Linux {
+        let look = d.block(40, 1000004000u32)
+        put_long(look + 24, module)
+        put_long(look + 32, window)
+        good(Card.c4(vk(v, c"vkCreateXlibSurfaceKHR"), v.instance, look, 0, out))
     } else {
         let look = d.block(32, 1000008000u32)
         put_long(look + 24, window)
@@ -33,9 +41,13 @@ priv fn card_surface(mut d: Desk, v: Vk, window: u64, module: u64) -> u64 needs 
 
 /// Whether the window got another size without Vulkan saying so, as when a phone is turned.
 priv fn card_other_size(p: Painter) -> bool needs { Card } {
-    if std.os.target() is .Linux {
+    // Asked this way the linker on Windows never sees what only phones have.
+    if std.os.target() is .Windows { return false }
+    if system() == .Android {
         if p.pages.chain == 0 { return false }
-        return Card.window_wide(p.window).to_u32() != p.pages.w || Card.window_high(p.window).to_u32() != p.pages.h
+        let own = Card.library_on_phone(c"libandroid.so", 2i32)
+        let (w, h) = (Card.c1(Card.find_in_on_phone(own, c"ANativeWindow_getWidth"), p.window), Card.c1(Card.find_in_on_phone(own, c"ANativeWindow_getHeight"), p.window))
+        return w.to_u32() != p.pages.w || h.to_u32() != p.pages.h
     }
     false
 }

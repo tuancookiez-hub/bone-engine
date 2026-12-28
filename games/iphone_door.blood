@@ -43,17 +43,36 @@ priv fn iphone_remember(box: u64) needs { OsIphone, std.Unsafe } {
 }
 
 /// Starts the thread that runs a game.
-pub fn iphone_run(box: u64, play: u64) -> bool needs { OsIphone, std.Unsafe } {
+pub fn iphone_run(box: u64, play: u64) -> bool needs { Os, std.Unsafe } {
     iphone_remember(box)
+    let b = phone_take(box)
+    b.play = play
+    phone_put(box, move b)
     let how = OsIphone.room(1, 256)
     let _ = OsIphone.thread_how(how)
     let _ = OsIphone.thread_stack(how, 8388608)
     // 2: nobody waits for its end.
     let _ = OsIphone.thread_free(how, 2i32)
     let thread: u64 = 0
-    let ok = OsIphone.thread_begin(mut thread, how, play, box) == 0i32
+    let ok = OsIphone.thread_begin(mut thread, how, OsIphone.on_body().raw(), box) == 0i32
     OsIphone.give_back(how)
     ok
+}
+
+/// The game's thread. When the game stops on a fault, the reason is written out.
+@c_fn("games_iphone_body") @target(os = "macos")
+pub fn iphone_on_body(box: u64) -> u64 {
+    provide { std.Unsafe } { provide { Os } {
+        let b = phone_take(box)
+        let play = b.play
+        phone_put(box, move b)
+        if OsIphone.play(play, box) == 0 {
+            let why = OsIphone.constant(-2i64, c"blood_last_trap_msg")
+            if why != 0 { let _ = OsIphone.print(OsIphone.why(why)) }
+            phone_ended(box)
+        }
+    } }
+    0
 }
 
 /// A view that a game draws into, as an address of a UIView that belongs to the caller. On the phone's main thread.

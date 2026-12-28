@@ -140,8 +140,6 @@ struct SkinCard {
 
 /// Brings a part to the card and gives its number.
 priv fn skin_shape(mut p: Painter, part: ModelPart, paint: Paint) -> u64 needs { Card, std.Unsafe } {
-    // Figures with bones are not drawn on the iPhone yet.
-    if std.os.target() is .MacOs { return 0 }
     if !p.solids.ready { solid_begin(mut p) }
     if !p.solids.skins.ready { skin_begin(mut p) }
     let corners = card_room(mut p, Room {}, part.mesh.corners.len() * CORNER_SIZE, 0x80u32)
@@ -171,7 +169,6 @@ const SKIN_FIELDS: [u32; 52] = [
 ]
 
 priv fn skin_begin(mut p: Painter) needs { Card, std.Unsafe } {
-    let v = p.v
     // One long list of matrices for the corners' program. The rest is as for all things, so what was bound for them stays.
     p.solids.skins.bones_layout = solid_names(mut p, [0u32, 7u32, 1u32, 1u32])
     let names = [p.solids.dress_names, p.solids.scene_names, p.solids.skins.bones_layout]
@@ -182,23 +179,15 @@ priv fn skin_begin(mut p: Painter) needs { Card, std.Unsafe } {
     let fars = SolidPlan { pass: far, layout, samples: 4, outside: true, colours: 0, far_test: 6, keep_far: true }
     let light = SolidPlan { pass, layout, samples: 4, outside: true, far_test: 6, keep_far: true }
     let glass = SolidPlan { keep_far: false, mix: 1, ..light }
-    p.solids.skins.programs[0] = solid_program(mut p, SKIN_SHADE_CORNERS, [], SKIN_ROWS, SKIN_FIELDS, shades)
-    p.solids.skins.programs[1] = solid_program(mut p, SKIN_SHADE_CORNERS, CUT_DOTS, SKIN_ROWS, SKIN_FIELDS, shades)
-    p.solids.skins.programs[2] = solid_program(mut p, SKIN_SHADE_CORNERS, [], SKIN_ROWS, SKIN_FIELDS, fars)
-    p.solids.skins.programs[3] = solid_program(mut p, SKIN_SHADE_CORNERS, CUT_DOTS, SKIN_ROWS, SKIN_FIELDS, fars)
-    p.solids.skins.programs[4] = solid_program(mut p, SKIN_CORNERS, SOLID_DOTS, SKIN_ROWS, SKIN_FIELDS, light)
-    p.solids.skins.programs[5] = solid_program(mut p, SKIN_CORNERS, SOLID_CUT_DOTS, SKIN_ROWS, SKIN_FIELDS, light)
-    p.solids.skins.programs[6] = solid_program(mut p, SKIN_CORNERS, SOLID_DOTS, SKIN_ROWS, SKIN_FIELDS, glass)
+    p.solids.skins.programs[0] = solid_program(mut p, .SkinShadeCorners, .Nothing, SKIN_ROWS, SKIN_FIELDS, shades)
+    p.solids.skins.programs[1] = solid_program(mut p, .SkinShadeCorners, .CutDots, SKIN_ROWS, SKIN_FIELDS, shades)
+    p.solids.skins.programs[2] = solid_program(mut p, .SkinShadeCorners, .Nothing, SKIN_ROWS, SKIN_FIELDS, fars)
+    p.solids.skins.programs[3] = solid_program(mut p, .SkinShadeCorners, .CutDots, SKIN_ROWS, SKIN_FIELDS, fars)
+    p.solids.skins.programs[4] = solid_program(mut p, .SkinCorners, .SolidDots, SKIN_ROWS, SKIN_FIELDS, light)
+    p.solids.skins.programs[5] = solid_program(mut p, .SkinCorners, .SolidCutDots, SKIN_ROWS, SKIN_FIELDS, light)
+    p.solids.skins.programs[6] = solid_program(mut p, .SkinCorners, .SolidDots, SKIN_ROWS, SKIN_FIELDS, glass)
 
-    p.desk.used = 0
-    let out = p.desk.block(8, 0u32)
-    let sizes = p.desk.numbers([7u32, 2u32])
-    let pool_order = p.desk.block(40, 33u32)
-    put(pool_order + 20, 2u32)
-    put(pool_order + 24, 1u32)
-    put_long(pool_order + 32, sizes)
-    good(Card.c4(vk(v, c"vkCreateDescriptorPool"), v.device, pool_order, 0, out))
-    let pool = get_long(out)
+    let pool = solid_pool(mut p, 2u32, 0u32, [7u32, 2u32])
     let bones_layout = p.solids.skins.bones_layout
     for _ in 0..2 {
         let set = solid_set(mut p, pool, bones_layout)
@@ -277,12 +266,11 @@ priv fn skin_ready(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
 /// Draws the figures with bones that one view sees, inside of a pass and after `solid_view`. `kind` as in `solid_things`.
 priv fn skin_orders(mut p: Painter, s: Space, orders: u64, view: u64, kind: u32) needs { Card, std.Unsafe } {
     if s.skin.draws.len() == 0 { return }
-    let v = p.v
     let t = p.solids.skins.turns[p.turn]
     let used = p.desk.used
     let n = if kind == 3u32 { p.solids.skins.from.len() - 2 } else { view }
-    let set = p.desk.long(t.set)
-    let _ = Card.c8(v.bind_set, orders, 0, p.solids.skins.layout, 2, 1, set, 0, 0)
+    let layout = p.solids.skins.layout
+    card_set(mut p, orders, layout, 2, t.set)
     let program: u64 = 0
     let start = p.desk.used
     for i in p.solids.skins.from[n]..p.solids.skins.from[n + 1] {
@@ -290,17 +278,10 @@ priv fn skin_orders(mut p: Painter, s: Space, orders: u64, view: u64, kind: u32)
         let d = p.solids.skins.runs[i]
         let m = p.solids.skins.shapes[d.shape]
         let wanted = p.solids.skins.programs[if kind == 3u32 { 6 } else { kind.to_u64() * 2 + (if m.cut { 1u64 } else { 0u64 }) }]
-        if wanted != program { let _ = Card.c3(v.bind, orders, 0, wanted); program = wanted }
+        if wanted != program { card_use(mut p, orders, wanted); program = wanted }
         if kind >= 2u32 || m.cut { solid_wear(mut p, orders, m.dress, m.paint, kind == 3u32) }
-        let buffers = p.desk.block(32, 0u32)
-        let offsets = p.desk.block(32, 0u32)
-        put_long(buffers, m.corners.buffer)
-        put_long(buffers + 8, t.things.buffer)
-        put_long(buffers + 16, m.holds.buffer)
-        put_long(buffers + 24, t.firsts.buffer)
-        let _ = Card.c5(v.bind_corners, orders, 0, 4, buffers, offsets)
-        let _ = Card.c4(p.solids.bind_order, orders, m.order.buffer, 0, 1)
-        let _ = Card.c6(p.solids.draw, orders, m.count.to_u64(), d.count, 0, 0, d.first)
+        card_rows(mut p, orders, [m.corners.buffer, t.things.buffer, m.holds.buffer, t.firsts.buffer])
+        card_draw_order(p, orders, m.order.buffer, m.count.to_u64(), d.count, d.first)
     }
     p.desk.used = used
 }

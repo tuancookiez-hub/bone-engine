@@ -1,8 +1,8 @@
 # A game as an app
 
-The same game code runs on Windows, Android and the iPhone. Android draws with Vulkan, the iPhone with Metal. There is no Java, Swift or C to write.
+The same game code runs on Windows, Mac, Linux, Android and the iPhone. Android draws with Vulkan, the iPhone with Metal, and both show the same looks as a PC. There is no Java, Swift or C to write.
 
-**State:** everything here compiles for both phones. It has not run on a phone, an emulator or a simulator yet.
+**State:** the examples hello, solid, looks and models ran in the Android emulator and the iPhone simulator, and hello inside a Bone Native app. A real phone has not been tried, and nobody has listened to the sound yet.
 
 ## In four steps
 
@@ -48,7 +48,8 @@ The same game code runs on Windows, Android and the iPhone. Android draws with V
 | `g.fit` | How the page lies on a screen of another shape: `.Whole` shows all of it and more of the world beside it, `.Fill` cuts two edges off, `.Wide` and `.High` keep one side |
 | `g.screen`, `g.safe` | What of the page can be seen, and what of that is free of the camera's hole and round corners. Points and buttons belong into `g.safe` |
 | `g.leaving` | True for one picture when the game goes out of sight: save now. `next` then waits. `g.came_back` is true in the first picture afterwards |
-| `games.on_phone()` | Whether this is a phone |
+| `games.on_phone()`, `games.system()` | Whether this is a phone, and which system: `.Windows`, `.Mac`, `.Linux`, `.Android`, `.Iphone` |
+| `g.looks(.Full)` | Everything that a PC shows. A phone begins with `.Phone`: no shade in corners, two steps of the sun's shadow instead of four. `.Least` is for old ones. See `games/phone_looks.blood` |
 
 ## Inside an app made with Bone Native
 
@@ -64,6 +65,16 @@ Then build the app with Bone Native's `tools/android.sh` or `tools/iphone.sh`. T
 ## For work on the engine
 
 - `games/os.blood` is the one place that asks the system. Its list says which function is for what.
-- After a new line in `android.blood`, `iphone.blood` or the Metal lines of `Card`: `python phone/names.py`.
-- After a change of a shader for pictures or shapes: `python games/shaders/build_metal.py`, besides `build.py`.
-- Solid things on the iPhone have plainer shaders of their own, `games/shaders/phone_solid.*`.
+- After a new line in `android.blood`, `iphone.blood`, `mac.blood`, `linux.blood` or the Metal lines of `Card`: `python phone/names.py`.
+- After a change of any shader: `python games/shaders/build_metal.py`, besides `build.py`. Both read the same list and the same GLSL.
+- 3D gives its orders through `card_orders.blood` and `solid_make.blood`, which speak Vulkan or Metal. Add new looks through these and they work on both.
+- Ask `std.os.target()` first when a function belongs to one system: only then does Blood leave the others out. It counts the iPhone as a Mac and Android as Linux; `PHONE_APP` tells them apart, and the scripts here set it in their copy.
+- A game that stops on a fault says why: `adb logcat -s game`, or the console of `simctl launch --console`.
+
+## Mac and Linux
+
+`blood build example_hello.main --release` on that system makes the game, with `assets` beside it as on Windows.
+
+- Mac: a window through AppKit, Metal, sound, keys, mouse, typing, clipboard, game pads. Command with Q or W ends the game. Inside an `.app`, files are found in its resources.
+- Linux: a window through X11, which desktops with Wayland offer as well, Vulkan, sound through ALSA, which PipeWire and PulseAudio answer. Pads are read as `/dev/input/js0` to `js3`, with the buttons of an Xbox pad.
+- Keys are told by their place, so W, A, S and D lie together on every keyboard. Typed letters follow the keyboard's own writing.

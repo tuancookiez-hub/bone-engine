@@ -19,5 +19,11 @@ for name, file, *on in (
     out.append(f"pub const {name}: [u32; {len(words)}] = [")
     out += ["    " + ", ".join(f"0x{w:08x}" for w in words[i:i + 12]) + "," for i in range(0, len(words), 12)]
     out += ["]", ""]
+# Every program under one name, whatever the card speaks. Its other half, for Metal, is written by build_metal.py.
+found = [line.split()[2][:-1] for line in out if line.startswith("pub const ")]
+camel = lambda n: "".join(w.capitalize() for w in n.split("_"))
+out += ["/// A program for the card; `.Nothing` where none is wanted.", "@derive(Copy)", "enum Shader { Nothing, " + ", ".join(map(camel, found)) + " }", "",
+        "priv fn shader_vulkan(mut p: Painter, s: Shader) -> u64 needs { Card, std.Unsafe } {", "    match s {", "        .Nothing => 0"]
+out += [f"        .{camel(n)} => solid_shader(mut p, {n})" for n in found] + ["    }", "}", ""]
 (here.parent / "shaders.blood").write_text("\n".join(out), encoding="utf-8", newline="\n")
 print("shaders.blood written")
