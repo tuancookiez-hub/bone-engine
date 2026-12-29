@@ -119,5 +119,6 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] Written, never tried: `each_wide` for rules on all cores, `replay` to record and play again, halting and single steps
 - [x] Cloth (`cloth`), models that change (`model_change`), trees and divided panes in menus (`menu_more`). Seen in `examples/room`
 - [~] Written, never tried: carrying things between fields, screens and file dialogs on Windows (`window_ask`), crash report and kept card programs (`crash`), packs (`pack`), glTF writing (`gltf_write`), going back in the physics (`step_back`), jumps in ways (`path_jump`), a program without a window (`quiet`)
+- [x] The editor makes animations over time (`.time`, `scene_time`) and menus (`.menu`, `menu_file`). Seen by script, not pressed by hand
 - [ ] Next in the core: 2D shapes with free corners, simpler models far away, reflections, decals, 2D lights
 - [ ] Then the kits, playing together first; then the editor (animations, menus, one button for the finished game), web

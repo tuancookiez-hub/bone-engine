@@ -86,6 +86,10 @@ pub struct Edit {
     songs: Vec<(str, u32)> = []
     loud: bool = false
 
+    /// What the panel below shows: files, an animation, a menu. `editor/edit_low.blood`.
+    low: u64 = 0
+    time: Timing
+    menus: Menuing
     tree: Tree = Tree {}
     files: Files = Files {}
     tiles: Brush

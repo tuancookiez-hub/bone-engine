@@ -1,0 +1,180 @@
+/// The panel below the view: the files, an animation over time, or a menu.
+namespace editor
+
+/// An open animation.
+pub struct Timing { file: str = "", line: games.Timeline, at: f32 = 0.0, long: f32 = 3.0, plays: bool = false, track: str = "", key: f32 = -1.0, pulls: bool = false, scrubs: bool = false, loose: bool = false, shown: f32 = 0.0, dirty: bool = false }
+/// An open menu.
+pub struct Menuing { file: str = "", page: games.MenuFile = games.MenuFile {}, menu: games.Menu, values: games.MenuValues, dirty: bool = false }
+fn new_timing() -> Timing { Timing { line: games.Timeline.new() } }
+fn new_menuing() -> Menuing { Menuing { menu: games.Menu.new(), values: games.MenuValues.new() } }
+
+fn low_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machine } {
+    if e.low == 0 { files_panel(mut e, mut g, a) } else if e.low == 1 { time_panel(mut e, mut g, a) } else { menu_panel(mut e, mut g, a) }
+    let was = e.low
+    let _ = e.ui.tabs(mut g, "low", games.area(a.x + a.w - 206.0f32, a.y - 30.0f32, 198.0, 24.0), ["Files", "Time", "Menu"], mut e.low)
+    if was != e.low { e.stale = true; e.time.plays = false }
+}
+
+priv fn low_files(e: Edit, end: str) -> Vec<str> { let out: Vec<str> = []; for r in e.files.all { if r.name.ends_with(end) { out.push(r.name.clone()) } }; out }
+/// The row at the top of both: which file, and a new one. True when another was chosen.
+priv fn low_file(mut e: Edit, mut g: games.Game, a: games.Area, end: str, mut file: str) -> bool needs { games.Machine } {
+    let all = low_files(e, end)
+    let (lines, now): (Vec<str>, u64) = (["New"], 0)
+    for i in 0..all.len() { lines.push(file_stem(all[i])); if all[i] == file { now = i + 1 } }
+    if e.ui.choice(mut g, "file $end", games.area(a.x + 8.0f32, a.y + 6.0f32, 150.0, 24.0), lines.view_of(), mut now) { file = if now == 0 { "" } else { all[now - 1].clone() }; return true }
+    false
+}
+/// A name that no file has.
+priv fn low_name(e: Edit, word: str, end: str) -> str { let n: u64 = 1; loop { let name = if n == 1 { "$word$end" } else { "$word$n$end" }; if !(e.files.all.any { r => r.name == name }) { return name }; n += 1 } }
+priv fn low_write(mut e: Edit, file: str, text: str) needs { games.Machine } {
+    let b: Vec<u8> = []
+    b.push_str(text)
+    try { std.sys.Fs.write_atomic("${e.assets}/$file", b.view_of())? } catch { _ => { say(mut e, "Not saved: $file cannot be written", true); return } }
+    if !(e.files.all.any { r => r.name == file }) { e.files.read = false; read_files(mut e) }
+}
+priv fn low_read(e: Edit, file: str) -> str needs { games.Machine } { if file == "" { "" } else { std.sys.Fs.read_text("${e.assets}/$file") catch { _ => "" } } }
+
+// Animations.
+
+/// Before the scene is drawn: everything stands where it is at this time.
+fn time_live(mut e: Edit, g: games.Game) {
+    if e.low != 1 { return }
+    if e.time.plays { e.time.at += g.step; if e.time.at > e.time.long { e.time.at = if e.time.line.again { 0.0 } else { e.time.long }; if !e.time.line.again { e.time.plays = false } } }
+    e.level.animate(e.time.line, e.time.at)
+    // Somebody moves a thing by hand: it stays there until the time goes on, so that "Take" can make keys of it.
+    if e.time.plays || e.time.at != e.time.shown { e.time.loose = false } else if e.touched != "" { e.time.loose = true }
+    e.time.shown = e.time.at
+    if e.time.loose { for i in e.chosen { if i < e.doc.things.len() { if e.level.find(e.doc.things[i].name) is .Some(k) { for f in games.TIME_FIELDS { let v = e.doc.things[i].moving(f); e.level.things[k].set_moving(f, v) } } } } }
+    e.level.follow()
+}
+priv fn time_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machine } {
+    e.ui.panel(mut g, a)
+    e.ui.fill(mut g, games.area(a.x, a.y, a.w, 1.0), e.ui.tone.line)
+    let file = e.time.file.clone()
+    if low_file(mut e, mut g, a, ".time", mut file) {
+        let line = games.Timeline.read(low_read(e, file))
+        let long = std.f32.max(line.long(), 1.0)
+        e.time = Timing { file, line, long }
+        e.stale = true
+    }
+    let y = a.y + 6.0f32
+    if e.ui.button(mut g, if e.time.plays { "Stop" } else { "Play" }, games.area(a.x + 166.0f32, y, 62.0, 24.0), sign: if e.time.plays { 0xE71Au32 } else { 0xE768u32 }, name: "time play") { e.time.plays = !e.time.plays; if e.time.plays && e.time.at >= e.time.long { e.time.at = 0.0 } }
+    let _ = e.ui.number(mut g, "time at", games.area(a.x + 234.0f32, y, 66.0, 24.0), mut e.time.at, step: 0.01, least: 0.0, most: e.time.long, digits: 2, unit: "s")
+    if e.ui.number(mut g, "time long", games.area(a.x + 306.0f32, y, 66.0, 24.0), mut e.time.long, step: 0.05, least: 0.1, most: 600.0, digits: 1, unit: "s") {}
+    e.ui.hint(games.area(a.x + 306.0f32, y, 66.0, 24.0), "How much of the time is shown")
+    if e.ui.tick(mut g, "Again", games.area(a.x + 382.0f32, y, 72.0, 24.0), mut e.time.line.again) { e.time.dirty = true }
+    // A track for the chosen thing.
+    let chosen: Option<u64> = if e.chosen.len() > 0 { .Some(e.chosen[e.chosen.len() - 1]) } else { .None }
+    let x = a.x + 460.0f32
+    if e.ui.button(mut g, "Add track", games.area(x, y, 82.0, 24.0), off: chosen is .None, hint: "Choose a thing in the scene, then what of it moves") { let lines: Vec<str> = []; for f in games.TIME_FIELDS { lines.push(f.clone()) }; e.ui.open("time field", x, y - 330.0f32, lines.view_of(), 120.0) }
+    if e.ui.picked("time field") is .Some(n) { if chosen is .Some(i) { let field = games.TIME_FIELDS[n]; let (name, v) = (games.time_track(e.doc.things[i].name, field), e.doc.things[i].moving(field)); e.time.line.put(name, games.TimeSpot { at: e.time.at, value: v }); e.time.track = name; e.time.key = e.time.at; e.time.dirty = true } }
+    if e.ui.button(mut g, "Take", games.area(x + 88.0f32, y, 50.0, 24.0), off: chosen is .None, hint: "Move the thing with the handles, then this puts keys at this time for all of its tracks") {
+        if chosen is .Some(i) { for name in e.time.line.names() { for f in games.TIME_FIELDS { if name == games.time_track(e.doc.things[i].name, f) { let v = e.doc.things[i].moving(f); e.time.line.put(name, games.TimeSpot { at: e.time.at, value: v }); e.time.dirty = true } } } }
+    }
+    // The chosen key.
+    let spots = e.time.line.spots(e.time.track)
+    let here: Option<u64> = spots.find_index({ s => (s.at - e.time.key).abs() < 0.005f32 })
+    if here is .Some(k) {
+        let s = spots[k]
+        let curves = ["Line", "Square", "Cube", "Fourth", "Fifth", "Sine", "Circle", "Power", "Back", "Spring", "Bounce"]
+        let all = [games.Curve.Line, games.Curve.Square, games.Curve.Cube, games.Curve.Fourth, games.Curve.Fifth, games.Curve.Sine, games.Curve.Circle, games.Curve.Power, games.Curve.Back, games.Curve.Spring, games.Curve.Bounce]
+        let n: u64 = 0
+        for i in 0..all.len() { if all[i] == s.curve { n = i } }
+        if e.ui.choice(mut g, "time curve", games.area(x + 146.0f32, y, 82.0, 24.0), curves, mut n) { let t = e.time.track.clone(); e.time.line.put(t, games.TimeSpot { curve: all[n], ..s }); e.time.dirty = true }
+        if e.ui.button(mut g, "", games.area(x + 234.0f32, y, 26.0, 24.0), sign: 0xE74Du32, quiet: true, name: "time drop", hint: "Take this key away") { let t = e.time.track.clone(); e.time.line.drop_key(t, s.at); e.time.key = -1.0; e.time.dirty = true }
+    }
+    time_rows(mut e, mut g, games.area(a.x, a.y + 36.0f32, a.w, a.h - 36.0f32))
+    if e.time.dirty && !g.touch.down { e.time.dirty = false; if e.time.file == "" { e.time.file = low_name(e, "move", ".time") }; let (f, text) = (e.time.file.clone(), e.time.line.text()); low_write(mut e, f, text) }
+}
+priv fn time_rows(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machine } {
+    let (left, tone) = (a.x + 262.0f32, e.ui.tone.line)
+    let k = (a.w - 262.0f32 - 16.0f32) / e.time.long
+    // The seconds.
+    let ruler = games.area(left - 6.0f32, a.y, a.w - 262.0f32, 18.0)
+    let step: f32 = if k > 120.0f32 { 0.5 } else if k > 50.0f32 { 1.0 } else if k > 12.0f32 { 5.0 } else { 30.0 }
+    let n = (e.time.long / step).to_u64()
+    for i in 0..n + 1 { let t = i.to_f32() * step; let x = left + t * k; e.ui.fill(mut g, games.area(x, a.y + 14.0f32, 1.0, a.h - 14.0f32), tone); e.ui.say(mut g, "$t", games.area(x + 3.0f32, a.y, 40.0, 16.0)) }
+    if g.touch.began && e.ui.reaches(ruler) { e.time.scrubs = true; e.time.plays = false }
+    if !g.touch.down { e.time.scrubs = false; e.time.pulls = false }
+    if e.time.scrubs { e.time.at = std.f32.clamp(std.f32.round((g.touch.x - left) / k * 20.0f32) / 20.0f32, 0.0, e.time.long) }
+    let names = e.time.line.names()
+    if names.len() == 0 { e.ui.say(mut g, "Choose a thing, then \"Add track\". Pull the line of time, change a number, and a key is made there.", games.area(a.x + 12.0f32, a.y + 30.0f32, a.w - 24.0f32, 24.0)) }
+    let body = games.area(a.x, a.y + 20.0f32, a.w, a.h - 20.0f32)
+    let rolled = e.ui.roll(mut g, "time rows", body, names.len().to_f32() * 24.0f32 + 6.0f32)
+    for i in 0..names.len() {
+        let (name, y) = (names[i].clone(), rolled + i.to_f32() * 24.0f32)
+        if y < body.y - 24.0f32 || y > body.y + body.h { continue }
+        if name == e.time.track { e.ui.fill(mut g, games.area(a.x, y, a.w - 10.0f32, 24.0), games.tint(1.0, 1.0, 1.0, 0.05)) }
+        if e.ui.click("time row $name", games.area(a.x, y, 150.0, 24.0)) { e.time.track = name.clone(); e.time.key = -1.0 }
+        e.ui.say(mut g, name.replace("~", " "), games.area(a.x + 10.0f32, y, 146.0, 24.0))
+        let v = e.time.line.value(name, e.time.at)
+        if e.ui.number(mut g, "time value $name", games.area(a.x + 158.0f32, y + 1.0f32, 68.0, 22.0), mut v, step: 0.01, least: -100000.0, most: 100000.0, digits: 2) { e.time.line.put(name, games.TimeSpot { at: e.time.at, value: v }); e.time.track = name.clone(); e.time.key = e.time.at; e.time.dirty = true }
+        if e.ui.button(mut g, "", games.area(a.x + 230.0f32, y + 1.0f32, 22.0, 22.0), sign: 0xE711u32, quiet: true, name: "time gone $name", hint: "Take the whole track away") { e.time.line.drop_track(name); e.time.dirty = true; e.stale = true; continue }
+        for s in e.time.line.spots(name) {
+            let (x, here) = (left + s.at * k, name == e.time.track && (s.at - e.time.key).abs() < 0.005f32)
+            if x > a.x + a.w - 6.0f32 { continue }
+            if g.touch.began && e.ui.reaches(games.area(x - 7.0f32, y, 14.0, 24.0)) { e.time.track = name.clone(); e.time.key = s.at; e.time.pulls = true; e.time.at = s.at; e.time.plays = false }
+            g.box(x, y + 12.0f32, 9.0, 9.0, if here { e.ui.tone.red_over } else { games.tint(0.85, 0.83, 0.78) }, turn: 0.7853982, round: 1.5)
+        }
+        if e.time.pulls && name == e.time.track {
+            let to = std.f32.clamp(std.f32.round((g.touch.x - left) / k * 20.0f32) / 20.0f32, 0.0, e.time.long)
+            if (to - e.time.key).abs() > 0.01f32 {
+                let found: Option<games.TimeSpot> = .None
+                for s in e.time.line.spots(name) { if (s.at - e.time.key).abs() < 0.005f32 { found = .Some(s) } }
+                if found is .Some(s) { let from = s.at; e.time.line.drop_key(name, from); e.time.line.put(name, games.TimeSpot { at: to, ..s }); e.time.key = to; e.time.at = to; e.time.dirty = true }
+            }
+        }
+    }
+    e.ui.roll_end(mut g)
+    let x = left + e.time.at * k
+    e.ui.fill(mut g, games.area(x - 0.5f32, a.y + 4.0f32, 1.5, a.h - 4.0f32), e.ui.tone.red_over)
+}
+
+// Menus.
+
+priv fn menu_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machine } {
+    e.ui.panel(mut g, a)
+    e.ui.fill(mut g, games.area(a.x, a.y, a.w, 1.0), e.ui.tone.line)
+    let file = e.menus.file.clone()
+    if low_file(mut e, mut g, a, ".menu", mut file) { let page = games.MenuFile.read(low_read(e, file)); e.menus = Menuing { file, page, menu: games.Menu.new(), values: games.MenuValues.new() } }
+    if e.ui.button(mut g, "Add", games.area(a.x + 166.0f32, a.y + 6.0f32, 48.0, 24.0), name: "menu add") { let lines: Vec<str> = []; for k in games.MENU_KINDS { lines.push(k.clone()) }; e.ui.open("menu kind", a.x + 166.0f32, a.y - 240.0f32, lines.view_of(), 120.0) }
+    if e.ui.picked("menu kind") is .Some(n) {
+        let kind = games.MENU_KINDS[n].clone()
+        let named = kind == "button" || kind == "slider" || kind == "tick" || kind == "choice"
+        let words = match kind { "title" => "Title", "words" => "Some words", "button" => "Button", "slider" => "Loudness", "tick" => "Full screen", "choice" => "Language | English | Deutsch", "grid" => "3", _ => "" }
+        let id = if named { "$kind${e.menus.page.lines.len() + 1}" } else { "" }
+        e.menus.page.lines.push(games.MenuLine { kind, id, words })
+        e.menus.dirty = true
+    }
+    let body = games.area(a.x, a.y + 36.0f32, a.w, a.h - 36.0f32)
+    let count = e.menus.page.lines.len()
+    let rolled = e.ui.roll(mut g, "menu rows", body, count.to_f32() * 26.0f32 + 6.0f32)
+    let (gone, swap): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..count {
+        let y = rolled + i.to_f32() * 26.0f32
+        if y < body.y - 26.0f32 || y > body.y + body.h { continue }
+        e.ui.say(mut g, e.menus.page.lines[i].kind, games.area(a.x + 12.0f32, y, 60.0, 24.0))
+        if e.menus.page.lines[i].id != "" { let id = e.menus.page.lines[i].id.clone(); if e.ui.text(mut g, "menu id $i", games.area(a.x + 76.0f32, y, 120.0, 24.0), mut id, "name for the game") { e.menus.page.lines[i].id = id.replace(" ", "_"); e.menus.dirty = true } }
+        let kind = e.menus.page.lines[i].kind.clone()
+        if kind != "row" && kind != "column" && kind != "done" && kind != "gap" { let words = e.menus.page.lines[i].words.clone(); if e.ui.text(mut g, "menu words $i", games.area(a.x + 202.0f32, y, std.f32.min(a.w - 310.0f32, 420.0), 24.0), mut words, "words") { e.menus.page.lines[i].words = words; e.menus.dirty = true } }
+        let x = a.x + a.w - 100.0f32
+        if e.ui.button(mut g, "", games.area(x, y, 24.0, 24.0), sign: 0xE70Eu32, quiet: true, off: i == 0, name: "menu up $i", hint: "Up") { swap = .Some(i - 1) }
+        if e.ui.button(mut g, "", games.area(x + 26.0f32, y, 24.0, 24.0), sign: 0xE70Du32, quiet: true, off: i + 1 == count, name: "menu down $i", hint: "Down") { swap = .Some(i) }
+        if e.ui.button(mut g, "", games.area(x + 54.0f32, y, 24.0, 24.0), sign: 0xE711u32, quiet: true, name: "menu gone $i", hint: "Take it away") { gone = .Some(i) }
+    }
+    e.ui.roll_end(mut g)
+    if count == 0 { e.ui.say(mut g, "\"Add\" puts a title, a button or a slider into this menu. It is shown above as players see it.", games.area(a.x + 12.0f32, body.y, a.w - 24.0f32, 24.0)) }
+    if swap is .Some(i) { let one = games.MenuLine { kind: e.menus.page.lines[i].kind.clone(), id: e.menus.page.lines[i].id.clone(), words: e.menus.page.lines[i].words.clone() }; e.menus.page.lines[i] = games.MenuLine { kind: e.menus.page.lines[i + 1].kind.clone(), id: e.menus.page.lines[i + 1].id.clone(), words: e.menus.page.lines[i + 1].words.clone() }; e.menus.page.lines[i + 1] = one; e.menus.dirty = true }
+    if gone is .Some(i) { let _ = e.menus.page.lines.try_remove(i); e.menus.dirty = true }
+    if e.menus.dirty && !g.touch.down { e.menus.dirty = false; if e.menus.file == "" { e.menus.file = low_name(e, "menu", ".menu") }; let (f, text) = (e.menus.file.clone(), e.menus.page.text()); low_write(mut e, f, text) }
+}
+/// The menu as players see it, in the middle of the view.
+fn menu_live(mut e: Edit, mut g: games.Game) needs { games.Machine } {
+    if e.low != 2 || e.menus.page.lines.len() == 0 { return }
+    let was = g.safe
+    g.safe = games.Sight { left: e.view.x, top: e.view.y, right: e.view.x + e.view.w, bottom: e.view.y + e.view.h }
+    let m = std.mem.replace(mut e.menus.menu, games.Menu.new())
+    let _ = m.show(e.menus.page, mut g, mut e.menus.values)
+    e.menus.menu = m
+    g.safe = was
+}

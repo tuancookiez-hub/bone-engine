@@ -1,0 +1,86 @@
+/// Menus as small text files that end in `.menu`, made in the editor or by hand. The game says what happens, the file how it looks:
+///
+///     title Paused
+///     button go Go on
+///     slider music Music
+///     tick full Full screen
+///     choice language Language | English | Deutsch
+///     row
+///     button save Save
+///     button quit Quit
+///     done
+///
+///     let paused = g.menu_file("paused.menu")
+///     let set = games.MenuValues {}
+///     set.put("music", 0.7)
+///     ...
+///     if menu.show(paused, mut g, mut set) is .Some(id) { match id { "go" => ..., "quit" => ..., _ => {} } }        // what was pressed or changed, by its name
+///     g.music_loud(set.get("music"))
+///
+/// The second word is the name for the game; the rest is what the player reads. `title`, `words`, `gap`, `row`, `column`, `grid 3` and `done` have no name. With `g.words`, the words may be names of texts.
+namespace games
+
+pub struct MenuLine { pub kind: str, pub id: str = "", pub words: str = "" }
+pub struct MenuFile { pub lines: Vec<MenuLine> = [] }
+pub const MENU_KINDS: [str; 11] = ["title", "words", "button", "slider", "tick", "choice", "gap", "row", "column", "grid", "done"]
+
+/// Sliders from 0 to 1, ticks 0 or 1, choices the number of the line.
+pub struct MenuValues { priv all: Vec<(str, f32)> = [] }
+pub fn MenuValues.new() -> MenuValues { MenuValues {} }
+pub fn MenuValues.get(v: MenuValues, id: str) -> f32 { for x in v.all { if x.0 == id { return x.1 } }; 0.0 }
+pub fn MenuValues.put(mut v: MenuValues, id: str, to: f32) { for i in 0..v.all.len() { if v.all[i].0 == id { v.all[i] = (id.clone(), to); return } }; v.all.push((id.clone(), to)) }
+
+pub fn MenuFile.read(text: str) -> MenuFile {
+    let f = MenuFile {}
+    for whole in text.lines() {
+        let l = whole.trim()
+        if l == "" || l.starts_with("#") { continue }
+        let (kind, rest) = menu_cut(l)
+        if !(MENU_KINDS.any { k => k == kind }) { continue }
+        if kind == "button" || kind == "slider" || kind == "tick" || kind == "choice" { let (id, words) = menu_cut(rest); f.lines.push(MenuLine { kind, id, words }) } else { f.lines.push(MenuLine { kind, words: rest }) }
+    }
+    f
+}
+priv fn menu_cut(l: str) -> (str, str) { for i in 0..l.len() { if l.byte(i) == 32u8 { return (l[0..i].clone(), l[i..l.len()].trim().clone()) } }; (l.clone(), "") }
+pub fn MenuFile.text(f: MenuFile) -> str {
+    let out: str = ""
+    for l in f.lines { let line = if l.id != "" { "${l.kind} ${l.id.replace(" ", "_")} ${l.words}" } else { "${l.kind} ${l.words}" }; out.push(line.trim()); out.push("\n") }
+    out
+}
+pub fn Game.menu_file(g: Game, name: str) -> MenuFile needs { Machine } {
+    if start_file(name) is .Some(b) { return MenuFile.read(b.to_str() ?? "") }
+    std.sys.Stdio.eprintln("$name: not found, also not in assets")
+    MenuFile {}
+}
+
+pub fn Menu.show(mut m: Menu, f: MenuFile, mut g: Game, mut v: MenuValues, place: MenuPlace = MenuPlace {}) -> Option<str> needs { Machine } {
+    let said: Option<str> = .None
+    m.begin(mut g, place)
+    for l in f.lines {
+        let hit = false
+        match l.kind {
+            "title" => m.title(l.words)
+            "words" => m.words(l.words)
+            "gap" => m.gap()
+            "row" => m.row()
+            "column" => m.column()
+            "grid" => m.grid(std.num.clamp((std.num.parse_f32(l.words) ?? 2.0f32).to_u64(), 1, 12))
+            "done" => m.done()
+            "button" => { hit = m.button(l.words) }
+            "slider" => { let x = v.get(l.id); hit = m.slider(l.words, mut x); v.put(l.id, x) }
+            "tick" => { let x = v.get(l.id) > 0.5f32; hit = m.tick(l.words, mut x); v.put(l.id, if x { 1.0 } else { 0.0 }) }
+            "choice" => {
+                let parts: Vec<str> = []
+                for p in l.words.split("|") { let k = p.trim(); parts.push(k.clone()) }
+                let (n, all): (u64, Vec<str>) = (v.get(l.id).to_u64(), [])
+                for i in 1..parts.len() { all.push(parts[i].clone()) }
+                hit = m.choice(if parts.len() > 0 { parts[0].clone() } else { "" }, all.view_of(), mut n)
+                v.put(l.id, n.to_f32())
+            }
+            _ => {}
+        }
+        if hit { said = .Some(l.id.clone()) }
+    }
+    m.end(mut g)
+    said
+}

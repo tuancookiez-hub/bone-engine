@@ -1,0 +1,64 @@
+/// Animations over time for the things of a scene, as the editor makes them: files that end in `.time`.
+///
+///     let opening = g.timeline("gate.time")
+///     let play = games.Playhead {}
+///     while g.next() {
+///         play.step(opening, g.step)
+///         level.animate(opening, play.at)
+///         g.show_scene(mut level)
+///     }
+///
+/// A track is called after its thing and what of it moves: `Gate.at.y`. Spaces in names of things are written as `~`. Tracks with other names are for the game: `play.value(opening, "loud")`.
+namespace games
+
+/// What of a thing can move.
+pub const TIME_FIELDS: [str; 16] = ["at.x", "at.y", "at.z", "turn.x", "turn.y", "turn.z", "size.x", "size.y", "size.z", "zoom", "red", "green", "blue", "solid", "glow", "power"]
+
+pub fn Game.timeline(g: Game, name: str) -> Timeline needs { Machine } {
+    if start_file(name) is .Some(b) { return Timeline.read(b.to_str() ?? "") }
+    std.sys.Stdio.eprintln("$name: not found, also not in assets")
+    Timeline {}
+}
+pub fn time_track(thing: str, field: str) -> str { "${thing.replace(" ", "~")}.$field" }
+/// The thing and the field of a track.
+priv fn time_parts(track: str) -> Option<(str, str)> {
+    for f in TIME_FIELDS { if track.len() > f.len() + 1 && track.ends_with(".$f") { let thing: str = track[0..track.len() - f.len() - 1].clone(); let plain: str = thing.replace("~", " ").clone(); return .Some((plain, f.clone())) } }
+    .None
+}
+pub fn SceneThing.moving(t: SceneThing, field: str) -> f32 {
+    let (r, g, b) = scene_rgb(t.colour)
+    match field {
+        "at.x" => t.at.x, "at.y" => t.at.y, "at.z" => t.at.z, "turn.x" => t.turn.x, "turn.y" => t.turn.y, "turn.z" => t.turn.z, "size.x" => t.size.x, "size.y" => t.size.y, "size.z" => t.size.z
+        "zoom" => t.zoom, "red" => r, "green" => g, "blue" => b, "solid" => (t.colour >> 24u32).to_f32() / 255.0f32, "glow" => t.glow, "power" => t.power
+        _ => 0.0
+    }
+}
+pub fn SceneThing.set_moving(mut t: SceneThing, field: str, v: f32) {
+    let ((r, g, b), a) = (scene_rgb(t.colour), (t.colour >> 24u32).to_f32() / 255.0f32)
+    match field {
+        "at.x" => { t.at.x = v }, "at.y" => { t.at.y = v }, "at.z" => { t.at.z = v }, "turn.x" => { t.turn.x = v }, "turn.y" => { t.turn.y = v }, "turn.z" => { t.turn.z = v }
+        "size.x" => { t.size.x = v }, "size.y" => { t.size.y = v }, "size.z" => { t.size.z = v }, "zoom" => { t.zoom = v }, "glow" => { t.glow = v }, "power" => { t.power = v }
+        "red" => { t.colour = scene_colour(v, g, b, a) }, "green" => { t.colour = scene_colour(r, v, b, a) }, "blue" => { t.colour = scene_colour(r, g, v, a) }, "solid" => { t.colour = scene_colour(r, g, b, v) }
+        _ => {}
+    }
+}
+/// Puts all things where they are at this time.
+pub fn Level.animate(mut l: Level, t: Timeline, at: f32) {
+    for name in t.names() { if time_parts(name) is .Some(p) { let (thing, field) = p; if l.find(thing) is .Some(i) { l.things[i].set_moving(field, t.value(name, at)) } } }
+}
+
+/// One key of a track, for tools.
+@derive(Copy)
+pub struct TimeSpot { pub at: f32, pub value: f32, pub curve: Curve = .Sine, pub soft: Soft = .Both }
+pub fn Timeline.names(t: Timeline) -> Vec<str> { let out: Vec<str> = []; for x in t.tracks { out.push(x.name.clone()) }; out }
+pub fn Timeline.spots(t: Timeline, name: str) -> Vec<TimeSpot> {
+    let out: Vec<TimeSpot> = []
+    for x in t.tracks { if x.name == name { for k in x.keys { out.push(TimeSpot { at: k.at, value: k.value, curve: k.curve, soft: k.soft }) } } }
+    out
+}
+/// Puts a key there. One that is nearer than a hundredth of a second is replaced.
+pub fn Timeline.put(mut t: Timeline, name: str, s: TimeSpot) { t.drop_key(name, s.at); t.key(name, s.at, s.value, s.curve, s.soft) }
+pub fn Timeline.drop_key(mut t: Timeline, name: str, at: f32) {
+    for i in 0..t.tracks.len() { if t.tracks[i].name == name { let kept: Vec<TimeKey> = []; for k in t.tracks[i].keys { if (k.at - at).abs() >= 0.01f32 { kept.push(k) } }; t.tracks[i].keys = kept } }
+}
+pub fn Timeline.drop_track(mut t: Timeline, name: str) { let found: Option<u64> = t.tracks.find_index({ x => x.name == name }); if found is .Some(i) { let _ = t.tracks.try_remove(i) } }

@@ -14,7 +14,7 @@ pub fn main() -> u8 {
         // As large as Windows is set to, unless somebody wants it otherwise.
         let scale: f32 = if act.on || g.posing() { 1.0 } else { games.ui_scale() }
         if std.sys.Env.var_non_empty("BONE_SCALE") is .Some(want) { scale = std.f32.clamp(std.num.parse_f32(want) ?? scale, 0.5, 4.0) }
-        let e = Edit { ui: games.Ui.new(mut g, scale), tiles: new_brush(), tried: act.on || g.posing() }
+        let e = Edit { ui: games.Ui.new(mut g, scale), tiles: new_brush(), time: new_timing(), menus: new_menuing(), tried: act.on || g.posing() }
         g.solid_open()
         begin(mut e)
         while !e.quit {
@@ -53,6 +53,7 @@ priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.P
     go_through(mut e)
     if e.stale { e.stale = false; e.level.silent = true; e.level.sketch = true; e.level.again(mut g, e.doc) }
     if e.live { e.level.live(g.step) }
+    time_live(mut e, g)
 
     keys(mut e, mut g)
     steer_eye(mut e, g)
@@ -76,7 +77,8 @@ priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.P
 
     values_panel(mut e, mut g, games.area(g.wide - RIGHT, BAR, RIGHT, tall))
     tree_panel(mut e, mut g, games.area(0.0, BAR, LEFT, tall))
-    files_panel(mut e, mut g, games.area(LEFT, g.high - LOW, g.wide - LEFT - RIGHT, LOW))
+    menu_live(mut e, mut g)
+    low_panel(mut e, mut g, games.area(LEFT, g.high - LOW, g.wide - LEFT - RIGHT, LOW))
     e.ui.fill(mut g, games.area(LEFT - 1.0f32, BAR, 1.0, tall), e.ui.tone.line)
     e.ui.fill(mut g, games.area(g.wide - RIGHT, BAR, 1.0, tall), e.ui.tone.line)
     bar(mut e, mut g)

@@ -50,6 +50,7 @@ pub fn Timeline.value(t: Timeline, name: str, at: f32) -> f32 {
     let found: Option<u64> = t.tracks.find_index({ x => x.name == name })
     let .Some(i) = found else { return 0.0 }
     let n = t.tracks[i].keys.len()
+    if n == 0 { return 0.0 }
     let last = t.tracks[i].keys[0]
     if at <= last.at { return last.value }
     for k in 1..n {
