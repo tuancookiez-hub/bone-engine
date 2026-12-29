@@ -1,0 +1,151 @@
+/// Animations as boxes and ways between them: the board that makes `.moves` files, see `games/moves_file.blood`.
+namespace editor
+
+pub struct Wiring { file: str = "", plan: games.MovesFile = games.MovesFile {}, box: Option<u64> = .None, way: Option<u64> = .None, pulls: bool = false, wires: bool = false, dirty: bool = false }
+
+const BOX_W: f32 = 150.0
+const BOX_H: f32 = 46.0
+
+fn moves_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine } {
+    let a = board(mut e, mut g, g.wide - 60.0f32, g.high - 80.0f32, "Animation boxes")
+    if e.ui.button(mut g, "Close", games.area(a.x + a.w - 112.0f32, a.y + 14.0f32, 90.0, 30.0), red: true, name: "Close it") || shut { e.ask = .None }
+    let y = a.y + 54.0f32
+    let all = low_files(e, ".moves")
+    let (lines, now): (Vec<str>, u64) = (["New"], 0)
+    for i in 0..all.len() { lines.push(file_stem(all[i])); if all[i] == e.wiring.file { now = i + 1 } }
+    if e.ui.choice(mut g, "moves file", games.area(a.x + 22.0f32, y, 160.0, 26.0), lines.view_of(), mut now) {
+        let file = if now == 0 { "" } else { all[now - 1].clone() }
+        e.wiring = Wiring { file, plan: games.MovesFile.read(low_read(e, file)) }
+    }
+    if e.ui.button(mut g, "Add box", games.area(a.x + 190.0f32, y, 74.0, 26.0)) {
+        let n = e.wiring.plan.boxes.len()
+        e.wiring.plan.boxes.push(games.MovesBox { name: "box${n + 1}", x: 30.0f32 + (n % 4).to_f32() * 180.0f32, y: 30.0f32 + (n / 4).to_f32() * 90.0f32 })
+        e.wiring.box = .Some(n)
+        e.wiring.way = .None
+        e.wiring.dirty = true
+    }
+    e.ui.say(mut g, "Pull a box to move it. Pull from its red dot to another box for a way.", games.area(a.x + 276.0f32, y, a.w - 700.0f32, 26.0))
+    let page = games.area(a.x + 22.0f32, y + 36.0f32, a.w - 324.0f32, a.h - 112.0f32)
+    e.ui.fill(mut g, page, games.tint(0.075, 0.075, 0.082), 6.0)
+    moves_draw(mut e, mut g, page)
+    moves_side(mut e, mut g, games.area(page.x + page.w + 16.0f32, page.y, 264.0, page.h))
+    if e.wiring.dirty && !g.touch.down {
+        e.wiring.dirty = false
+        if e.wiring.file == "" { e.wiring.file = low_name(e, "hero", ".moves") }
+        let (f, text) = (e.wiring.file.clone(), e.wiring.plan.text())
+        low_write(mut e, f, text)
+    }
+}
+priv fn moves_place(e: Edit, page: games.Area, i: u64) -> games.Area {
+    let b = e.wiring.plan.boxes[i]
+    games.area(page.x + std.f32.clamp(b.x, 0.0, page.w - BOX_W), page.y + std.f32.clamp(b.y, 0.0, page.h - BOX_H), BOX_W, BOX_H)
+}
+priv fn moves_draw(mut e: Edit, mut g: games.Game, page: games.Area) {
+    let count = e.wiring.plan.boxes.len()
+    let light = games.tint(0.62, 0.61, 0.58)
+    // Ways first, so that they lie under the boxes.
+    for k in 0..e.wiring.plan.ways.len() {
+        let w = e.wiring.plan.ways[k].clone()
+        let (p, q): (Option<u64>, Option<u64>) = (e.wiring.plan.boxes.find_index({ b => b.name == w.from }), e.wiring.plan.boxes.find_index({ b => b.name == w.to }))
+        let .Some(j) = q else { continue }
+        let to = moves_place(e, page, j)
+        let (bx, by) = (to.x + to.w / 2.0f32, to.y + to.h / 2.0f32)
+        let (ax, ay) = if p is .Some(i) { let f = moves_place(e, page, i); (f.x + f.w / 2.0f32, f.y + f.h / 2.0f32) } else { (bx, page.y + 6.0f32) }
+        let (dx, dy) = (bx - ax, by - ay)
+        let long = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 1.0)
+        // Beside the middle, so that two ways between the same boxes do not lie on each other.
+        let (sx, sy) = (-dy / long * 9.0f32, dx / long * 9.0f32)
+        let part = std.f32.min(BOX_W / 2.0f32 / std.f32.max(dx.abs(), 0.001), BOX_H / 2.0f32 / std.f32.max(dy.abs(), 0.001))
+        let (ex, ey) = (bx - dx * std.f32.min(part, 1.0) + sx, by - dy * std.f32.min(part, 1.0) + sy)
+        let tint = if e.wiring.way == .Some(k) { e.ui.tone.red_over } else { light }
+        g.line(ax + sx, ay + sy, ex, ey, 1.5, tint)
+        let (ux, uy) = (dx / long, dy / long)
+        g.triangle((ex, ey), (ex - ux * 10.0f32 - uy * 5.0f32, ey - uy * 10.0f32 + ux * 5.0f32), (ex - ux * 10.0f32 + uy * 5.0f32, ey - uy * 10.0f32 - ux * 5.0f32), tint)
+        let (mx, my) = ((ax + ex + sx) / 2.0f32, (ay + ey + sy) / 2.0f32)
+        g.circle(mx, my, 5.0, tint)
+        if e.ui.click("way $k", games.area(mx - 9.0f32, my - 9.0f32, 18.0, 18.0)) { e.wiring.way = .Some(k); e.wiring.box = .None }
+    }
+    let over: Option<u64> = .None
+    for i in 0..count {
+        let r = moves_place(e, page, i)
+        let dot = games.area(r.x + r.w - 16.0f32, r.y + r.h / 2.0f32 - 8.0f32, 16.0, 16.0)
+        e.ui.fill(mut g, r, if e.wiring.box == .Some(i) { games.tint(0.235, 0.225, 0.235) } else { games.tint(0.165, 0.162, 0.172) }, 6.0)
+        if i == 0 { e.ui.fill(mut g, games.area(r.x, r.y + 8.0f32, 3.0, r.h - 16.0f32), e.ui.tone.red_over) }
+        e.ui.say(mut g, e.wiring.plan.boxes[i].name, games.area(r.x + 12.0f32, r.y + 3.0f32, r.w - 34.0f32, 22.0), strong: true)
+        e.ui.say(mut g, if e.wiring.plan.boxes[i].motion == "" { "no animation" } else { e.wiring.plan.boxes[i].motion.clone() }, games.area(r.x + 12.0f32, r.y + 22.0f32, r.w - 34.0f32, 20.0))
+        g.circle(dot.x + 7.0f32, dot.y + 8.0f32, 4.5, e.ui.tone.red_over)
+        if e.ui.reaches(r) { over = .Some(i) }
+        if g.touch.began && e.ui.reaches(r) { e.wiring.box = .Some(i); e.wiring.way = .None; e.wiring.wires = e.ui.reaches(dot); e.wiring.pulls = !e.wiring.wires }
+    }
+    if e.wiring.box is .Some(i) {
+        if e.wiring.pulls && g.touch.down && (g.mouse_dx != 0.0f32 || g.mouse_dy != 0.0f32) && i < count {
+            let b = e.wiring.plan.boxes[i].clone()
+            b.x = std.f32.clamp(b.x + g.mouse_dx, 0.0, page.w - BOX_W)
+            b.y = std.f32.clamp(b.y + g.mouse_dy, 0.0, page.h - BOX_H)
+            e.wiring.plan.boxes[i] = b
+            e.wiring.dirty = true
+        }
+        if e.wiring.wires && i < count {
+            let r = moves_place(e, page, i)
+            if g.touch.down { g.line(r.x + r.w - 8.0f32, r.y + r.h / 2.0f32, g.touch.x, g.touch.y, 1.5, e.ui.tone.red_over) }
+            else if over is .Some(j) { if j != i { let (from, to) = (e.wiring.plan.boxes[i].name.clone(), e.wiring.plan.boxes[j].name.clone()); e.wiring.plan.ways.push(games.MovesWay { from, to }); e.wiring.way = .Some(e.wiring.plan.ways.len() - 1); e.wiring.box = .None; e.wiring.dirty = true } }
+        }
+    }
+    if !g.touch.down { e.wiring.pulls = false; e.wiring.wires = false }
+}
+/// What is chosen, in fields.
+priv fn moves_side(mut e: Edit, mut g: games.Game, a: games.Area) {
+    let y = a.y
+    if e.wiring.box is .Some(i) {
+        if i >= e.wiring.plan.boxes.len() { e.wiring.box = .None; return }
+        let (b, was) = (e.wiring.plan.boxes[i].clone(), e.wiring.plan.boxes[i].name.clone())
+        let any = false
+        for (word, k) in [("Name", 0u64), ("Animation", 1u64), ("Mixed with", 2u64), ("By the number", 3u64)] {
+            e.ui.say(mut g, word, games.area(a.x, y, 100.0, 26.0))
+            let v = if k == 0 { b.name.clone() } else if k == 1 { b.motion.clone() } else if k == 2 { b.other.clone() } else { b.by.clone() }
+            if e.ui.text(mut g, "moves $k $i", games.area(a.x + 104.0f32, y, a.w - 104.0f32, 26.0), mut v, if k == 1 { "as in the model" } else { "" }) {
+                any = true
+                if k == 0 { let n = v.trim().replace(" ", "_"); if n != "" && n != "*" && !(e.wiring.plan.boxes.any { x => x.name == n }) { b.name = n } } else if k == 1 { b.motion = v } else if k == 2 { b.other = v } else { b.by = v.replace(" ", "_") }
+            }
+            y += 32.0f32
+        }
+        e.ui.say(mut g, "Pace", games.area(a.x, y, 100.0, 26.0))
+        if e.ui.number(mut g, "moves pace $i", games.area(a.x + 104.0f32, y, 80.0, 26.0), mut b.pace, step: 0.01, least: 0.0, most: 10.0, digits: 2) { any = true }
+        y += 32.0f32
+        if e.ui.tick(mut g, "Begins again at its end", games.area(a.x, y, a.w, 26.0), mut b.again) { any = true }
+        y += 40.0f32
+        if any {
+            if b.name != was { for k in 0..e.wiring.plan.ways.len() { if e.wiring.plan.ways[k].from == was { e.wiring.plan.ways[k].from = b.name.clone() }; if e.wiring.plan.ways[k].to == was { e.wiring.plan.ways[k].to = b.name.clone() } } }
+            e.wiring.plan.boxes[i] = b
+            e.wiring.dirty = true
+        }
+        if i > 0 { if e.ui.button(mut g, "Begin with this", games.area(a.x, y, 120.0, 28.0)) { let one = e.wiring.plan.boxes[i].clone(); e.wiring.plan.boxes[i] = e.wiring.plan.boxes[0].clone(); e.wiring.plan.boxes[0] = one; e.wiring.box = .Some(0); e.wiring.dirty = true; return } }
+        if e.ui.button(mut g, "Take away", games.area(a.x + 130.0f32, y, 100.0, 28.0)) { let _ = e.wiring.plan.boxes.try_remove(i); e.wiring.plan.ways.retain { w => w.from != was && w.to != was }; e.wiring.box = .None; e.wiring.dirty = true }
+        return
+    }
+    if e.wiring.way is .Some(i) {
+        if i >= e.wiring.plan.ways.len() { e.wiring.way = .None; return }
+        let w = e.wiring.plan.ways[i].clone()
+        let any = false
+        e.ui.say(mut g, "${w.from}  to  ${w.to}", games.area(a.x, y, a.w, 26.0), strong: true)
+        y += 34.0f32
+        let kinds = [games.MovesWhen.End, games.MovesWhen.Told, games.MovesWhen.More, games.MovesWhen.Less, games.MovesWhen.Always]
+        let n: u64 = 0
+        for k in 0..kinds.len() { if kinds[k] == w.kind { n = k } }
+        e.ui.say(mut g, "Goes when", games.area(a.x, y, 100.0, 26.0))
+        if e.ui.choice(mut g, "way kind $i", games.area(a.x + 104.0f32, y, a.w - 104.0f32, 26.0), ["it is over", "the game tells", "a number is more", "a number is less", "always"], mut n) { w.kind = kinds[n]; any = true }
+        y += 32.0f32
+        if w.kind != .End && w.kind != .Always { e.ui.say(mut g, "Word", games.area(a.x, y, 100.0, 26.0)); if e.ui.text(mut g, "way word $i", games.area(a.x + 104.0f32, y, a.w - 104.0f32, 26.0), mut w.word, "speed") { w.word = w.word.replace(" ", "_"); any = true }; y += 32.0f32 }
+        if w.kind == .More || w.kind == .Less { e.ui.say(mut g, "Than", games.area(a.x, y, 100.0, 26.0)); if e.ui.number(mut g, "way than $i", games.area(a.x + 104.0f32, y, 80.0, 26.0), mut w.than, step: 0.01, least: -10000.0, most: 10000.0, digits: 2) { any = true }; y += 32.0f32 }
+        e.ui.say(mut g, "Within", games.area(a.x, y, 100.0, 26.0))
+        if e.ui.number(mut g, "way fade $i", games.area(a.x + 104.0f32, y, 80.0, 26.0), mut w.fade, step: 0.01, least: 0.0, most: 5.0, digits: 2, unit: "s") { any = true }
+        y += 32.0f32
+        let every = w.from == "*"
+        if e.ui.tick(mut g, "From every box", games.area(a.x, y, a.w, 26.0), mut every) { if every { w.from = "*"; any = true } }
+        y += 40.0f32
+        if any { e.wiring.plan.ways[i] = w; e.wiring.dirty = true }
+        if e.ui.button(mut g, "Take away", games.area(a.x, y, 100.0, 28.0)) { let _ = e.wiring.plan.ways.try_remove(i); e.wiring.way = .None; e.wiring.dirty = true }
+        return
+    }
+    e.ui.say(mut g, "Choose a box, or the dot on a way.", games.area(a.x, y, a.w, 26.0))
+}

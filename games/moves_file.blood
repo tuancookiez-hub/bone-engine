@@ -1,0 +1,122 @@
+/// Animations wired up as boxes and ways between them, in a small text file that ends in `.moves`. The editor draws them (File, "Animation boxes"), or write it by hand:
+///
+///     box stand Idle
+///     box go Walk + Run by speed                       two mixed, by a number from 0 to 1
+///     box hit Punch once
+///     way stand go when speed > 0.05 in 0.2            goes over within 0.2 seconds
+///     way go stand when speed < 0.05 in 0.3
+///     way * hit on strike in 0.05                      from anywhere, when the game tells it "strike"
+///     way hit stand end                                when it is over
+///
+///     let plan = g.moves_file("hero.moves")            // from assets; for as many figures as there are
+///     let runs = games.MovesRun.new()                  // one for each figure
+///     while g.next() {
+///         runs.set("speed", hero.speed / 5.0)
+///         if struck { runs.tell("strike") }
+///         g.moves_step(plan, mut runs, man, mut mover)       // before `mover.step(g.step)`
+///         if runs.now == "hit" { ... }
+///     }
+///
+/// It begins with the first box. Of several ways that are open the first in the file is taken.
+namespace games
+
+pub struct MovesBox { pub name: str, pub motion: str = "", pub other: str = "", pub by: str = "", pub again: bool = true, pub pace: f32 = 1.0, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+@derive(Copy, Eq, Show)
+pub enum MovesWhen { Always, End, Told, More, Less }
+pub struct MovesWay { pub from: str, pub to: str, pub kind: MovesWhen = .End, pub word: str = "", pub than: f32 = 0.0, pub fade: f32 = 0.2 }
+pub struct MovesFile { pub boxes: Vec<MovesBox> = [], pub ways: Vec<MovesWay> = [] }
+pub struct MovesRun { pub now: str = "", priv values: Vec<(str, f32)> = [], priv told: Vec<str> = [], priv fresh: bool = true, priv fade: f32 = 0.0 }
+
+pub fn MovesRun.new() -> MovesRun { MovesRun {} }
+pub fn MovesRun.set(mut r: MovesRun, word: str, v: f32) { for i in 0..r.values.len() { if r.values[i].0 == word { r.values[i] = (word.clone(), v); return } }; r.values.push((word.clone(), v)) }
+pub fn MovesRun.get(r: MovesRun, word: str) -> f32 { for v in r.values { if v.0 == word { return v.1 } }; 0.0 }
+/// Holds for one picture.
+pub fn MovesRun.tell(mut r: MovesRun, word: str) { r.told.push(word.clone()) }
+/// Goes to a box at once, whatever the ways say.
+pub fn MovesRun.go(mut r: MovesRun, name: str, fade: f32 = 0.2) { r.now = name.clone(); r.fresh = true; r.fade = fade }
+
+priv fn moves_words(l: str) -> Vec<str> { let out: Vec<str> = []; for w in l.split(" ") { let k = w.trim(); if k != "" { out.push(k.clone()) } }; out }
+priv fn moves_number(w: Vec<str>, i: u64, or: f32) -> f32 { if i < w.len() { std.num.parse_f32(w[i]) ?? or } else { or } }
+/// Names of animations may have spaces: they are written with ~ in their place.
+pub fn MovesFile.read(text: str) -> MovesFile {
+    let f = MovesFile {}
+    for whole in text.lines() {
+        let w = moves_words(whole)
+        if w.len() < 3 { continue }
+        if w[0] == "box" {
+            let b = MovesBox { name: w[1].clone(), motion: w[2].replace("~", " "), x: 40.0f32 + (f.boxes.len() % 4).to_f32() * 190.0f32, y: 40.0f32 + (f.boxes.len() / 4).to_f32() * 100.0f32 }
+            let i: u64 = 3
+            while i < w.len() {
+                if w[i] == "+" && i + 1 < w.len() { b.other = w[i + 1].replace("~", " "); i += 2 }
+                else if w[i] == "by" && i + 1 < w.len() { b.by = w[i + 1].clone(); i += 2 }
+                else if w[i] == "once" { b.again = false; i += 1 }
+                else if w[i] == "pace" { b.pace = moves_number(w, i + 1, 1.0); i += 2 }
+                else if w[i] == "at" { b.x = moves_number(w, i + 1, 0.0); b.y = moves_number(w, i + 2, 0.0); i += 3 }
+                else { i += 1 }
+            }
+            f.boxes.push(b)
+        } else if w[0] == "way" {
+            let y = MovesWay { from: w[1].clone(), to: w[2].clone(), kind: .Always }
+            let i: u64 = 3
+            while i < w.len() {
+                if w[i] == "when" && i + 3 < w.len() { y.word = w[i + 1].clone(); y.kind = if w[i + 2] == "<" { .Less } else { .More }; y.than = moves_number(w, i + 3, 0.0); i += 4 }
+                else if w[i] == "on" && i + 1 < w.len() { y.kind = .Told; y.word = w[i + 1].clone(); i += 2 }
+                else if w[i] == "end" { y.kind = .End; i += 1 }
+                else if w[i] == "in" { y.fade = moves_number(w, i + 1, 0.2); i += 2 }
+                else { i += 1 }
+            }
+            f.ways.push(y)
+        }
+    }
+    f
+}
+pub fn MovesFile.text(f: MovesFile) -> str {
+    let out: str = ""
+    for b in f.boxes {
+        out.push("box ${b.name} ${if b.motion == "" { "-" } else { b.motion.replace(" ", "~") }}")
+        if b.other != "" { out.push(" + ${b.other.replace(" ", "~")}") }
+        if b.by != "" { out.push(" by ${b.by}") }
+        if !b.again { out.push(" once") }
+        if b.pace != 1.0f32 { out.push(" pace ${b.pace}") }
+        out.push(" at ${std.f32.round(b.x)} ${std.f32.round(b.y)}\n")
+    }
+    for w in f.ways {
+        out.push("way ${w.from} ${w.to}")
+        match w.kind { .Always => {}, .End => out.push(" end"), .Told => out.push(" on ${if w.word == "" { "word" } else { w.word.clone() }}"), .More => out.push(" when ${if w.word == "" { "speed" } else { w.word.clone() }} > ${w.than}"), .Less => out.push(" when ${if w.word == "" { "speed" } else { w.word.clone() }} < ${w.than}") }
+        out.push(" in ${w.fade}\n")
+    }
+    out
+}
+pub fn Game.moves_file(g: Game, name: str) -> MovesFile needs { Machine } {
+    if start_file(name) is .Some(b) { return MovesFile.read(b.to_str() ?? "") }
+    std.sys.Stdio.eprintln("$name: not found, also not in assets")
+    MovesFile {}
+}
+priv fn moves_find(f: MovesFile, name: str) -> Option<u64> { f.boxes.find_index { b => b.name == name } }
+
+pub fn Game.moves_step(g: Game, f: MovesFile, mut r: MovesRun, figure: Figure, mut m: Mover) needs { std.sys.Stdio } {
+    if f.boxes.len() == 0 { return }
+    if moves_find(f, r.now) is .None { r.now = f.boxes[0].name.clone(); r.fresh = true; r.fade = 0.0 }
+    if !r.fresh {
+        for w in f.ways {
+            if w.from != r.now && w.from != "*" || w.to == r.now { continue }
+            let open = match w.kind {
+                .Always => true
+                .End => m.over()
+                .Told => r.told.any { t => t == w.word }
+                .More => r.get(w.word) > w.than
+                .Less => r.get(w.word) < w.than
+            }
+            let to = moves_find(f, w.to)
+            if open { if to is .Some(_) { r.now = w.to.clone(); r.fresh = true; r.fade = w.fade; break } }
+        }
+    }
+    r.told.clear()
+    let found = moves_find(f, r.now)
+    let .Some(i) = found else { return }
+    let (fade, fresh) = (r.fade, r.fresh)
+    r.fresh = false
+    let b = f.boxes[i].clone()
+    if b.other != "" { m.play_mix(g.motion(figure, b.motion), g.motion(figure, b.other), std.f32.clamp(r.get(b.by), 0.0, 1.0), fade, Moving { again: b.again, speed: b.pace, in_step: true }) }
+    else if fresh { m.play(g.motion(figure, b.motion), fade, Moving { again: b.again, speed: b.pace }) }
+}

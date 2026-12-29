@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 88 partly, 23 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 92 partly, 19 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -104,7 +104,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Faces that change (morph targets) | ✅ | ✅ | ✅ | · | Godot from memory |  |
 |  | Looking and reaching (inverse kinematics) | ✅ | ✅ | · | · |  |  |
 |  | Things in a hand, footsteps on time | ✅ | ✅ | ✅ | · |  |  |
-|  | Animations wired up as a picture of boxes | ❌ | ✅ | · | ✅ | Bevy has the graph in code, no editor for it | G4 |
+|  | Animations wired up as a picture of boxes | 🟡 | ✅ | · | ✅ | A board in the editor, and files that a game runs; not tried by hand | G4 |
 |  | Movement taken from the animation (root motion) | 🟡 | ✅ | · | ✅ | Written, not tried | new |
 |  | One animation used on other figures (retargeting) | 🟡 | ✅ | · | ✅ | Written, not tried; both need bones with the same axes | new |
 |  | FBX, OBJ, Draco, WebP, KTX2, lamps in files, over four bones | 🟡 | 🟡 | 🟡 | 🟡 | OBJ works, the others are missing | G6 |
@@ -238,11 +238,11 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Particle editor with every setting live | 🟡 | ✅ | · | · | Main settings and live view are there | D5 |
 | ★ | One button that makes the finished game, icon and name | 🟡 | ✅ | · | · | "Make the game" in the editor for Windows; no icon of its own. One command for each phone store, not run | D6 |
 |  | Look into the running game, pause, step by step | 🟡 | ✅ | ✅ | · | Pause and single steps are written, not tried; no looking into it | D7 |
-|  | Shader editor | ❌ | ✅ | · | · |  | D8 |
+|  | Shader editor | 🟡 | ✅ | · | · | As text, made ready by a button; no boxes; not tried | D8 |
 |  | Painted ground, 3D blocks on a grid, cutting shapes | 🟡 | 🟡 | · | 🟡 | Blocks in code; no painting of ground, no cutting | D9 |
-|  | Extensions for the editor | ❌ | ✅ | · | · |  | D10 |
+|  | Extensions for the editor | 🟡 | ✅ | · | · | Scripts in the project's folder tools, started from the menu; they add no panels; not tried | D10 |
 |  | Editor on Mac and Linux | ❌ | ✅ | · | ✅ |  | D11 |
-|  | Write code and find faults in it inside the editor | ❌ | ✅ | · | · |  | new |
+|  | Write code and find faults in it inside the editor | 🟡 | ✅ | · | · | A window for the code, and Check with a click to the line; no stopping inside a running game; not tried | new |
 |  | Several copies of the game at once, for multiplayer | 🟡 | ✅ | · | · | Two, from the editor; not tried | new |
 |  | Measuring, snapping to corners | 🟡 | ✅ | · | · | The way between two things; no snapping to corners | new |
 |  | Record a film of the game | ✅ | ✅ | · | · | `mygame film out.avi 10`, without sound | new |

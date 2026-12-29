@@ -223,6 +223,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [lamps_more](lamps_more.md): Lamps with a size, lamps that throw a picture, fog with a shape, bounced light, glass that bends, and skies with real brightness
 - [live](live.md): Changing the rules while the game runs
 - [microphone](microphone.md): Listening, for games that are played by voice or that let players talk
+- [moves_file](moves_file.md): Animations wired up as boxes and ways between them, in a small text file that ends in `.moves`
 - [os](os.md): Everything that the engine asks the system for goes through the few functions of this file
 - [puppet](puppet.md): Figures with bones in 2D, made of pieces
 - [shaders](shaders.md)

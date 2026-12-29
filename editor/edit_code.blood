@@ -1,0 +1,168 @@
+/// Writing the code of the game and its shaders, and looking for mistakes, without leaving the editor. And tools that others made for the editor.
+///
+/// "Check" lets Blood look over the whole game; a click on a mistake goes to its line. For a `.surf` or `.pict` file it makes the shader ready in `assets`, which a running game then takes up by itself
+/// (that needs Python and the Vulkan SDK).
+///
+/// A tool is a script in the folder `tools` of the project whose name ends in `.ps1`. It is started with -Project, -Assets and -Scene, the open scene's file, which was saved before. A scene is plain text, so a tool can
+/// change it: afterwards it is opened again. What the tool says with `Write-Output` is shown. Only start tools that you trust: they may do anything that you may.
+namespace editor
+
+pub struct Coding { file: str = "", text: games.TextField, files: Vec<str> = [], unsaved: bool = false, faults: Vec<str> = [], waits: Option<u64> = .None, looked: u64 = 0, what: str = "" }
+fn new_coding() -> Coding { Coding { text: games.TextField.new("") } }
+
+fn code_open(mut e: Edit) needs { games.Machine } {
+    e.ask = .Code
+    e.coding.files.clear()
+    code_find(mut e, "", 0u32)
+    e.coding.files.sort_unstable()
+    if e.coding.file == "" { for f in e.coding.files.clone() { if f.ends_with("main.blood") && e.coding.file == "" { code_read(mut e, f) } } }
+}
+priv fn code_find(mut e: Edit, folder: str, deep: u32) needs { games.Machine } {
+    if deep > 3u32 || e.coding.files.len() > 400 { return }
+    let some: Vec<std.sys.DirEntry> = std.sys.Fs.list(if folder == "" { e.project.clone() } else { "${e.project}/$folder" }) catch { _ => [] }
+    for d in some {
+        let path = if folder == "" { d.name.clone() } else { "$folder/${d.name}" }
+        if d.kind == .Dir { if !(d.name.starts_with(".")) && d.name != "out" && d.name != "finished" && d.name != "games" { code_find(mut e, path, deep + 1u32) } }
+        else if path.ends_with(".blood") || path.ends_with(".surf") || path.ends_with(".pict") || path.ends_with(".ps1") && folder == "tools" { e.coding.files.push(path) }
+    }
+}
+priv fn code_read(mut e: Edit, file: str) needs { games.Machine } {
+    let text = std.sys.Fs.read_text("${e.project}/$file") catch { _ => { say(mut e, "$file cannot be read", true); return } }
+    if text.len() > 300000 { say(mut e, "$file is too long for this window", true); return }
+    e.coding.file = file.clone()
+    e.coding.text = games.TextField.new(text.replace("\r\n", "\n").replace("\t", "    "))
+    e.coding.text.at = 0
+    e.coding.text.from = 0
+    e.coding.unsaved = false
+}
+priv fn code_save(mut e: Edit) -> bool needs { games.Machine } {
+    if e.coding.file == "" || !e.coding.unsaved { return true }
+    let b: Vec<u8> = []
+    b.push_str(e.coding.text.words)
+    let file = e.coding.file.clone()
+    try { std.sys.Fs.write_atomic("${e.project}/$file", b.view_of())? } catch { _ => { say(mut e, "Not saved: $file cannot be written", true); return false } }
+    e.coding.unsaved = false
+    true
+}
+/// Starts a script beside the editor; `tool.txt` or `checked.txt` in the project tells the end.
+priv fn code_run(mut e: Edit, what: str, words: Vec<str>) needs { games.Machine, std.sys.Process } {
+    if e.coding.waits is .Some(_) { return }
+    let _ = std.sys.Fs.remove("${e.project}/$what.txt") ?? ()
+    let c = std.sys.command("powershell.exe")
+    for w in ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass"] { std.sys.arg(mut c, w) }
+    for w in words { std.sys.arg(mut c, w) }
+    c.cwd = e.project.clone()
+    try {
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })?
+        match move std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) } }
+        e.coding.waits = .Some(std.perf.now_ns())
+        e.coding.what = what.clone()
+        e.coding.faults = [if what == "tool" { "The tool is working" } else { "Looking for mistakes" }]
+    } catch { _ => say(mut e, "Windows could not start the script", true) }
+}
+fn code_look(mut e: Edit) needs { games.Machine } {
+    let .Some(began) = e.coding.waits else { return }
+    let now = std.perf.now_ns()
+    if now < e.coding.looked + 300000000 { return }
+    e.coding.looked = now
+    let what = e.coding.what.clone()
+    let words: Option<str> = try std.sys.Fs.read_text("${e.project}/$what.txt")
+    let .Some(w) = words else { if now > began + 600000000000 { e.coding.waits = .None; e.coding.faults = ["It took too long"] }; return }
+    e.coding.waits = .None
+    e.coding.faults.clear()
+    for l in w.replace("\u{feff}", "").lines() { let k = l.trim(); if k != "" && k != "|" && e.coding.faults.len() < 200 { e.coding.faults.push(l.replace("\r", "")) } }
+    if what == "tool" {
+        let file = e.file.clone()
+        if file != "" && !e.unsaved { open_scene(mut e, file) }
+        e.files.read = false
+        read_files(mut e)
+        say(mut e, if e.coding.faults.len() > 0 { e.coding.faults[0].clone() } else { "The tool has finished" })
+    }
+}
+/// "   --> main/main.blood:12:5" says where.
+priv fn code_go(mut e: Edit, g: games.Game, fault: str) needs { games.Machine } {
+    let at: u64 = 0
+    while at + 6 < fault.len() && fault.byte(at) == 32u8 { at += 1 }
+    let l: str = if fault[at..fault.len()].starts_with("-->") { fault[at + 3..fault.len()].trim().clone() } else { fault.trim().clone() }
+    let parts: Vec<str> = []
+    for p in l.split(":") { parts.push(p.clone()) }
+    if parts.len() < 2 { return }
+    let file = parts[0].replace("\\", "/")
+    let line = std.num.parse_u64(parts[1]) ?? 0
+    if line == 0 { return }
+    if file != e.coding.file { if !(e.coding.files.any { f => f == file }) || !code_save(mut e) { return }; code_read(mut e, file) }
+    let (n, i): (u64, u64) = (1, 0)
+    while i < e.coding.text.words.len() && n < line { if e.coding.text.words.byte(i) == 10u8 { n += 1 }; i += 1 }
+    let end = i
+    while end < e.coding.text.words.len() && e.coding.text.words.byte(end) != 10u8 { end += 1 }
+    e.coding.text.take(g)
+    e.coding.text.from = i
+    e.coding.text.at = end
+}
+
+fn code_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine, std.sys.Process } {
+    let a = board(mut e, mut g, g.wide - 40.0f32, g.high - 60.0f32, if e.coding.file == "" { "Code" } else { "Code: ${e.coding.file}${if e.coding.unsaved { "  (unsaved)" } else { "" }}" })
+    let y = a.y + 14.0f32
+    if e.ui.button(mut g, "Close", games.area(a.x + a.w - 112.0f32, y, 90.0, 30.0), name: "Close it") || shut && !e.coding.text.active { if code_save(mut e) { e.ask = .None }; return }
+    let shader = e.coding.file.ends_with(".surf") || e.coding.file.ends_with(".pict")
+    if e.ui.button(mut g, if shader { "Make it ready" } else { "Check" }, games.area(a.x + a.w - 232.0f32, y, 112.0, 30.0), red: true, off: e.coding.waits is .Some(_), name: "check code") {
+        if code_save(mut e) {
+            let engine = std.path.parent(find_engine() ?? "") ?? ""
+            std.sys.write_text("${e.project}/make.ps1", MAKE_SCRIPT) catch { _ => { say(mut e, "${e.project} cannot be written", true); return } }
+            let words: Vec<str> = ["-File", "${e.project}/make.ps1", "-Engine", if engine == "" { "." } else { engine.clone() }]
+            if shader { words.push("-Shader"); words.push(e.coding.file.clone()) } else { words.push("-Check") }
+            code_run(mut e, "checked", words)
+        }
+    }
+    if e.ui.button(mut g, "Save", games.area(a.x + a.w - 306.0f32, y, 66.0, 30.0), off: !e.coding.unsaved, name: "save code") || g.held(games.KEY_CONTROL) && g.pressed(83u32) { let _ = code_save(mut e) }
+    let list = games.area(a.x + 14.0f32, a.y + 56.0f32, 210.0, a.h - 70.0f32)
+    let top = e.ui.roll(mut g, "code files", list, e.coding.files.len().to_f32() * 24.0f32)
+    let wanted: Option<str> = .None
+    for i in 0..e.coding.files.len() {
+        let r = games.area(list.x, top + i.to_f32() * 24.0f32, list.w - 10.0f32, 24.0)
+        if r.y < list.y - 24.0f32 || r.y > list.y + list.h { continue }
+        if e.ui.row(mut g, "code file $i", r, e.coding.files[i] == e.coding.file) { wanted = .Some(e.coding.files[i].clone()) }
+        e.ui.say(mut g, e.coding.files[i], games.area(r.x + 10.0f32, r.y, r.w - 14.0f32, 24.0))
+    }
+    e.ui.roll_end(mut g)
+    if wanted is .Some(f) { if code_save(mut e) { code_read(mut e, f) } }
+    let low = 150.0f32
+    let (x, wide) = (a.x + 236.0f32, a.w - 250.0f32)
+    if e.coding.file != "" {
+        let t = std.mem.replace(mut e.coding.text, games.TextField.new(""))
+        t.rules = games.FieldRules { many: true }
+        t.look = games.FieldLook { high: a.h - 76.0f32 - low, size: 15.0, back: games.tint(0.075, 0.075, 0.082), rim: games.tint(0.2, 0.2, 0.21), rim_active: games.tint(0.32, 0.31, 0.32), mark: games.tint(0.36, 0.13, 0.17), round: 4.0 }
+        // Tab puts four spaces there.
+        if t.active && g.pressed(games.KEY_TAB) { let (p, q) = (std.num.min(t.at, t.from), std.num.max(t.at, t.from)); let new = "${t.words[0..p]}    ${t.words[q..t.words.len()]}"; t.words = new; t.at = p + 4; t.from = p + 4; e.coding.unsaved = true }
+        if t.show(mut g, x, a.y + 56.0f32, wide) { e.coding.unsaved = true }
+        e.coding.text = t
+    }
+    let box = games.area(x, a.y + a.h - low - 6.0f32, wide, low - 8.0f32)
+    let roll = e.ui.roll(mut g, "faults", box, e.coding.faults.len().to_f32() * 20.0f32 + 8.0f32)
+    let hit: Option<str> = .None
+    for i in 0..e.coding.faults.len() {
+        let r = games.area(box.x, roll + i.to_f32() * 20.0f32, box.w - 12.0f32, 20.0)
+        if r.y < box.y - 20.0f32 || r.y > box.y + box.h { continue }
+        if e.ui.click("fault $i", r) { hit = .Some(e.coding.faults[i].clone()) }
+        e.ui.say(mut g, e.coding.faults[i], games.area(r.x + 4.0f32, r.y, r.w - 8.0f32, 20.0))
+    }
+    e.ui.roll_end(mut g)
+    if hit is .Some(f) { code_go(mut e, g, f) }
+}
+
+// Tools.
+
+fn tools_find(e: Edit) -> Vec<str> needs { games.Machine } {
+    let out: Vec<str> = []
+    let some: Vec<std.sys.DirEntry> = std.sys.Fs.list("${e.project}/tools") catch { _ => [] }
+    for d in some { if d.kind == .File && std.text.lower(d.name).ends_with(".ps1") && out.len() < 20 { out.push(d.name[0..d.name.len() - 4].clone()) } }
+    out
+}
+priv fn quoted(s: str) -> str { s.replace("'", "''") }
+fn tool_start(mut e: Edit, name: str) needs { games.Machine, std.sys.Process } {
+    if e.file == "" || e.unsaved { save(mut e) }
+    if e.unsaved { return }
+    // What it says goes into a file, which is there only when it has finished.
+    let line = "& '${quoted("${e.project}/tools/$name.ps1")}' -Project '${quoted(e.project)}' -Assets '${quoted(e.assets)}' -Scene '${quoted("${e.assets}/${e.file}")}' *>&1 | Out-String -Width 400 | Set-Content tool.tmp -Encoding utf8; Move-Item tool.tmp tool.txt -Force"
+    code_run(mut e, "tool", ["-Command", line])
+}

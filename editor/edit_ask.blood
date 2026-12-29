@@ -87,7 +87,7 @@ fn board(mut e: Edit, mut g: games.Game, w: f32, h: f32, words: str) -> games.Ar
 }
 
 /// The open question. Everything else waits for it.
-fn question(mut e: Edit, mut g: games.Game) needs { games.Machine } {
+fn question(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.Process } {
     if e.ask == .None { return }
     e.ui.above()
     let shut = g.pressed(games.KEY_ESCAPE) && !e.ui.writing()
@@ -132,6 +132,8 @@ fn question(mut e: Edit, mut g: games.Game) needs { games.Machine } {
         .Fresh => fresh_board(mut e, mut g, shut)
         .Help => help_board(mut e, mut g, shut)
         .Pages => pages_board(mut e, mut g, shut)
+        .Code => code_board(mut e, mut g, shut)
+        .Moves => moves_board(mut e, mut g, shut)
         .None => {}
     }
     e.ui.above_end()

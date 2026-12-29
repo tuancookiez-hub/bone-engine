@@ -15,7 +15,7 @@ fn low_panel(mut e: Edit, mut g: games.Game, a: games.Area) needs { games.Machin
     if was != e.low { e.stale = true; e.time.plays = false }
 }
 
-priv fn low_files(e: Edit, end: str) -> Vec<str> { let out: Vec<str> = []; for r in e.files.all { if r.name.ends_with(end) { out.push(r.name.clone()) } }; out }
+fn low_files(e: Edit, end: str) -> Vec<str> { let out: Vec<str> = []; for r in e.files.all { if r.name.ends_with(end) { out.push(r.name.clone()) } }; out }
 /// The row at the top of both: which file, and a new one. True when another was chosen.
 priv fn low_file(mut e: Edit, mut g: games.Game, a: games.Area, end: str, mut file: str) -> bool needs { games.Machine } {
     let all = low_files(e, end)
@@ -25,14 +25,14 @@ priv fn low_file(mut e: Edit, mut g: games.Game, a: games.Area, end: str, mut fi
     false
 }
 /// A name that no file has.
-priv fn low_name(e: Edit, word: str, end: str) -> str { let n: u64 = 1; loop { let name = if n == 1 { "$word$end" } else { "$word$n$end" }; if !(e.files.all.any { r => r.name == name }) { return name }; n += 1 } }
-priv fn low_write(mut e: Edit, file: str, text: str) needs { games.Machine } {
+fn low_name(e: Edit, word: str, end: str) -> str { let n: u64 = 1; loop { let name = if n == 1 { "$word$end" } else { "$word$n$end" }; if !(e.files.all.any { r => r.name == name }) { return name }; n += 1 } }
+fn low_write(mut e: Edit, file: str, text: str) needs { games.Machine } {
     let b: Vec<u8> = []
     b.push_str(text)
     try { std.sys.Fs.write_atomic("${e.assets}/$file", b.view_of())? } catch { _ => { say(mut e, "Not saved: $file cannot be written", true); return } }
     if !(e.files.all.any { r => r.name == file }) { e.files.read = false; read_files(mut e) }
 }
-priv fn low_read(e: Edit, file: str) -> str needs { games.Machine } { if file == "" { "" } else { std.sys.Fs.read_text("${e.assets}/$file") catch { _ => "" } } }
+fn low_read(e: Edit, file: str) -> str needs { games.Machine } { if file == "" { "" } else { std.sys.Fs.read_text("${e.assets}/$file") catch { _ => "" } } }
 
 // Animations.
 

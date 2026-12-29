@@ -72,11 +72,19 @@ fn start_program(mut e: Edit) needs { games.Machine, std.sys.Process } {
 
 /// The script that makes the finished game: a folder that can be given to others. It stands in the project, so it can also be started without the editor.
 const MAKE_SCRIPT: str = r#"# Makes the finished game in the folder "finished":  powershell -ExecutionPolicy Bypass -File make.ps1
-param([string]$Engine = '')
+param([string]$Engine = '', [switch]$Check, [string]$Shader = '')
 if ($Engine) { $Engine = (Resolve-Path $Engine).Path }
 Set-Location $PSScriptRoot
-Remove-Item made.txt -ErrorAction SilentlyContinue
-function Done($words) { Set-Content -Path made.tmp -Value $words -Encoding ascii; Move-Item made.tmp made.txt -Force; exit }
+$told = if ($Check -or $Shader) { 'checked' } else { 'made' }
+Remove-Item "$told.txt" -ErrorAction SilentlyContinue
+function Done($words) { Set-Content -Path "$told.tmp" -Value $words -Encoding utf8; Move-Item "$told.tmp" "$told.txt" -Force; exit }
+if ($Shader) {
+  $to = "assets\" + [IO.Path]::GetFileNameWithoutExtension($Shader) + '.spv'
+  if ($env:VULKAN_SDK) { $env:PATH = "$env:VULKAN_SDK\Bin;$env:PATH" }
+  $words = cmd /c "python `"$Engine\games\shaders\own.py`" `"$Shader`" `"$to`" 2>&1"
+  if ($LASTEXITCODE -ne 0) { Done $words }
+  Done "$to is ready"
+}
 if (-not (Test-Path build.cmd) -or -not ((Get-Content build.cmd -Raw) -match 'blood build (\S+) --release -o "(.+?)\.exe"')) { Done 'build.cmd of the project was not found' }
 $entry = $matches[1]; $name = $matches[2]
 $Blood = $null; $Llvm = $null
@@ -87,6 +95,11 @@ if ($vs) { cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && set" | F
 if ($Llvm) { $env:PATH = "$Llvm\bin;$env:PATH"; $env:BLOOD_CC = "$Llvm\bin\clang.exe" }
 if ($Blood) { $env:PATH = "$Blood;$env:PATH" }
 if (-not (Get-Command blood -ErrorAction SilentlyContinue)) { Done 'Blood was not found. It is needed to make a game: https://blood-lang.org' }
+if ($Check) {
+  $words = cmd /c "blood check --all-errors 2>&1"
+  if ($LASTEXITCODE -eq 0) { Done 'No mistakes' }
+  Done $words
+}
 cmd /c "blood build $entry --release -o `"$name.exe`" > build.log 2>&1"
 if ($LASTEXITCODE -ne 0) { Done 'It could not be built: build.log says why' }
 $to = "finished\$name"
@@ -121,7 +134,7 @@ fn make_look(mut e: Edit) needs { games.Machine } {
     let words: Option<str> = try std.sys.Fs.read_text("${e.project}/made.txt")
     if words is .Some(w) {
         e.fresh.makes = .None
-        if w.trim() == "ok" { find_program(mut e); say(mut e, "The game is finished: ${e.project}/finished") } else { let why = w.trim(); say(mut e, why, true) }
+        if w.trim().ends_with("ok") { find_program(mut e); say(mut e, "The game is finished: ${e.project}/finished") } else { let why = w.trim(); say(mut e, why, true) }
     } else if now > began + 1200000000000 { e.fresh.makes = .None; say(mut e, "Making the game took too long: see build.log", true) }
 }
 
