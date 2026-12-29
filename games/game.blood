@@ -150,8 +150,8 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
 }
 
 /// Reads what happened, and starts the next picture. False once the window is closed.
-pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe } {
-    if g.kit.done { game_sound_end(mut g); return false }
+pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe, std.sys.Fs } {
+    if g.kit.done { game_sound_end(mut g); crash_end(mut g); return false }
     limit_wait(g)
     phone_typing_next(mut g)
     g.key = 0u32
@@ -163,7 +163,7 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe } {
     g.came_back = false
     g.keys.next()
     fingers_next(mut g)
-    if !os_news(mut g) { game_sound_end(mut g); return false }
+    if !os_news(mut g) { game_sound_end(mut g); crash_end(mut g); return false }
     let now = std.perf.now_ns()
     let step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.real_time = (now - g.began).to_f64() / 1000000000.0

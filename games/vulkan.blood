@@ -202,6 +202,8 @@ pub struct Painter {
     priv format: u32
     /// `games/lights2.blood`, made when it is first used.
     priv lights: u64 = 0
+    /// Programs from the last start: `games/crash.blood`.
+    priv cache: u64 = 0
     priv space: u32
     priv pass: u64
     /// The same, over what 3D has drawn already.
@@ -539,7 +541,7 @@ fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32], 
     put_long(order + 96, dynamic)
     put_long(order + 104, p.layout)
     put_long(order + 112, p.pass)
-    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
+    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, p.cache, 1, order, 0, out))
     get_long(out)
 }
 

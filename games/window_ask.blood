@@ -1,0 +1,75 @@
+/// What screens there are, and asking for a file with the system's own window. Both on Windows; elsewhere there is one screen, and no file.
+///
+///     for s in games.screens() { say("${s.w} x ${s.h}, ${s.hertz} pictures a second") }
+///     g.window_on(1)                                                   // to the second screen
+///     if g.ask_file("Pictures", "*.png;*.jpg") is .Some(path) { ... }
+///     if g.ask_file("Levels", "*.level", save: true) is .Some(path) { ... }
+///
+/// While the player chooses, the game waits. Phones have no such window; there `g.share` hands things on.
+namespace games
+
+@derive(Copy)
+pub struct ScreenFacts { pub x: i32 = 0, pub y: i32 = 0, pub w: u32 = 0, pub h: u32 = 0, pub hertz: u32 = 60, pub first: bool = true }
+
+pub fn screens() -> Vec<ScreenFacts> needs { Os, std.Unsafe } {
+    match std.os.target() { .Windows => windows_screens(), _ => [] }
+}
+/// Puts the window into the middle of a screen, counted from 0.
+pub fn Game.window_on(mut g: Game, n: u64) needs { Os, std.Unsafe } {
+    let all = screens()
+    if n >= all.len() || !(std.os.target() is .Windows) { return }
+    let (s, r) = (all[n], OsWindows.desk(1, 16))
+    let _ = OsWindows.outside(g.os.window, r)
+    let (w, h) = (get_int(r + 8) - get_int(r), get_int(r + 12) - get_int(r + 4))
+    let _ = OsWindows.place(g.os.window, 0, s.x + (s.w.to_i32() - w) / 2i32, s.y + (s.h.to_i32() - h) / 2i32, 0i32, 0i32, 0x15u32)
+    OsWindows.desk_free(r)
+}
+@derive(Copy)
+pub struct AskHow { pub save: bool = false }
+pub fn Game.ask_file(mut g: Game, words: str, kinds: str, how: AskHow = AskHow {}) -> Option<str> needs { Os, std.Unsafe } {
+    let out = match std.os.target() { .Windows => windows_ask(g.os.window, words, kinds, how.save), _ => .None }
+    // Keys that went up in the other window were not heard here.
+    g.keys.let_go()
+    out
+}
+
+priv fn windows_screens() -> Vec<ScreenFacts> needs { OsWindows, std.Unsafe } {
+    let (all, device, mode, n): (Vec<ScreenFacts>, u64, u64, u32) = ([], OsWindows.desk(1, 840), OsWindows.desk(1, 256), 0)
+    while n < 32u32 {
+        put(device, 840u32)
+        if OsWindows.screen_device(0, n, device, 0u32) == 0i32 { break }
+        n += 1u32
+        let state = get(device + 324)
+        if state & 1u32 == 0u32 { continue }
+        std.ffi.MutPtr.from_raw<u16>(mode + 68).write(220u16)
+        if OsWindows.screen_mode(device + 4, 0xffffffffu32, mode) == 0i32 { continue }
+        all.push(ScreenFacts { x: get_int(mode + 76), y: get_int(mode + 80), w: get(mode + 172), h: get(mode + 176), hertz: get(mode + 184), first: state & 4u32 != 0u32 })
+    }
+    OsWindows.desk_free(device)
+    OsWindows.desk_free(mode)
+    all
+}
+priv fn windows_ask(window: u64, words: str, kinds: str, save: bool) -> Option<str> needs { OsWindows, std.Unsafe } {
+    let library = OsWindows.pad_library(c"comdlg32.dll")
+    if library == 0 { return .None }
+    let f = OsWindows.pad_find_in(library, if save { c"GetSaveFileNameW" } else { c"GetOpenFileNameW" })
+    if f == 0 { return .None }
+    // The order, the words of the filter, and room for the answer.
+    let at = OsWindows.desk(1, 72000)
+    let (filter, file) = (at + 256, at + 4096)
+    let short = if words.len() > 200 { words[0..200].clone() } else { words.clone() }
+    let what = if kinds.len() > 1000 { "*.*" } else { kinds.clone() }
+    put_text(filter, short)
+    put_text(filter + short.len() * 2 + 2, what)
+    put(at, 152u32)
+    put_long(at + 8, window)
+    put_long(at + 24, filter)
+    put(at + 44, 1u32)
+    put_long(at + 48, file)
+    put(at + 56, 32768u32)
+    put(at + 96, if save { 0x8080Au32 } else { 0x81808u32 })
+    let out: Option<str> = .None
+    if OsWindows.ask(f, at) != 0i32 { out = .Some(windows_words(file)) }
+    OsWindows.desk_free(at)
+    out
+}

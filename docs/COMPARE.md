@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **88 there, 46 partly, 71 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **88 there, 58 partly, 59 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -81,7 +81,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Packed pictures on the card | ✅ | ✅ | ✅ | ✅ | BC7 seen on Windows; ASTC for phones not yet on a phone | A10 |
 | ★ | Loading in the background, loading screen | 🟡 | ✅ | ✅ | ✅ | Built, not run; not for scenes yet | A11 |
 | ★ | Giving models back after a level | 🟡 | ✅ | ✅ | · | Built, not run yet | A12 |
-|  | Keep prepared card programs between starts | ❌ | ✅ | · | · |  | A13 |
+|  | Keep prepared card programs between starts | 🟡 | ✅ | · | · | Written, not tried | A13 |
 |  | Draw 3D smaller and scale it up (FSR, DLSS) | 🟡 | ✅ | ✅ | · | Enlarged and sharpened, chooses by itself; no FSR or DLSS | A14 |
 |  | Particles on the card, hundreds of thousands | ❌ | ✅ | · | · |  | A15 |
 | ★ | Game rules on all cores with one short call | 🟡 | · | ✅ | · | Written, not tried | A4 |
@@ -108,7 +108,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Movement taken from the animation (root motion) | 🟡 | ✅ | · | ✅ | Written, not tried | new |
 |  | One animation used on other figures (retargeting) | 🟡 | ✅ | · | ✅ | Written, not tried; both need bones with the same axes | new |
 |  | FBX, OBJ, Draco, WebP, KTX2, lamps in files, over four bones | 🟡 | 🟡 | 🟡 | 🟡 | OBJ works, the others are missing | G6 |
-|  | Save a scene as a glTF file | ❌ | ✅ | · | · |  | new |
+|  | Save a scene as a glTF file | 🟡 | ✅ | · | · | Written, not opened elsewhere yet; no pictures or bones | new |
 | ★ | Move any value over time, with sounds and events | 🟡 | ✅ | ✅ | · | In code and text files, no editor | D3 |
 
 ## Physics
@@ -128,8 +128,8 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Rays, areas that notice who enters | ✅ | ✅ | · | ✅ |  |  |
 |  | Smooth between physics steps | ✅ | ✅ | ✅ | · |  |  |
 |  | Quick things do not pass through walls | 🟡 | · | · | · | Straight yes, very quick turning no | new |
-|  | Cloth and soft things | ❌ | ✅ | · | · |  | G1 |
-|  | Going back to an earlier step | ❌ | · | · | · | bbox3d would bring it | G2 |
+|  | Cloth and soft things | 🟡 | ✅ | · | · | Cloth works, soft things are missing | G1 |
+|  | Going back to an earlier step | 🟡 | · | · | · | Written, not tried | G2 |
 |  | Collision shapes made from a model in the editor | ❌ | ✅ | · | · |  | G3 |
 |  | See all collision shapes while playing | ✅ | · | · | · |  | new |
 
@@ -139,7 +139,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |---|---|---|---|---|---|---|---|
 |  | Ways on tile maps and in 3D | ✅ | ✅ | · | ✅ |  |  |
 |  | Crowds that keep apart, doors that shut | ✅ | ✅ | · | · |  |  |
-|  | Jumps and ladders, walkers of several widths | ❌ | ✅ | · | · | Godot from our older list | G5 |
+|  | Jumps and ladders, walkers of several widths | 🟡 | ✅ | · | · | Written, not tried | G5 |
 |  | Behaviour trees and moods | ✅ | · | · | ✅ |  |  |
 
 ## Sound
@@ -180,8 +180,8 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Rows, columns, grids and corners that place themselves | ✅ | ✅ | ✅ | ✅ |  | E1 |
 | ★ | Menus by game pad and keyboard | 🟡 | ✅ | ✅ | · | Built, not tried by hand | E2 |
 |  | Styles in one place | ✅ | ✅ | ✅ | ✅ |  | E3 |
-|  | Drag and drop between fields | ❌ | ✅ | ✅ | · |  | new |
-|  | Trees, split panes, panels that dock | ❌ | ✅ | ✅ | ✅ | The editor has a tree of its own, not a ready part | new |
+|  | Drag and drop between fields | 🟡 | ✅ | ✅ | · | Written, not tried by hand | new |
+|  | Trees, split panes, panels that dock | 🟡 | ✅ | ✅ | ✅ | Trees and panes work; panels cannot be moved to other edges | new |
 |  | Screen readers | ❌ | ✅ | ✅ | · |  | E4 |
 
 ## Input and window
@@ -197,10 +197,10 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Rumble | 🟡 | ✅ | ✅ | · | Pads on Windows, the phone itself; not tried | F4 |
 |  | Motion sensors | 🟡 | ✅ | · | · | Tilt on phones; compiled, not run | F4 |
 |  | Chinese, Japanese, Korean typing | ❌ | ✅ | ✅ | · |  | F5 |
-|  | File dialogs, pens with pressure | ❌ | ✅ | · | · |  | F6 |
+|  | File dialogs, pens with pressure | 🟡 | ✅ | · | · | File dialogs on Windows, not tried; no pens | F6 |
 |  | See-through, borderless and always-on-top windows | 🟡 | ✅ | ✅ | · | Borderless and on top, built, not tried | new |
 |  | Files dropped into the window | 🟡 | · | ✅ | · | Built for Windows, not tried | new |
-|  | Which screens there are | ❌ | · | ✅ | · |  | new |
+|  | Which screens there are | 🟡 | · | ✅ | · | Windows; not tried | new |
 |  | Clicking on things in 2D and 3D | 🟡 | · | ✅ | · | By the box around a thing; built, not tried by hand | new |
 
 ## Building a game in code
@@ -258,7 +258,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Values that keep themselves equal on all computers | ❌ | ✅ | · | · |  | new |
 |  | Encrypted, finding games, through routers, WebSocket | ❌ | ✅ | · | · |  | I3 |
 |  | Fetching things from web pages (HTTP) | ❌ | ✅ | 🟡 | · |  | new |
-|  | Server without a window | ❌ | ✅ | ✅ | · |  | I4 |
+|  | Server without a window | 🟡 | ✅ | ✅ | · | Written, not tried | I4 |
 
 ## Systems
 
@@ -272,8 +272,8 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Consoles | ❌ | 🟡 | · | · | Godot: through other companies | new |
 |  | Direct3D 12, OpenGL for old devices | ❌ | ✅ | 🟡 | · |  | I2 |
 |  | Headsets (VR) | ❌ | ✅ | · | · |  | I7 |
-|  | Files packed into one, extra packs later | ❌ | ✅ | · | · |  | I5 |
-|  | Crash report, starting the card again | ❌ | · | ✅ | · |  | I6 |
+|  | Files packed into one, extra packs later | 🟡 | ✅ | · | · | Written, not tried | I5 |
+|  | Crash report, starting the card again | 🟡 | · | ✅ | · | Report written, not tried; the card is not started again | I6 |
 |  | Video files in a game | ❌ | ✅ | · | · |  | I8 |
 |  | Buying inside the app, adverts | 🟡 | ✅ | · | · | Buying: a kit for both stores, nothing bought yet. No adverts | I9 |
 

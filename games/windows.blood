@@ -56,6 +56,9 @@ pub shareable extern service OsWindows {
     priv fn pointer_put(x: i32, y: i32) -> i32 = "SetCursorPos";
     priv fn pointer_seen(on: i32) -> i32 = "ShowCursor";
     priv fn pointer_now(pointer: u64) -> u64 = "SetCursor";
+    priv fn screen_device(name: u64, n: u32, out: u64, how: u32) -> i32 = "EnumDisplayDevicesW";
+    priv fn screen_mode(name: u64, which: u32, out: u64) -> i32 = "EnumDisplaySettingsW";
+    @indirect priv fn ask(f: u64, order: u64) -> i32;
     priv fn raw_wish(list: u64, count: u32, size: u32) -> i32 = "RegisterRawInputDevices";
     priv fn raw_get(handle: u64, what: u32, out: u64, size: u64, head: u32) -> u32 = "GetRawInputData";
     priv fn icon(@ptr bits: [u8], size: u32, icon: i32, version: u32, w: i32, h: i32, how: u32) -> u64 = "CreateIconFromResourceEx";

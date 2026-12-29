@@ -60,6 +60,8 @@ priv struct PathSpot {
 priv struct PathBlock { place: V3, size: V3, spin: Spin }
 
 pub struct PathGround {
+    /// Ways that nobody can walk: `games/path_jump.blood`.
+    pub jumps: Vec<PathJump> = []
     pub how: PathMaking = PathMaking {}
     /// Goes up whenever something was blocked or freed.
     pub changed: u32 = 0

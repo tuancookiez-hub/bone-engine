@@ -23,6 +23,8 @@ struct ModelRoom {
     decal: bool = false
     /// Simpler ones for far away, 0 for none.
     next: [u32; 3] = [0, 0, 0]
+    /// For shapes that change: `games/cloth.blood`.
+    spare: [Room; 2] = [Room {}, Room {}]
     /// Eight numbers for the programs: `Paint` in solid.frag.
     paint: [f32; 8]
 }

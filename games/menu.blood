@@ -52,7 +52,7 @@ pub struct MenuStyle {
 @derive(Copy)
 pub struct MenuPlace { pub x: f32 = 0.5, pub y: f32 = 0.5, pub wide: f32 = 420.0, pub margin: f32 = 32.0 }
 
-priv enum MenuKind { Title, Words, Button, Slider, Tick, Choice, Gap, Picture, Column, Row, Grid, Done }
+priv enum MenuKind { Title, Words, Button, Slider, Tick, Choice, Gap, Picture, Branch, Column, Row, Grid, Done }
 priv struct MenuItem { kind: MenuKind, words: str = "", more: str = "", value: f32 = 0.0, count: u64 = 0, off: bool = false, high: f32 = 0.0, cut: Option<Cut> = .None }
 /// One that is open while things are placed.
 @derive(Copy)
@@ -80,6 +80,13 @@ pub struct Menu {
     priv seen: f64 = -1.0
     priv rolled: f32 = 0.0
     priv view: Area = Area {}
+    /// What is carried along, from `carry` in games/menu_more.blood, and what was let go in this picture.
+    priv carried: Option<u64> = .None
+    priv carried_words: str = ""
+    priv carried_cut: Option<Cut> = .None
+    priv let_go: Option<u64> = .None
+    priv from_x: f32 = 0.0
+    priv from_y: f32 = 0.0
     priv mouse_x: f32 = 0.0
     priv mouse_y: f32 = 0.0
 }
@@ -89,6 +96,9 @@ pub fn Menu.new() -> Menu { Menu {} }
 /// Before its things. `begin(mut g, x: 1.0, y: 0.0, wide: 300.0)` puts it into the right upper corner.
 pub fn Menu.begin(mut m: Menu, mut g: Game, place: MenuPlace = MenuPlace {}) {
     // It was not there in the last picture: it begins anew.
+    m.let_go = .None
+    if m.carried is .Some(id) { if !g.touch.down { m.let_go = .Some(id); m.carried = .None; m.carried_cut = .None } }
+    if g.touch.began { m.from_x = g.touch.x; m.from_y = g.touch.y }
     let fresh = m.seen < 0.0 || g.real_time - m.seen > 0.2
     m.seen = g.real_time
     m.place = place
@@ -161,7 +171,7 @@ priv fn menu_add(mut m: Menu, move item: MenuItem) -> u64 {
 }
 /// Whether thing `i` was pressed: let go where it was taken, or by a key.
 priv fn menu_pressed(m: Menu, i: u64, off: bool) -> bool {
-    if off || i >= m.areas.len() { return false }
+    if off || i >= m.areas.len() || m.carried is .Some(_) || m.let_go is .Some(_) { return false }
     m.press && m.on == i || m.t.ended && m.held == .Some(i) && m.areas[i].holds(m.t.x, m.t.y) && m.view.holds(m.t.x, m.t.y)
 }
 
@@ -232,6 +242,7 @@ priv fn menu_high(m: Menu, mut g: Game, i: u64, w: f32) -> f32 needs { Machine }
         .Gap => if m.items[i].high > 0.0f32 { m.items[i].high * z } else { 14.0f32 * z }
         .Picture => m.items[i].high * z
         .Slider => m.style.high * z * 1.25f32
+        .Branch => m.style.high * z * 0.62f32
         _ => m.style.high * z
     }
 }
@@ -276,7 +287,7 @@ pub fn Menu.end(mut m: Menu, mut g: Game) needs { Machine } {
         }
         let high = menu_high(m, mut g, i, cell)
         areas.push(area(x, y, cell, high))
-        can.push(match kind { .Button | .Slider | .Tick | .Choice => !m.items[i].off, _ => false })
+        can.push(match kind { .Button | .Branch | .Slider | .Tick | .Choice => !m.items[i].off, _ => false })
         menu_placed(mut boxes, high, gap)
     }
     let all = boxes[0].y
@@ -299,6 +310,7 @@ pub fn Menu.end(mut m: Menu, mut g: Game) needs { Machine } {
     let first = g.pictures.len()
     for i in 0..m.items.len() { if m.areas[i].h > 0.0f32 { menu_draw(m, mut g, i) } }
     if all > view_high { let v = m.view; g.cut_since(first, v) }
+    menu_carried(m, mut g)
 }
 /// The thing that a `Done` belongs to.
 priv fn menu_opened(m: Menu, done: u64) -> u64 {
@@ -333,6 +345,7 @@ priv fn menu_draw(m: Menu, mut g: Game, i: u64) needs { Machine } {
             return
         }
         .Gap | .Row | .Column | .Grid | .Done => { return }
+        .Branch => { menu_draw_branch(m, mut g, i); return }
         _ => {}
     }
     if on && m.by_keys { menu_fill(mut g, a.inside(-3.0f32 * z), s.accent, (s.round + 3.0f32) * z) }

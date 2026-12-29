@@ -1,0 +1,62 @@
+/// Cloth in the wind, and the parts for tools: a tree, a bag whose things can be carried around, and panes with a line between them.
+namespace example_room
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Room")
+    let flag = games.Cloth.new(1.8, 1.1, 28u32, 18u32, games.v3(-0.4, 2.6, 0.0))
+    flag.hold_side()
+    let sheet = games.Cloth.new(1.6, 1.6, 26u32, 26u32, games.v3(1.7, 1.7, -1.0), games.v3(0.0, 0.0, 1.0))
+    sheet.balls.push((games.v3(2.5, 0.7, -0.2), 0.7))
+    sheet.floor = 0.0
+    let red = g.model_in(flag.mesh(), games.Paint { both_sides: true })
+    let white = g.model_in(sheet.mesh(), games.Paint { both_sides: true })
+    let floor = g.model(games.Mesh.floor(1.0, 1.0))
+    let ball = g.model(games.Mesh.ball(0.7, 24u32))
+    let pole = g.model(games.Mesh.cylinder(0.04, 2.8))
+    let parts = games.Split.new(0.3)
+    let (tree, bag) = (games.Menu.new(), games.Menu.new())
+    let (world, plants, chosen) = (true, true, 1u64)
+    let things = ["Rope", "", "Lamp", "Map", "", "Key"]
+    let plain = games.MenuStyle { board: 0u32, inside: 8.0, gap: 4.0 }
+    tree.style = plain
+    bag.style = games.MenuStyle { high: 64.0, ..games.MenuStyle {} }
+    // For a picture of itself the cloth has already come to rest.
+    if g.posing() { for _ in 0..90 { sheet.step(0.0333) } }
+    while g.next() {
+        flag.wind = games.v3(8.0, 0.0, 1.5)
+        flag.step(g.step)
+        sheet.step(g.step)
+        g.model_change(red, flag.mesh())
+        g.model_change(white, sheet.mesh())
+        g.space.eye = games.Eye.at(games.v3(0.3, 2.0, 5.4), games.v3(0.3, 1.2, 0.0))
+        g.solid(floor, games.Solid { place: games.V3 {}, size: games.v3(60.0, 1.0, 60.0), tint: games.tint(0.5, 0.5, 0.46), kind: games.made(0.9) })
+        g.solid(pole, games.Solid { place: games.v3(-0.42, 1.4, 0.0), kind: games.made(0.3, 1.0) })
+        g.solid(ball, games.Solid { place: games.v3(2.5, 0.7, -0.2), tint: games.tint(0.3, 0.45, 0.65), kind: games.made(0.4) })
+        g.solid(red, games.Solid { place: games.V3 {}, tint: games.tint(0.8, 0.16, 0.14), kind: games.made(0.8) })
+        g.solid(white, games.Solid { place: games.V3 {}, tint: games.tint(0.92, 0.9, 0.85), kind: games.made(0.9) })
+        let (left, _) = parts.next(mut g, games.area(0.0, 0.0, 1280.0, 720.0))
+        g.box(left.x + left.w / 2.0f32, left.h / 2.0f32, left.w, left.h, games.tint(0.09, 0.1, 0.12))
+        tree.begin(mut g, x: 0.0, y: 0.0, wide: left.w - 16.0f32, margin: 8.0)
+        if tree.branch("World", mut world) {
+            if tree.branch_leaf("Floor", 1u32, chosen == 0) { chosen = 0 }
+            if tree.branch("Cloth", mut plants, 1u32) { if tree.branch_leaf("Flag", 2u32, chosen == 1) { chosen = 1 }; if tree.branch_leaf("Sheet", 2u32, chosen == 2) { chosen = 2 } }
+            if tree.branch_leaf("Ball", 1u32, chosen == 3) { chosen = 3 }
+        }
+        tree.end(mut g)
+        bag.begin(mut g, x: 1.0, y: 1.0, wide: 400.0, margin: 16.0)
+        bag.grid(3)
+        for i in 0..things.len() {
+            let _ = bag.button(things[i])
+            if things[i] != "" { bag.carry(i) }
+            if bag.dropped() is .Some(from) { let t = things[i].clone(); things[i] = things[from].clone(); things[from] = t }
+        }
+        bag.done()
+        bag.end(mut g)
+        g.show()
+    }
+}

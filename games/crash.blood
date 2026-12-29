@@ -1,0 +1,86 @@
+/// What happened when the game stopped by itself, told at its next start; and a quicker start.
+///
+///     if g.crash_watch("my-game") is .Some(report) { ... ask the player whether you may have it, or write it to a file ... }
+///     g.note("level 3 loaded")                                         // the last 60 of these stand in the report, with the time
+///
+///     g.keep_programs("my-game")                                       // right after start: the card's programs are ready at once from the second start on
+///
+/// Nothing is ever sent anywhere by the engine. The files lie in the player's own folder for programs, under this name.
+namespace games
+
+struct Crash { path: str = "", head: str = "", notes: Vec<str> = [], programs: str = "" }
+
+priv fn crash_place(name: str, file: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = os_home()
+    if home == "" { return "" }
+    std.sys.Fs.make_dir_all("$home/$name") catch { _ => return "" }
+    "$home/$name/$file"
+}
+pub fn Game.crash_watch(mut g: Game, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let path = crash_place(name, "running.txt")
+    if path == "" || g.posing() { return .None }
+    let before: Option<str> = .None
+    if std.sys.Fs.exists(path) catch { _ => false } { before = try std.sys.Fs.read_text(path) }
+    let kind = match system() { .Windows => "Windows", .Mac => "Mac", .Linux => "Linux", .Android => "Android", _ => "iPhone" }
+    g.kit.crash.path = path
+    g.kit.crash.head = "$name on $kind, window ${g.painter.pages.w} x ${g.painter.pages.h}"
+    crash_write(g)
+    before
+}
+/// Written at once, so that it is there whatever happens next. Not for every picture.
+pub fn Game.note(mut g: Game, words: str) needs { std.sys.Fs } {
+    let c = "${std.f64.floor(g.real_time * 10.0) / 10.0} s: $words"
+    if g.kit.crash.notes.len() >= 60 { let _ = g.kit.crash.notes.try_remove(0) }
+    g.kit.crash.notes.push(c)
+    crash_write(g)
+}
+priv fn crash_write(g: Game) needs { std.sys.Fs } {
+    if g.kit.crash.path == "" { return }
+    let text = g.kit.crash.head.clone()
+    for n in g.kit.crash.notes { text.push("\n"); text.push(n) }
+    let b: Vec<u8> = []
+    b.push_str(text)
+    std.sys.Fs.write(g.kit.crash.path, b) catch { _ => {} }
+}
+
+/// The card's programs from the last start. The card itself finds out whether they still fit.
+pub fn Game.keep_programs(mut g: Game, name: str) needs { Card, std.Unsafe, std.sys.Fs, std.sys.Env } {
+    if std.os.target() is .MacOs { return }
+    let path = crash_place(name, "programs.bin")
+    if path == "" || g.painter.cache != 0 { return }
+    let old: Vec<u8> = std.sys.Fs.read(path) catch { _ => [] }
+    if old.len() > 100000000 { old.clear() }
+    let v = g.painter.v
+    let used = g.painter.desk.used
+    let at: Vec<u32> = []
+    for i in 0..old.len() / 4 { at.push(save_u32(old.view_of(), i * 4)) }
+    // Bytes that are not whole words cannot come from the card.
+    let room = Card.room(1, at.len() * 4 + 16)
+    if at.len() > 0 { let _ = Card.copy_dots(room, at.view_of(), at.len() * 4) }
+    let order = g.painter.desk.block(40, 17u32)
+    put_long(order + 24, at.len() * 4)
+    put_long(order + 32, room)
+    let out = g.painter.desk.block(8, 0u32)
+    if Card.c4(vk(v, c"vkCreatePipelineCache"), v.device, order, 0, out) == 0i32 { g.painter.cache = get_long(out); g.kit.crash.programs = path }
+    g.painter.desk.used = used
+}
+
+/// The game ends as it should.
+priv fn crash_end(mut g: Game) needs { Card, std.Unsafe, std.sys.Fs } {
+    if g.kit.crash.path != "" { std.sys.Fs.remove(g.kit.crash.path) catch { _ => {} }; g.kit.crash.path = "" }
+    if g.painter.cache == 0 || g.kit.crash.programs == "" { return }
+    g.painter.rest()
+    let v = g.painter.v
+    g.painter.desk.used = 0
+    let size = g.painter.desk.block(8, 0u32)
+    let f = vk(v, c"vkGetPipelineCacheData")
+    if Card.c4(f, v.device, g.painter.cache, size, 0) != 0i32 { return }
+    let n = get_long(size)
+    if n == 0 || n > 100000000 { return }
+    let room = Card.room(1, n + 8)
+    if Card.c4(f, v.device, g.painter.cache, size, room) != 0i32 { return }
+    let b: Vec<u8> = []
+    for i in 0..get_long(size) / 4 { b.push_u32_le(get(room + i * 4)) }
+    std.sys.Fs.write_atomic(g.kit.crash.programs, b.view_of()) catch { _ => {} }
+    g.kit.crash.programs = ""
+}

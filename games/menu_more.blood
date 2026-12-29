@@ -1,0 +1,84 @@
+/// More for menus and tools: trees, things to carry from one field to another, and windows divided by a line that can be pulled.
+///
+///     if menu.branch("World", mut open) { menu.branch_leaf("Tree", 1); menu.branch_leaf("House", 1) }
+///
+///     menu.grid(4)                                                     // a bag: carry things from place to place
+///     for i in 0..bag.len() {
+///         let _ = menu.button(bag[i].name)
+///         menu.carry(i)                                                // the thing said last can be taken along; `i` is yours
+///         if menu.dropped() is .Some(from) { swap(mut bag, from, i) }  // something was let go over it
+///     }
+///     menu.done()
+///
+///     let parts = games.Split.new(0.3)                           // kept from picture to picture
+///     let (left, right) = parts.next(mut g, games.area(0.0, 0.0, g.wide, g.high))
+///     let (above, below) = more.next(mut g, right, down: true)         // panes in panes
+namespace games
+
+/// A line of a tree that opens and shuts. Gives back whether it is open.
+pub fn Menu.branch(mut m: Menu, words: str, mut open: bool, deep: u32 = 0) -> bool {
+    let i = menu_add(mut m, MenuItem { kind: .Branch, words: words.clone(), count: deep.to_u64() })
+    if menu_pressed(m, i, false) || m.on == i && m.step_x != 0i32 && (m.step_x > 0i32) != open { open = !open }
+    m.items[i].value = if open { 1.0 } else { 0.0 }
+    open
+}
+/// One with nothing below it. True when it was pressed; `here` marks the one that is chosen.
+pub fn Menu.branch_leaf(mut m: Menu, words: str, deep: u32 = 0, here: bool = false) -> bool {
+    let i = menu_add(mut m, MenuItem { kind: .Branch, words: words.clone(), count: deep.to_u64(), value: if here { 3.0 } else { 2.0 } })
+    menu_pressed(m, i, false)
+}
+
+/// The thing said last can be pulled away with the mouse or a finger. `id` tells you later which one it was.
+pub fn Menu.carry(mut m: Menu, id: u64) {
+    let i = m.items.len() - 1
+    if m.held == .Some(i) && m.t.down && m.carried is .None && (m.t.x - m.from_x).abs() + (m.t.y - m.from_y).abs() > 12.0f32 { m.carried = .Some(id); m.carried_words = m.items[i].words.clone(); if m.items[i].cut is .Some(c) { m.carried_cut = .Some(c) } }
+}
+/// What was let go over the thing said last, or none.
+pub fn Menu.dropped(m: Menu) -> Option<u64> {
+    let i = m.items.len() - 1
+    if m.let_go is .Some(id) { if i < m.areas.len() && m.areas[i].holds(m.t.x, m.t.y) && m.view.holds(m.t.x, m.t.y) { return .Some(id) } }
+    .None
+}
+/// What is on its way now.
+pub fn Menu.carries(m: Menu) -> Option<u64> { m.carried }
+
+/// Shows what is on its way beside the finger.
+priv fn menu_carried(m: Menu, mut g: Game) needs { Machine } {
+    if m.carried is .None { return }
+    let (z, size) = (m.style.zoom, m.style.size * m.style.zoom)
+    if m.carried_cut is .Some(c) { let k = m.style.high * z / c.h; g.draw(Sprite { cut: c, x: m.t.x, y: m.t.y, w: c.w * k, h: c.h * k, tint: 0xc0c0c0c0 }); return }
+    let font = menu_font(m, mut g)
+    let .Some(f) = font else { return }
+    let w = g.kit.texts[0].measure(f, m.carried_words, TextLook { size }).w + 28.0f32 * z
+    menu_fill(mut g, area(m.t.x + 10.0f32 * z, m.t.y + 6.0f32 * z, w, size * 1.7f32), m.style.over, m.style.round * z)
+    menu_say(m, mut g, m.carried_words, m.t.x + 24.0f32 * z, m.t.y + 6.0f32 * z + size * 0.85f32, TextLook { tint: m.style.text, size, stand: .Middle })
+}
+priv fn menu_draw_branch(m: Menu, mut g: Game, i: u64) needs { Machine } {
+    let (a, s, z, v) = (m.areas[i], m.style, m.style.zoom, m.items[i].value)
+    let (x, y) = (a.x + 14.0f32 * z + m.items[i].count.to_f32() * 20.0f32 * z, a.y + a.h / 2.0f32)
+    if m.on == i { menu_fill(mut g, a, s.over, s.round * z * 0.6f32) }
+    if v == 3.0f32 { menu_fill(mut g, area(a.x, a.y + 4.0f32 * z, 3.0f32 * z, a.h - 8.0f32 * z), s.accent, 1.5f32 * z) }
+    let k = 5.0f32 * z
+    if v == 0.0f32 { g.triangle((x - k * 0.6f32, y - k), (x + k * 0.8f32, y), (x - k * 0.6f32, y + k), s.quiet) } else if v == 1.0f32 { g.triangle((x - k, y - k * 0.6f32), (x + k, y - k * 0.6f32), (x, y + k * 0.8f32), s.quiet) }
+    menu_say(m, mut g, m.items[i].words, x + 14.0f32 * z, y, TextLook { tint: s.text, size: s.size * z * 0.9f32, stand: .Middle })
+}
+
+/// Two parts of an area with a line between them that can be pulled.
+pub struct Split { pub share: f32 = 0.5, pub least: f32 = 80.0, pub tint: u32 = 0xff50463f, priv pulls: bool = false }
+@derive(Copy)
+pub struct SplitHow { pub down: bool = false }
+pub fn Split.new(share: f32) -> Split { Split { share } }
+pub fn Split.next(mut s: Split, mut g: Game, a: Area, how: SplitHow = SplitHow {}) -> (Area, Area) needs { Os, std.Unsafe } {
+    let long = if how.down { a.h } else { a.w }
+    let least = std.f32.min(s.least, long / 2.0f32)
+    let at = std.f32.clamp(s.share * long, least, long - least)
+    let mouse = if how.down { g.touch.y - a.y } else { g.touch.x - a.x }
+    let over = (mouse - at).abs() < 6.0f32 && a.holds(g.touch.x, g.touch.y)
+    if g.touch.began && over { s.pulls = true }
+    if !g.touch.down { s.pulls = false }
+    if s.pulls { at = std.f32.clamp(mouse, least, long - least); s.share = at / std.f32.max(long, 1.0) }
+    let wide = if over || s.pulls { 4.0f32 } else { 2.0f32 }
+    if how.down { g.box(a.x + a.w / 2.0f32, a.y + at, a.w, wide, s.tint); return (area(a.x, a.y, a.w, at - 2.0f32), area(a.x, a.y + at + 2.0f32, a.w, a.h - at - 2.0f32)) }
+    g.box(a.x + at, a.y + a.h / 2.0f32, wide, a.h, s.tint)
+    (area(a.x, a.y, at - 2.0f32, a.h), area(a.x + at + 2.0f32, a.y, a.w - at - 2.0f32, a.h))
+}

@@ -182,7 +182,7 @@ priv fn solid_program(mut p: Painter, corners: Shader, dots: Shader, rows: [u32]
     put_long(order + 104, how.layout)
     put_long(order + 112, how.pass)
     let out = p.desk.block(8, 0u32)
-    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, 0, 1, order, 0, out))
+    good(Card.c6(vk(v, c"vkCreateGraphicsPipelines"), v.device, p.cache, 1, order, 0, out))
     get_long(out)
 }
 

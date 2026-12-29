@@ -1,0 +1,26 @@
+/// A program without a window: a server for playing together, or a long calculation. The rest of the engine works in it, except what draws, sounds or hears keys.
+///
+///     provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os } {
+///         let net = games.Net.host(7777u32)
+///         let quiet = games.Quiet.new(60)                              // steps a second
+///         while quiet.next() {
+///             net.step(quiet.time)
+///             while net.next() is .Some(news) { ... }
+///             world.step(quiet.step)
+///             net.send(quiet.time)
+///         }
+///     } }
+///
+/// `quiet.done = true` ends it. When a step takes too long, it does not try to catch up.
+namespace games
+
+pub struct Quiet { pub step: f32, pub time: f64 = 0.0, pub done: bool = false, priv every: u64, priv due: u64 }
+pub fn Quiet.new(each_second: u64) -> Quiet { let n = std.num.clamp(each_second, 1, 1000); Quiet { step: 1.0f32 / n.to_f32(), every: 1000000000 / n, due: std.perf.now_ns() } }
+pub fn Quiet.next(mut q: Quiet) -> bool needs { Os } {
+    if q.done { return false }
+    let now = std.perf.now_ns()
+    while now < q.due { let left = (q.due - now) / 1000000; os_pause(if left > 0 { left.to_u32() } else { 1u32 }); now = std.perf.now_ns() }
+    q.due = if now > q.due + q.every * 5 { now + q.every } else { q.due + q.every }
+    q.time += q.step.to_f64()
+    true
+}

@@ -1,0 +1,98 @@
+/// All files of a game in one, and further packs that come later: more levels, better pictures.
+///
+///     games.pack_folder("assets", "assets.pack")?                      // a small program of yours does this once, for the finished game
+///
+/// Put the pack beside the program, or beside the game's folder `assets`. Everything that loads a file finds it there by itself: `g.image("hero.png")`. What lies in the folder as a file of its own comes
+/// first; of several packs the last by name, so `z-patch.pack` replaces what others have. Files are packed as in a zip, and only the one that is wanted is read. This is no lock.
+namespace games
+
+pub struct PackFault { pub why: str }
+priv struct PackEntry { name: str, at: u64, small: u64, size: u64 }
+
+priv fn pack_list(folder: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } fails { PackFault } {
+    let all = std.sys.Fs.list(folder) catch { _ => fail PackFault { why: "$folder cannot be read" } }
+    for e in all {
+        if e.hidden || e.name.starts_with(".") { continue }
+        let name = if under == "" { e.name.clone() } else { "$under/${e.name}" }
+        if e.kind is .Dir { pack_list("$folder/${e.name}", name, mut out)? } else if e.kind is .File { out.push(name) }
+    }
+}
+pub fn pack_folder(folder: str, to: str) needs { std.sys.Fs } fails { PackFault } {
+    let names: Vec<str> = []
+    pack_list(folder, "", mut names)?
+    let (head, data): (Vec<u8>, Vec<u8>) = ([], [])
+    head.push_str("BONEPACK")
+    head.push_u32_le(1u32)
+    head.push_u32_le(names.len().to_u32())
+    let long: u64 = 20
+    for n in names { long += n.len() + 16 }
+    head.push_u32_le(long.to_u32())
+    for n in names {
+        let file = std.sys.Fs.read("$folder/$n") catch { _ => fail PackFault { why: "$n cannot be read" } }
+        let small = std.compress.deflate.deflate_zlib(file.view_of())
+        // What is packed already, such as PNG and Ogg, stays as it is.
+        let as_is = small.len() >= file.len()
+        head.push_u32_le(n.len().to_u32())
+        for b in std.bytes.of_str(n) { head.push(b) }
+        if long + data.len() > 0xfffffff0 { fail PackFault { why: "more than 4 GB; make several packs" } }
+        head.push_u32_le((long + data.len()).to_u32())
+        head.push_u32_le(if as_is { file.len().to_u32() } else { small.len().to_u32() })
+        head.push_u32_le(file.len().to_u32())
+        if as_is { for b in file { data.push(b) } } else { for b in small { data.push(b) } }
+    }
+    for b in data { head.push(b) }
+    std.sys.Fs.write_atomic(to, head.view_of()) catch { _ => fail PackFault { why: "$to cannot be written" } }
+}
+
+/// Looks through the packs, the last one first.
+priv fn pack_find(name: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env } {
+    for place in start_places("") {
+        // The folder of the program and that of its files.
+        let folder = if place == "" { "." } else { place.clone() }
+        let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(folder) catch { _ => [] }
+        let packs: Vec<str> = []
+        for e in all { if e.name.ends_with(".pack") { packs.push("$folder/${e.name}") } }
+        packs.sort_unstable()
+        let i = packs.len()
+        while i > 0 {
+            i -= 1
+            let found: Option<Vec<u8>> = try pack_read(packs[i], name)
+            if found is .Some(b) { return .Some(b.clone()) }
+        }
+    }
+    .None
+}
+/// One file out of a pack.
+pub fn pack_read(path: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { PackFault } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => fail PackFault { why: "$path cannot be read" } }
+    let out: Option<Vec<u8>> = try pack_from(fd, name)
+    std.sys.Fs.close_quiet(fd)
+    let .Some(b) = out else { fail PackFault { why: "$name is not in $path" } }
+    b
+}
+priv fn pack_from(fd: std.os.Fd, name: str) -> Vec<u8> needs { std.sys.Fs } fails { PackFault, std.sys.IoError } {
+    let start = std.sys.Fs.read_exact_at(fd, 0, 20)?
+    let sign = std.bytes.of_str("BONEPACK")
+    for i in 0u64..8 { if start[i] != sign[i] { fail PackFault { why: "no pack" } } }
+    let (count, long) = (save_u32(start.view_of(), 12), save_u32(start.view_of(), 16).to_u64())
+    if save_u32(start.view_of(), 8) != 1u32 || long > 100000000 || long < 20 { fail PackFault { why: "a newer pack" } }
+    let head = std.sys.Fs.read_exact_at(fd, 0, long)?
+    let at: u64 = 20
+    let want = std.bytes.of_str(name)
+    for _ in 0u32..count {
+        if at + 4 > long { break }
+        let n = save_u32(head.view_of(), at).to_u64()
+        if at + n + 16 > long { break }
+        let same = n == want.len()
+        if same { for i in 0..n { if head[at + 4 + i] != want[i] { same = false; break } } }
+        at += 4 + n
+        if same {
+            let (from, small, size) = (save_u32(head.view_of(), at).to_u64(), save_u32(head.view_of(), at + 4).to_u64(), save_u32(head.view_of(), at + 8).to_u64())
+            let b = std.sys.Fs.read_exact_at(fd, from, small)?
+            if small == size { return b }
+            return std.compress.deflate.inflate_zlib(b.view_of(), std.compress.deflate.Options { max_out: size, size_hint: size, max_blocks: 0xffffffff }) catch { _ => fail PackFault { why: "$name is damaged" } }
+        }
+        at += 12
+    }
+    fail PackFault { why: "not in it" }
+}

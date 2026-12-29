@@ -1,0 +1,54 @@
+/// Writes things as a glTF file (`.glb`), which Blender, Godot, Windows and most others open.
+///
+///     let b = games.write_glb([games.GlbThing { name: "Crate", mesh: crate, place: games.v3(0.0, 0.5, 0.0), tint: games.tint(0.7, 0.5, 0.3) }])
+///     std.sys.Fs.write("level.glb", b)
+///
+/// Shapes, places and plain surfaces are kept: colour, rough, metal and glow. Pictures, bones and animations are not.
+namespace games
+
+pub struct GlbThing { pub name: str, pub mesh: Mesh, pub place: V3 = V3 {}, pub spin: Spin = Spin {}, pub size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, pub tint: u32 = WHITE, pub kind: u32 = 0x99 }
+
+priv fn glb_name(s: str) -> str {
+    // Quotes and signs that would end the text are left out.
+    let out: Vec<u8> = []
+    for c in std.bytes.of_str(s) { if c >= 32u8 && c != 34u8 && c != 92u8 { out.push(c) } }
+    out.to_str() ?? ""
+}
+priv fn glb_part(tint: u32, at: u32) -> f32 { std.f32.pow(((tint >> at) & 255u32).to_f32() / 255.0f32, 2.2) }
+pub fn write_glb(things: [GlbThing]) -> Vec<u8> {
+    let b: Vec<u8> = []
+    let (nodes, meshes, paints, views, reads, list): (str, str, str, str, str, str) = ("", "", "", "", "", "")
+    for i in 0..things.len() {
+        let t = things[i]
+        let comma = if i > 0 { "," } else { "" }
+        let first = b.len()
+        let (low, high) = (v3(1.0e30, 1.0e30, 1.0e30), v3(-1.0e30, -1.0e30, -1.0e30))
+        for c in t.mesh.corners {
+            for v in [c.x, c.y, c.z, c.nx, c.ny, c.nz, c.u, c.v] { b.push_u32_le(std.f32.to_bits(v)) }
+            low = v3(std.f32.min(low.x, c.x), std.f32.min(low.y, c.y), std.f32.min(low.z, c.z))
+            high = v3(std.f32.max(high.x, c.x), std.f32.max(high.y, c.y), std.f32.max(high.z, c.z))
+        }
+        let order = b.len()
+        for n in t.mesh.order { b.push_u32_le(n) }
+        let (n, count) = (t.mesh.corners.len(), t.mesh.order.len())
+        let name = glb_name(t.name)
+        list.push("$comma$i")
+        nodes.push("$comma{\"name\":\"$name\",\"mesh\":$i,\"translation\":[${t.place.x},${t.place.y},${t.place.z}],\"rotation\":[${t.spin.x},${t.spin.y},${t.spin.z},${t.spin.w}],\"scale\":[${t.size.x},${t.size.y},${t.size.z}]}")
+        meshes.push("$comma{\"name\":\"$name\",\"primitives\":[{\"attributes\":{\"POSITION\":${i * 4},\"NORMAL\":${i * 4 + 1},\"TEXCOORD_0\":${i * 4 + 2}},\"indices\":${i * 4 + 3},\"material\":$i}]}")
+        // Colours in the file are light, not what the screen shows.
+        let (r, g, u) = (glb_part(t.tint, 0u32), glb_part(t.tint, 8u32), glb_part(t.tint, 16u32))
+        let glow = (t.kind >> 16u32 & 255u32).to_f32() / 255.0f32
+        paints.push("$comma{\"pbrMetallicRoughness\":{\"baseColorFactor\":[$r,$g,$u,${(t.tint >> 24u32).to_f32() / 255.0f32}],\"metallicFactor\":${(t.kind >> 8u32 & 255u32).to_f32() / 255.0f32},\"roughnessFactor\":${(t.kind & 255u32).to_f32() / 255.0f32}},\"emissiveFactor\":[${r * glow},${g * glow},${u * glow}]}")
+        views.push("$comma{\"buffer\":0,\"byteOffset\":$first,\"byteLength\":${n * 32},\"byteStride\":32,\"target\":34962},{\"buffer\":0,\"byteOffset\":$order,\"byteLength\":${count * 4},\"target\":34963}")
+        reads.push("$comma{\"bufferView\":${i * 2},\"componentType\":5126,\"count\":$n,\"type\":\"VEC3\",\"min\":[${low.x},${low.y},${low.z}],\"max\":[${high.x},${high.y},${high.z}]},{\"bufferView\":${i * 2},\"byteOffset\":12,\"componentType\":5126,\"count\":$n,\"type\":\"VEC3\"},{\"bufferView\":${i * 2},\"byteOffset\":24,\"componentType\":5126,\"count\":$n,\"type\":\"VEC2\"},{\"bufferView\":${i * 2 + 1},\"componentType\":5125,\"count\":$count,\"type\":\"SCALAR\"}")
+    }
+    let text = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Bone Engine\"},\"scene\":0,\"scenes\":[{\"nodes\":[$list]}],\"nodes\":[$nodes],\"meshes\":[$meshes],\"materials\":[$paints],\"bufferViews\":[$views],\"accessors\":[$reads],\"buffers\":[{\"byteLength\":${b.len()}}]}"
+    while text.len() % 4 != 0 { text.push(" ") }
+    let out: Vec<u8> = []
+    for v in [0x46546C67u32, 2u32, (28 + text.len() + b.len()).to_u32(), text.len().to_u32(), 0x4E4F534Au32] { out.push_u32_le(v) }
+    for c in std.bytes.of_str(text) { out.push(c) }
+    out.push_u32_le(b.len().to_u32())
+    out.push_u32_le(0x004E4942u32)
+    for x in b { out.push(x) }
+    out
+}

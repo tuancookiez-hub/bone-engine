@@ -23,7 +23,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [x] | **A10** | ★ Packed pictures on the card (BC for PC, ASTC for phones): much less memory. **Now:** `packed`: BC7 seen on the card; ASTC read back by another decoder, not yet by a phone. Packed while loading, from the usual files. Bumps stay unpacked | L | Godot, Bevy |
 | [~] | **A11** | ★ Load models, pictures and scenes in the background, with a loading screen. **Now:** `loading`: pictures, surfaces, models, sounds, on up to three cores, with a page. Built, not run. Missing: scenes, programs | M | Godot, Bevy |
 | [~] | **A12** | ★ Give models back when a level ends. Today a model stays until the game closes. **Now:** `keep`: `remember`, `give_back`. Built, not yet run | S | Godot, Bevy |
-| [ ] | **A13** | Keep the card's prepared programs between starts (pipeline cache): quicker start, fewer hitches | S | Godot |
+| [~] | **A13** | Keep the card's prepared programs between starts (pipeline cache): quicker start, fewer hitches | S | Godot |
 | [~] | **A14** | Draw 3D smaller and scale it up sharply; choose by itself when the card is too slow. **Now:** `g.space.sharp` seen at 0.6 on Windows. `g.steady` chooses by itself. Built, not run | M | Godot |
 | [ ] | **A15** | Particles worked out on the card: hundreds of thousands | M | Godot |
 | [ ] | **A16** | Write drawing orders on several cores | M | Bevy |
@@ -99,17 +99,17 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [~] | **F3** | ★ Full screen, window size, icon, several windows, own pointer. **Now:** Full screen, size, icon, pointer, title. Built, not run. Missing: several windows | M | Godot, Bevy |
 | [~] | **F4** | Rumble, motion sensors. **Now:** `g.shake_pad` on Windows, `g.buzz` and `g.tilt` on phones. Compiled, not run | S | Godot, Bevy |
 | [ ] | **F5** | Chinese, Japanese and Korean typing (IME) | M | Godot, Bevy |
-| [ ] | **F6** | File dialogs, pens with pressure | S | Godot |
+| [~] | **F6** | File dialogs, pens with pressure | S | Godot |
 
 ## G. Physics, animation, ways
 
 | | | What | Size | Has it |
 |---|---|---|---|---|
-| [ ] | **G1** | Cloth and soft things | L | Godot |
-| [ ] | **G2** | Going back to an earlier step of the physics, for network play | M | own |
+| [~] | **G1** | Cloth and soft things | L | Godot |
+| [~] | **G2** | Going back to an earlier step of the physics, for network play | M | own |
 | [ ] | **G3** | Collision shapes made from any model in the editor | M | Godot |
 | [ ] | **G4** | Animations wired up as a picture of boxes instead of code | L | Godot, Bevy |
-| [ ] | **G5** | Ways with jumps and ladders, and for walkers of different widths | M | Godot |
+| [~] | **G5** | Ways with jumps and ladders, and for walkers of different widths | M | Godot |
 | [~] | **G6** | Models: lamps and cameras from the file, FBX and OBJ, Draco and meshopt, WebP and KTX2, more than four bones for a corner | M | Godot, Bevy |
 
 ## H. Sound
@@ -127,9 +127,9 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **I1** | ★ Web version (WebGPU). The largest single piece | L | Godot, Bevy |
 | [ ] | **I2** | Direct3D 12 for PCs with poor Vulkan drivers, OpenGL for old phones | L | Godot, Bevy |
 | [ ] | **I3** | Encrypted network, finding games, getting through routers, WebSocket | L | Godot |
-| [ ] | **I4** | A server without a window or graphics card | S | Godot, Bevy |
-| [ ] | **I5** | A game's files packed into one, and extra packs later | S | Godot |
-| [ ] | **I6** | What happens after a crash: a report, and starting the card again | M | Bevy |
+| [~] | **I4** | A server without a window or graphics card | S | Godot, Bevy |
+| [~] | **I5** | A game's files packed into one, and extra packs later | S | Godot |
+| [~] | **I6** | What happens after a crash: a report, and starting the card again | M | Bevy |
 | [ ] | **I7** | Headsets (VR) | L | Godot |
 | [ ] | **I8** | Video files in a game | M | Godot |
 | [~] | **I9** | Buying in the app, for phones. **Now:** the kit `shop`, for both stores. Compiled, nothing bought yet. Missing: adverts | M | Godot |

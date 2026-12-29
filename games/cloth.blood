@@ -1,0 +1,130 @@
+/// Cloth: flags, curtains, capes. It hangs, waves in the wind, and lies on balls and the floor.
+///
+///     let flag = games.Cloth.new(1.5, 1.0, 25u32, 17u32, games.v3(0.0, 3.0, 0.0))
+///     flag.hold_side()                                                 // or hold_top(), or flag.held[i] = true
+///     let shown = g.model_in(flag.mesh(), games.Paint { both_sides: true })
+///     while g.next() {
+///         flag.wind = games.v3(4.0, 0.0, 1.0)
+///         flag.step(g.step)
+///         g.model_change(shown, flag.mesh())
+///         g.solid(shown, games.Solid { place: games.V3 {} })
+///     }
+///
+/// `model_change` is for any shape that bends by itself. Once in a picture for each model.
+namespace games
+
+pub struct Cloth {
+    pub across: u32
+    pub down: u32
+    pub points: Vec<V3>
+    /// Those that stay where they are put.
+    pub held: Vec<bool>
+    pub wind: V3 = V3 {}
+    pub pull: V3 = V3 { x: 0.0, y: -9.81, z: 0.0 }
+    /// How stiff it is: rounds of putting its threads right.
+    pub rounds: u32 = 8
+    /// How much of its speed the air takes in a second, about.
+    pub drag: f32 = 0.6
+    /// Balls it lies on, with a radius each, and the height of the floor.
+    pub balls: Vec<(V3, f32)> = []
+    pub floor: f32 = -1000000.0
+    priv was: Vec<V3>
+    priv wide: f32
+    priv high: f32
+    priv left: f32 = 0.0
+    priv time: f32 = 0.0
+}
+/// Its upper left corner is at `place`. It goes along x, and from there along `along`: down as a curtain hangs, or `games.v3(0.0, 0.0, 1.0)` to lie flat.
+pub fn Cloth.new(w: f32, h: f32, across: u32, down: u32, place: V3, along: V3 = V3 { x: 0.0, y: -1.0, z: 0.0 }) -> Cloth {
+    let (a, d) = (std.num.max(across, 2u32), std.num.max(down, 2u32))
+    let (wide, high) = (w / (a - 1u32).to_f32(), h / (d - 1u32).to_f32())
+    let points: Vec<V3> = []
+    for y in 0u32..d { for x in 0u32..a { points.push(place.plus(v3(x.to_f32() * wide, 0.0, 0.0)).plus(along.unit().times(y.to_f32() * high))) } }
+    Cloth { across: a, down: d, was: points.clone(), held: Vec.filled(points.len(), false), points, wide, high }
+}
+pub fn Cloth.hold_top(mut c: Cloth) { for x in 0..c.across.to_u64() { c.held[x] = true } }
+pub fn Cloth.hold_side(mut c: Cloth) { for y in 0..c.down.to_u64() { c.held[y * c.across.to_u64()] = true } }
+
+pub fn Cloth.step(mut c: Cloth, step: f32) {
+    // Always the same small step, whatever the pictures do.
+    let h: f32 = 1.0 / 120.0
+    c.left = std.f32.min(c.left + step, 0.05)
+    while c.left >= h { c.left -= h; cloth_step(mut c, h) }
+}
+priv fn cloth_step(mut c: Cloth, h: f32) {
+    let (a, d) = (c.across.to_u64(), c.down.to_u64())
+    c.time += h
+    let keep = std.f32.max(1.0f32 - c.drag * h, 0.0)
+    let strong = c.wind.long()
+    for i in 0..c.points.len() {
+        if c.held[i] { c.was[i] = c.points[i]; continue }
+        let (x, y) = (i % a, i / a)
+        let p = c.points[i]
+        // The wind presses on it as squarely as it stands in it, in gusts that wander along.
+        let l = c.points[if x > 0 { i - 1 } else { i }]
+        let r = c.points[if x + 1 < a { i + 1 } else { i }]
+        let t = c.points[if y > 0 { i - a } else { i }]
+        let b = c.points[if y + 1 < d { i + a } else { i }]
+        let n = r.minus(l).cross(t.minus(b)).unit()
+        let speed = p.minus(c.was[i]).times(1.0f32 / h)
+        let gust = 1.0f32 + 0.5f32 * std.f32.sin(c.time * 3.1f32 + p.x * 1.7f32 + p.y * 1.1f32) + 0.3f32 * std.f32.sin(c.time * 7.3f32 + p.z * 2.3f32 - p.x * 2.9f32)
+        let past = c.wind.times(gust).minus(speed)
+        let push = if strong > 0.0f32 { n.times(past.dot(n) * 6.0f32).plus(past.times(0.9)) } else { V3 {} }
+        c.points[i] = p.plus(p.minus(c.was[i]).times(keep)).plus(c.pull.plus(push).times(h * h))
+        c.was[i] = p
+    }
+    let slant = std.f32.sqrt(c.wide * c.wide + c.high * c.high)
+    for _ in 0u32..c.rounds {
+        for y in 0..d { for x in 0..a {
+            let i = y * a + x
+            if x + 1 < a { cloth_tie(mut c, i, i + 1, c.wide, 1.0) }
+            if y + 1 < d { cloth_tie(mut c, i, i + a, c.high, 1.0) }
+            if x + 1 < a && y + 1 < d { cloth_tie(mut c, i, i + a + 1, slant, 0.4); cloth_tie(mut c, i + 1, i + a, slant, 0.4) }
+            if x + 2 < a { cloth_tie(mut c, i, i + 2, c.wide * 2.0f32, 0.1) }
+            if y + 2 < d { cloth_tie(mut c, i, i + a * 2, c.high * 2.0f32, 0.1) }
+        } }
+        for i in 0..c.points.len() {
+            if c.held[i] { continue }
+            for (at, r) in c.balls { let o = c.points[i].minus(at); let far = o.long(); let most = r * 1.02f32 + 0.01f32; if far < most && far > 0.00001f32 { c.points[i] = at.plus(o.times(most / far)); c.was[i] = c.was[i].plus(c.points[i].minus(c.was[i]).times(0.3)) } }
+            if c.points[i].y < c.floor + 0.01f32 { c.points[i].y = c.floor + 0.01f32; c.was[i] = c.was[i].plus(c.points[i].minus(c.was[i]).times(0.5)) }
+        }
+    }
+}
+@inline
+priv fn cloth_tie(mut c: Cloth, i: u64, j: u64, long: f32, much: f32) {
+    let o = c.points[j].minus(c.points[i])
+    let far = o.long()
+    if far < 0.00001f32 { return }
+    let by = o.times((far - long) / far * much)
+    if c.held[i] { if !c.held[j] { c.points[j] = c.points[j].minus(by) } } else if c.held[j] { c.points[i] = c.points[i].plus(by) } else { c.points[i] = c.points[i].plus(by.times(0.5)); c.points[j] = c.points[j].minus(by.times(0.5)) }
+}
+pub fn Cloth.mesh(c: Cloth) -> Mesh {
+    let (m, a, d) = (Mesh {}, c.across.to_u64(), c.down.to_u64())
+    for y in 0..d { for x in 0..a {
+        let i = y * a + x
+        let (l, r) = (c.points[if x > 0 { i - 1 } else { i }], c.points[if x + 1 < a { i + 1 } else { i }])
+        let (t, b) = (c.points[if y > 0 { i - a } else { i }], c.points[if y + 1 < d { i + a } else { i }])
+        m.corners.push(mesh_corner(c.points[i], r.minus(l).cross(t.minus(b)).unit(), x.to_f32() / (a - 1).to_f32(), y.to_f32() / (d - 1).to_f32()))
+        if x + 1 < a && y + 1 < d { let k = i.to_u32(); let w = c.across; for n in [k, k + w, k + w + 1u32, k, k + w + 1u32, k + 1u32] { m.order.push(n) } }
+    } }
+    m
+}
+
+/// Gives a model other corners, as many as before, for the picture that is being made.
+pub fn Game.model_change(mut g: Game, model: Model, mesh: Mesh) needs { Card, std.Unsafe } {
+    let i = model.n.to_u64()
+    let m = g.painter.solids.models[i]
+    let bytes = mesh.corners.len() * CORNER_SIZE
+    assert bytes > 0 && bytes <= m.corners.bytes
+    // The card may still draw from the last two.
+    if m.spare[0].buffer == 0 { for k in 0u64..2 { m.spare[k] = card_room(mut g.painter, Room {}, m.corners.bytes, 0x80u32) } }
+    let next = m.spare[0]
+    m.spare = [m.spare[1], m.corners]
+    m.corners = next
+    let _ = Card.copy_corners(next.at, mesh.corners.view_of(), bytes)
+    let (middle, radius, half) = solid_ball(mesh)
+    m.middle = middle
+    m.radius = radius
+    m.half = half
+    g.painter.solids.models[i] = m
+}

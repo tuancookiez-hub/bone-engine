@@ -52,7 +52,8 @@ pub fn PathGround.find(mut p: PathGround, from: V3, to: V3) -> PathWay {
     let island = p.spots[start.to_u64()].island
     let .Some(meant) = path_near(p, to, 3.0) else { return way }
     let goal = meant
-    if p.spots[meant.to_u64()].island != island {
+    let leaps = path_leaps(p)
+    if p.spots[meant.to_u64()].island != island && leaps.len() == 0 {
         // No way leads there. As far as it goes then.
         let .Some(other) = path_near(p, to, 30.0, island) else { return way }
         goal = other
@@ -70,6 +71,7 @@ pub fn PathGround.find(mut p: PathGround, from: V3, to: V3) -> PathWay {
         if left < least { least = left; best = n }
         if n == goal { there = true; break }
         let (s, cost) = (p.spots[n.to_u64()], search.cost[n.to_u64()])
+        for l in leaps { if l.from == n && path_good(p.spots[l.to.to_u64()]) { path_open(mut search, l.to, n, cost + l.cost, path_place(p, l.to).minus(end).long()) } }
         for k in 0u64..4 {
             let m = s.next[k]
             if m == PATH_NONE { continue }

@@ -57,7 +57,7 @@ Package {
             "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetCurrentProcess", "SetPriorityClass", "GetFocus", "waveOutOpen", "waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose",
             "GetDpiForSystem",
             // The window, the mouse, files let go over it. The Mac's and Linux' part of it.
-            "SetWindowTextW", "SetWindowPos", "GetWindowLongPtrW", "SetWindowLongPtrW", "SetClassLongPtrW", "GetWindowRect", "MonitorFromWindow", "GetMonitorInfoW", "ClientToScreen", "ClipCursor",
+            "SetWindowTextW", "SetWindowPos", "GetWindowLongPtrW", "SetWindowLongPtrW", "SetClassLongPtrW", "GetWindowRect", "MonitorFromWindow", "GetMonitorInfoW", "EnumDisplayDevicesW", "EnumDisplaySettingsW", "ClientToScreen", "ClipCursor",
             "SetCursorPos", "ShowCursor", "SetCursor", "RegisterRawInputDevices", "GetRawInputData", "CreateIconFromResourceEx", "SendMessageW", "DragAcceptFiles", "DragQueryFileW", "DragFinish",
             "toggleFullScreen:", "hide", "unhide", "CGAssociateMouseAndMouseCursorPosition", "deltaX", "deltaY",
             // Files into the bin.

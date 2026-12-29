@@ -1,0 +1,31 @@
+/// Jumps, ladders, lifts and doors that take somebody from one place to another without walking.
+///
+///     ground.jumps.push(games.PathJump { from: roof, to: street, cost: 6.0, back: false })
+///     let way = ground.find(place, goal)
+///     if ground.jumps_now(way, place) is .Some(j) { ... he stands where `j` begins: let him jump, climb, or wait for the lift; then `way.next += 1` ... }
+///
+/// `cost` is in metres of walking. A ground is for one width of walker: make one more for giants, with `games.PathMaking { wide: 2.0 }`.
+namespace games
+
+@derive(Copy)
+pub struct PathJump { pub from: V3, pub to: V3, pub cost: f32 = 3.0, pub back: bool = true }
+
+priv struct PathLeap { from: u32, to: u32, cost: f32 }
+priv fn path_leaps(p: PathGround) -> Vec<PathLeap> {
+    let all: Vec<PathLeap> = []
+    for j in p.jumps {
+        let (a, b) = (path_near(p, j.from, 1.5), path_near(p, j.to, 1.5))
+        if a is .Some(from) { if b is .Some(to) { all.push(PathLeap { from, to, cost: j.cost }); if j.back { all.push(PathLeap { from: to, to: from, cost: j.cost }) } } }
+    }
+    all
+}
+/// The jump that somebody on this way has to take now, turned so that it begins where he stands.
+pub fn PathGround.jumps_now(p: PathGround, way: PathWay, place: V3) -> Option<PathJump> {
+    if way.next >= way.points.len() { return .None }
+    let (goal, near) = (way.points[way.next], p.how.cell * 2.0f32 + 0.2f32)
+    for j in p.jumps {
+        if j.from.minus(place).long() < near && j.to.minus(goal).long() < near { return .Some(j) }
+        if j.back && j.to.minus(place).long() < near && j.from.minus(goal).long() < near { return .Some(PathJump { from: j.to, to: j.from, ..j }) }
+    }
+    .None
+}

@@ -27,6 +27,8 @@ pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, 
 
 /// Everything beyond the pictures, made when it is first asked for.
 pub struct Kit {
+    /// `games/crash.blood`.
+    priv crash: Crash = Crash {}
     /// The letters. Empty until the first word.
     priv texts: Vec<Text> = []
     priv sheet: Sheet = Sheet { n: 0u32, w: 0u32, h: 0u32 }
@@ -78,6 +80,7 @@ priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys
         let file: Option<Vec<u8>> = try std.sys.Fs.read(p)
         if file is .Some(_) { return file }
     }
+    if pack_find(name) is .Some(b) { return .Some(b.clone()) }
     // A Mac's app has them inside.
     if system() == .Mac { return os_file(name) }
     .None

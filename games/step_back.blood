@@ -1,0 +1,46 @@
+/// Going back to an earlier moment of the physics: for games that turn back time, and for playing together, where the others' news come late.
+///
+///     let then = hulls.keep()                                          // all bodies, joints, cars and walkers, and how they press on each other
+///     hulls.step(clock.size)
+///     hulls.put_back(then)                                             // exactly as it was; the same steps give the same result again
+///
+/// `bodies.keep()` does the same in 2D. Shapes that were added in between stay. One moment of a thousand bodies takes about half a megabyte.
+namespace games
+
+pub struct HullsThen { priv list: Parts<Hull>, priv joints: Parts<HullJoint>, priv walkers: Parts<Walker>, priv waters: Vec<HullWater>, priv wet: Parts<HullWet>, priv cars: Parts<HullCar>, priv time: f32, priv old: Vec<HullOld>, priv old_points: Vec<HullOldPoint>, priv first: Vec<u32>, priv was: Vec<HullWas>, priv piles: u32 }
+pub struct BodiesThen { priv list: Parts<Body>, priv joints: Parts<BodyJoint>, priv old: Vec<BodyOld>, priv tips: Vec<BodyOldTip>, priv first: Vec<u32>, priv piles: u32 }
+
+priv fn parts_copy<T: std.Copy>(p: Parts<T>) -> Parts<T> { Parts { items: p.items.clone(), owners: p.owners.clone(), places: p.places.clone(), fresh: p.fresh.clone(), swept: p.swept } }
+
+pub fn Hulls.keep(w: Hulls) -> HullsThen {
+    HullsThen { list: parts_copy(w.list), joints: parts_copy(w.joints), walkers: parts_copy(w.walkers), waters: w.waters.clone(), wet: parts_copy(w.wet), cars: parts_copy(w.cars), time: w.time, old: w.old.clone(), old_points: w.old_points.clone(), first: w.first.clone(), was: w.was.clone(), piles: w.piles }
+}
+pub fn Hulls.put_back(mut w: Hulls, t: HullsThen) {
+    w.list = parts_copy(t.list)
+    w.joints = parts_copy(t.joints)
+    w.walkers = parts_copy(t.walkers)
+    w.waters = t.waters.clone()
+    w.wet = parts_copy(t.wet)
+    w.cars = parts_copy(t.cars)
+    w.time = t.time
+    w.old = t.old.clone()
+    w.old_points = t.old_points.clone()
+    w.first = t.first.clone()
+    w.was = t.was.clone()
+    w.piles = t.piles
+    w.touches.clear()
+    w.partings.clear()
+    w.snapped.clear()
+}
+pub fn Bodies.keep(w: Bodies) -> BodiesThen { BodiesThen { list: parts_copy(w.list), joints: parts_copy(w.joints), old: w.old.clone(), tips: w.tips.old.clone(), first: w.first.clone(), piles: w.piles } }
+pub fn Bodies.put_back(mut w: Bodies, t: BodiesThen) {
+    w.list = parts_copy(t.list)
+    w.joints = parts_copy(t.joints)
+    w.old = t.old.clone()
+    w.tips.old = t.tips.clone()
+    w.first = t.first.clone()
+    w.piles = t.piles
+    w.touches.clear()
+    w.partings.clear()
+    w.snapped.clear()
+}

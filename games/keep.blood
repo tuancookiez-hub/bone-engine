@@ -26,6 +26,7 @@ pub fn Game.give_back(mut g: Game, before: Remembered) needs { Card, std.Unsafe 
         let m = g.painter.solids.models[n]
         card_free(g.painter, m.corners)
         card_free(g.painter, m.order)
+        for r in m.spare { card_free(g.painter, r) }
         g.painter.solids.dress_free.push(m.dress)
         g.painter.solids.models.truncate(n)
     }
