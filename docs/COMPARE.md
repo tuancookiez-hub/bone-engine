@@ -6,6 +6,8 @@ Made on 29 December 2026. 205 points: **79 there, 34 partly, 92 missing.** The w
 
 Sources: Godot's list of features and manual (4.7), Bevy's list of examples (0.20), Fyrox's book (it says itself that its list may be out of date), our own code and boards. ✅ for us means built and seen in tests or pictures, not tried by hand.
 
+The same as a page to look at: `python docs/compare_page.py` writes `out/compare.html` from this file.
+
 ## Drawing in 2D
 
 | | What | Bone | Godot | Bevy | Fyrox | Note | List |
@@ -88,7 +90,7 @@ Sources: Godot's list of features and manual (4.7), Bevy's list of examples (0.2
 | ★ | Find why the 2D horde got slower | ❌ | · | · | · | Our own weak spot | A1 |
 | ★ | 3D physics fast enough for thousands of moving bodies | ❌ | ✅ | · | · | bbox3d is the candidate | A3 |
 |  | Picture limit and battery saver | 🟡 | ✅ | ✅ | · | Built, not run on a phone | A18 |
-|  | Smaller finished programs | 🟡 | ✅ | · | · | 1.3 MB already; unused parts cannot be left out | A19 |
+|  | Smaller finished programs | 🟡 | ✅ | · | · | 1.6 MB for the coin game, up from 1.3. Kits are left out when not used, other unused parts are not | A19 |
 |  | Very large worlds stay exact | ❌ | ✅ | · | · |  | A21 |
 | ★ | Performance panel | 🟡 | ✅ | ✅ | · | Processor only, not the card | A2 |
 
@@ -245,7 +247,7 @@ Sources: Godot's list of features and manual (4.7), Bevy's list of examples (0.2
 |  | Measuring, snapping to corners | ❌ | ✅ | · | · |  | new |
 |  | Record a film of the game | ❌ | ✅ | · | · | Single pictures work | new |
 |  | Help pages inside the editor; editor in other languages | ❌ | ✅ | · | · | Only a page of keys | new |
-|  | A shop or list of add-ons | ❌ | ✅ | · | · | Bevy has a list on its site, from memory | new |
+|  | A shop or list of add-ons | ❌ | ✅ | · | · | Kits can be plugged in since today, and the list has one. Bevy has a list on its site, from memory | new |
 
 ## Playing together
 
@@ -284,7 +286,23 @@ Sources: Godot's list of features and manual (4.7), Bevy's list of examples (0.2
 | ★ | Run on real phones | ❌ | ✅ | ✅ | · |  | J3 |
 | ★ | A finished game made with it | ❌ | ✅ | ✅ | ✅ | From general knowledge, not from the lists | J4 |
 | ★ | Guide with lessons, a page for every part | ❌ | ✅ | ✅ | ✅ |  | J5 |
-| ★ | Public, with ready programs to download | ❌ | ✅ | ✅ | ✅ | There is also no licence file yet | J6 |
+| ★ | Public, with ready programs to download | ❌ | ✅ | ✅ | ✅ | On GitHub with a licence, but private until the owner opens it; no programs to download | J6 |
+
+## For phone games
+
+Our own list, not counted in the 205 and not compared: the rivals were not looked at for these. All of it compiles for iPhone and Android, and none of it has run on a phone yet.
+
+| What | Bone | Note |
+|---|---|---|
+| Tap, double tap, long press, swipe, two fingers | 🟡 | `gestures` |
+| Vibration, sharing, opening links | 🟡 | `phone_feel` |
+| Keyboard on the screen, clipboard | 🟡 | No Chinese, Japanese or Korean yet |
+| Reminders when the game is closed | 🟡 | `phone_remind` |
+| Buying in both stores | 🟡 | Kit `shop`, nothing bought yet |
+| One command for each store | 🟡 | Never run |
+| Scores and achievements (Game Center, Play Games) | ❌ | Next |
+| Older Android phones without good Vulkan | ❌ | |
+| Adverts | ❌ | Waits for the owner's decision |
 
 ## Other engines in Blood
 

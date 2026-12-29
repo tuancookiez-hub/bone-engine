@@ -19,39 +19,39 @@ Share of the 58 games, in percent. `3D` and `2D` are the shares among those game
 | Part | All | 3D | 2D | We have it |
 |---|---|---|---|---|
 | Buttons | 91 | 95 | 88 | yes |
-| Random numbers | 91 | 91 | 91 | not in the engine |
-| **Menus that place themselves** | 87 | 91 | 85 | **no** |
+| Random numbers | 91 | 91 | 91 | yes |
+| Menus that place themselves | 87 | 91 | 85 | yes |
 | Sound; groups with a volume | 84, 62 | 79, 62 | 88, 61 | yes |
-| **Actions, not keys** | 84 | 79 | 88 | **no** |
-| **Styles for menus** | 81 | 75 | 85 | partly |
-| **Any value moved over time, with an editor** | 77 | 75 | 79 | partly |
+| Actions, not keys | 84 | 79 | 88 | built, not tried |
+| Styles for menus | 81 | 75 | 85 | yes |
+| Any value moved over time, with an editor | 77 | 75 | 79 | yes, **no editor** |
 | Areas that notice who enters | 75 | 75 | 76 | yes |
-| **Your own shaders** | 74 | 83 | 67 | **no** |
+| Your own shaders | 74 | 83 | 67 | yes, not for figures with bones |
 | Saving | 74 | 79 | 70 | yes |
 | Tweens | 70 | 70 | 70 | yes |
 | Lists that roll | 65 | 75 | 58 | yes |
 | Game pad | 60 | 54 | 64 | yes |
-| **Menus by pad or keyboard** | 56 | 50 | 61 | **no** |
+| Menus by pad or keyboard | 56 | 50 | 61 | built, not tried |
 | Text in several colours | 56 | 54 | 58 | yes |
 | Rays | 56 | 66 | 50 | yes |
-| **Free polygons and lines in 2D** | 56 | 45 | 64 | **no** |
+| Free polygons and lines in 2D | 56 | 45 | 64 | yes |
 | Fields to type into | 53 | 41 | 61 | yes |
-| **Full screen** | 51 | 58 | 47 | **no** |
-| **Random pitch** | 48 | 45 | 50 | **no** |
-| **Pause everything; slow motion** | 48, 31 | 45, 33 | 50, 29 | **no** |
+| Full screen | 51 | 58 | 47 | built, not tried |
+| Random pitch | 48 | 45 | 50 | built, not heard |
+| Pause everything; slow motion | 48, 31 | 45, 33 | 50, 29 | yes |
 | Sound at places | 46 | 50 | 44 | yes |
-| **Hold or hide the mouse** | 44 | 66 | 29 | **no** |
+| Hold or hide the mouse | 44 | 66 | 29 | built, not tried |
 | **Several cameras, screens inside the game** | 44 | 54 | 38 | **no** |
 | Particles in 2D; in 3D | 44, 25 | 16, 54 | 64, 5 | yes |
-| **Noise** | 41 | 62 | 26 | **no** |
+| Noise | 41 | 62 | 26 | yes |
 | Tile maps | 37 | 4 | 61 | yes |
 | Touch | 37 | 37 | 38 | yes |
 | **2D collision shapes with free corners, pills** | 34 | 4 | 55 | **no** |
-| Walking bodies in 2D; in 3D | 32, 25 | 8, 58 | 50, 2 | 3D yes, **2D no** |
+| Walking bodies in 2D; in 3D | 32, 25 | 8, 58 | 50, 2 | yes |
 | Several languages | 32 | 37 | 29 | yes |
-| **Words and pictures standing in the 3D world** | 32 | 62 | 11 | **no** |
+| Words and pictures standing in the 3D world | 32 | 62 | 11 | yes |
 | Sky | 25 | 58 | 2 | yes |
-| **Controls the player can change** | 24 | 20 | 26 | **no** |
+| Controls the player can change | 24 | 20 | 26 | built, not tried |
 
 Also core, though fewer use it, because games of any size need it from the engine itself: loading in the background, simpler models far away, packed pictures, giving models back, bones and animation,
 glow, haze, the camera without perspective, falling bodies, and the performance panel.

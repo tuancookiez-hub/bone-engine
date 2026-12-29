@@ -109,5 +109,5 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [ ] When the owner says test: a real iPhone and a real Android phone (J3)
 
 ### After that
-- [ ] Next in the core: several cameras, 2D shapes with free corners, loading in the background, simpler models far away, packed pictures, reflections, decals, 2D lights
+- [ ] Next in the core: several cameras, 2D shapes with free corners, simpler models far away, reflections, decals, 2D lights
 - [ ] Then the kits, playing together first; then the editor (animations, menus, one button for the finished game), web
