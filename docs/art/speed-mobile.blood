@@ -1,0 +1,13 @@
+/// The speed chart for narrow screens.
+namespace speed_mobile
+
+pub fn film() -> bf.Film { tall().film() }
+pub fn draw(f: bf.Frame) -> bf.Svg { tall().draw() }
+
+fn tall() -> speed.Chart {
+    speed.Chart {
+        width: 720, height: 930, left: 28.0, x: 28.0, scale: 3.6, text: 28.0, big: 42.0, bar: 50.0, step: 118.0, tall: true
+        title: "50,000 ENEMIES, FPS", notes: ["more is better. the same rules in all", "six, on one PC, median of five runs."]
+        bars: speed.engines()
+    }
+}

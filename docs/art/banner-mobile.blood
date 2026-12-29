@@ -1,0 +1,18 @@
+/// The same banner for narrow screens.
+namespace banner_mobile
+
+pub fn film() -> bf.Film { narrow().film() }
+pub fn draw(f: bf.Frame) -> bf.Svg { narrow().draw(f) }
+
+fn narrow() -> banner.Layout {
+    banner.Layout {
+        width: 720, height: 1330, size: 196.0
+        lines: [banner.Line { words: "BONE", x: 46.0, y: 236.0, wide: 128.0, gap: 40.0 }, banner.Line { words: "ENGINE", x: 46.0, y: 468.0, wide: 86.0, gap: 34.0 }]
+        text: 38.0, left: 46.0
+        tagline: [
+            banner.Tagline { y: 564.0, parts: [banner.Words { text: "2D and 3D phone games," }] }
+            banner.Tagline { y: 626.0, parts: [banner.Words { text: "BLOOD", key: true }, banner.Words { text: " to the bone." }] }
+        ]
+        x: 60.0, y: 690.0, step: 316.0, high: 568.0, names: 32.0, thick: 0.072
+    }
+}

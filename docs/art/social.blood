@@ -1,0 +1,16 @@
+/// The picture that shows up when someone shares the link. The banner again, with larger words and more room around it.
+namespace social
+
+pub fn film() -> bf.Film { card().film() }
+/// One moment of the banner's loop: both skulls are in the air.
+pub fn draw(f: bf.Frame) -> bf.Svg { card().draw_at(5.45) }
+
+fn card() -> banner.Layout {
+    banner.Layout {
+        width: 1280, height: 640, size: 190.0
+        lines: [banner.Line { words: "BONE", x: 54.0, y: 240.0, wide: 136.0, gap: 43.0 }, banner.Line { words: "ENGINE", x: 54.0, y: 460.0, wide: 96.0, gap: 34.0 }]
+        text: 40.0, left: 56.0
+        tagline: [banner.Tagline { y: 578.0, parts: [banner.Words { text: "2D and 3D phone games, " }, banner.Words { text: "BLOOD", key: true }, banner.Words { text: " to the bone." }] }]
+        x: 806.0, y: 44.0, step: 222.0, high: 410.0, names: 26.0
+    }
+}

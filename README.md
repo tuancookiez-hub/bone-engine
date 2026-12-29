@@ -1,15 +1,25 @@
-# Bone Engine
+<h1 align="center">
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 640px)" srcset="docs/assets/banner-mobile.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/banner.png">
+  <source media="(max-width: 640px)" srcset="docs/assets/banner-mobile.webp">
+  <img src="docs/assets/banner.webp" width="100%" alt="Bone Engine. 2D and 3D phone games, Blood to the bone, nothing in between. The name is built from bones, with a skull for the O. Beside it are two drawn phones: in one a skull jumps from bone to bone, in the other it runs along a road toward a red sun.">
+</picture>
+</h1>
 
-**A 2D and 3D engine for making phone games, in pure [Blood](https://blood-lang.org).** You build on Windows today; Mac and Linux may follow. Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to the system and to the graphics
-card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
+**Bone Engine is a 2D and 3D engine for making phone games in the [Blood](https://blood-lang.org) language.** You build on Windows today; Mac and Linux may follow.
+No C, no Rust, no SDL: it talks straight to the system and to the graphics card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
-> **Early preview.** Good for small 2D and 3D games on Windows, and for trying things out. It will still change, and so will Blood. Mac, Linux, an Android emulator and an iPhone simulator ran an
-> earlier version; the present one was only compiled for phones, and no real phone has run it yet. What is missing beside Godot, Bevy and Fyrox is written down openly in
-> [docs/COMPARE.md](docs/COMPARE.md).
+> **Early preview.** No real phone has run it yet. An earlier version ran on Mac, Linux, an Android emulator and an iPhone simulator; the present one was only compiled for phones.
+> What works today are small 2D and 3D games on Windows. It will still change, and so will Blood.
 
-![Nine examples: coins, 3D, models, physics, a lake at night, 2D physics, people, finding ways, playing together](docs/pictures/examples.jpg)
+An independent project, inspired by Bevy and not affiliated with the Blood team. The phones in the banner are drawn; the pictures below are real.
 
-How a game gets onto a phone: [phone/README.md](phone/README.md). A game can also be a view inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) app.
+[A whole game](#a-whole-game) · [Onto a phone](#onto-a-phone) · [Entities](#many-things-entities) · [The editor](#the-editor) · [What there is](#what-there-is) · [Speed](#speed) · [Not yet](#not-yet) · [Build](#build) · [Kits](#kits)
+
+<img src="docs/assets/shown.jpg" width="100%" alt="Four pictures in frames of bone, taken by the engine itself: five heroes among 180 skeletons, a pond at night with lamps and a fire, crates and a swinging ball in the physics yard, and light and shadows in 2D.">
+
+These are [`heroes`](examples/heroes/main.blood), [`looks`](examples/looks/main.blood), [`physics`](examples/physics/main.blood) and [`night`](examples/night/main.blood) from the [examples](examples).
 
 ## A whole game
 
@@ -48,6 +58,11 @@ pub fn main() -> u8 {
 - `g.steer()` is the arrows, WASD or the stick of a game pad. `g.step` is the time since the last picture.
 - Files are looked for in `assets`. A missing picture is shown in pink, a missing sound is silence, and the reason is written out.
 - `mygame shot FILE.bmp 2` lets any game take a picture of itself after two seconds, the same one every time. Good for tests.
+
+## Onto a phone
+
+[phone/README.md](phone/README.md) shows how a game becomes an Android or iPhone app. A game can also be a view inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) app, the framework for
+phone apps in Blood. Fingers, a stick and buttons on the screen, vibration, tilt and the keyboard on the screen are written, but still have to be tried on a real phone.
 
 ## Many things: entities
 
@@ -177,6 +192,11 @@ To begin: [six short lessons](docs/GUIDE.md). Every part has a page in [docs/par
 
 ## Speed
 
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/assets/speed-mobile.png">
+  <img src="docs/assets/speed.png" width="100%" alt="Bar chart of frames per second with 50,000 enemies, more is better. Bone Engine 160, MonoGame 139, Phaser 25, Bevy 18, LOVE2D 11, Godot 11.">
+</picture>
+
 A horde of 50,000 that chases the player, pushes itself apart, is shot at and leaves sparks, with the same rules in six engines. Frames per second on one PC (RTX 3070, 12 threads),
 median of 5 rounds in turns, 30 December 2026, while other programs also used the PC.
 
@@ -189,18 +209,22 @@ median of 5 rounds in turns, 30 December 2026, while other programs also used th
 | LÖVE 11.5 | Lua | 11 | 10 to 12 |
 | Godot 4.8 | GDScript | 11 | 11 to 12 |
 
+- This was measured on a PC. There are no numbers from phones yet.
 - MonoGame is close: the slowest rounds of ours and its fastest ones overlap.
 - LÖVE and Phaser run the rules on one core, the others on all. Godot in C++ and an expert's own drawing code for Bevy could be faster.
 - Run it yourself: `python bench/market.py`. The rules are in `survivors/`, `rivals/` and `rival-bevy/src/bin/horde.rs`.
 
 ## Not yet
 
-- A real phone. Sound was never listened to on any system but by its numbers, and game pads were not tried.
-- 3D: things mirrored in each other, light that bounces, decals, shafts of light.
-- Network: nothing is encrypted, only plain IPv4 addresses, no finding of games. Two programs on one computer played together, two computers not yet.
-- Models: files packed with Draco or meshopt, more than four bones for a corner.
-- Sound: Opus. Text: a dictionary for Thai, the spelling rules of Khmer, Burmese and Tibetan.
+- **A real phone.** That comes first.
+- **Much of what is newest was only compiled, not tried:** the browser, light that bounces, sealed network lines and finding games on the same network, the microphone, films in a game, and the
+  code window and animation boxes of the editor.
+- Sound was never listened to on any system but by its numbers, and game pads were not tried.
+- Playing together: two programs on one computer did, two computers not yet.
+- Models: files packed with Draco or meshopt, more than four bones for a corner. Sound: Opus. Text: a dictionary for Thai, the spelling rules of Khmer, Burmese and Tibetan.
 - Most of it was tried by tests, made-up clicks and pictures that programs take of themselves. Few hands have played with it.
+
+The open list beside Godot, Bevy and Fyrox: [docs/COMPARE.md](docs/COMPARE.md).
 
 ## Build
 
@@ -219,4 +243,6 @@ Extras that a game adds only when it wants them, such as buying inside of the ga
 
 ## Licence
 
-[MIT](LICENSE). The fox and other files of the examples: [examples/models/assets/LICENSES.md](examples/models/assets/LICENSES.md).
+[MIT](LICENSE). The fox and other files of the examples: [examples/models/assets/LICENSES.md](examples/models/assets/LICENSES.md). The heroes and skeletons are
+[KayKit's](examples/heroes/assets/LICENSES.md), by Kay Lousberg (CC0). The pictures of bone are drawn in Blood: [docs/art](docs/art); their fonts Anton and Open Mono are under the
+[OFL](docs/art/Anton-OFL.txt).

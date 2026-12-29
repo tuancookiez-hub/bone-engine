@@ -1,0 +1,148 @@
+/// The README banner: a name made of bones, and two phones that play a 2D and a 3D game of bones. Eight seconds, without a jump.
+namespace banner
+
+pub fn film() -> bf.Film { wide().film() }
+pub fn draw(f: bf.Frame) -> bf.Svg { wide().draw(f) }
+
+pub struct Line { pub words: str, pub x: f64, pub y: f64, pub wide: f64, pub gap: f64 }
+pub struct Words { pub text: str, pub key: bool = false }
+pub struct Tagline { pub y: f64, pub parts: Vec<Words> }
+
+/// Where everything stands, so that the wide and the narrow banner share the rest.
+pub struct Layout {
+    pub width: u64, pub height: u64, pub size: f64, pub lines: Vec<Line>
+    pub text: f64, pub left: f64, pub tagline: Vec<Tagline>
+    /// The iPhone's corner, how far to the right the Android phone stands, and the height of both.
+    pub x: f64, pub y: f64, pub step: f64, pub high: f64
+    /// The size of the names below the phones.
+    pub names: f64
+    /// Half as thick as the bones of the letters, as a part of `size`.
+    pub thick: f64 = 0.094
+}
+
+const LOOP: f64 = 8.0
+
+fn wide() -> Layout {
+    Layout {
+        width: 1280, height: 580, size: 186.0
+        lines: [Line { words: "BONE", x: 40.0, y: 218.0, wide: 138.0, gap: 44.0 }, Line { words: "ENGINE", x: 40.0, y: 434.0, wide: 98.0, gap: 35.0 }]
+        text: 29.0, left: 42.0
+        tagline: [Tagline { y: 538.0, parts: [Words { text: "2D and 3D phone games, " }, Words { text: "BLOOD", key: true }, Words { text: " to the bone. nothing in between." }] }]
+        x: 806.0, y: 28.0, step: 226.0, high: 412.0, names: 22.0
+    }
+}
+
+pub fn Layout.film(l: Layout) -> bf.Film { bf.Film { width: l.width, height: l.height, fps: 20, seconds: LOOP, background: brand.GROUND } }
+
+pub fn Layout.draw(l: Layout, f: bf.Frame) -> bf.Svg { l.draw_at(f.seconds) }
+
+pub fn Layout.draw_at(l: Layout, t: f64) -> bf.Svg {
+    let turn = t / LOOP * std.f64.TAU
+    let r = l.size * l.thick
+    // The jaw of the big skull claps while the others jump.
+    let clap = 0.7 * (t * std.f64.PI).sin().abs()
+    let p = brand.pool(0.0, 0.0, l.width.to_f64(), l.height.to_f64(), 3.0)
+    let blood = brand.pool(0.0, 0.0, l.width.to_f64(), l.height.to_f64(), 3.0)
+    for line in l.lines {
+        let x = line.x
+        let n: f64 = 0.0
+        for c: u32 in line.words.chars() {
+            let wide = if c == 'I' { r * 3.6 } else { line.wide }
+            bones.letter(mut p, c, x, line.y, wide, l.size, r, clap)
+            // Marrow drips from some of the feet.
+            if c == 'E' || c == 'A' || c == 'T' {
+                let at = if c == 'T' { x + wide / 2.0 } else { x + r * 1.2 }
+                blood.drip(at, line.y - r, (t + n * 2.9) % LOOP, r: r * 0.36, long: r * 2.1, lets_go: 3.4, floor: line.y + l.size * 0.9)
+            }
+            x += wide + line.gap
+            n += 1.0
+        }
+    }
+    let words: Vec<bf.Svg> = []
+    for line in l.tagline {
+        let x = l.left
+        for part in line.parts {
+            if part.key {
+                words.push(brand.label(part.text, x + l.text * 0.2, line.y, size: l.text, seed: 4.0))
+                x += brand.label_width(part.text, l.text) - l.text * 0.2
+            } else {
+                words.push(brand.mono(part.text, x, line.y, size: l.text))
+                x += part.text.len().to_f64() * l.text * 0.6
+            }
+        }
+    }
+    bf.svg"${blood.wet(soft: 6.0, dots: 4.0)}${bones.dry(p, l.size * 0.07)}${l.phone(t, false)}${l.phone(t, true)}$words"
+}
+
+fn soft(k: f64) -> f64 { k * k * (3.0 - 2.0 * k) }
+/// Where the platforms of the 2D game stand, and the lanes of the 3D game: eight of each, over and over.
+const STEPS: [f64; 8] = [0.0, 0.55, -0.35, 0.6, -0.1, -0.65, 0.3, -0.5]
+const BARS: [f64; 8] = [0.0, 1.0, -1.0, 0.0, -1.0, 1.0, 0.0, 1.0]
+const LANES: [f64; 8] = [1.0, 0.0, 0.0, -1.0, 0.0, -1.0, 1.0, 0.0]
+
+/// A phone with a game in it. `deep`: the one in 3D.
+fn Layout.phone(l: Layout, t: f64, deep: bool) -> bf.Svg {
+    let (k, x, y) = (l.high / 560.0, l.x + (if deep { l.step } else { 0.0 }), l.y)
+    let (wide, m) = (280.0 * k, x + 140.0 * k)
+    let (p, blood, hero) = (brand.pool(x, y, wide, l.high, 2.5), brand.pool(x, y, wide, l.high, 2.5), brand.pool(x, y, wide, l.high, 2.0))
+    let n = t.floor().to_u64()
+    let u = t - t.floor()
+    let more: Vec<bf.Svg> = []
+    if !deep {
+        // A skull jumps from bone to bone, and the picture follows it up.
+        let (floor, step) = (y + 430.0 * k, 118.0 * k)
+        for i in 0u64..9 {
+            // One below the skull's, the others above.
+            let at = n + i + 7
+            let (px, py) = (m + STEPS[at % 8] * 92.0 * k, floor - (i.to_f64() - 1.0 - u) * step)
+            if py < y + 116.0 * k || py > y + l.high + 30.0 { continue }
+            bones.bone(mut p, px - 34.0 * k, py, px + 34.0 * k, py, 9.0 * k)
+            // A drop to catch over every other one.
+            if at % 2 == 0 && i >= 2 { blood.ball(px, py - 42.0 * k + 4.0 * k * (t * std.f64.TAU).sin(), 8.5 * k, 1.6, 2.0) }
+        }
+        let sx = brand.clamp(u * 1.15) 
+        let hx = m + (STEPS[n % 8] + (STEPS[(n + 1) % 8] - STEPS[n % 8]) * soft(sx)) * 92.0 * k
+        let hop = 4.0 * u * (1.0 - u)
+        bones.skull(mut hero, hx, floor - 44.0 * k - hop * 92.0 * k, 74.0 * k, hop)
+        // It lands in blood.
+        if u < 0.3 { for d in 0u64..5 { let w = (d.to_f64() - 2.0) * 13.0 * k * (1.0 + 3.0 * u); blood.ball(hx + w, floor - 8.0 * k - (u * 260.0 - u * u * 860.0) * k * (0.6 + 0.4 * brand.chance(d.to_f64())), 3.6 * k * (1.0 - u * 2.6), 0.0, 2.0) } }
+    } else {
+        // A road runs toward the reader. Bones lie across one lane, and the skull changes to another.
+        let (far, near) = (y + 196.0 * k, y + l.high)
+        let sun = brand.pool(x, y, wide, l.high, 2.5)
+        sun.ball(m, far - 14.0 * k, 62.0 * k)
+        more.push(bf.svg"<clipPath id='sunk'><rect x='$x' y='$y' width='$wide' height='${far - y}'/></clipPath><g clip-path='url(#sunk)'>${sun.wet(soft: 12.0, dots: 4.0)}</g>")
+        for n_ in 0u64..4 { let e: f64 = n_.to_f64() - 1.5; let bold = e.abs() > 1.0; more.push(bf.svg"<line x1='${m + e * 7.0 * k}' y1='$far' x2='${m + e * 150.0 * k}' y2='$near' stroke='${if bold { "#d9ccac" } else { "#4a4845" }}' stroke-width='${2.4 * k}'/>") }
+        more.push(bf.svg"<line x1='$x' y1='$far' x2='${x + wide}' y2='$far' stroke='#686868' stroke-width='${2.0 * k}'/>")
+        // From far to near, so that the near ones lie on top.
+        let i: u64 = 7
+        while true {
+            let z = i.to_f64() - u + 0.75
+            let at = (n + i) % 8
+            let s = 0.75 / z
+            let gy = far + 250.0 * k * s
+            if z > 0.45 && gy < near + 40.0 {
+                let bx = m + BARS[at] * 100.0 * k * s
+                bones.bone(mut p, bx - 44.0 * k * s, gy - 12.0 * k * s, bx + 44.0 * k * s, gy - 12.0 * k * s, 16.0 * k * s)
+                if i > 0 { blood.ball(m + LANES[at] * 100.0 * k * s, gy - 34.0 * k * s, 12.0 * k * s, 1.6, 2.0) }
+            }
+            if i == 0 { break }
+            i -= 1
+        }
+        let turn = soft(brand.clamp((u - 0.35) / 0.45))
+        let lane = LANES[n % 8] + (LANES[(n + 1) % 8] - LANES[n % 8]) * turn
+        bones.skull(mut hero, m + lane * 88.0 * k, far + 212.0 * k - 9.0 * k * (t * 4.0 * std.f64.PI).sin().abs(), 88.0 * k, 0.5 + 0.5 * (t * std.f64.TAU).sin())
+    }
+    // How far it got: a bone with blood in it.
+    let done = 0.15 + 0.8 * t / LOOP * (1.0 - brand.ramp(t, 7.6, 8.0)) 
+    bones.bone(mut p, m - 62.0 * k, y + 66.0 * k, m + 62.0 * k, y + 66.0 * k, 8.0 * k)
+    blood.ball(m + (done * 124.0 - 62.0) * k, y + 66.0 * k, 11.0 * k)
+    let screen = if deep { "screen-3d" } else { "screen-2d" }
+    let name = brand.mono(if deep { "3D" } else { "2D" }, m, y + l.high + l.names * 1.5, size: l.names, fill: brand.QUIET, anchor: .Middle)
+    bf.svg"""
+        <defs><clipPath id='$screen'><rect x='${x + 10.0}' y='${y + 10.0}' width='${wide - 20.0}' height='${l.high - 20.0}' rx='${30.0 * k}'/></clipPath></defs>
+        <g clip-path='url(#$screen)'>${brand.hatched(x, y, wide, l.high, line: "#242322", border: "")}$more${bones.dry(p, 10.0 * k)}${blood.wet(soft: 6.0, dots: 4.0)}${bones.dry(hero, 7.0 * k)}</g>
+        <rect x='${x + 3.0}' y='${y + 3.0}' width='${wide - 6.0}' height='${l.high - 6.0}' rx='${36.0 * k}' fill='none' stroke='#d9ccac' stroke-width='${5.0 * k}'/>
+        <circle cx='$m' cy='${y + 28.0 * k}' r='${7.0 * k}' fill='#d9ccac'/>$name
+        """
+}

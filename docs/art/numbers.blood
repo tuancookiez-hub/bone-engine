@@ -1,0 +1,9 @@
+/// Frames per second with 50,000 enemies, median of five runs of `python bench/market.py 5 300 50000`, 30 December 2026 (RTX 3070, 12 threads, other programs open).
+namespace numbers
+
+pub const BONE: f64 = 159.5
+pub const MONOGAME: f64 = 139.3
+pub const PHASER: f64 = 25.1
+pub const BEVY: f64 = 18.2
+pub const LOVE: f64 = 11.1
+pub const GODOT: f64 = 11.0
