@@ -300,8 +300,8 @@ Our own list, not counted in the 205 and not compared: the rivals were not looke
 | Reminders when the game is closed | 🟡 | `phone_remind` |
 | Buying in both stores | 🟡 | Kit `shop`, nothing bought yet |
 | One command for each store | 🟡 | Never run |
-| Scores and achievements (Game Center, Play Games) | ❌ | Next |
-| Older Android phones without good Vulkan | ❌ | |
+| Scores and achievements (Game Center, Play Games) | 🟡 | Kit `scores`, nothing sent yet |
+| Older Android phones without good Vulkan | ❌ | Next |
 | Adverts | ❌ | Waits for the owner's decision |
 
 ## Other engines in Blood

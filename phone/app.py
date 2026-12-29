@@ -7,7 +7,7 @@ The game needs `pub fn play()`, and may have a file app.json; every line of it m
     { "name": "Coin Run", "id": "com.example.coinrun", "version": "1.0", "build": 1, "turn": "landscape", "deps": [], "reminders": false }
 
 `turn` is landscape, portrait or any. `reminders` is for `g.remind` on Android (games/phone_remind.blood)."""
-import html, json, pathlib, re, shutil, sys
+import html, json, pathlib, plistlib, re, shutil, sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 PROVIDE = "provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {"
@@ -215,6 +215,14 @@ def ready(kind, game):
         classes = sorted({c for _, n in needs for c in n.get("classes", [])} | ({"reminders"} if remind else set()))
         rights = "".join(f'  <uses-permission android:name="{html.escape(r)}"/>\n' for r in sorted({r for _, n in needs for r in n.get("permissions", [])}))
         facts.update(code="true" if classes else "false", main="bone.Main" if classes else "android.app.NativeActivity", rights=rights + (REMIND_RIGHTS if remind else ""), parts=REMIND_PARTS if remind else "")
+        # Numbers and names that a kit wants from app.json. As texts of the app, because Android would round a long number.
+        wants = sorted({(n_, key) for _, n in needs for n_, key in n.get("facts", {}).items()})
+        for _, key in wants:
+            if not str(about.get(key, "")).strip():
+                sys.exit(f'app.json: a kit of this game needs "{key}". The first lines of the kit say what that is.')
+        facts["parts"] += "".join(f'    <meta-data android:name="{html.escape(n_)}" android:value="@string/{key}"/>\n' for n_, key in wants)
+        texts = "".join(f'<string name="{key}" translatable="false">{html.escape(str(about[key]))}</string>\n' for key in sorted({k for _, k in wants}))
+        write(to / "res/values/facts.xml", f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n{texts}</resources>\n')
         # For android.sh, one line each: the classes to write, the folders with lists of libraries, the id.
         write(to / "needs.txt", " ".join(classes) + "\n" + ",".join((home / n["libs"]).as_posix() for home, n in needs if n.get("libs")) + "\n" + about["id"] + "\n")
         write(to / "AndroidManifest.xml", MANIFEST.format(turn=turn, **facts))
@@ -225,6 +233,9 @@ def ready(kind, game):
         write(to / "Info.plist", PLIST.format(turns="".join(f"<string>UIInterfaceOrientation{t}</string>" for t in turns[about["turn"]]), **facts))
         write(to / "PrivacyInfo.xcprivacy", PRIVACY)
         write(to / "frameworks.txt", "".join(f"-framework {f}\n" for f in sorted({f for _, n in needs for f in n.get("frameworks", [])})))
+        # What the app must be signed with. The app at Apple has to have the same switched on.
+        rights = {k: v for _, n in needs for k, v in n.get("rights", {}).items()}
+        write(to / "rights.plist", plistlib.dumps(rights).decode() if rights else "")
     return to
 
 

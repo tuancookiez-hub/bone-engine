@@ -51,7 +51,9 @@ pub shareable extern service OsIphone {
     priv fn word_name(word: u64) -> u64 = "sel_getName";
     priv fn tie(o: Apple, key: AppleWord, what: u64, how: u64) = "objc_setAssociatedObject";
     priv fn tied(o: Apple, key: AppleWord) -> u64 = "objc_getAssociatedObject";
-    priv fn send(o: u64, word: AppleWord, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend";
+    priv fn send(o: u64, word: AppleWord, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 = "objc_msgSend";
+    priv fn give_real(o: u64, word: AppleWord, v: f64) = "objc_msgSend";
+    @c_symbol("games_objc_block") priv fn on_block() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>;
     priv fn send_real(o: u64, word: AppleWord) -> f64 = "objc_msgSend";
     @c_symbol("games_objc_ear") priv fn on_ear() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>;
     // Reminders: `phone_remind.blood`.

@@ -1,0 +1,4 @@
+{
+    "classes": ["ears"], "libs": "android", "facts": { "com.google.android.gms.games.APP_ID": "play_games" },
+    "frameworks": ["GameKit"], "rights": { "com.apple.developer.game-center": true }
+}

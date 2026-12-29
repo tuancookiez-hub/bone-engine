@@ -1,0 +1,83 @@
+/// Apple's part: Game Center (GameKit). It answers through blocks, which an ear hears (games/objc.blood) and which are read here, on the game's thread.
+namespace scores
+
+/// Blocks that are used again and again.
+struct ScoresApple { signed: u64 = 0, sent: u64 = 0, shown: u64 = 0 }
+
+priv fn apple_player(o: games.Objc) -> u64 needs { games.Machine } { o.send(o.class("GKLocalPlayer"), c"localPlayer") }
+priv fn apple_why(o: games.Objc, error: u64) -> str needs { games.Machine } { if error == 0 { "no reason given" } else { o.read(o.send(error, c"localizedDescription")) } }
+
+fn apple_next(mut s: Scores, g: games.Game) needs { games.Machine } {
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    if !s.open {
+        s.open = true
+        if o.class("GKLocalPlayer") == 0 { s.none = true; s.news.push(.Missing) } else {
+            s.ear = o.ear("BoneScoresKitEar", [])
+            s.apple = ScoresApple { signed: o.block(s.ear, c"signed", 2), sent: o.block(s.ear, c"sent", 1), shown: o.block(s.ear, c"shown", 0) }
+            // From here on Game Center tells of every signing in and out, also of those in the phone's settings.
+            let _ = o.call_main(apple_player(o), c"setAuthenticateHandler:", [s.apple.signed])
+        }
+    }
+    while o.next(s.ear) is .Some(h) { apple_heard(mut s, o, g, h); o.done(h) }
+    if scores_take(mut s, g.real_time) { apple_send(mut s, o) }
+    o.close()
+}
+
+priv fn apple_heard(mut s: Scores, o: games.Objc, g: games.Game, h: games.ObjcHeard) needs { games.Machine } {
+    if h.name == "sent" { scores_sent(mut s, h.a == 0, if h.a == 0 { "" } else { apple_why(o, h.a) }); return }
+    if h.name != "signed" { return }
+    // Game Center wants to show a page of its own, to sign in for example.
+    if h.a != 0 { let _ = o.call_main(o.page(g), c"presentViewController:animated:completion:", [h.a, 1, 0]); return }
+    let me = apple_player(o)
+    if o.yes(me, c"isAuthenticated") {
+        let (id, name) = (o.read(o.send(me, c"gamePlayerID")), o.read(o.send(me, c"displayName")))
+        s.player = .Some(Player { id: id.clone(), name: name.clone() })
+        s.news.push(.SignedIn(Player { id, name }))
+    } else {
+        s.player = .None
+        s.news.push(.SignedOut)
+        if h.b != 0 { s.news.push(.Failed(apple_why(o, h.b))) }
+    }
+}
+
+priv fn apple_send(mut s: Scores, o: games.Objc) needs { games.Machine } {
+    let (board, id, value): (bool, str, i64) = (false, "", 0)
+    if s.sending is .Some(w) { board = w.board; id = w.id.clone(); value = w.value }
+    let found = scores_entry(if board { s.boards } else { s.badges }, id)
+    let .Some(e) = found else { s.sending = .None; return }
+    let list = o.class("NSArray")
+    if board {
+        let _ = o.send(o.class("GKLeaderboard"), c"submitScore:context:player:leaderboardIDs:completionHandler:", value.to_u64(), 0, apple_player(o), o.send(list, c"arrayWithObject:", o.words(e.apple)), s.apple.sent)
+        return
+    }
+    let one = o.send(o.send(o.class("GKAchievement"), c"alloc"), c"initWithIdentifier:", o.words(e.apple))
+    o.give_real(one, c"setPercentComplete:", value.to_f64() / 10.0)
+    // Apple's own small sign at the upper edge, once it is reached.
+    let _ = o.send(one, c"setShowsCompletionBanner:", 1)
+    let _ = o.send(o.class("GKAchievement"), c"reportAchievements:withCompletionHandler:", o.send(list, c"arrayWithObject:", one), s.apple.sent)
+    o.drop(one)
+}
+
+/// Through Apple's "access point", which since iOS 26 is the only way that is not on its way out.
+fn apple_show(mut s: Scores, g: games.Game, board: bool, id: str) needs { games.Machine } {
+    if s.ear == 0 { return }
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    let point = o.send(o.class("GKAccessPoint"), c"shared")
+    let _ = o.call_main(point, c"setParentWindow:", [o.window(g)])
+    let one = scores_entry(s.boards, id)
+    let done = false
+    // One list of its own only from iOS 18 on. 0: against everybody, 2: of all time.
+    if board { if one is .Some(e) { done = o.knows(point, c"triggerAccessPointWithLeaderboardID:playerScope:timeScope:handler:") && o.call_main(point, c"triggerAccessPointWithLeaderboardID:playerScope:timeScope:handler:", [o.words(e.apple), 0, 2, s.apple.shown]) } }
+    // 0: the lists, 1: the achievements.
+    if !done { let _ = o.call_main(point, c"triggerAccessPointWithState:handler:", [if board { 0 } else { 1 }, s.apple.shown]) }
+    o.close()
+}
+fn apple_sign_in(mut s: Scores) needs { games.Machine } {
+    if s.ear == 0 { return }
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    let _ = o.call_main(apple_player(o), c"setAuthenticateHandler:", [s.apple.signed])
+    o.close()
+}

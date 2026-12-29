@@ -1,0 +1,6 @@
+Package {
+    name: "scores"
+    version: "0.1.0"
+    ffi: Ffi {}
+    deps: [Dep { name: "games", source: .Path { path: "../../games" }, allow_ffi: true }]
+}

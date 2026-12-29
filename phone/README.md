@@ -57,6 +57,7 @@ The same game code runs on Windows, Mac, Linux, Android and the iPhone. Android 
 | `games.Loading` | Pictures, models and sounds loaded beside the game, with a page that shows how far it is: `games/loading.blood` |
 | `games.TextField`, `games.clip_read()` | The keyboard on the screen comes by itself while a field is typed into, and the clipboard is the phone's. The keyboard covers the lower half |
 | `g.remind("id", "title", "text", secs)`, `g.remind_daily`, `g.reminded()` | Reminders when the game is closed: `games/phone_remind.blood`. Android needs `"reminders": true` in app.json |
+| Kit `scores` | Lists of the best and achievements, with Game Center and Google Play Games: [kits](../kits/README.md) |
 | Kit `shop` | Buying in the App Store and in Google Play: [kits](../kits/README.md) |
 | `g.share("...")`, `g.open_link("...")` | The phone's own page for sending words, and its browser |
 | `games.on_phone()`, `games.system()` | Whether this is a phone, and which system: `.Windows`, `.Mac`, `.Linux`, `.Android`, `.Iphone` |

@@ -32,7 +32,11 @@ pub fn Objc.class(o: Objc, name: str) -> u64 needs { Os, std.Unsafe } { let word
 pub fn Objc.words(o: Objc, words: str) -> u64 needs { Os } { iphone_text(words).raw }
 pub fn Objc.read(o: Objc, words: u64) -> str needs { Os, std.Unsafe } { iphone_words(words) }
 /// Asks an object. What it gives may be an object, a whole number, or a truth in the lowest byte: see `yes`.
-pub fn Objc.send(o: Objc, to: u64, name: std.ffi.CStr, a: u64 = 0, b: u64 = 0, c: u64 = 0) -> u64 needs { Os } { if to == 0 { 0 } else { OsIphone.send(to, OsIphone.word(name), a, b, c) } }
+pub fn Objc.send(o: Objc, to: u64, name: std.ffi.CStr, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0) -> u64 needs { Os } { if to == 0 { 0 } else { OsIphone.send(to, OsIphone.word(name), a, b, c, d, e) } }
+/// Whether it understands this, for what only newer phones have.
+pub fn Objc.knows(o: Objc, to: u64, name: std.ffi.CStr) -> bool needs { Os } { o.yes(to, c"respondsToSelector:", OsIphone.word(name).raw) }
+/// Hands over a number with a point.
+pub fn Objc.give_real(o: Objc, to: u64, name: std.ffi.CStr, v: f64) needs { Os } { if to != 0 { OsIphone.give_real(to, OsIphone.word(name), v) } }
 pub fn Objc.yes(o: Objc, to: u64, name: std.ffi.CStr, a: u64 = 0) -> bool needs { Os } { o.send(to, name, a) & 255 != 0 }
 pub fn Objc.real(o: Objc, to: u64, name: std.ffi.CStr) -> f64 needs { Os } { if to == 0 { 0.0 } else { OsIphone.send_real(to, OsIphone.word(name)) } }
 /// `count` and `objectAtIndex:` of an `NSArray`.
@@ -43,6 +47,25 @@ pub fn Objc.hold(o: Objc, x: u64) -> u64 needs { Os } { if x == 0 { 0 } else { O
 pub fn Objc.drop(o: Objc, x: u64) needs { Os } { if x != 0 { OsIphone.release(x) } }
 /// Asks it on the main thread, a moment later. For methods with one object or none.
 pub fn Objc.on_main(o: Objc, to: u64, name: std.ffi.CStr, with: u64 = 0) needs { Os } { if to != 0 { OsIphone.later(Apple { raw: to }, OsIphone.word(name), Apple { raw: with }, false) } }
+/// The same for any method, with whole numbers, truths and up to all it wants. What it gives is lost. False: it does not know this method.
+pub fn Objc.call_main(o: Objc, to: u64, name: std.ffi.CStr, with: [u64]) -> bool needs { Os, std.Unsafe } {
+    let word = OsIphone.word(name).raw
+    let shape = o.send(to, c"methodSignatureForSelector:", word)
+    if shape == 0 { return false }
+    let call = o.send(o.class("NSInvocation"), c"invocationWithMethodSignature:", shape)
+    let _ = o.send(call, c"setTarget:", to)
+    let _ = o.send(call, c"setSelector:", word)
+    let at = OsIphone.room(1, 8)
+    // The first two are the object itself and the name.
+    for i in 0..with.len() { put_long(at, with[i]); let _ = o.send(call, c"setArgument:atIndex:", at, i + 2) }
+    OsIphone.give_back(at)
+    let _ = o.send(call, c"retainArguments")
+    o.on_main(call, c"invoke")
+    true
+}
+/// The window of the game, and the page in it that other pages can be shown from. 0 while the game is not to be seen.
+pub fn Objc.window(o: Objc, g: Game) -> u64 needs { Os } { o.send(o.send(g.os.window, c"delegate"), c"window") }
+pub fn Objc.page(o: Objc, g: Game) -> u64 needs { Os } { o.send(o.window(g), c"rootViewController") }
 /// The bytes of an `NSData`.
 pub fn Objc.bytes(o: Objc, data: u64) -> Vec<u8> needs { Os, std.Unsafe } {
     let out: Vec<u8> = []
@@ -75,6 +98,15 @@ priv fn objc_take(box: u64) -> ObjcEar needs { Os } {
         os_pause(1u32)
     }
 }
+/// A block, for methods that answer through one and not through a delegate. The ear hears it under this name. `objects` is how many objects it is handed, three at most, before anything else.
+/// It lives as long as the app and can be used again and again, so make each one once.
+pub fn Objc.block(o: Objc, ear: u64, name: std.ffi.CStr, objects: u64) -> u64 needs { Os, std.Unsafe } {
+    // Marked as one that lives forever, so that nobody copies it. Behind it lies what every block says about itself: its size.
+    let at = OsIphone.room(10, 8)
+    let word = [OsIphone.constant(-2i64, c"_NSConcreteGlobalBlock"), 1u64 << 28, OsIphone.on_block().raw(), at + 64, ear, name.as_ptr(), objects, 0, 0, 64]
+    for i in 0u64..10 { put_long(at + i * 8, word[i]) }
+    at
+}
 /// What was heard next, the oldest first.
 pub fn Objc.next(o: Objc, ear: u64) -> Option<ObjcHeard> needs { Os } {
     let box = if ear == 0 { 0 } else { objc_box(ear) }
@@ -100,13 +132,20 @@ pub fn objc_on_ear(this: u64, word: u64, a: u64, b: u64, c: u64) {
         let name = phone_words(OsIphone.word_name(word))
         let given: u64 = 0
         for i in 0..name.len() { if name.byte(i) == ':' { given += 1 } }
-        // What was not handed over is whatever lay there before.
-        let x: [u64; 3] = [if given > 0 { a } else { 0 }, if given > 1 { b } else { 0 }, if given > 2 { c } else { 0 }]
-        for one in x { if one != 0 { let _ = OsIphone.keep(Apple { raw: one }) } }
-        let box = objc_box(this)
-        if box == 0 { return }
-        let e = objc_take(box)
-        e.heard.push(ObjcHeard { name, a: x[0], b: x[1], c: x[2] })
-        std.hot.box_put<ObjcEar>(box, move e)
+        objc_heard(this, name, given, a, b, c)
     } }
+}
+@c_fn("games_objc_block") @target(os = "macos")
+pub fn objc_on_block(block: u64, a: u64, b: u64, c: u64) {
+    provide { std.Unsafe } { provide { Os } { objc_heard(get_long(block + 32), phone_words(get_long(block + 40)), get_long(block + 48), a, b, c) } }
+}
+priv fn objc_heard(ear: u64, name: str, given: u64, a: u64, b: u64, c: u64) needs { Os } {
+    // What was not handed over is whatever lay there before.
+    let x: [u64; 3] = [if given > 0 { a } else { 0 }, if given > 1 { b } else { 0 }, if given > 2 { c } else { 0 }]
+    for one in x { if one != 0 { let _ = OsIphone.keep(Apple { raw: one }) } }
+    let box = objc_box(ear)
+    if box == 0 { return }
+    let e = objc_take(box)
+    e.heard.push(ObjcHeard { name: name.clone(), a: x[0], b: x[1], c: x[2] })
+    std.hot.box_put<ObjcEar>(box, move e)
 }

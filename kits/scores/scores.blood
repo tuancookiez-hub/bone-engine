@@ -1,0 +1,150 @@
+/// Lists of the best and achievements, with Game Center on the iPhone and Google Play Games on Android, the same for both.
+///
+///     let ranks = scores.Scores.open(
+///         [scores.Entry.new("best", "com.example.run.best", "CgkIabcdEAIQAQ")]                 // your name for it, Apple's id, Google's id
+///         [scores.Entry.new("first_win", "com.example.run.first", "CgkIabcdEAIQAg"), scores.Entry.steps("coins", "com.example.run.coins", "CgkIabcdEAIQAw", 100)]
+///     )
+///     while g.next() {
+///         for n in ranks.next(mut g) { match n { .SignedIn(p) => say("Hello ${p.name}"), _ => {} } }
+///         if lost { ranks.score("best", points) }
+///         if won { ranks.reach("first_win") }
+///         ranks.progress("coins", coins.to_f32() / 100.0f32)                                    // 0 to 1, as often as you like
+///         if menu.button("Best players") { ranks.show_scores(mut g, "best") }
+///         if menu.button("Achievements") { ranks.show_achievements(mut g) }
+///     }
+///
+/// The player is signed in by the phone itself at the start, so a game needs no page for that. When he does not want to, everything here is quiet and the game goes on. What was reached before he
+/// signs in, or without internet, is kept and sent later, but not beyond the end of the game: send your best from your save once at each start. Both services keep only the better one anyway.
+///
+/// The lists and achievements have to exist at App Store Connect and in the Play Console. Google makes up its own ids there. app.json needs the number of the game at Google:
+/// `"play_games": "123456789012"`. For the iPhone, Game Center has to be switched on for the app at Apple.
+///
+/// Scores are whole numbers: send a time in thousandths or hundredths of a second, and say so in the stores. They come from the phone, so people who want to can cheat.
+/// On a PC there is none of this: `Missing` comes once, and nothing else happens.
+namespace scores
+
+/// `id` is your own name. `steps` is how many steps an achievement has at Google that is reached bit by bit, 0 for one that is reached at once. It must be the same number as there.
+pub struct Entry { pub id: str, pub apple: str, pub google: str, pub steps: u32 = 0 }
+pub fn Entry.new(id: str, apple: str, google: str) -> Entry { Entry { id: id.clone(), apple: apple.clone(), google: google.clone() } }
+pub fn Entry.steps(id: str, apple: str, google: str, steps: u32) -> Entry { Entry { id: id.clone(), apple: apple.clone(), google: google.clone(), steps } }
+
+/// `id` is the same for this player on all his phones, but only in this game.
+pub struct Player { pub id: str = "", pub name: str = "" }
+
+pub enum News {
+    SignedIn(Player)
+    /// He does not want to, or has no account. Nothing is lost.
+    SignedOut
+    /// There is no such service here.
+    Missing
+    /// Something did not work, in words for you and not for the player.
+    Failed(str)
+}
+
+/// What waits to be sent: a score, or how far an achievement is, in thousandths.
+struct Waiting { board: bool, id: str, value: i64, tries: u32 = 0 }
+
+pub struct Scores {
+    /// Who plays, while he is signed in.
+    pub player: Option<Player> = .None
+    boards: Vec<Entry> = []
+    badges: Vec<Entry> = []
+    /// How far each achievement was told, in thousandths, so that it is sent only when it grows.
+    told: Vec<i64> = []
+    waits: Vec<Waiting> = []
+    /// One is sent after the other, and the next only after the answer.
+    sending: Option<Waiting> = .None
+    again: f64 = 0.0
+    news: Vec<News> = []
+    open: bool = false
+    none: bool = false
+    looked: f64 = -10.0
+    /// Where answers come in: a queue on Android, an ear on the iPhone.
+    ear: u64 = 0
+    apple: ScoresApple = ScoresApple {}
+}
+
+pub fn Scores.open(boards: [Entry], achievements: [Entry]) -> Scores {
+    let s = Scores {}
+    for e in boards { s.boards.push(Entry { id: e.id.clone(), apple: e.apple.clone(), google: e.google.clone(), steps: e.steps }) }
+    for e in achievements { s.badges.push(Entry { id: e.id.clone(), apple: e.apple.clone(), google: e.google.clone(), steps: e.steps }); s.told.push(0) }
+    s
+}
+
+pub fn Scores.signed_in(s: Scores) -> bool { s.player is .Some(_) }
+
+/// Sends a score for a list.
+pub fn Scores.score(mut s: Scores, id: str, points: i64) {
+    if s.none || !(s.boards.any { e => e.id == id }) { return }
+    s.waits.push(Waiting { board: true, id: id.clone(), value: points })
+    // Nobody is there to send them for: the newest hundred are enough.
+    if s.waits.len() > 100 { let left: Vec<Waiting> = []; for i in 1..s.waits.len() { left.push(waiting_copy(s.waits[i])) }; s.waits = left }
+}
+/// An achievement is reached.
+pub fn Scores.reach(mut s: Scores, id: str) { s.progress(id, 1.0) }
+/// How much of it is done, from 0 to 1. Less than before is not sent.
+pub fn Scores.progress(mut s: Scores, id: str, share: f32) {
+    let at: Option<u64> = s.badges.find_index({ e => e.id == id })
+    let .Some(i) = at else { return }
+    let v = (std.f32.clamp(share, 0.0, 1.0) * 1000.0f32 + 0.01f32).to_i64()
+    // At Google one that has no steps is only sent when it is reached, and whole steps are enough.
+    if s.none || v <= s.told[i] { return }
+    s.told[i] = v
+    // What still waits for the same one is out of date.
+    for k in 0..s.waits.len() { if !s.waits[k].board && s.waits[k].id == id { s.waits[k].value = v; return } }
+    s.waits.push(Waiting { board: false, id: id.clone(), value: v })
+}
+
+/// Once for each picture: what has happened.
+pub fn Scores.next(mut s: Scores, mut g: games.Game) -> Vec<News> needs { games.Machine } {
+    if !games.on_phone() {
+        if !s.none { s.none = true; s.waits.clear(); s.news.push(.Missing) }
+    } else if !s.none && g.real_time - s.looked >= 0.2 {
+        s.looked = g.real_time
+        if g.came_back { s.again = 0.0 }
+        match std.os.target() { .Linux => google_next(mut s, g.real_time), .MacOs => apple_next(mut s, g), _ => {} }
+    }
+    std.mem.take(mut s.news)
+}
+
+fn waiting_copy(w: Waiting) -> Waiting { Waiting { board: w.board, id: w.id.clone(), value: w.value, tries: w.tries } }
+
+/// The next one to be sent, if it is time for it.
+fn scores_take(mut s: Scores, now: f64) -> bool {
+    if s.player is .None || s.sending is .Some(_) || s.waits.len() == 0 || now < s.again { return false }
+    let left: Vec<Waiting> = []
+    for i in 0..s.waits.len() {
+        let w = waiting_copy(s.waits[i])
+        if i == 0 { s.sending = .Some(w) } else { left.push(w) }
+    }
+    s.waits = left
+    true
+}
+/// The answer. What did not arrive is sent again in a minute.
+fn scores_sent(mut s: Scores, good: bool, why: str) {
+    let was: Option<Waiting> = .None
+    if s.sending is .Some(w) { was = .Some(waiting_copy(w)) }
+    s.sending = .None
+    if good { return }
+    s.again = s.looked + 60.0
+    // Five times in vain: the stores do not know this id, or something else that waiting does not mend.
+    if was is .Some(w) { if w.tries < 4u32 { let more = waiting_copy(w); more.tries += 1u32; s.waits.push(move more) } }
+    s.news.push(.Failed(why.clone()))
+}
+fn scores_entry(list: Vec<Entry>, id: str) -> Option<Entry> { for e in list { if e.id == id { return .Some(Entry { id: e.id.clone(), apple: e.apple.clone(), google: e.google.clone(), steps: e.steps }) } }; .None }
+
+/// Opens the phone's own page with the best players of one list, or with all lists for "".
+pub fn Scores.show_scores(mut s: Scores, mut g: games.Game, id: str = "") needs { games.Machine } {
+    if s.none || !games.on_phone() { return }
+    match std.os.target() { .Linux => google_show(mut s, true, id), .MacOs => apple_show(mut s, g, true, id), _ => {} }
+}
+/// Opens the phone's own page with all achievements.
+pub fn Scores.show_achievements(mut s: Scores, mut g: games.Game) needs { games.Machine } {
+    if s.none || !games.on_phone() { return }
+    match std.os.target() { .Linux => google_show(mut s, false, ""), .MacOs => apple_show(mut s, g, false, ""), _ => {} }
+}
+/// For a button "Sign in", when he did not want to at the start. On the iPhone he may have to go to the phone's settings, once he has refused several times.
+pub fn Scores.sign_in(mut s: Scores, mut g: games.Game) needs { games.Machine } {
+    if s.none || !games.on_phone() || s.signed_in() { return }
+    match std.os.target() { .Linux => google_sign_in(mut s), .MacOs => apple_sign_in(mut s), _ => {} }
+}

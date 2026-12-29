@@ -1,0 +1,13 @@
+# What Blood calls by name. Everything else that nobody calls is left out of the app. The names stay as they are, so a crash can be read.
+-dontobfuscate
+-dontwarn **
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.google.android.gms.games.PlayGames { public *; }
+-keep class com.google.android.gms.games.AuthenticationResult { public *; }
+-keep interface com.google.android.gms.games.AchievementsClient { *; }
+-keep interface com.google.android.gms.games.LeaderboardsClient { *; }
+-keep interface com.google.android.gms.games.GamesSignInClient { *; }
+-keep interface com.google.android.gms.games.PlayersClient { *; }
+-keep interface com.google.android.gms.games.Player { *; }
+-keep class com.google.android.gms.tasks.Task { public *; }
+-keep interface com.google.android.gms.tasks.OnCompleteListener { *; }

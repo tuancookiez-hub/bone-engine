@@ -73,6 +73,7 @@ glow, haze, the camera without perspective, falling bodies, and the performance 
 | `kit-tiled` files of Tiled, LDtk, Aseprite | | Only for those who use these tools | new |
 | `kit-web` fetching from web pages | 15 | Opens the network | new |
 | `kits/shop` buying in the app: **built** | 3 | Needs Google's library, and rights that no other game wants | `shop` |
+| `kits/scores` lists of the best, achievements on phones: **built** | 13 | Needs Google's library and a sign-in | `scores` |
 | `kit-ads` adverts | 3 | Collects data about players | new |
 | `kit-video` video files | 13 | Large | new |
 | `kit-vr` headsets | 1 | Large | new |

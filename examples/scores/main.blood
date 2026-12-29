@@ -1,0 +1,44 @@
+/// Tap as often as you can in ten seconds, with the kit `kits/scores` for the best players. The ids here are made up: yours come from the stores.
+namespace example_scores
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Scores")
+    let ranks = scores.Scores.open([scores.Entry.new("best", "bone.best", "google-best")], [scores.Entry.new("fifty", "bone.fifty", "google-fifty"), scores.Entry.steps("thousand", "bone.thousand", "google-thousand", 100u32)])
+    let menu = games.Menu.new()
+    let (taps, best, all, left): (i64, i64, i64, f32) = (0, 0, 0, 0.0)
+    let says = ""
+    while g.next() {
+        for n in ranks.next(mut g) { match n {
+            .SignedIn(p) => says = "Hello ${p.name}"
+            .SignedOut => says = "Not signed in"
+            .Missing => says = "Only on phones"
+            .Failed(why) => says = why.clone()
+        } }
+        if left > 0.0f32 {
+            left -= g.step
+            if left <= 0.0f32 {
+                if taps > best { best = taps }
+                ranks.score("best", taps)
+                if taps >= 50 { ranks.reach("fifty") }
+                ranks.progress("thousand", all.to_f32() / 1000.0f32)
+            }
+        }
+        menu.begin(mut g)
+        menu.title(if left > 0.0f32 { "$taps" } else { "Best: $best" })
+        if menu.button(if left > 0.0f32 { "Tap!" } else { "Start" }) { if left > 0.0f32 { taps += 1; all += 1 } else { taps = 0; left = 10.0 } }
+        if left <= 0.0f32 {
+            menu.gap()
+            if menu.button("Best players", !ranks.signed_in()) { ranks.show_scores(mut g, "best") }
+            if menu.button("Achievements", !ranks.signed_in()) { ranks.show_achievements(mut g) }
+            if !ranks.signed_in() && games.on_phone() && menu.button("Sign in") { ranks.sign_in(mut g) }
+        }
+        menu.words(says)
+        menu.end(mut g)
+        g.show()
+    }
+}

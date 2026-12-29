@@ -104,7 +104,9 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] One command for a finished app for both stores (`phone/store.sh`): the iPhone part follows Bone Native's TestFlight script; not run
 - [~] Reminders when the game is closed (`phone_remind`), and the Java classes Android needs for them, written by Blood (`phone/classes.blood`, from Bone Native): compiled for both phones, not run
 - [~] The first kit, `kits/shop`: buying in both stores. Compiled for both phones, nothing bought yet. `kits/README.md` tells how others make one; `java.blood` and `objc.blood` are what kits stand on
-- [ ] Kits: adverts (the owner has to say which company), scores and achievements of Game Center and Play Games
+- [~] The second kit, `kits/scores`: lists of the best and achievements of Game Center and Google Play Games. Compiled for both phones, nothing sent yet
+- [ ] Kit for adverts: the owner has to say which company
+- [ ] With the first build for a real iPhone: Bone Native went back to Blood 0.0.25, because 0.0.26 could not link its app for a real iPhone with `--lto=full`. We use 0.0.26 without `--lto` and without `--symbols`, so it may not concern us, but nobody has tried
 - [ ] Older Android phones without good Vulkan (I2)
 - [ ] When the owner says test: a real iPhone and a real Android phone (J3)
 

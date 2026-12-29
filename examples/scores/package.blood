@@ -1,0 +1,10 @@
+Package {
+    name: "example_scores"
+    version: "0.1.0"
+    entry: "example_scores.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "games", source: .Path { path: "../../games" }, allow_ffi: true }
+        Dep { name: "scores", source: .Path { path: "../../kits/scores" }, allow_ffi: true }
+    ]
+}

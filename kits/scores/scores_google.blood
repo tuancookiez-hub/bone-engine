@@ -1,0 +1,99 @@
+/// Google's part: its library Play Games Services, called through Java. It starts by itself with the app and signs the player in. Its answers wait in a queue (games/java.blood).
+namespace scores
+
+/// Asks something of a client, and hears the answer under this tag. False: that could not even be asked.
+priv fn google_hear(s: Scores, j: games.Java, task: u64, tag: str) -> bool needs { games.Machine } {
+    if task == 0 { return false }
+    let hears = j.ear("com.google.android.gms.tasks.OnCompleteListener", tag, s.ear)
+    hears != 0 && j.object(task, c"addOnCompleteListener", c"(Lcom/google/android/gms/tasks/OnCompleteListener;)Lcom/google/android/gms/tasks/Task;", [hears]) != 0
+}
+priv fn google_client(j: games.Java, name: std.ffi.CStr, types: std.ffi.CStr) -> u64 needs { games.Machine } { j.of_class("com.google.android.gms.games.PlayGames", name, types, [j.page()]) }
+priv fn google_signs(j: games.Java) -> u64 needs { games.Machine } { google_client(j, c"getGamesSignInClient", c"(Landroid/app/Activity;)Lcom/google/android/gms/games/GamesSignInClient;") }
+priv fn google_boards(j: games.Java) -> u64 needs { games.Machine } { google_client(j, c"getLeaderboardsClient", c"(Landroid/app/Activity;)Lcom/google/android/gms/games/LeaderboardsClient;") }
+priv fn google_badges(j: games.Java) -> u64 needs { games.Machine } { google_client(j, c"getAchievementsClient", c"(Landroid/app/Activity;)Lcom/google/android/gms/games/AchievementsClient;") }
+
+/// Why a question failed, in Google's words.
+priv fn google_why(j: games.Java, task: u64) -> str needs { games.Machine } {
+    let error = j.object(task, c"getException", c"()Ljava/lang/Exception;", [0])
+    if error == 0 { "no reason given" } else { j.read(j.object(error, c"toString", c"()Ljava/lang/String;", [0])) }
+}
+
+fn google_next(mut s: Scores, now: f64) needs { games.Machine } {
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    if !s.open {
+        s.open = true
+        s.ear = j.queue()
+        // Waits for the signing in that began with the app.
+        let ask = j.object(google_signs(j), c"isAuthenticated", c"()Lcom/google/android/gms/tasks/Task;", [0])
+        if !google_hear(s, j, ask, "signed") { s.none = true; s.news.push(.Missing) }
+    }
+    while j.next(s.ear) is .Some(h) { google_heard(mut s, j, h) }
+    if scores_take(mut s, now) { google_send(mut s, j) }
+    j.close()
+}
+
+priv fn google_heard(mut s: Scores, j: games.Java, h: games.JavaHeard) needs { games.Machine } {
+    let task = j.item(h.args, 0)
+    let good = j.yes(task, c"isSuccessful", c"()Z", [0])
+    let result = if good { j.object(task, c"getResult", c"()Ljava/lang/Object;", [0]) } else { 0u64 }
+    match h.tag {
+        "signed" => {
+            if j.yes(result, c"isAuthenticated", c"()Z", [0]) {
+                let who = google_client(j, c"getPlayersClient", c"(Landroid/app/Activity;)Lcom/google/android/gms/games/PlayersClient;")
+                let _ = google_hear(s, j, j.object(who, c"getCurrentPlayer", c"()Lcom/google/android/gms/tasks/Task;", [0]), "player")
+            } else {
+                s.player = .None
+                s.news.push(.SignedOut)
+                if !good { s.news.push(.Failed(google_why(j, task))) }
+            }
+        }
+        "player" => if result != 0 {
+            let (id, name) = (j.read(j.object(result, c"getPlayerId", c"()Ljava/lang/String;", [0])), j.read(j.object(result, c"getDisplayName", c"()Ljava/lang/String;", [0])))
+            s.player = .Some(Player { id: id.clone(), name: name.clone() })
+            s.news.push(.SignedIn(Player { id, name }))
+        } else { s.news.push(.Failed(google_why(j, task))) }
+        "sent" => scores_sent(mut s, good, if good { "" } else { google_why(j, task) })
+        // A page is ready to be opened. Google wants to know who opens it, which only this way of opening tells.
+        "page" => if result != 0 { j.none(j.page(), c"startActivityForResult", c"(Landroid/content/Intent;I)V", [result, 9003]) } else { s.news.push(.Failed(google_why(j, task))) }
+        _ => {}
+    }
+}
+
+priv fn google_send(mut s: Scores, j: games.Java) needs { games.Machine } {
+    let (board, id, value): (bool, str, i64) = (false, "", 0)
+    if s.sending is .Some(w) { board = w.board; id = w.id.clone(); value = w.value }
+    let found = scores_entry(if board { s.boards } else { s.badges }, id)
+    let .Some(e) = found else { s.sending = .None; return }
+    let name = j.words(e.google)
+    let task: u64 = 0
+    if board { task = j.object(google_boards(j), c"submitScoreImmediate", c"(Ljava/lang/String;J)Lcom/google/android/gms/tasks/Task;", [name, value.to_u64()]) } else if e.steps > 0u32 {
+        let steps = value.to_u64() * e.steps.to_u64() / 1000
+        // Not one whole step yet.
+        if steps == 0 { s.sending = .None; return }
+        task = j.object(google_badges(j), c"setStepsImmediate", c"(Ljava/lang/String;I)Lcom/google/android/gms/tasks/Task;", [name, steps])
+    } else {
+        if value < 1000 { s.sending = .None; return }
+        task = j.object(google_badges(j), c"unlockImmediate", c"(Ljava/lang/String;)Lcom/google/android/gms/tasks/Task;", [name])
+    }
+    if !google_hear(s, j, task, "sent") { scores_sent(mut s, false, "Google's library did not take ${e.id}") }
+}
+
+fn google_show(mut s: Scores, board: bool, id: str) needs { games.Machine } {
+    if s.ear == 0 { return }
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    let one = scores_entry(s.boards, id)
+    let task = if !board { j.object(google_badges(j), c"getAchievementsIntent", c"()Lcom/google/android/gms/tasks/Task;", [0]) } else if one is .Some(e) {
+        j.object(google_boards(j), c"getLeaderboardIntent", c"(Ljava/lang/String;)Lcom/google/android/gms/tasks/Task;", [j.words(e.google)])
+    } else { j.object(google_boards(j), c"getAllLeaderboardsIntent", c"()Lcom/google/android/gms/tasks/Task;", [0]) }
+    if !google_hear(s, j, task, "page") { s.news.push(.Failed("Google's page did not open")) }
+    j.close()
+}
+fn google_sign_in(mut s: Scores) needs { games.Machine } {
+    if s.ear == 0 { return }
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    let _ = google_hear(s, j, j.object(google_signs(j), c"signIn", c"()Lcom/google/android/gms/tasks/Task;", [0]), "signed")
+    j.close()
+}

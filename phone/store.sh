@@ -61,6 +61,8 @@ say DTXcode string "$(xcodebuild -version | awk 'NR==1{split($2,v,"."); printf "
 say DTXcodeBuild string "$(xcodebuild -version | awk 'NR==2{print $3}')"
 say BuildMachineOSBuild string "$(sw_vers -buildVersion)"
 plutil -convert binary1 "$inside/Info.plist"
+# Some kits need a right in the signature, such as Game Center. Exporting keeps it when it signs anew.
+if [ -s rights.plist ]; then codesign -s - -f --entitlements rights.plist "$inside"; fi
 cat > "$pack/Info.plist" <<E
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
