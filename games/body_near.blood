@@ -8,9 +8,9 @@
 /// `games.Bodies` does this by itself.
 namespace games
 
-/// The upright box around a thing. Two are a pair when each one's `meets` has a bit of the other's `layer`, and not both are `still`.
+/// The upright box around a thing. In 3D `z` and `rz` say how high it is and reaches. Two are a pair when each one's `meets` has a bit of the other's `layer`, and not both are `still`.
 @derive(Copy)
-pub struct Reach { pub x: f32, pub y: f32, pub rx: f32, pub ry: f32, pub layer: u32 = 1, pub meets: u32 = 0xffffffff, pub still: bool = false }
+pub struct Reach { pub x: f32, pub y: f32, pub rx: f32, pub ry: f32, pub layer: u32 = 1, pub meets: u32 = 0xffffffff, pub still: bool = false, pub z: f32 = 0.0, pub rz: f32 = 1.0e30 }
 
 @derive(Copy)
 pub struct Pair { pub a: u32, pub b: u32 }
@@ -40,7 +40,7 @@ pub fn Near.add(mut n: Near, s: Shape, layer: u32 = 1, meets: u32 = 0xffffffff, 
 
 @inline
 priv fn body_pair(a: Reach, b: Reach) -> bool {
-    (a.x - b.x).abs() < a.rx + b.rx && (a.y - b.y).abs() < a.ry + b.ry && (a.meets & b.layer) != 0u32 && (b.meets & a.layer) != 0u32 && !(a.still && b.still)
+    (a.x - b.x).abs() < a.rx + b.rx && (a.y - b.y).abs() < a.ry + b.ry && (a.z - b.z).abs() < a.rz + b.rz && (a.meets & b.layer) != 0u32 && (b.meets & a.layer) != 0u32 && !(a.still && b.still)
 }
 
 /// From which place to which most things lie. A few that flew far away must not stretch the grid, so it asks some and leaves out the outermost.

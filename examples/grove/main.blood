@@ -1,0 +1,88 @@
+/// Four thousand trees that lie on the card, shafts of light between them, blocks to dig in, balls in cartoon light and in lacquer, and a figure of paper with bones.
+/// The left button takes a block away, the right one puts one there.
+namespace example_grove
+
+priv fn paper(w: u32, h: u32, tint: u32) -> games.Image { let i = games.Image.empty(w, h); for y in 0u32..h { for x in 0u32..w { i.set(x, y, tint) } }; i }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Grove")
+    let dice = games.Dice.new(5)
+    let trunk = g.model(games.Mesh.cylinder(0.22, 5.0))
+    let crown = g.model(games.Mesh.cone(1.7, 4.6))
+    let floor = g.model(games.Mesh.floor(1.0, 1.0))
+    let (trunks, crowns): (Vec<games.Solid>, Vec<games.Solid>) = ([], [])
+    for _ in 0..4000 {
+        let (x, z) = (dice.between(-140.0, 140.0), dice.between(-270.0, 6.0))
+        // A clearing in front.
+        if x.abs() < 9.0f32 && z > -11.0f32 { continue }
+        let k = dice.between(0.8, 1.5)
+        trunks.push(games.Solid { place: games.v3(x, 2.5f32 * k, z), size: games.v3(k, k, k), tint: games.tint(0.36, 0.26, 0.19), kind: games.made(0.95) })
+        crowns.push(games.Solid { place: games.v3(x, 6.0f32 * k, z), size: games.v3(k, k, k), tint: games.tint(0.2, dice.between(0.32, 0.46), 0.17), kind: games.made(0.95) })
+    }
+    let (wood, green) = (g.still(trunk, trunks.view_of()), g.still(crown, crowns.view_of()))
+    let round = games.Mesh.ball(0.8, 40u32)
+    let drawn = g.model_in(round, games.Paint { kind: .Cartoon })
+    let car = g.model_in(round, games.Paint { kind: .Lacquer })
+    let world = games.Blocks.new(24, 16, 12)
+    world.kinds = [games.BlockKind { tint: games.tint(0.36, 0.55, 0.25) }, games.BlockKind { tint: games.tint(0.5, 0.37, 0.25) }, games.BlockKind { tint: games.tint(0.55, 0.55, 0.57) }]
+    world.place = games.v3(1.5, 0.0, -9.0)
+    for x in 0i64..7 { for z in 0i64..5 {
+        let high = 2 + (games.noise(x.to_f32() * 0.35f32, z.to_f32() * 0.35f32) * 2.2f32 + 1.0f32).to_i64()
+        for y in 0..high { world.set(x, y, z, if y == high - 1 { 1u8 } else if y > 0 { 2u8 } else { 3u8 }) }
+    } }
+    for y in 0i64..3 { world.set(3, y + 2, 4, 0u8); world.set(3, y, 4, 0u8) }
+
+    // A figure of plain pieces, drawn here.
+    let (body, head) = (g.painter.add_image(paper(34u32, 56u32, games.tint(0.75, 0.25, 0.2))).whole(), g.painter.add_image(paper(30u32, 30u32, games.tint(0.95, 0.8, 0.65))).whole())
+    let (limb, leg) = (g.painter.add_image(paper(12u32, 32u32, games.tint(0.95, 0.8, 0.65))).whole(), g.painter.add_image(paper(14u32, 34u32, games.tint(0.2, 0.25, 0.4))).whole())
+    let man = games.Puppet.new()
+    man.bone("body", 0.0, -66.0)
+    man.piece("body", body, 0.0, -26.0)
+    man.bone("head", 0.0, -56.0, under: "body")
+    man.piece("head", head, 0.0, -14.0, depth: 1.0)
+    for (side, depth) in [("left", -1.0f32), ("right", 2.0f32)] {
+        man.bone("arm $side", 0.0, -48.0, under: "body")
+        man.bone("hand $side", 0.0, 28.0, under: "arm $side")
+        man.piece("arm $side", limb, 0.0, 14.0, depth: depth)
+        man.piece("hand $side", limb, 0.0, 14.0, depth: depth)
+        man.bone("leg $side", 0.0, 0.0, under: "body")
+        man.bone("foot $side", 0.0, 32.0, under: "leg $side")
+        man.piece("leg $side", leg, 0.0, 16.0, depth: depth - 0.5f32)
+        man.piece("foot $side", leg, 0.0, 16.0, depth: depth - 0.5f32)
+    }
+    man.pose("walk", 0.0, [("leg left", 0.55f32), ("foot left", 0.1f32), ("leg right", -0.5f32), ("foot right", 0.5f32), ("arm left", -0.5f32), ("arm right", 0.5f32), ("hand right", -0.4f32)])
+    man.pose("walk", 0.4, [("leg left", -0.5f32), ("foot left", 0.5f32), ("leg right", 0.55f32), ("foot right", 0.1f32), ("arm left", 0.5f32), ("arm right", -0.5f32), ("hand right", -0.2f32)])
+    man.long("walk", 0.8)
+    let mover = games.PuppetMover.new()
+
+    g.space.sun = games.v3(0.35, 0.5, -1.0)
+    g.space.shadow_reach = 90.0
+    while g.next() {
+        let turn = std.f32.sin_cos(g.time.to_f32() * 0.15f32).0 * 0.12f32
+        g.space.eye = games.Eye.at(games.v3(turn * 12.0f32, 2.6, 8.5), games.v3(0.4, 2.4, -6.0))
+        g.space.finish = games.Finish { shafts: 1.0, shafts_reach: 70.0, smooth: true }
+        g.solid(floor, games.Solid { place: games.V3 {}, size: games.v3(700.0, 1.0, 700.0), tint: games.tint(0.3, 0.36, 0.2), kind: games.made(0.95) })
+        g.show_still(wood)
+        g.show_still(green)
+        g.solid(drawn, games.Solid { place: games.v3(-3.4, 0.8, -1.0), tint: games.tint(0.95, 0.55, 0.2), kind: games.made(0.4) })
+        g.solid(car, games.Solid { place: games.v3(-1.2, 0.8, -1.6), tint: games.tint(0.55, 0.03, 0.05), kind: games.made(0.5, 0.4) })
+        let way = g.ray(g.touch.x, g.touch.y).way
+        if world.ray(g.space.eye.place, way, 30.0) is .Some(hit) {
+            if g.touch.began { world.set(hit.x, hit.y, hit.z, 0u8) }
+            if g.pressed(games.MOUSE_RIGHT) { world.set(hit.x + hit.normal.x.to_i64(), hit.y + hit.normal.y.to_i64(), hit.z + hit.normal.z.to_i64(), 2u8) }
+        }
+        g.show_blocks(mut world)
+        mover.play("walk")
+        mover.step(g.step)
+        // One hand reaches for the mouse, or waves in the picture.
+        let spot = games.Spot { x: 180.0, y: 690.0, size: 1.6 }
+        mover.reach("arm left", "hand left", 45.0, -140.0, -1.0)
+        g.show_puppet(man, mover, spot)
+        g.show()
+    }
+}

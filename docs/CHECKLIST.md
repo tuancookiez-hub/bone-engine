@@ -121,5 +121,9 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] Written, never tried: carrying things between fields, screens and file dialogs on Windows (`window_ask`), crash report and kept card programs (`crash`), packs (`pack`), glTF writing (`gltf_write`), going back in the physics (`step_back`), jumps in ways (`path_jump`), a program without a window (`quiet`)
 - [x] The editor makes animations over time (`.time`, `scene_time`) and menus (`.menu`, `menu_file`). Seen by script, not pressed by hand
 - [x] `mygame film OUT.avi 10` (`film`), lessons (`docs/GUIDE.md`, `examples/lesson`), a page for every part (`docs/parts`, made by `docs/parts.py`), "Make the game" in the editor. Tried on Windows
+- [x] Things that never move stay on the card (`still`), shafts of light (`glow`), cartoon and lacquer (`Paint.kind`), blocks on a grid (`blocks`), 2D figures with bones (`puppet`). Seen in `examples/grove`. HTTP on Windows (`web`), tried with a server on the same PC
+- [x] 3D physics: neighbours are also told apart by height. Dividing one large pile among cores was tried and taken out: no quicker, and piles toppled
+- [x] Mac: one picture slot too few was handed over for mirrored things and blur. Only compiled
+- [~] Written, never tried: values that are the same for all players (`net_shared`)
 - [ ] Next in the core: 2D shapes with free corners, simpler models far away, reflections, decals, 2D lights
 - [ ] Then the kits, playing together first; then the editor (animations, menus, one button for the finished game), web

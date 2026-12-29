@@ -10,10 +10,10 @@ Which of very many things could touch, through `games.Grid`. Sizes may differ: l
 `games.Bodies` does this by itself.
 
 
-The upright box around a thing. Two are a pair when each one's `meets` has a bit of the other's `layer`, and not both are `still`.
+The upright box around a thing. In 3D `z` and `rz` say how high it is and reaches. Two are a pair when each one's `meets` has a bit of the other's `layer`, and not both are `still`.
 
 ```blood
-pub struct Reach { pub x: f32, pub y: f32, pub rx: f32, pub ry: f32, pub layer: u32 = 1, pub meets: u32 = 0xffffffff, pub still: bool = false }
+pub struct Reach { pub x: f32, pub y: f32, pub rx: f32, pub ry: f32, pub layer: u32 = 1, pub meets: u32 = 0xffffffff, pub still: bool = false, pub z: f32 = 0.0, pub rz: f32 = 1.0e30 }
 ```
 
 ```blood

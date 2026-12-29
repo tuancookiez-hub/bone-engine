@@ -150,6 +150,7 @@ pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
 priv fn start_before_show(mut g: Game) needs { Machine } {
     keep_next(mut g)
     effect_next(mut g)
+    if g.painter.solids.leaving.len() > 0 { model_leave(mut g.painter) }
     game_text_next(mut g)
     skin_work(mut g.space)
     game_sound_next(mut g)

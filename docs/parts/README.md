@@ -162,6 +162,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [net](net.md): Playing together over a network
 - [net_line](net_line.md): The line to one other computer
 - [net_pack](net_pack.md): Messages between computers
+- [net_shared](net_shared.md): Values that are the same on all computers
 - [net_smooth](net_smooth.md): What moves smoothly although news of it comes only now and then, and one's own moves before the host has answered
 
 ## Scenes and tools
@@ -205,6 +206,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 ## Everything else
 
 - [android_door](android_door.md): How a game begins on Android, and what Android's own thread tells it
+- [blocks](blocks.md): A world of blocks on a grid, to build in and to dig in
 - [figure_made](figure_made.md): Figures with bones that are put together in code, without a file
 - [figure_person](figure_person.md): A simple person, made in code, to try a game with before there is a real one
 - [font](font.md): A font file (.ttf, .otf, .ttc), read by hand
@@ -212,6 +214,9 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [iphone_door](iphone_door.md): How a game begins on the iPhone, and what the iPhone's own thread tells it
 - [iphone_feel](iphone_feel.md): The iPhone's part of `phone_feel.blood`
 - [os](os.md): Everything that the engine asks the system for goes through the few functions of this file
+- [puppet](puppet.md): Figures with bones in 2D, made of pieces
 - [shaders](shaders.md)
 - [shaders_metal](shaders_metal.md)
+- [still](still.md): Things that never move
 - [vulkan](vulkan.md): The graphics card, spoken to directly through Vulkan
+- [web](web.md): Fetching something from the web, beside the game

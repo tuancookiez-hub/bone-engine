@@ -145,7 +145,14 @@ void main() {
     float far = dot(scene.eye.xyz - world, scene.back.xyz);
     vec3 shine;
     vec3 matt = lit(rough, mix(vec3(0.04), base, metal), n, v, scene.sun.xyz, shine);
-    vec3 sun = scene.sun_tint.rgb * sunlight(world, flat_, far);
+    float arrives = sunlight(world, flat_, far);
+    if ((has & 32) != 0) {
+        // Cartoon: lit or not, one hard spot of shine, and a thin light rim.
+        float side = smoothstep(0.02, 0.06, dot(n, scene.sun.xyz) * arrives), spot = smoothstep(0.0, 0.01, dot(n, normalize(v + scene.sun.xyz)) - 1.0 + rough * rough * 0.02) * step(rough, 0.6) * side;
+        matt = vec3(mix(0.0, 0.24, side)); shine = vec3(spot * 0.25 + 0.06 * smoothstep(0.66, 0.7, 1.0 - max(dot(n, v), 0.0)) * side);
+        arrives = 1.0;
+    }
+    vec3 sun = scene.sun_tint.rgb * arrives;
     vec3 under = matt * sun, over = shine * sun;
     lamps_at(world, n, flat_, v, far, rough, mix(vec3(0.04), base, metal), under, over);
     vec3 matt_base = base * (1.0 - metal);
@@ -171,6 +178,17 @@ void main() {
     // A surface cannot mirror what lies behind its own flat side.
     over += mirrored * (mix(vec3(0.04), base, metal) * ab.x + ab.y * clamp(1.2 - rough, 0.15, 1.0)) * clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0) * clamp(1.0 + dot(r, flat_), 0.0, 1.0);
 
+    if ((has & 32) != 0) { under = matt * sun * matt_base + matt_base * (scene.above.w > 0.0 ? sky_row(vec3(0.0, 1.0, 0.0), 5.0) : scene.above.rgb) * 0.8; over = shine * sun; }
+    if ((has & 64) != 0) {
+        // Lacquer: a smooth clear coat over it, which mirrors more the lower one looks at it.
+        float coat = 0.04 + 0.96 * pow(1.0 - max(dot(flat_, v), 0.0), 5.0);
+        vec3 bright, r2 = reflect(-v, flat_);
+        lit(0.08, vec3(0.04), flat_, v, scene.sun.xyz, bright);
+        vec3 seen = scene.above.w > 0.0 ? sky_mirrored(r2, 0.08) : mix(scene.below.rgb, scene.above.rgb, smoothstep(-0.18, 0.18, r2.y));
+        vec4 there = near_mirrored(world, flat_, r2, 0.08, far);
+        seen = mix(seen, there.rgb, there.a);
+        under *= 1.0 - coat; over = over * (1.0 - coat) + seen * coat * open + bright * sun;
+    }
     vec3 own = base * made.z * 4.0 + made_glow;
     if ((has & 4) != 0) own += pow(texture(glows, uv).rgb, vec3(2.2)) * paint.w;
     if (more.y > 0.0 && scene.extra.y > 0.0) {

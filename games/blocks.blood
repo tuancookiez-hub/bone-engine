@@ -1,0 +1,187 @@
+/// A world of blocks on a grid, to build in and to dig in.
+///
+///     let world = games.Blocks.new(64, 32, 64)                         // how many along x, y and z; each a metre wide
+///     world.kinds = [games.BlockKind { tint: games.tint(0.4, 0.6, 0.3) }, games.BlockKind { tint: games.tint(0.5, 0.4, 0.3) }]
+///     for ... { world.set(x, y, z, 1u8) }                              // the first kind; 0 is air
+///     while g.next() {
+///         if world.ray(g.space.eye.place, way, 8.0) is .Some(hit) { if g.touch.began { world.set(hit.x, hit.y, hit.z, 0u8) } }
+///         g.show_blocks(mut world)
+///         ...
+///     }
+///
+/// Only sides that can be seen are made, in pieces of 16 by 16 by 16 blocks. After a change only the pieces around it are made anew, a few in each picture. Inner corners are a little darker.
+/// `world.mesh_near(place, 4)` is a mesh of the blocks around a place, for the ground of `games.Hulls`; `world.free(low, high)` tells whether a box fits somewhere.
+/// Pictures: `world.sheet` is one sheet with squares side by side, and `top`, `side` and `under` of a kind say which square, counted from 0.
+namespace games
+
+@derive(Copy)
+pub struct BlockKind { pub tint: u32 = WHITE, pub top: u32 = 0, pub side: u32 = 0, pub under: u32 = 0 }
+@derive(Copy)
+priv struct BlockPiece { stale: bool = true, model: Option<Model> = .None, empty: bool = true, corners: u64 = 0, order: u64 = 0 }
+
+pub struct Blocks {
+    pub kinds: Vec<BlockKind> = []
+    pub sheet: Option<Sheet> = .None
+    /// How many squares the sheet has beside each other.
+    pub squares: u32 = 1
+    pub place: V3 = V3 {}
+    pub surface: u32 = 0x99
+    priv w: i64
+    priv h: i64
+    priv d: i64
+    priv cells: Vec<u8>
+    priv pieces: Vec<BlockPiece>
+}
+const BLOCK_PIECE: i64 = 16
+/// Six sides: outwards, to the right and up, as seen from outside.
+const BLOCK_SIDES: [[i64; 9]; 6] = [[1i64, 0, 0, 0, 0, -1, 0, 1, 0], [-1i64, 0, 0, 0, 0, 1, 0, 1, 0], [0i64, 1, 0, 1, 0, 0, 0, 0, -1], [0i64, -1, 0, 1, 0, 0, 0, 0, 1], [0i64, 0, 1, 1, 0, 0, 0, 1, 0], [0i64, 0, -1, -1, 0, 0, 0, 1, 0]]
+
+pub fn Blocks.new(w: u64, h: u64, d: u64) -> Blocks {
+    let n = ((w + 15) / 16) * ((h + 15) / 16) * ((d + 15) / 16)
+    Blocks { w: w.to_i64(), h: h.to_i64(), d: d.to_i64(), cells: Vec.filled(w * h * d, 0u8), pieces: Vec.filled(n, BlockPiece {}) }
+}
+/// 0 is air, and so is everything outside.
+pub fn Blocks.get(b: Blocks, x: i64, y: i64, z: i64) -> u8 { if x < 0 || y < 0 || z < 0 || x >= b.w || y >= b.h || z >= b.d { 0u8 } else { b.cells[((y * b.d + z) * b.w + x).to_u64()] } }
+pub fn Blocks.set(mut b: Blocks, x: i64, y: i64, z: i64, kind: u8) {
+    if x < 0 || y < 0 || z < 0 || x >= b.w || y >= b.h || z >= b.d { return }
+    let at = ((y * b.d + z) * b.w + x).to_u64()
+    if b.cells[at] == kind { return }
+    b.cells[at] = kind
+    // Neighbours too: a side may appear there, or a corner become darker.
+    for dy in -1i64..2 { for dz in -1i64..2 { for dx in -1i64..2 { let (p, q, r) = (x + dx, y + dy, z + dz); if p >= 0 && q >= 0 && r >= 0 && p < b.w && q < b.h && r < b.d { let n = block_piece(b, p, q, r); b.pieces[n].stale = true } } } }
+}
+priv fn block_piece(b: Blocks, x: i64, y: i64, z: i64) -> u64 { (((y / BLOCK_PIECE) * ((b.d + 15) / 16) + z / BLOCK_PIECE) * ((b.w + 15) / 16) + x / BLOCK_PIECE).to_u64() }
+
+@derive(Copy)
+pub struct BlockHit { pub x: i64, pub y: i64, pub z: i64, pub far: f32, pub normal: V3 }
+/// The first block along a way. One more to `normal` is the free place before it, to build there.
+pub fn Blocks.ray(b: Blocks, from: V3, way: V3, reach: f32) -> Option<BlockHit> {
+    let (p, d) = (from.minus(b.place), way.unit())
+    let (o, v) = ([p.x, p.y, p.z], [d.x, d.y, d.z])
+    let (cell, go, next, each) = ([0i64; 3], [0i64; 3], [1.0e30f32; 3], [1.0e30f32; 3])
+    for i in 0u64..3 {
+        cell[i] = std.f32.floor(o[i]).to_i64()
+        if v[i].abs() < 0.000001f32 { continue }
+        go[i] = if v[i] > 0.0f32 { 1 } else { -1 }
+        each[i] = (1.0f32 / v[i]).abs()
+        next[i] = (if v[i] > 0.0f32 { cell[i].to_f32() + 1.0f32 - o[i] } else { o[i] - cell[i].to_f32() }) * each[i]
+    }
+    let far: f32 = 0.0
+    while true {
+        let i: u64 = if next[0] < next[1] { if next[0] < next[2] { 0 } else { 2 } } else if next[1] < next[2] { 1 } else { 2 }
+        far = next[i]
+        if far > reach { return .None }
+        next[i] += each[i]
+        cell[i] += go[i]
+        if b.get(cell[0], cell[1], cell[2]) != 0u8 {
+            let n = [0.0f32; 3]
+            n[i] = -go[i].to_f32()
+            return .Some(BlockHit { x: cell[0], y: cell[1], z: cell[2], far, normal: v3(n[0], n[1], n[2]) })
+        }
+    }
+    .None
+}
+/// Whether no block is in a box, given by its lowest and its highest corner.
+pub fn Blocks.free(b: Blocks, low: V3, high: V3) -> bool {
+    let (p, q) = (low.minus(b.place), high.minus(b.place))
+    for y in std.f32.floor(p.y).to_i64()..std.f32.floor(q.y).to_i64() + 1 { for z in std.f32.floor(p.z).to_i64()..std.f32.floor(q.z).to_i64() + 1 { for x in std.f32.floor(p.x).to_i64()..std.f32.floor(q.x).to_i64() + 1 { if b.get(x, y, z) != 0u8 { return false } } } }
+    true
+}
+
+/// The sides of some blocks that are seen, told from the corner of the world.
+priv fn block_mesh(b: Blocks, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64) -> Mesh {
+    let m = Mesh {}
+    let part = 1.0f32 / std.num.max(b.squares, 1u32).to_f32()
+    for y in y0..y1 { for z in z0..z1 { for x in x0..x1 {
+        let k = b.get(x, y, z)
+        if k == 0u8 { continue }
+        let kind = if k.to_u64() <= b.kinds.len() { b.kinds[k.to_u64() - 1] } else { BlockKind {} }
+        for f in 0u64..6 {
+            let s = BLOCK_SIDES[f]
+            if b.get(x + s[0], y + s[1], z + s[2]) != 0u8 { continue }
+            let square = if f == 2 { kind.top } else if f == 3 { kind.under } else { kind.side }
+            let first = m.corners.len().to_u32()
+            let dark = [0.0f32; 4]
+            for c in 0u64..4 {
+                let (r, u): (i64, i64) = (if c == 1 || c == 2 { 1 } else { -1 }, if c >= 2 { 1 } else { -1 })
+                // What stands beside this corner, on the level of the free side.
+                let side = b.get(x + s[0] + r * s[3], y + s[1] + r * s[4], z + s[2] + r * s[5]) != 0u8
+                let above = b.get(x + s[0] + u * s[6], y + s[1] + u * s[7], z + s[2] + u * s[8]) != 0u8
+                let slant = b.get(x + s[0] + r * s[3] + u * s[6], y + s[1] + r * s[4] + u * s[7], z + s[2] + r * s[5] + u * s[8]) != 0u8
+                let count: u64 = if side && above { 3 } else { (if side { 1 } else { 0 }) + (if above { 1 } else { 0 }) + (if slant { 1 } else { 0 }) }
+                let light = 1.0f32 - count.to_f32() * 0.17f32
+                dark[c] = light
+                let at = v3(x.to_f32() + 0.5f32 + (s[0] + r * s[3] + u * s[6]).to_f32() * 0.5f32, y.to_f32() + 0.5f32 + (s[1] + r * s[4] + u * s[7]).to_f32() * 0.5f32, z.to_f32() + 0.5f32 + (s[2] + r * s[5] + u * s[8]).to_f32() * 0.5f32)
+                // A little inside of its square, so that its neighbour never shows.
+                let (tu, tv) = ((square % std.num.max(b.squares, 1u32)).to_f32() + (if r > 0 { 0.995f32 } else { 0.005f32 }), if u > 0 { 0.005f32 } else { 0.995f32 })
+                let one = mesh_corner(at, v3(s[0].to_f32(), s[1].to_f32(), s[2].to_f32()), tu * part, tv)
+                one.tint = block_tint(kind.tint, light)
+                m.corners.push(one)
+            }
+            // Divided along the brighter way, so that the shade is the same whichever way the corner looks.
+            let order = if dark[0] + dark[2] >= dark[1] + dark[3] { [0u32, 1u32, 2u32, 0u32, 2u32, 3u32] } else { [1u32, 2u32, 3u32, 1u32, 3u32, 0u32] }
+            for n in order { m.order.push(first + n) }
+        }
+    } } }
+    m
+}
+priv fn block_tint(t: u32, k: f32) -> u32 {
+    let one = [(t & 255u32).to_f32() * k, ((t >> 8u32) & 255u32).to_f32() * k, ((t >> 16u32) & 255u32).to_f32() * k]
+    one[0].to_u32() | one[1].to_u32() << 8u32 | one[2].to_u32() << 16u32 | t & 0xff000000u32
+}
+/// A mesh of all blocks at most so many away from a place, where they stand in the world.
+pub fn Blocks.mesh_near(b: Blocks, place: V3, reach: i64) -> Mesh {
+    let p = place.minus(b.place)
+    let (x, y, z) = (std.f32.floor(p.x).to_i64(), std.f32.floor(p.y).to_i64(), std.f32.floor(p.z).to_i64())
+    let m = block_mesh(b, x - reach, y - reach, z - reach, x + reach + 1, y + reach + 1, z + reach + 1)
+    for i in 0..m.corners.len() { m.corners[i].x += b.place.x; m.corners[i].y += b.place.y; m.corners[i].z += b.place.z }
+    m
+}
+
+/// `most`: how many pieces may be made anew in one picture. A new world is made at once.
+pub fn Game.show_blocks(mut g: Game, mut b: Blocks, most: u64 = 4) needs { Card, std.Unsafe } {
+    let (pw, ph, pd) = ((b.w + 15) / 16, (b.h + 15) / 16, (b.d + 15) / 16)
+    let done: u64 = 0
+    let fresh = b.pieces.all { p => p.stale && p.model is .None }
+    for y in 0..ph { for z in 0..pd { for x in 0..pw {
+        let i = ((y * pd + z) * pw + x).to_u64()
+        if b.pieces[i].stale && (done < most || fresh) {
+            done += 1
+            let m = block_mesh(b, x * 16, y * 16, z * 16, std.num.min(x * 16 + 16, b.w), std.num.min(y * 16 + 16, b.h), std.num.min(z * 16 + 16, b.d))
+            for k in 0..m.corners.len() { m.corners[k].x -= (x * 16).to_f32(); m.corners[k].y -= (y * 16).to_f32(); m.corners[k].z -= (z * 16).to_f32() }
+            let p = b.pieces[i]
+            p.stale = false
+            p.empty = m.order.len() == 0
+            if !p.empty { if p.model is .Some(n) { g.model_again(n, m) } else { p.model = .Some(g.model_in(m, Paint { sheet: b.sheet })) } }
+            b.pieces[i] = p
+        }
+        let p = b.pieces[i]
+        if p.empty { continue }
+        if p.model is .Some(n) { g.solid(n, Solid { place: b.place.plus(v3((x * 16).to_f32(), (y * 16).to_f32(), (z * 16).to_f32())), kind: b.surface }) }
+    } } }
+}
+
+/// Gives a model another shape, with any number of corners. For shapes that change in every picture `g.model_change` is quicker. What the card still draws from is given back only some pictures later.
+pub fn Game.model_again(mut g: Game, model: Model, mesh: Mesh) needs { Card, std.Unsafe } {
+    let i = model.n.to_u64()
+    let m = g.painter.solids.models[i]
+    assert mesh.order.len() > 0
+    for r in [m.corners, m.order, m.spare[0], m.spare[1]] { if r.buffer != 0 { g.painter.solids.leaving.push((r, 4u32)) } }
+    m.spare = [Room {}, Room {}]
+    m.corners = card_room(mut g.painter, Room {}, mesh.corners.len() * CORNER_SIZE, 0x80u32)
+    m.order = card_room(mut g.painter, Room {}, mesh.order.len() * 4, 0x40u32)
+    let _ = Card.copy_corners(m.corners.at, mesh.corners.view_of(), mesh.corners.len() * CORNER_SIZE)
+    let _ = Card.copy_dots(m.order.at, mesh.order.view_of(), mesh.order.len() * 4)
+    m.count = mesh.order.len().to_u32()
+    let (middle, radius, half) = solid_ball(mesh)
+    m.middle = middle
+    m.radius = radius
+    m.half = half
+    g.painter.solids.models[i] = m
+}
+/// Once for each picture.
+priv fn model_leave(mut p: Painter) needs { Card } {
+    let kept: Vec<(Room, u32)> = []
+    for (r, n) in p.solids.leaving { if n == 0u32 { card_free(p, r) } else { kept.push((r, n - 1u32)) } }
+    p.solids.leaving = kept
+}

@@ -3,7 +3,7 @@
 /// Weak cards: `finish.occlusion = 0` leaves out the pass that draws distances beforehand, `finish.glow = 0` eleven small ones; then fewer and smaller steps of shadows.
 namespace games
 
-const SCENE_BYTES: u64 = 704
+const SCENE_BYTES: u64 = 720
 /// How distances are kept: one number with a point for each dot. And colours: four numbers of 16 bits with a point, without an upper end.
 const FAR_FORMAT: u32 = 126
 const LIGHT_FORMAT: u32 = 97
@@ -97,6 +97,9 @@ struct SpaceCard {
     bind_order: u64 = 0, draw: u64 = 0
     /// `games/screens.blood`. `aim`: which of them is drawn now, counted from 1, or 0 for the window.
     screens: Vec<ScreenCard> = []
+    stills: Vec<StillRoom> = []
+    /// Memory that the card may still be reading: `games/blocks.blood`.
+    leaving: Vec<(Room, u32)> = []
     screen_pass: u64 = 0, screen_clear: u64 = 0
     aim: u64 = 0
 }
@@ -152,6 +155,7 @@ priv fn solid_repaint(mut p: Painter, n: u64, paint: Paint) {
     if paint.parts is .Some(_) { has |= 2u32 }
     if paint.glows is .Some(_) { has |= 4u32 }
     if !paint.lit { has |= 8u32 }
+    if paint.kind == .Cartoon { has |= 32u32 } else if paint.kind == .Lacquer { has |= 64u32 }
     let (cut, through) = (paint.cover is .Cut, paint.cover is .Through)
     p.solids.models[n].cut = cut
     p.solids.models[n].through = through

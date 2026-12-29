@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **91 there, 60 partly, 54 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 66 partly, 45 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -26,7 +26,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Curves to draw and follow | ✅ | ✅ | ✅ | · |  | C6 |
 |  | Particles in 2D | ✅ | ✅ | · | · |  |  |
 |  | Pixel art that stays on whole dots | 🟡 | ✅ | ✅ | · | Hard edges yes, drawing the game small and enlarging it no | new |
-|  | Bones for 2D figures | ❌ | ✅ | · | · |  | new |
+|  | Bones for 2D figures | ✅ | ✅ | · | · | Stiff pieces, in code; pictures do not bend | new |
 
 ## Drawing in 3D
 
@@ -46,7 +46,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Sky from a picture | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Sky pictures with real brightness (HDR) | ❌ | ✅ | · | · |  | new |
 |  | Haze, thinner higher up | ✅ | ✅ | ✅ | · |  |  |
-|  | Shafts of light, fog with a shape | ❌ | ✅ | ✅ | ✅ |  | B5 |
+|  | Shafts of light, fog with a shape | 🟡 | ✅ | ✅ | ✅ | Shafts from the sun; no fog with a shape | B5 |
 |  | Glow around bright things | ✅ | ✅ | ✅ | · |  |  |
 |  | Shade in corners | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Brightness, contrast, colour, warmth, dark rim | ✅ | ✅ | ✅ | ✅ |  |  |
@@ -59,7 +59,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Your own shaders | 🟡 | ✅ | ✅ | ✅ | Seen on Windows, compiled for phones; not for figures with bones | B1 |
 |  | Smooth edges, four samples a dot | ✅ | ✅ | ✅ | · |  |  |
 |  | Steadier edges: TAA or FXAA | ✅ | ✅ | ✅ | ✅ | FXAA | B6 |
-|  | More surfaces: car paint, skin, brushed metal, cartoon, deep bumps | ❌ | ✅ | ✅ | 🟡 |  | B10 |
+|  | More surfaces: car paint, skin, brushed metal, cartoon, deep bumps | 🟡 | ✅ | ✅ | 🟡 | Lacquer and cartoon; no skin, brushed metal or deep bumps | B10 |
 | ★ | Camera without perspective | ✅ | ✅ | ✅ | · |  | B11 |
 | ★ | Several cameras, split screen, mirrors, a screen inside the game | ✅ | ✅ | ✅ | ✅ | Up to six further ones; each costs about one more picture | B12 |
 |  | Words, pictures and trails standing in the 3D world | ✅ | ✅ | ✅ | · |  | B13 |
@@ -75,7 +75,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Leave out what is outside the view | ✅ | ✅ | ✅ | · |  |  |
 |  | Leave out what stands behind walls | ❌ | ✅ | ✅ | · |  | A6 |
 | ★ | Simpler models far away, made by the engine | ✅ | ✅ | 🟡 | · | Not for figures with bones | A5 |
-| ★ | Still things stay on the card | ❌ | · | ✅ | ✅ |  | A7 |
+| ★ | Still things stay on the card | ✅ | · | ✅ | ✅ |  | A7 |
 |  | The card decides itself what to draw | ❌ | · | ✅ | · |  | A8 |
 |  | Nearest first, distances first everywhere | 🟡 | ✅ | · | · | Distances first only when shade in corners is on | A9 |
 | ★ | Packed pictures on the card | ✅ | ✅ | ✅ | ✅ | BC7 seen on Windows; ASTC for phones not yet on a phone | A10 |
@@ -87,8 +87,8 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Game rules on all cores with one short call | 🟡 | · | ✅ | · | Written, not tried | A4 |
 |  | Drawing orders on several cores | ❌ | · | ✅ | · |  | A16 |
 |  | 2D physics on all cores | ❌ | · | · | · | Our own weak spot | A20 |
-| ★ | Find why the 2D horde got slower | ❌ | · | · | · | Our own weak spot | A1 |
-| ★ | 3D physics fast enough for thousands of moving bodies | ❌ | ✅ | · | · | bbox3d is the candidate | A3 |
+| ★ | Find why the 2D horde got slower | 🟡 | · | · | · | 11% slower side by side with the same rules, because the program around them grew; not won back | A1 |
+| ★ | 3D physics fast enough for thousands of moving bodies | ✅ | ✅ | · | · | 6,000 awake bodies in about 10 ms on this PC; 10,000 are too many | A3 |
 |  | Picture limit and battery saver | 🟡 | ✅ | ✅ | · | Built, not run on a phone | A18 |
 |  | Smaller finished programs | 🟡 | ✅ | · | · | 1.6 MB for the coin game, up from 1.3. Kits are left out when not used, other unused parts are not | A19 |
 |  | Very large worlds stay exact | ❌ | ✅ | · | · |  | A21 |
@@ -239,7 +239,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | One button that makes the finished game, icon and name | 🟡 | ✅ | · | · | "Make the game" in the editor for Windows; no icon of its own. One command for each phone store, not run | D6 |
 |  | Look into the running game, pause, step by step | 🟡 | ✅ | ✅ | · | Pause and single steps are written, not tried; no looking into it | D7 |
 |  | Shader editor | ❌ | ✅ | · | · |  | D8 |
-|  | Painted ground, 3D blocks on a grid, cutting shapes | ❌ | 🟡 | · | 🟡 | Godot: blocks and cutting. Fyrox: ground | D9 |
+|  | Painted ground, 3D blocks on a grid, cutting shapes | 🟡 | 🟡 | · | 🟡 | Blocks in code; no painting of ground, no cutting | D9 |
 |  | Extensions for the editor | ❌ | ✅ | · | · |  | D10 |
 |  | Editor on Mac and Linux | ❌ | ✅ | · | ✅ |  | D11 |
 |  | Write code and find faults in it inside the editor | ❌ | ✅ | · | · |  | new |
@@ -255,9 +255,9 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |---|---|---|---|---|---|---|---|
 |  | Host, join, sure and quick messages | ✅ | ✅ | · | · | Tried with two programs on one PC only |  |
 |  | Own moves shown before the host answers | ✅ | · | · | · |  |  |
-|  | Values that keep themselves equal on all computers | ❌ | ✅ | · | · |  | new |
+|  | Values that keep themselves equal on all computers | 🟡 | ✅ | · | · | Written, not tried | new |
 |  | Encrypted, finding games, through routers, WebSocket | ❌ | ✅ | · | · |  | I3 |
-|  | Fetching things from web pages (HTTP) | ❌ | ✅ | 🟡 | · |  | new |
+|  | Fetching things from web pages (HTTP) | 🟡 | ✅ | 🟡 | · | Windows; tried with a server on the same PC | new |
 |  | Server without a window | 🟡 | ✅ | ✅ | · | Written, not tried | I4 |
 
 ## Systems

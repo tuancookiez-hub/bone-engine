@@ -1,0 +1,95 @@
+/// Things that never move: trees, rocks, houses, grass. They are handed to the card once, and after that cost hardly anything of the processor, however many there are.
+///
+///     let trees: Vec<games.Solid> = []
+///     for ... { trees.push(games.Solid { place, spin }) }
+///     let forest = g.still(tree, trees)                                // once, while loading
+///     while g.next() {
+///         g.show_still(forest)
+///         ...
+///     }
+///     g.still_end(forest)                                              // gives its memory back
+///
+/// They lie in groups that belong together, and each group is seen or not as a whole. A model with simpler ones for far away (`g.model_far`) gets them here too, a group at a time. Not for glass and decals:
+/// what can be seen through has to be sorted anew in each picture.
+namespace games
+
+@derive(Copy)
+pub struct Still { n: u32 }
+@derive(Copy)
+priv struct StillGroup { middle: V3, radius: f32, size: f32, first: u32, count: u32 }
+priv struct StillRoom { model: u32, room: Room = Room {}, groups: Vec<StillGroup> = [] }
+const STILL_GROUP: u64 = 128
+
+/// How far along a winding path through space a place lies, so that neighbours come after each other.
+priv fn still_key(p: V3, low: V3, wide: f32) -> u64 {
+    let part = [std.f32.clamp((p.x - low.x) / wide * 1023.0f32, 0.0, 1023.0).to_u64(), std.f32.clamp((p.y - low.y) / wide * 1023.0f32, 0.0, 1023.0).to_u64(), std.f32.clamp((p.z - low.z) / wide * 1023.0f32, 0.0, 1023.0).to_u64()]
+    let k: u64 = 0
+    for b in 0u64..10 { for i in 0u64..3 { k |= ((part[i] >> b) & 1) << (b * 3 + i) } }
+    k
+}
+pub fn Game.still(mut g: Game, model: Model, things: [Solid]) -> Still needs { Card, std.Unsafe } {
+    let m = g.painter.solids.models[model.n.to_u64()]
+    let n = g.painter.solids.stills.len().to_u32()
+    let r = StillRoom { model: model.n }
+    if things.len() > 0 {
+        let (low, high) = (things[0].place, things[0].place)
+        for t in things {
+            low = v3(std.f32.min(low.x, t.place.x), std.f32.min(low.y, t.place.y), std.f32.min(low.z, t.place.z))
+            high = v3(std.f32.max(high.x, t.place.x), std.f32.max(high.y, t.place.y), std.f32.max(high.z, t.place.z))
+        }
+        let wide = std.f32.max(std.f32.max(high.x - low.x, high.y - low.y), std.f32.max(high.z - low.z, 0.001))
+        let order: Vec<u64> = []
+        for i in 0..things.len() { order.push(still_key(things[i].place, low, wide) << 32 | i) }
+        order.sort_unstable()
+        r.room = card_room(mut g.painter, Room {}, things.len() * 48, 0x80u32)
+        let at: u64 = 0
+        while at < order.len() {
+            let count = std.num.min(STILL_GROUP, order.len() - at)
+            let (a, b, size) = (V3 { x: 1.0e30, y: 1.0e30, z: 1.0e30 }, V3 { x: -1.0e30, y: -1.0e30, z: -1.0e30 }, 0.0f32)
+            for k in at..at + count {
+                let t = things[order[k] & 0xffffffff]
+                std.ffi.MutPtr.from_raw<Solid>(r.room.at + k * 48).write(t)
+                let big = std.f32.max(t.size.x.abs(), std.f32.max(t.size.y.abs(), t.size.z.abs()))
+                let (p, far) = (t.place.plus(t.spin.turn(v3(m.middle.x * t.size.x, m.middle.y * t.size.y, m.middle.z * t.size.z))), m.radius * big)
+                size = std.f32.max(size, big)
+                a = v3(std.f32.min(a.x, p.x - far), std.f32.min(a.y, p.y - far), std.f32.min(a.z, p.z - far))
+                b = v3(std.f32.max(b.x, p.x + far), std.f32.max(b.y, p.y + far), std.f32.max(b.z, p.z + far))
+            }
+            r.groups.push(StillGroup { middle: a.plus(b).times(0.5), radius: b.minus(a).long() / 2.0f32, size, first: at.to_u32(), count: count.to_u32() })
+            at += count
+        }
+    }
+    g.painter.solids.stills.push(r)
+    Still { n }
+}
+pub fn Game.show_still(mut g: Game, s: Still) { g.space.stills.push(s.n) }
+/// Waits for the card, so better between two levels.
+pub fn Game.still_end(mut g: Game, s: Still) needs { Card, std.Unsafe } {
+    let r = g.painter.solids.stills[s.n.to_u64()].room
+    if r.buffer != 0 { g.painter.rest(); card_free(g.painter, r) }
+    g.painter.solids.stills[s.n.to_u64()].room = Room {}
+    g.painter.solids.stills[s.n.to_u64()].groups.clear()
+}
+
+/// Adds what one view sees of them to its goes of drawing.
+priv fn still_runs(mut e: SolidSeen, view: u64, models: [ModelRoom], stills: [StillRoom], shown: [u32], eye: V3, ky: f32) {
+    let by = e.views[view]
+    for n in shown {
+        let m = models[stills[n.to_u64()].model.to_u64()]
+        if m.through || m.decal || view > 0 && !m.shades { continue }
+        let levels: u64 = if m.next[0] == 0u32 { 0 } else if m.next[1] == 0u32 { 1 } else if m.next[2] == 0u32 { 2 } else { 3 }
+        for s in stills[n.to_u64()].groups {
+            if !solid_inside(by, s.middle, s.radius) { continue }
+            let level: u64 = 0
+            if levels > 0 {
+                // The nearest of the group decides.
+                let part = s.size * m.radius / std.f32.max((s.middle.minus(eye).long() - s.radius) * ky, 0.0001)
+                level = std.num.min(if part > 0.3f32 { 0 } else if part > 0.1f32 { 1 } else if part > 0.035f32 { 2 } else { 3 }, levels)
+            }
+            let model = if level == 0 { stills[n.to_u64()].model } else { m.next[level - 1] }
+            let last = e.runs.len()
+            if last > e.from[view] { let r = e.runs[last - 1]; if r.still == n + 1u32 && r.model == model && r.first + r.count == s.first { e.runs[last - 1].count += s.count; continue } }
+            e.runs.push(SolidRun { model, first: s.first, count: s.count, still: n + 1u32 })
+        }
+    }
+}

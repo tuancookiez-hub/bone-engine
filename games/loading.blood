@@ -19,10 +19,10 @@
 namespace games
 
 @derive(Copy, Eq)
-enum LoadKind { Image, Surface, Model, Sound }
-struct LoadWant { n: u64, kind: LoadKind, name: str, soft: bool, wrap: Wrap = Wrap {}, pack: PackWish = PackWish {} }
+enum LoadKind { Image, Surface, Model, Sound, Web }
+struct LoadWant { n: u64, kind: LoadKind, name: str, soft: bool, wrap: Wrap = Wrap {}, pack: PackWish = PackWish {}, web: Option<WebWant> = .None }
 /// What came out of a file, still in ordinary memory.
-struct LoadDone { n: u64, good: bool, name: str, soft: bool, wrap: Wrap, image: Option<Image> = .None, packed: Option<Squares> = .None, model: Option<ModelFile> = .None, sound: Option<Sound> = .None }
+struct LoadDone { n: u64, good: bool, name: str, soft: bool, wrap: Wrap, image: Option<Image> = .None, packed: Option<Squares> = .None, model: Option<ModelFile> = .None, sound: Option<Sound> = .None, web: Option<WebAnswer> = .None }
 /// The game and its helpers take this in turn, never for longer than it takes to move one thing.
 struct LoadBox { wants: Vec<LoadWant> = [], done: Vec<LoadDone> = [], workers: u64 = 0 }
 
@@ -120,6 +120,7 @@ priv fn load_arrives(mut l: Loading, mut g: Game, move d: LoadDone) needs { Mach
         }
         .Model => if d.model is .Some(m) { spot.figure = .Some(g.add_model(m, d.name)) }
         .Sound => if d.sound is .Some(s) { spot.sound = g.add_sound(s.clone()) }
+        .Web => {}
     }
     spot.there = true
     l.spots[d.n] = spot
@@ -140,6 +141,7 @@ priv fn load_work(box: u64) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, 
             .Surface => { let (i, good) = surface_read(w.name); d.packed = packed_surface(i, w.pack, w.wrap); d.image = .Some(if d.packed is .Some(_) { Image.empty(1u32, 1u32) } else { i }); d.good = good }
             .Model => { let m = figure_read(w.name); packed_model(mut m, w.pack); d.model = .Some(m) }
             .Sound => { d.sound = .Some(start_sound(w.name)) }
+            .Web => if w.web is .Some(x) { d.web = .Some(web_do(w.n, x)) }
         }
         let b = load_take(box)
         b.done.push(move d)

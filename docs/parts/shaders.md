@@ -23,11 +23,11 @@ pub const SOLID_CORNERS: [u32; 583]
 ```
 
 ```blood
-pub const SOLID_DOTS: [u32; 9473]
+pub const SOLID_DOTS: [u32; 11371]
 ```
 
 ```blood
-pub const SOLID_CUT_DOTS: [u32; 9611]
+pub const SOLID_CUT_DOTS: [u32; 11509]
 ```
 
 ```blood
@@ -47,11 +47,11 @@ pub const SKIN_SHADE_CORNERS: [u32; 908]
 ```
 
 ```blood
-pub const LINE_CORNERS: [u32; 1102]
+pub const LINE_CORNERS: [u32; 1108]
 ```
 
 ```blood
-pub const LINE_DOTS: [u32; 596]
+pub const LINE_DOTS: [u32; 602]
 ```
 
 ```blood
@@ -59,15 +59,15 @@ pub const FULL_CORNERS: [u32; 233]
 ```
 
 ```blood
-pub const FAR_DOTS: [u32; 432]
+pub const FAR_DOTS: [u32; 438]
 ```
 
 ```blood
-pub const CORNER_DOTS: [u32; 1830]
+pub const CORNER_DOTS: [u32; 1836]
 ```
 
 ```blood
-pub const CORNER_SOFT_DOTS: [u32; 665]
+pub const CORNER_SOFT_DOTS: [u32; 671]
 ```
 
 ```blood
@@ -83,15 +83,15 @@ pub const FINISH_DOTS: [u32; 2108]
 ```
 
 ```blood
-pub const AFTER_DOTS: [u32; 1602]
+pub const AFTER_DOTS: [u32; 3941]
 ```
 
 ```blood
-pub const FLECK_CORNERS: [u32; 1979]
+pub const FLECK_CORNERS: [u32; 1985]
 ```
 
 ```blood
-pub const FLECK_DOTS: [u32; 1682]
+pub const FLECK_DOTS: [u32; 1688]
 ```
 
 ```blood
@@ -99,15 +99,15 @@ pub const DECAL_CORNERS: [u32; 507]
 ```
 
 ```blood
-pub const DECAL_DOTS: [u32; 6712]
+pub const DECAL_DOTS: [u32; 6718]
 ```
 
 ```blood
-pub const SKY_DOTS: [u32; 8329]
+pub const SKY_DOTS: [u32; 8335]
 ```
 
 ```blood
-pub const SKY_GLOBE_DOTS: [u32; 5845]
+pub const SKY_GLOBE_DOTS: [u32; 5851]
 ```
 
 ```blood

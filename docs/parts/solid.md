@@ -94,8 +94,14 @@ pub struct Paint {
     /// A program of the game's own, and two numbers for it: `games/effect.blood`.
     pub own: Effect = NO_EFFECT
     pub own_a: f32 = 0.0
+    /// How it takes the light: `.Usual`, `.Cartoon` in two flat steps, `.Lacquer` with a clear coat over the colour, as cars have.
+    pub kind: PaintKind = .Usual
     pub own_b: f32 = 0.0
 }
+```
+
+```blood
+pub enum PaintKind { Usual, Cartoon, Lacquer }
 ```
 
 The camera, the light and everything that stands in the world.

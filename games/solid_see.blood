@@ -7,7 +7,7 @@ struct SeenBy { sides: [f32; 20] }
 
 /// One go of drawing: things that have the same model and lie one after the other.
 @derive(Copy)
-struct SolidRun { model: u32, first: u32, count: u32 }
+struct SolidRun { model: u32, first: u32, count: u32, still: u32 = 0 }
 
 /// The camera, four steps of the sun, sixteen tiles of lamps, and last what can be seen through.
 const SEEN_SUN: u64 = 1
@@ -103,7 +103,7 @@ priv fn solid_look_at(mut masks: [u32], list: [Solid], m: ModelRoom, views: [See
 }
 
 /// Writes the things to the card, one view after the other, and notes what has to be drawn. See-through ones come last, the farthest first.
-priv fn solid_hand_over(mut e: SolidSeen, models: [ModelRoom], things: [Vec<Solid>], eye: V3, ky: f32, to: u64) needs { std.Unsafe } {
+priv fn solid_hand_over(mut e: SolidSeen, models: [ModelRoom], things: [Vec<Solid>], stills: [StillRoom], shown: [u32], eye: V3, ky: f32, to: u64) needs { std.Unsafe } {
     let next: u64 = 0
     e.runs.clear()
     e.from.clear()
@@ -136,6 +136,7 @@ priv fn solid_hand_over(mut e: SolidSeen, models: [ModelRoom], things: [Vec<Soli
             if next > first { e.runs.push(SolidRun { model: if level == 0 { i.to_u32() } else { m.next[level - 1] }, first: first.to_u32(), count: (next - first).to_u32() }) }
             }
         }
+        still_runs(mut e, view, models, stills, shown, eye, ky)
     }
     e.from.push(e.runs.len())
     if e.through.len() > 1 { e.through.sort_unstable() }

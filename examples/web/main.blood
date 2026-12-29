@@ -1,0 +1,28 @@
+/// Fetches a page beside the game: `example_web [ADDRESS]`.
+namespace example_web
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Web")
+    let a = std.os.args()
+    let place = if a.len() > 3 { a[3].clone() } else if a.len() == 1 { a[0].clone() } else { "https://example.com/" }
+    let web = games.Web.new()
+    let _ = web.get(place)
+    let _ = web.post(place, "{\"points\": 120}", "application/json")
+    let said: Vec<str> = []
+    while g.next() {
+        while web.next() is .Some(a) {
+            let words = a.text()
+            said.push("Answer ${a.n}: code ${a.code}, ${a.bytes.len()} bytes. ${a.why}")
+            for l in words.lines() { if said.len() < 14 { said.push(l.clone()) } }
+        }
+        g.write(place, 40.0, 30.0)
+        for i in 0..said.len() { g.write(said[i], 40.0, 90.0f32 + i.to_f32() * 36.0f32, size: 22.0) }
+        if web.waiting() > 0 { g.write("Waiting", 40.0, 660.0, size: 22.0) }
+        g.show()
+    }
+}

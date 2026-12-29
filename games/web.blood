@@ -1,0 +1,122 @@
+/// Fetching something from the web, beside the game: news, a list of the best, a level that somebody made. Windows for now; elsewhere every answer says so.
+///
+///     let web = games.Web.new()
+///     let list = web.get("https://example.com/best.txt")               // only a number, to know the answer by
+///     let sent = web.post("https://example.com/score", "{\"points\": 120}", "application/json")
+///     while g.next() {
+///         while web.next() is .Some(a) {
+///             if a.n == list && a.code == 200u32 { show(a.text()) } else if a.code == 0u32 { say(a.why) }
+///         }
+///         ...
+///     }
+///
+/// `code` is what the server said, 200 for fine and 404 for not there; 0 when nobody answered, and `why` tells the reason. `https` is checked by Windows as in a browser. An answer may have up to `web.most` bytes.
+/// Nothing is fetched unless the game asks for it. Do not put secrets into a game: whoever has the program can read them.
+namespace games
+
+pub struct WebAnswer { pub n: u64, pub code: u32 = 0, pub bytes: Vec<u8> = [], pub why: str = "" }
+pub fn WebAnswer.text(a: WebAnswer) -> str { a.bytes.to_str() ?? "" }
+struct WebWant { url: str, body: Vec<u8> = [], kind: str = "", post: bool = false, most: u64 = 0 }
+
+pub struct Web { pub most: u64 = 20000000, priv box: u64 = 0, priv count: u64 = 0, priv waits: u64 = 0 }
+pub fn Web.new() -> Web { Web {} }
+pub fn Web.waiting(w: Web) -> u64 { w.waits }
+pub fn Web.get(mut w: Web, url: str) -> u64 needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } { web_ask(mut w, WebWant { url: url.clone(), most: w.most }) }
+pub fn Web.post(mut w: Web, url: str, body: str, kind: str = "text/plain") -> u64 needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } { let b: Vec<u8> = []; b.push_str(body); web_ask(mut w, WebWant { url: url.clone(), body: b, kind: kind.clone(), post: true, most: w.most }) }
+
+priv fn web_ask(mut w: Web, move want: WebWant) -> u64 needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
+    if w.box == 0 { w.box = std.hot.box_new_shared<LoadBox>(LoadBox {}) }
+    w.count += 1
+    w.waits += 1
+    let b = load_take(w.box)
+    b.wants.insert(0, LoadWant { n: w.count, kind: .Web, name: "", soft: false, web: .Some(want) }) catch { _ => {} }
+    let more = b.workers < 3
+    if more { b.workers += 1 }
+    std.hot.box_put<LoadBox>(w.box, move b)
+    if more { if !os_helper(w.box) { load_work(w.box) } }
+    w.count
+}
+/// The next answer that came.
+pub fn Web.next(mut w: Web) -> Option<WebAnswer> needs { Os } {
+    if w.waits == 0 { return .None }
+    let b = load_take(w.box)
+    let got = b.done.try_pop()
+    std.hot.box_put<LoadBox>(w.box, move b)
+    let .Some(d) = got else { return .None }
+    w.waits -= 1
+    d.web
+}
+
+/// "https://name:port/what" in its parts: secure, name, port, what.
+priv fn web_parts(url: str) -> Option<(bool, str, u32, str)> {
+    let secure = url.starts_with("https://")
+    if !secure && !url.starts_with("http://") { return .None }
+    let from: u64 = if secure { 8 } else { 7 }
+    let slash = from
+    while slash < url.len() && url.byte(slash) != 47u8 { slash += 1 }
+    let host: str = url[from..slash].clone()
+    let what: str = if slash < url.len() { url[slash..url.len()].clone() } else { "/" }
+    let port: u32 = if secure { 443 } else { 80 }
+    for i in 0..host.len() { if host.byte(i) == 58u8 { port = (std.num.parse_f32(host[i + 1..host.len()]) ?? 0.0f32).to_u32(); let name: str = host[0..i].clone(); host = name; break } }
+    // Anything but plain letters would have to be written as %20 and the like.
+    for i in 0..url.len() { let c = url.byte(i); if c <= 32u8 || c > 126u8 { return .None } }
+    if host == "" || port == 0u32 || port > 65535u32 || url.len() > 8000 { .None } else { .Some((secure, host, port, what)) }
+}
+priv fn web_do(n: u64, w: WebWant) -> WebAnswer needs { Os, std.Unsafe } {
+    let .Some(p) = web_parts(w.url) else { return WebAnswer { n, why: "this is no address: ${w.url}" } }
+    match std.os.target() { .Windows => windows_web(n, w, p.0, p.1, p.2, p.3), _ => WebAnswer { n, why: "fetching from the web is only there on Windows so far" } }
+}
+priv fn windows_web(n: u64, w: WebWant, secure: bool, host: str, port: u32, what: str) -> WebAnswer needs { OsWindows, std.Unsafe } {
+    let l = OsWindows.pad_library(c"winhttp.dll")
+    if l == 0 { return WebAnswer { n, why: "Windows has no winhttp.dll" } }
+    let shut = OsWindows.pad_find_in(l, c"WinHttpCloseHandle")
+    // Room for words, and for what comes.
+    let at = OsWindows.desk(1, 100000)
+    let (code, bytes, why): (u32, Vec<u8>, str) = (0, [], "")
+    put_text(at, "Bone Engine")
+    // 4: as the PC is set up to reach the web.
+    let session = OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpOpen"), at, 4, 0, 0, 0, 0, 0)
+    if session != 0 {
+        let _ = OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpSetTimeouts"), session, 10000, 10000, 20000, 30000, 0, 0)
+        put_text(at, host)
+        let line = OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpConnect"), session, at, port.to_u64(), 0, 0, 0, 0)
+        if line != 0 {
+            put_text(at, if w.post { "POST" } else { "GET" })
+            put_text(at + 64, what)
+            let ask = OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpOpenRequest"), line, at, at + 64, 0, 0, 0, if secure { 0x800000 } else { 0 })
+            if ask != 0 {
+                let head = if w.post && web_plain(w.kind) { "Content-Type: ${w.kind}" } else { "" }
+                put_text(at, head)
+                let room = OsWindows.desk(1, w.body.len() + 8)
+                for i in 0..w.body.len() { std.ffi.MutPtr.from_raw<u8>(room + i).write(w.body[i]) }
+                let sent = OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpSendRequest"), ask, if head == "" { 0 } else { at }, head.len(), if w.body.len() == 0 { 0 } else { room }, w.body.len(), w.body.len(), 0)
+                if sent & 0xffffffff != 0 && OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpReceiveResponse"), ask, 0, 0, 0, 0, 0, 0) & 0xffffffff != 0 {
+                    put(at, 0u32)
+                    put(at + 8, 4u32)
+                    let _ = OsWindows.web(OsWindows.pad_find_in(l, c"WinHttpQueryHeaders"), ask, 0x20000013, 0, at, at + 8, 0, 0)
+                    let status = get(at)
+                    let read = OsWindows.pad_find_in(l, c"WinHttpReadData")
+                    let whole = false
+                    loop {
+                        put(at, 0u32)
+                        if OsWindows.web(read, ask, at + 16, 65536, at, 0, 0, 0) & 0xffffffff == 0 { why = "the line broke off"; break }
+                        let some = get(at).to_u64()
+                        if some == 0 { whole = true; break }
+                        if bytes.len() + some > w.most { why = "the answer has more than ${w.most} bytes"; break }
+                        for i in 0..some { bytes.push(std.ffi.Ptr.from_raw<u8>(at + 16 + i).read()) }
+                    }
+                    if whole { code = status } else { bytes.clear() }
+                } else { why = "$host does not answer, or cannot prove who it is" }
+                OsWindows.desk_free(room)
+                let _ = OsWindows.web(shut, ask, 0, 0, 0, 0, 0, 0)
+            }
+            let _ = OsWindows.web(shut, line, 0, 0, 0, 0, 0, 0)
+        }
+        let _ = OsWindows.web(shut, session, 0, 0, 0, 0, 0, 0)
+    }
+    OsWindows.desk_free(at)
+    if code == 0u32 && why == "" { why = "Windows could not open a line to $host" }
+    WebAnswer { n, code, bytes, why }
+}
+/// So that nobody can write a line of his own into the request.
+priv fn web_plain(s: str) -> bool { for i in 0..s.len() { let c = s.byte(i); if c < 32u8 || c > 126u8 { return false } }; s.len() > 0 && s.len() < 200 }

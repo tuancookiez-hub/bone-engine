@@ -30,6 +30,7 @@ pub fn Game.give_back(mut g: Game, before: Remembered) needs { Card, std.Unsafe 
         g.painter.solids.dress_free.push(m.dress)
         g.painter.solids.models.truncate(n)
     }
+    for i in 0..g.painter.solids.stills.len() { if g.painter.solids.stills[i].model.to_u64() >= before.models { let r = g.painter.solids.stills[i].room; if r.buffer != 0 { card_free(g.painter, r) }; g.painter.solids.stills[i].room = Room {}; g.painter.solids.stills[i].groups.clear() } }
     while g.painter.solids.skins.shapes.len() > before.shapes {
         let n = g.painter.solids.skins.shapes.len() - 1
         let m = g.painter.solids.skins.shapes[n]

@@ -11,13 +11,13 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 
 | | | What | Size | Has it |
 |---|---|---|---|---|
-| [ ] | **A1** | ★ The 2D horde measured slower after 3D went in (217, then about 183 pictures a second at 50,000, PC busy). Never cleared up: compare the old and the new program side by side | S | own |
+| [~] | **A1** | ★ The 2D horde measured slower after 3D went in (217, then about 183 pictures a second at 50,000, PC busy). Never cleared up: compare the old and the new program side by side | S | own |
 | [~] | **A2** | ★ A performance panel: time of each step on the processor and on the card. Without it everything below is guesswork. **Now:** `speed`: time on the processor. Missing: time on the card | M | Godot, Bevy |
-| [ ] | **A3** | ★ 3D physics: try bbox3d (Blood, MIT) in place of our own. Ours is too slow for 60 pictures a second at about 3,000 moving bodies | L | Godot |
+| [x] | **A3** | ★ 3D physics: try bbox3d (Blood, MIT) in place of our own. Ours is too slow for 60 pictures a second at about 3,000 moving bodies | L | Godot |
 | [~] | **A4** | ★ Game rules over entities on all cores, with one short call. Today only physics, bones and what is seen do that | M | Bevy |
 | [x] | **A5** | ★ Simpler versions of models far away, made by the engine when a model is loaded | L | Godot, Bevy |
 | [ ] | **A6** | Leave out what stands behind walls. Today only what is outside the view is left out | L | Godot, Bevy |
-| [ ] | **A7** | ★ Things that never move are kept on the card. Today every visible thing is copied again for every picture | M | Bevy |
+| [x] | **A7** | ★ Things that never move are kept on the card. Today every visible thing is copied again for every picture | M | Bevy |
 | [ ] | **A8** | The card decides by itself what to draw (compute and indirect drawing) | L | Bevy |
 | [ ] | **A9** | Draw the nearest things first, and offer distances first also without shade in corners | S | Godot |
 | [x] | **A10** | ★ Packed pictures on the card (BC for PC, ASTC for phones): much less memory. **Now:** `packed`: BC7 seen on the card; ASTC read back by another decoder, not yet by a phone. Packed while loading, from the usual files. Bumps stay unpacked | L | Godot, Bevy |
@@ -41,12 +41,12 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [x] | **B2** | ★ Reflections of nearby things: in the picture first, then probes | L | Godot, Bevy |
 | [ ] | **B3** | Bounced light: baked for still scenes first, then live | L | Godot, Bevy |
 | [x] | **B4** | ★ Decals: bullet holes, dirt, posters | M | Godot, Bevy |
-| [ ] | **B5** | Shafts of light and fog with a shape | M | Godot, Bevy |
+| [~] | **B5** | Shafts of light and fog with a shape | M | Godot, Bevy |
 | [x] | **B6** | Steadier edges: TAA or FXAA. Today four samples for each dot only | M | Godot, Bevy |
 | [x] | **B7** | Blur for near and far, and for quick movement | M | Godot, Bevy |
 | [ ] | **B8** | Brightness that follows the scene, more film looks, colour tables (LUT) | S | Godot, Bevy |
 | [ ] | **B9** | Softer shadows farther from their thing, small contact shadows, lamps with a size or a flat shape | M | Godot, Bevy |
-| [ ] | **B10** | More surfaces: car paint, skin and wax, brushed metal, cartoon, deep bumps | M | Godot, Bevy |
+| [~] | **B10** | More surfaces: car paint, skin and wax, brushed metal, cartoon, deep bumps | M | Godot, Bevy |
 | [x] | **B11** | ★ A camera without perspective, for strategy and building games. **Now:** `Eye.flat`, seen | S | Godot, Bevy |
 | [x] | **B12** | ★ Several cameras: split screen, a small map, mirrors, a picture of the game on a screen in the game | M | Godot, Bevy |
 | [x] | **B13** | Words standing in the 3D world; ribbons and trails behind things. **Now:** `board`, seen | S | Godot |
@@ -75,7 +75,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [~] | **D6** | ★ One button that makes the finished game for each system, with icon and name. **Now:** `phone/store.sh`: from one game folder to an .aab or to TestFlight. Written, not run. Missing: PC installers, a button in the editor | M | Godot |
 | [ ] | **D7** | Look at and change the running game from the editor; pause, step by step, slow | M | Godot, Bevy |
 | [ ] | **D8** | Shader editor | L | Godot |
-| [ ] | **D9** | Shapes of ground painted by hand; 3D blocks on a grid; cutting shapes out of shapes | L | Godot |
+| [~] | **D9** | Shapes of ground painted by hand; 3D blocks on a grid; cutting shapes out of shapes | L | Godot |
 | [ ] | **D10** | Extensions for the editor | L | Godot |
 | [ ] | **D11** | The editor on Mac and Linux, looked at | M | Godot |
 

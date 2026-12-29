@@ -59,6 +59,7 @@ pub shareable extern service OsWindows {
     priv fn screen_device(name: u64, n: u32, out: u64, how: u32) -> i32 = "EnumDisplayDevicesW";
     priv fn screen_mode(name: u64, which: u32, out: u64) -> i32 = "EnumDisplaySettingsW";
     @indirect priv fn ask(f: u64, order: u64) -> i32;
+    @indirect priv fn web(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> u64;
     priv fn raw_wish(list: u64, count: u32, size: u32) -> i32 = "RegisterRawInputDevices";
     priv fn raw_get(handle: u64, what: u32, out: u64, size: u64, head: u32) -> u32 = "GetRawInputData";
     priv fn icon(@ptr bits: [u8], size: u32, icon: i32, version: u32, w: i32, h: i32, how: u32) -> u64 = "CreateIconFromResourceEx";

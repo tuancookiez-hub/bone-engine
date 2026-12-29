@@ -9,7 +9,7 @@ struct MetalPass { colour: u64 = 9, whole: u64 = 9, far: u64 = 9, formats: [u32;
 struct MetalFrame { used: bool = false, images: [u64; 3] = [0, 0, 0] }
 /// Up to nine things for the programs: an image with how it is read, or a buffer.
 @derive(Copy)
-struct MetalSet { pool: u64 = 0, images: [u64; 9] = [0; 9], reads: [u64; 9] = [0; 9], buffers: [u64; 9] = [0; 9] }
+struct MetalSet { pool: u64 = 0, images: [u64; 10] = [0; 10], reads: [u64; 10] = [0; 10], buffers: [u64; 10] = [0; 10] }
 @derive(Copy)
 struct MetalProgram { state: u64, fars: u64, outside: bool, off: bool, strip: bool, inside: bool = false }
 

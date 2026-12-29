@@ -1,0 +1,60 @@
+/// Values that are the same on all computers: points, whose turn it is, the time left, the name of the level. The host sets them, everybody reads them.
+///
+///     const SHARED: u8 = 200                                           // a kind of message that the game uses for nothing else
+///     let table = games.Shared.new(SHARED)
+///     while g.next() {
+///         net.step(g.time)
+///         while net.next() is .Some(news) {
+///             if table.heard(mut net, news) { continue }               // it was about these values
+///             ...
+///         }
+///         if i_am_the_host { table.set("points", points); table.set_text("level", "Harbour") }
+///         table.send(mut net)                                          // only what changed goes out
+///         g.write("${table.get("points")}", 40.0, 40.0)
+///         net.send(g.time)
+///     }
+///
+/// Whoever joins later gets all of them at once. What a client sets itself lasts only until the host says otherwise, and is told to nobody. For places of things that move, `games/net_smooth.blood` is better.
+namespace games
+
+priv struct SharedOne { name: str, number: f32 = 0.0, text: str = "", worded: bool = false, fresh: bool = true }
+pub struct Shared { priv kind: u8, priv all: Vec<SharedOne> = [], priv changed: Vec<str> = [] }
+const SHARED_MOST: u64 = 4096
+
+pub fn Shared.new(kind: u8) -> Shared { Shared { kind } }
+priv fn shared_find(s: Shared, name: str) -> Option<u64> { s.all.find_index { x => x.name == name } }
+pub fn Shared.get(s: Shared, name: str) -> f32 { if shared_find(s, name) is .Some(i) { s.all[i].number } else { 0.0 } }
+pub fn Shared.get_text(s: Shared, name: str) -> str { if shared_find(s, name) is .Some(i) { s.all[i].text.clone() } else { "" } }
+pub fn Shared.set(mut s: Shared, name: str, v: f32) {
+    let found = shared_find(s, name)
+    if found is .Some(i) { if s.all[i].number.to_bits() != v.to_bits() || s.all[i].worded { s.all[i].number = v; s.all[i].worded = false; s.all[i].fresh = true } } else { s.all.push(SharedOne { name: name.clone(), number: v }) }
+}
+pub fn Shared.set_text(mut s: Shared, name: str, v: str) {
+    let found = shared_find(s, name)
+    if found is .Some(i) { if s.all[i].text != v || !s.all[i].worded { s.all[i].text = v.clone(); s.all[i].worded = true; s.all[i].fresh = true } } else { s.all.push(SharedOne { name: name.clone(), text: v.clone(), worded: true }) }
+}
+/// The names of what the host changed since this was asked last.
+pub fn Shared.news(mut s: Shared) -> Vec<str> { std.mem.take(mut s.changed) }
+
+priv fn shared_pack(s: Shared, i: u64) -> NetPack {
+    let p = NetPack.new(s.kind)
+    p.text(s.all[i].name)
+    p.yes(s.all[i].worded)
+    if s.all[i].worded { p.text(s.all[i].text) } else { p.number(s.all[i].number) }
+    p
+}
+/// Give it every news. True when it was for this.
+pub fn Shared.heard(mut s: Shared, mut n: Net, news: NetNews) -> bool {
+    if news.kind == .Joined { if n.state == .Hosting { for i in 0..s.all.len() { let _ = n.say(news.who, shared_pack(s, i)) } }; return false }
+    if news.kind != .Said || news.read.kind != s.kind { return false }
+    // Only the host is believed.
+    if n.state == .Hosting { return true }
+    let r = NetRead.of(news.read.bytes.view_of())
+    let (name, worded) = (r.text(), r.yes())
+    let (text, number) = if worded { (r.text(), 0.0f32) } else { ("", r.number()) }
+    if !r.fine() || s.all.len() >= SHARED_MOST { return true }
+    if worded { s.set_text(name, text) } else { s.set(name, number) }
+    if !(s.changed.any { x => x == name }) { s.changed.push(name.clone()) }
+    true
+}
+pub fn Shared.send(mut s: Shared, mut n: Net) { for i in 0..s.all.len() { if s.all[i].fresh { s.all[i].fresh = false; if n.state == .Hosting { n.say_all(shared_pack(s, i)) } } } }

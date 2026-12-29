@@ -1,6 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "solid.glsl"
+#include "sky_read.glsl"
+#include "lights.glsl"
 // The finished light once more: blurred where it is not in focus and where the camera moves quickly. The next picture also takes from here what surfaces mirror.
 layout(set = 0, binding = 0) uniform sampler2D light;
 layout(set = 1, binding = 6) uniform sampler2D fars;
@@ -41,6 +43,17 @@ void main() {
         }
         float w0 = 1.0 / max(own * own * 1111.0, 0.02);
         c = (sum - c + c * w0) / (all - 1.0 + w0);
+    }
+    if (scene.dusty.x > 0.0 && scene.sun_tint.w > 0.0) {
+        // Along the way of sight: how much of it lies in the sun.
+        vec2 mid = (scene.see * vec4(-scene.back.xyz, 0.0)).xy;
+        vec3 ray = scene.right.xyz * (at.x * 2.0 - 1.0 - mid.x) - scene.up.xyz * (at.y * 2.0 - 1.0 - mid.y) - scene.back.xyz;
+        float end = min(far, scene.dusty.y), turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), sum = 0.0;
+        for (int i = 0; i < 32; i++) { float t = end * (float(i) + turn) / 32.0; sum += sunlight(scene.eye.xyz + ray * t, vec3(0.0), t); }
+        float c0 = dot(normalize(ray), scene.sun.xyz), g = 0.6;
+        // Dust throws most of the light onwards: shafts are brightest when looking towards the sun.
+        float dust = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c0, 1.5) * 0.08 + 0.03;
+        c.rgb += scene.sun_tint.rgb * (sum / 32.0) * dust * (1.0 - exp(-end * 0.05)) * scene.dusty.x * 0.4;
     }
     dot_ = c;
 }

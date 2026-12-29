@@ -1,0 +1,141 @@
+/// Figures with bones in 2D, made of pieces: an arm, a head, a sword. The pieces turn with their bones, and movements are made of a few poses.
+///
+///     let man = games.Puppet.new()
+///     let body = man.bone("body", 0.0, -60.0)
+///     let arm = man.bone("arm", 0.0, -50.0, under: "body")                 // hangs on the body, told from where that begins
+///     man.piece("body", body_cut, 0.0, -25.0)                              // a picture on a bone, and where its middle lies
+///     man.piece("arm", arm_cut, 0.0, 20.0, depth: 1.0)                     // more depth lies in front
+///     man.pose("walk", 0.0, [("arm", 0.5f32), ("leg left", -0.4f32)])      // at this second these bones are turned so far
+///     man.pose("walk", 0.4, [("arm", -0.5f32), ("leg left", 0.4f32)])
+///     man.long("walk", 0.8)                                                // then it begins again; the first pose is also the last
+///
+///     let mover = games.PuppetMover.new()                                   // one for each man; the figure itself is there only once
+///     while g.next() {
+///         mover.play("walk", 0.2)                                          // goes over within 0.2 seconds
+///         mover.step(g.step)
+///         g.show_puppet(man, mover, games.Spot { x, y, size: 1.5 }, flip: goes_left)
+///     }
+///
+/// `mover.reach("arm", "hand", x, y)` bends two bones so that the end of the second one is there: a hand on a door, feet on stairs. `man.at(mover, "hand", spot)` tells where a bone is now.
+namespace games
+
+priv struct PuppetBone { name: str, under: Option<u64>, x: f32, y: f32, turn: f32 }
+@derive(Copy)
+priv struct PuppetPiece { bone: u64, cut: Cut, x: f32, y: f32, turn: f32, size: f32, depth: f32 }
+priv struct PuppetMotion { name: str, long: f32 = 0.0, again: bool = true, keys: Vec<PuppetKey> = [] }
+@derive(Copy)
+priv struct PuppetKey { bone: u64, at: f32, turn: f32 }
+pub struct Puppet { priv bones: Vec<PuppetBone> = [], priv pieces: Vec<PuppetPiece> = [], priv motions: Vec<PuppetMotion> = [] }
+pub struct PuppetMover { pub pace: f32 = 1.0, priv now: str = "", priv before: str = "", priv at: f32 = 0.0, priv was: f32 = 0.0, priv mixed: f32 = 1.0, priv fade: f32 = 0.0, priv goals: Vec<(str, str, f32, f32, f32)> = [] }
+
+pub struct PuppetHang { pub under: str = "", pub turn: f32 = 0.0 }
+@derive(Copy)
+pub struct PuppetShown { pub flip: bool = false, pub tint: u32 = WHITE }
+@derive(Copy)
+pub struct PuppetPlace { pub turn: f32 = 0.0, pub size: f32 = 1.0, pub depth: f32 = 0.0 }
+
+pub fn Puppet.new() -> Puppet { Puppet {} }
+pub fn PuppetMover.new() -> PuppetMover { PuppetMover {} }
+priv fn puppet_find(p: Puppet, name: str) -> Option<u64> { p.bones.find_index { b => b.name == name } }
+/// `turn`: how it hangs at rest, in radians. One under it has to come later.
+pub fn Puppet.bone(mut p: Puppet, name: str, x: f32, y: f32, how: PuppetHang = PuppetHang {}) { let above = puppet_find(p, how.under); p.bones.push(PuppetBone { name: name.clone(), under: above, x, y, turn: how.turn }) }
+pub fn Puppet.piece(mut p: Puppet, bone: str, cut: Cut, x: f32, y: f32, how: PuppetPlace = PuppetPlace {}) {
+    let found = puppet_find(p, bone)
+    let .Some(n) = found else { return }
+    let i = p.pieces.len()
+    p.pieces.push(PuppetPiece { bone: n, cut, x, y, turn: how.turn, size: how.size, depth: how.depth })
+    while i > 0 && p.pieces[i - 1].depth > how.depth { let t = p.pieces[i]; p.pieces[i] = p.pieces[i - 1]; p.pieces[i - 1] = t; i -= 1 }
+}
+priv fn puppet_motion(mut p: Puppet, name: str) -> u64 { let found: Option<u64> = p.motions.find_index { m => m.name == name }; if found is .Some(i) { return i }; p.motions.push(PuppetMotion { name: name.clone() }); p.motions.len() - 1 }
+pub fn Puppet.pose(mut p: Puppet, motion: str, at: f32, turns: [(str, f32)]) {
+    let m = puppet_motion(mut p, motion)
+    for t in turns {
+        let found = puppet_find(p, t.0)
+        let .Some(bone) = found else { continue }
+        p.motions[m].keys.push(PuppetKey { bone, at, turn: t.1 })
+        let i = p.motions[m].keys.len() - 1
+        while i > 0 && p.motions[m].keys[i - 1].at > at { let a = p.motions[m].keys[i]; p.motions[m].keys[i] = p.motions[m].keys[i - 1]; p.motions[m].keys[i - 1] = a; i -= 1 }
+    }
+    p.motions[m].long = std.f32.max(p.motions[m].long, at)
+}
+/// How long it is. With `again` false it ends with its last pose and stays there.
+pub fn Puppet.long(mut p: Puppet, motion: str, seconds: f32, again: bool = true) { let m = puppet_motion(mut p, motion); p.motions[m].long = seconds; p.motions[m].again = again }
+
+pub fn PuppetMover.play(mut m: PuppetMover, motion: str, fade: f32 = 0.15) {
+    if m.now == motion { return }
+    m.before = m.now.clone()
+    m.was = m.at
+    m.now = motion.clone()
+    m.at = 0.0
+    m.fade = fade
+    m.mixed = if fade <= 0.0f32 || m.before == "" { 1.0 } else { 0.0 }
+}
+pub fn PuppetMover.step(mut m: PuppetMover, step: f32) { m.at += step * m.pace; m.was += step * m.pace; if m.mixed < 1.0f32 { m.mixed = std.f32.min(m.mixed + step / m.fade, 1.0) }; m.goals.clear() }
+/// For this picture, after `step`: a place told from the figure's own beginning. `bend` -1 bends the other way.
+pub fn PuppetMover.reach(mut m: PuppetMover, first: str, second: str, x: f32, y: f32, bend: f32 = 1.0) { m.goals.push((first.clone(), second.clone(), x, y, bend)) }
+
+/// How far a bone is turned by a motion at a time.
+priv fn puppet_turn(p: Puppet, motion: str, bone: u64, time: f32) -> f32 {
+    for m in p.motions {
+        if m.name != motion { continue }
+        let at = if m.long <= 0.0f32 { 0.0f32 } else if m.again { time - std.f32.floor(time / m.long) * m.long } else { std.f32.min(time, m.long) }
+        let (a, b, first): (Option<PuppetKey>, Option<PuppetKey>, Option<PuppetKey>) = (.None, .None, .None)
+        for k in m.keys { if k.bone != bone { continue }; if first is .None { first = .Some(k) }; if k.at <= at { a = .Some(k) } else if b is .None { b = .Some(k) } }
+        let .Some(zero) = first else { return 0.0 }
+        let from = a ?? zero
+        // After the last one comes the first again.
+        let to = if b is .Some(k) { k } else if m.again { PuppetKey { at: m.long + zero.at, ..zero } } else { from }
+        if to.at - from.at < 0.0001f32 { return from.turn }
+        let k = std.f32.clamp((at - from.at) / (to.at - from.at), 0.0, 1.0)
+        return from.turn + (to.turn - from.turn) * (k * k * (3.0f32 - 2.0f32 * k))
+    }
+    0.0
+}
+priv fn puppet_places(p: Puppet, m: PuppetMover) -> Vec<Spot> {
+    let (own, out): (Vec<f32>, Vec<Spot>) = ([], [])
+    for i in 0..p.bones.len() { let t = puppet_turn(p, m.now, i, m.at); if m.mixed < 1.0f32 { let b = puppet_turn(p, m.before, i, m.was); t = b + (t - b) * m.mixed }; own.push(p.bones[i].turn + t) }
+    puppet_hang(p, own, mut out)
+    for g in m.goals {
+        let (a, b) = (puppet_find(p, g.0), puppet_find(p, g.1))
+        let .Some(i) = a else { continue }
+        let .Some(j) = b else { continue }
+        // The end of the second bone is where the next one hangs on it, or as far again as it is from the first.
+        let end: Option<u64> = p.bones.find_index { x => x.under == .Some(j) }
+        let (ex, ey) = if end is .Some(e) { (p.bones[e].x, p.bones[e].y) } else { (p.bones[j].x, p.bones[j].y) }
+        let (one, two) = (std.f32.sqrt(p.bones[j].x * p.bones[j].x + p.bones[j].y * p.bones[j].y), std.f32.sqrt(ex * ex + ey * ey))
+        if one < 0.001f32 || two < 0.001f32 { continue }
+        let (dx, dy) = (g.2 - out[i].x, g.3 - out[i].y)
+        let far = std.f32.clamp(std.f32.sqrt(dx * dx + dy * dy), (one - two).abs() + 0.001f32, one + two - 0.001f32)
+        let first = std.f32.acos(std.f32.clamp((one * one + far * far - two * two) / (2.0f32 * one * far), -1.0, 1.0))
+        let inner = std.f32.acos(std.f32.clamp((one * one + two * two - far * far) / (2.0f32 * one * two), -1.0, 1.0))
+        let side = if g.4 < 0.0f32 { -1.0f32 } else { 1.0f32 }
+        let up = if p.bones[i].under is .Some(u) { out[u].turn } else { 0.0f32 }
+        let whole = std.f32.atan2(dy, dx) - side * first - std.f32.atan2(p.bones[j].y, p.bones[j].x)
+        own[i] = whole - up
+        own[j] = std.f32.atan2(p.bones[j].y, p.bones[j].x) + side * (3.1415927f32 - inner) - std.f32.atan2(ey, ex)
+        puppet_hang(p, own, mut out)
+    }
+    out
+}
+priv fn puppet_hang(p: Puppet, own: Vec<f32>, mut out: Vec<Spot>) {
+    out.clear()
+    for i in 0..p.bones.len() { let b = p.bones[i]; let s = Spot { x: b.x, y: b.y, turn: own[i] }; out.push(if b.under is .Some(u) { s.on(out[u]) } else { s }) }
+}
+/// Where a bone is now on the page.
+pub fn Puppet.at(p: Puppet, m: PuppetMover, bone: str, spot: Spot, flip: bool = false) -> Spot {
+    let all = puppet_places(p, m)
+    let found = puppet_find(p, bone)
+    let .Some(i) = found else { return spot }
+    let s = all[i]
+    if flip { Spot { x: -s.x, turn: -s.turn, ..s }.on(spot) } else { s.on(spot) }
+}
+pub fn Game.show_puppet(mut g: Game, p: Puppet, m: PuppetMover, spot: Spot, how: PuppetShown = PuppetShown {}) {
+    let (flip, tint) = (how.flip, how.tint)
+    let all = puppet_places(p, m)
+    for c in p.pieces {
+        let s = Spot { x: c.x, y: c.y, turn: c.turn, size: c.size }.on(all[c.bone])
+        if flip { s = Spot { x: -s.x, turn: -s.turn, ..s } }
+        s = s.on(spot)
+        g.draw(Sprite { cut: c.cut, x: s.x, y: s.y, w: c.cut.w * s.size, h: c.cut.h * s.size, turn: s.turn, flip_x: flip, tint })
+    }
+}

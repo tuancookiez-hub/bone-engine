@@ -56,7 +56,7 @@ priv fn metal_use(mut p: Painter, program: u64) needs { Card } {
 
 priv fn metal_set(p: Painter, n: u64, set: u64) needs { Card } {
     let (s, e, first) = (p.metal.sets[set - 1], Apple { raw: p.metal.now }, metal_slot(n))
-    for i in 0u64..9 {
+    for i in 0u64..10 {
         if s.buffers[i] != 0 {
             Card.metal_vertices(e, Apple { raw: s.buffers[i] }, 0, first + i)
             Card.metal_for_dots(e, Apple { raw: s.buffers[i] }, 0, first + i)

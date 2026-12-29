@@ -280,6 +280,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct Lamp_1
 {
@@ -925,7 +926,16 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1606 [[bu
     float3 param_7 = in.world;
     float3 param_8 = flat_;
     float param_9 = far;
-    float3 sun = scene.sun_tint.xyz * sunlight(param_7, param_8, param_9, scene, shade, shadeSmplr);
+    float arrives = sunlight(param_7, param_8, param_9, scene, shade, shadeSmplr);
+    if ((has & 32) != 0)
+    {
+        float side = smoothstep(0.0199999995529651641845703125, 0.0599999986588954925537109375, dot(n, scene.sun.xyz) * arrives);
+        float spot = (smoothstep(0.0, 0.00999999977648258209228515625, (dot(n, fast::normalize(v + scene.sun.xyz)) - 1.0) + ((rough * rough) * 0.0199999995529651641845703125)) * step(rough, 0.60000002384185791015625)) * side;
+        matt = float3(mix(0.0, 0.23999999463558197021484375, side));
+        shine = float3((spot * 0.25) + ((0.0599999986588954925537109375 * smoothstep(0.660000026226043701171875, 0.699999988079071044921875, 1.0 - fast::max(dot(n, v), 0.0))) * side));
+        arrives = 1.0;
+    }
+    float3 sun = scene.sun_tint.xyz * arrives;
     float3 under = matt * sun;
     float3 over = shine * sun;
     float3 param_10 = in.world;
@@ -974,22 +984,72 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1606 [[bu
     float2 ab = (float2(-1.03999996185302734375, 1.03999996185302734375) * w) + q.zw;
     under += ((around * matt_base) * open);
     over += (((mirrored * ((mix(float3(0.039999999105930328369140625), base, float3(metal)) * ab.x) + float3(ab.y * fast::clamp(1.2000000476837158203125 - rough, 0.1500000059604644775390625, 1.0)))) * fast::clamp((powr(nv + open, exp2(((-16.0) * rough) - 1.0)) - 1.0) + open, 0.0, 1.0)) * fast::clamp(1.0 + dot(r, flat_), 0.0, 1.0));
+    if ((has & 32) != 0)
+    {
+        float3 _2234;
+        if (scene.above.w > 0.0)
+        {
+            float3 param_29 = float3(0.0, 1.0, 0.0);
+            float param_30 = 5.0;
+            _2234 = sky_row(param_29, param_30, sky_soft, sky_softSmplr);
+        }
+        else
+        {
+            _2234 = scene.above.xyz;
+        }
+        under = ((matt * sun) * matt_base) + ((matt_base * _2234) * 0.800000011920928955078125);
+        over = shine * sun;
+    }
+    if ((has & 64) != 0)
+    {
+        float coat = 0.039999999105930328369140625 + (0.959999978542327880859375 * powr(1.0 - fast::max(dot(flat_, v), 0.0), 5.0));
+        float3 r2 = reflect(-v, flat_);
+        float param_31 = 0.07999999821186065673828125;
+        float3 param_32 = float3(0.039999999105930328369140625);
+        float3 param_33 = flat_;
+        float3 param_34 = v;
+        float3 param_35 = scene.sun.xyz;
+        float3 param_36;
+        float3 _2286 = lit(param_31, param_32, param_33, param_34, param_35, param_36);
+        float3 bright = param_36;
+        float3 _2292;
+        if (scene.above.w > 0.0)
+        {
+            float3 param_37 = r2;
+            float param_38 = 0.07999999821186065673828125;
+            _2292 = sky_mirrored(param_37, param_38, sky_soft, sky_softSmplr, sky_sharp, sky_sharpSmplr);
+        }
+        else
+        {
+            _2292 = mix(scene.below.xyz, scene.above.xyz, float3(smoothstep(-0.180000007152557373046875, 0.180000007152557373046875, r2.y)));
+        }
+        float3 seen = _2292;
+        float3 param_39 = in.world;
+        float3 param_40 = flat_;
+        float3 param_41 = r2;
+        float param_42 = 0.07999999821186065673828125;
+        float param_43 = far;
+        float4 there = near_mirrored(param_39, param_40, param_41, param_42, param_43, scene, gl_FragCoord, fars, farsSmplr, before, beforeSmplr);
+        seen = mix(seen, there.xyz, float3(there.w));
+        under *= (1.0 - coat);
+        over = ((over * (1.0 - coat)) + ((seen * coat) * open)) + (bright * sun);
+    }
     float3 own_1 = ((base * in.made.z) * 4.0) + made_glow;
     if ((has & 4) != 0)
     {
         own_1 += (powr(glows.sample(glowsSmplr, uv).xyz, float3(2.2000000476837158203125)) * _1606.paint.w);
     }
-    bool _2187 = _1606.more.y > 0.0;
-    bool _2193;
-    if (_2187)
+    bool _2375 = _1606.more.y > 0.0;
+    bool _2381;
+    if (_2375)
     {
-        _2193 = scene.extra.y > 0.0;
+        _2381 = scene.extra.y > 0.0;
     }
     else
     {
-        _2193 = _2187;
+        _2381 = _2375;
     }
-    if (_2193)
+    if (_2381)
     {
         float deep = fast::max(fars.read(uint2(int2(gl_FragCoord.xy)), 0).x - far, 0.0);
         solid *= (1.0 - exp(((-3.0) * deep) / _1606.more.y));
@@ -1075,6 +1135,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct Lamp_1
 {
@@ -1732,7 +1793,16 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1633 [[bu
     float3 param_10 = in.world;
     float3 param_11 = flat_;
     float param_12 = far;
-    float3 sun = scene.sun_tint.xyz * sunlight(param_10, param_11, param_12, scene, shade, shadeSmplr);
+    float arrives = sunlight(param_10, param_11, param_12, scene, shade, shadeSmplr);
+    if ((has & 32) != 0)
+    {
+        float side = smoothstep(0.0199999995529651641845703125, 0.0599999986588954925537109375, dot(n, scene.sun.xyz) * arrives);
+        float spot = (smoothstep(0.0, 0.00999999977648258209228515625, (dot(n, fast::normalize(v + scene.sun.xyz)) - 1.0) + ((rough * rough) * 0.0199999995529651641845703125)) * step(rough, 0.60000002384185791015625)) * side;
+        matt = float3(mix(0.0, 0.23999999463558197021484375, side));
+        shine = float3((spot * 0.25) + ((0.0599999986588954925537109375 * smoothstep(0.660000026226043701171875, 0.699999988079071044921875, 1.0 - fast::max(dot(n, v), 0.0))) * side));
+        arrives = 1.0;
+    }
+    float3 sun = scene.sun_tint.xyz * arrives;
     float3 under = matt * sun;
     float3 over = shine * sun;
     float3 param_13 = in.world;
@@ -1781,22 +1851,72 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1633 [[bu
     float2 ab = (float2(-1.03999996185302734375, 1.03999996185302734375) * w) + q.zw;
     under += ((around * matt_base) * open);
     over += (((mirrored * ((mix(float3(0.039999999105930328369140625), base, float3(metal)) * ab.x) + float3(ab.y * fast::clamp(1.2000000476837158203125 - rough, 0.1500000059604644775390625, 1.0)))) * fast::clamp((powr(nv + open, exp2(((-16.0) * rough) - 1.0)) - 1.0) + open, 0.0, 1.0)) * fast::clamp(1.0 + dot(r, flat_), 0.0, 1.0));
+    if ((has & 32) != 0)
+    {
+        float3 _2281;
+        if (scene.above.w > 0.0)
+        {
+            float3 param_32 = float3(0.0, 1.0, 0.0);
+            float param_33 = 5.0;
+            _2281 = sky_row(param_32, param_33, sky_soft, sky_softSmplr);
+        }
+        else
+        {
+            _2281 = scene.above.xyz;
+        }
+        under = ((matt * sun) * matt_base) + ((matt_base * _2281) * 0.800000011920928955078125);
+        over = shine * sun;
+    }
+    if ((has & 64) != 0)
+    {
+        float coat = 0.039999999105930328369140625 + (0.959999978542327880859375 * powr(1.0 - fast::max(dot(flat_, v), 0.0), 5.0));
+        float3 r2 = reflect(-v, flat_);
+        float param_34 = 0.07999999821186065673828125;
+        float3 param_35 = float3(0.039999999105930328369140625);
+        float3 param_36 = flat_;
+        float3 param_37 = v;
+        float3 param_38 = scene.sun.xyz;
+        float3 param_39;
+        float3 _2333 = lit(param_34, param_35, param_36, param_37, param_38, param_39);
+        float3 bright = param_39;
+        float3 _2339;
+        if (scene.above.w > 0.0)
+        {
+            float3 param_40 = r2;
+            float param_41 = 0.07999999821186065673828125;
+            _2339 = sky_mirrored(param_40, param_41, sky_soft, sky_softSmplr, sky_sharp, sky_sharpSmplr);
+        }
+        else
+        {
+            _2339 = mix(scene.below.xyz, scene.above.xyz, float3(smoothstep(-0.180000007152557373046875, 0.180000007152557373046875, r2.y)));
+        }
+        float3 seen = _2339;
+        float3 param_42 = in.world;
+        float3 param_43 = flat_;
+        float3 param_44 = r2;
+        float param_45 = 0.07999999821186065673828125;
+        float param_46 = far;
+        float4 there = near_mirrored(param_42, param_43, param_44, param_45, param_46, scene, gl_FragCoord, fars, farsSmplr, before, beforeSmplr);
+        seen = mix(seen, there.xyz, float3(there.w));
+        under *= (1.0 - coat);
+        over = ((over * (1.0 - coat)) + ((seen * coat) * open)) + (bright * sun);
+    }
     float3 own_1 = ((base * in.made.z) * 4.0) + made_glow;
     if ((has & 4) != 0)
     {
         own_1 += (powr(glows.sample(glowsSmplr, uv).xyz, float3(2.2000000476837158203125)) * _1633.paint.w);
     }
-    bool _2234 = _1633.more.y > 0.0;
-    bool _2240;
-    if (_2234)
+    bool _2422 = _1633.more.y > 0.0;
+    bool _2428;
+    if (_2422)
     {
-        _2240 = scene.extra.y > 0.0;
+        _2428 = scene.extra.y > 0.0;
     }
     else
     {
-        _2240 = _2234;
+        _2428 = _2422;
     }
-    if (_2240)
+    if (_2428)
     {
         float deep = fast::max(fars.read(uint2(int2(gl_FragCoord.xy)), 0).x - far, 0.0);
         solid *= (1.0 - exp(((-3.0) * deep) / _1633.more.y));
@@ -2210,6 +2330,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {
@@ -2314,6 +2435,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {
@@ -2381,6 +2503,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {
@@ -2433,6 +2556,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct How
 {
@@ -2542,6 +2666,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {
@@ -2785,6 +2910,21 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
+};
+struct Lamp
+{
+    float4 place;
+    float4 tint;
+    float4 way;
+    float4 cone;
+};
+struct Lamps
+{
+    float4x4 see[16];
+    Lamp _all[1024];
+    uint cells[3456];
+    uint near[32768];
 };
 struct shader_out
 {
@@ -2804,7 +2944,169 @@ float spread(thread const float& far, constant Scene& scene)
 {
     return fast::clamp(((abs(far - scene.last.y) / fast::max(far, 0.100000001490116119384765625)) * scene.last.z) * 0.0199999995529651641845703125, 0.0, 0.02999999932944774627685546875);
 }
-fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(4)]], texture2d<float> light [[texture(0)]], texture2d<float> fars [[texture(10)]], sampler lightSmplr [[sampler(0)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]])
+static inline __attribute__((always_inline))
+float shade_look(thread const float2& uv, thread const float& far, thread const float2& from, thread const float& wide, depth2d<float> shade, sampler shadeSmplr, constant Scene& scene)
+{
+    float2 p = (uv * wide) + float2(0.5);
+    float2 base = floor(p);
+    float2 s = p - base;
+    float2 w0 = float2(4.0) - (s * 3.0);
+    float2 w2 = float2(1.0) + (s * 3.0);
+    float2 o0 = ((float2(3.0) - (s * 2.0)) / w0) - float2(2.0);
+    float2 o1 = (float2(3.0) + s) / float2(7.0);
+    float2 o2 = (s / w2) + float2(2.0);
+    base -= float2(0.5);
+    float sum = 0.0;
+    float _120;
+    float _131;
+    float _143;
+    float _152;
+    float _166;
+    float _174;
+    float _184;
+    float _192;
+    for (int y = 0; y < 3; y++)
+    {
+        for (int x = 0; x < 3; x++)
+        {
+            if (x == 0)
+            {
+                _120 = o0.x;
+            }
+            else
+            {
+                if (x == 1)
+                {
+                    _131 = o1.x;
+                }
+                else
+                {
+                    _131 = o2.x;
+                }
+                _120 = _131;
+            }
+            if (y == 0)
+            {
+                _143 = o0.y;
+            }
+            else
+            {
+                if (y == 1)
+                {
+                    _152 = o1.y;
+                }
+                else
+                {
+                    _152 = o2.y;
+                }
+                _143 = _152;
+            }
+            float2 o = float2(_120, _143);
+            if (x == 0)
+            {
+                _166 = w0.x;
+            }
+            else
+            {
+                if (x == 1)
+                {
+                    _174 = 7.0;
+                }
+                else
+                {
+                    _174 = w2.x;
+                }
+                _166 = _174;
+            }
+            if (y == 0)
+            {
+                _184 = w0.y;
+            }
+            else
+            {
+                if (y == 1)
+                {
+                    _192 = 7.0;
+                }
+                else
+                {
+                    _192 = w2.y;
+                }
+                _184 = _192;
+            }
+            float w = _166 * _184;
+            float3 _233 = float3((from + fast::clamp(base + o, float2(1.0), float2(wide - 1.0))) / scene.shade.xy, far);
+            sum += (w * shade.sample_compare(shadeSmplr, _233.xy, _233.z, level(0.0)));
+        }
+    }
+    return sum / 144.0;
+}
+static inline __attribute__((always_inline))
+float sun_step(thread const int& i, thread const float3& world, thread const float3& n, thread const float& slope, thread float& rim, depth2d<float> shade, sampler shadeSmplr, constant Scene& scene)
+{
+    float4 p = scene.sun_see[i] * float4(world + ((n * scene.sun_dots[i]) * (0.800000011920928955078125 + (2.599999904632568359375 * slope))), 1.0);
+    rim = 1.0 - fast::max(abs(p.x), abs(p.y));
+    if (rim <= 0.0)
+    {
+        return 1.0;
+    }
+    float2 param = (p.xy * 0.5) + float2(0.5);
+    float param_1 = fast::clamp(p.z, 0.0, 1.0);
+    float2 param_2 = float2(float(i & 1), float(i >> 1)) * scene.shade.z;
+    float param_3 = scene.shade.z;
+    return shade_look(param, param_1, param_2, param_3, shade, shadeSmplr, scene);
+}
+static inline __attribute__((always_inline))
+float sunlight(thread const float3& world, thread const float3& n, thread const float& far, depth2d<float> shade, sampler shadeSmplr, constant Scene& scene)
+{
+    int steps = int(scene.sun_tint.w);
+    if (steps == 0)
+    {
+        return 1.0;
+    }
+    float c = dot(n, scene.sun.xyz);
+    float slope = sqrt(fast::max(1.0 - (c * c), 0.0));
+    float param_4;
+    float _399;
+    float param_9;
+    for (int i = 0; i < steps; i++)
+    {
+        float4 p = scene.sun_see[i] * float4(world, 1.0);
+        if (fast::max(abs(p.x), abs(p.y)) > 0.9700000286102294921875)
+        {
+            continue;
+        }
+        int param = i;
+        float3 param_1 = world;
+        float3 param_2 = n;
+        float param_3 = slope;
+        float _382 = sun_step(param, param_1, param_2, param_3, param_4, shade, shadeSmplr, scene);
+        float rim = param_4;
+        float here = _382;
+        float mixed = fast::clamp((rim - 0.02999999932944774627685546875) * 8.0, 0.0, 1.0);
+        if (mixed < 1.0)
+        {
+            if ((i + 1) < steps)
+            {
+                int param_5 = i + 1;
+                float3 param_6 = world;
+                float3 param_7 = n;
+                float param_8 = slope;
+                float _413 = sun_step(param_5, param_6, param_7, param_8, param_9, shade, shadeSmplr, scene);
+                float r = param_9;
+                _399 = _413;
+            }
+            else
+            {
+                _399 = 1.0;
+            }
+            here = mix(_399, here, mixed);
+        }
+        return here;
+    }
+    return 1.0;
+}
+fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(4)]], texture2d<float> light [[texture(0)]], depth2d<float> shade [[texture(5)]], texture2d<float> fars [[texture(10)]], sampler lightSmplr [[sampler(0)]], sampler shadeSmplr [[sampler(5)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]])
 {
     shader_out out = {};
     float4 c = light.sample(lightSmplr, in.at, level(0.0));
@@ -2815,16 +3117,16 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[bu
         float2 mid = (scene.see * float4(-scene.back.xyz, 0.0)).xy;
         float3 p = scene.eye.xyz + ((((scene.right.xyz * (((in.at.x * 2.0) - 1.0) - mid.x)) - (scene.up.xyz * (((in.at.y * 2.0) - 1.0) - mid.y))) - scene.back.xyz) * far);
         float4 q = scene.before_see * float4(p, 1.0);
-        float2 _153;
+        float2 _535;
         if (q.w > 0.0)
         {
-            _153 = ((in.at - (((q.xy / float2(q.w)) * 0.5) + float2(0.5))) * scene.last.w) * 0.5;
+            _535 = ((in.at - (((q.xy / float2(q.w)) * 0.5) + float2(0.5))) * scene.last.w) * 0.5;
         }
         else
         {
-            _153 = float2(0.0);
+            _535 = float2(0.0);
         }
-        float2 way = _153;
+        float2 way = _535;
         float most = length(way);
         if (most > 0.0500000007450580596923828125)
         {
@@ -2869,6 +3171,40 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[bu
         float w0 = 1.0 / fast::max((own * own) * 1111.0, 0.0199999995529651641845703125);
         c = ((sum_1 - c) + (c * w0)) / float4((_all - 1.0) + w0);
     }
+    bool _755 = scene.dusty.x > 0.0;
+    bool _761;
+    if (_755)
+    {
+        _761 = scene.sun_tint.w > 0.0;
+    }
+    else
+    {
+        _761 = _755;
+    }
+    if (_761)
+    {
+        float2 mid_1 = (scene.see * float4(-scene.back.xyz, 0.0)).xy;
+        float3 ray = ((scene.right.xyz * (((in.at.x * 2.0) - 1.0) - mid_1.x)) - (scene.up.xyz * (((in.at.y * 2.0) - 1.0) - mid_1.y))) - scene.back.xyz;
+        float end = fast::min(far, scene.dusty.y);
+        float turn_2 = fract(52.98291778564453125 * fract(dot(gl_FragCoord.xy, float2(0.067110560834407806396484375, 0.005837149918079376220703125))));
+        float sum_2 = 0.0;
+        for (int i_2 = 0; i_2 < 32; i_2++)
+        {
+            float t = (end * (float(i_2) + turn_2)) / 32.0;
+            float3 param_4 = scene.eye.xyz + (ray * t);
+            float3 param_5 = float3(0.0);
+            float param_6 = t;
+            sum_2 += sunlight(param_4, param_5, param_6, shade, shadeSmplr, scene);
+        }
+        float c0 = dot(fast::normalize(ray), scene.sun.xyz);
+        float g = 0.60000002384185791015625;
+        float dust = (((1.0 - (g * g)) / powr((1.0 + (g * g)) - ((2.0 * g) * c0), 1.5)) * 0.07999999821186065673828125) + 0.02999999932944774627685546875;
+        float4 _901 = c;
+        float3 _903 = _901.xyz + (((((scene.sun_tint.xyz * (sum_2 / 32.0)) * dust) * (1.0 - exp((-end) * 0.0500000007450580596923828125))) * scene.dusty.x) * 0.4000000059604644775390625);
+        c.x = _903.x;
+        c.y = _903.y;
+        c.z = _903.z;
+    }
     out.dot_ = c;
     return out;
 }
@@ -2903,6 +3239,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {
@@ -3075,6 +3412,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct Lamp
 {
@@ -3267,6 +3605,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct Lamp_1
 {
@@ -3790,6 +4129,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {
@@ -4088,6 +4428,7 @@ struct Scene
     float4 extra;
     float4x4 before_see;
     float4 last;
+    float4 dusty;
 };
 struct shader_out
 {

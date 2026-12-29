@@ -43,7 +43,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     t.flecks = card_room(mut p, t.flecks, s.flecks.len() * 64, 0x80u32)
     p.solids.turns[p.turn] = t
     fleck_ready(mut p, s, t.flecks.at)
-    solid_hand_over(mut p.solids.seen, p.solids.models.view_of(), s.things.view_of(), s.eye.place, ky, t.things.at)
+    solid_hand_over(mut p.solids.seen, p.solids.models.view_of(), s.things.view_of(), p.solids.stills.view_of(), s.stills.view_of(), s.eye.place, ky, t.things.at)
     for i in 0..s.lines.len() { std.ffi.MutPtr.from_raw<Line3>(t.lines.at + i * 32).write(s.lines[i]) }
     if s.lamps.len() > 0 { shade_cells(mut p.solids.light_plan, s.eye, kx, ky, p.solids.shade_dots, t.lamps.at) }
 
@@ -84,6 +84,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     let after = glow_after(p, s.finish)
     put_four(to + 688, if after && p.solids.after_good { s.finish.reflections } else { 0.0 }, s.finish.focus, if after { s.finish.blur } else { 0.0 }, if after { s.finish.motion } else { 0.0 })
     if p.solids.aim == 0 { p.solids.see_was = see }
+    put_four(to + 704, if after { s.finish.shafts } else { 0.0 }, s.finish.shafts_reach, 0.0, 0.0)
     skin_ready(mut p, s)
 }
 /// The colour of the page as light, so that it comes out of the last step as it was given.
@@ -114,7 +115,7 @@ priv fn solid_things(mut p: Painter, orders: u64, view: u64, kind: u32) needs { 
             else { p.solids.solid[2 + side] }
         if wanted != program { card_use(mut p, orders, wanted); program = wanted }
         if kind >= 2u32 || m.cut { solid_wear(mut p, orders, m.dress, m.paint, kind == 3u32) }
-        card_rows(mut p, orders, [m.corners.buffer, t.things.buffer])
+        card_rows(mut p, orders, [m.corners.buffer, if run.still == 0u32 { t.things.buffer } else { p.solids.stills[(run.still - 1u32).to_u64()].room.buffer }])
         card_draw_order(p, orders, m.order.buffer, m.count.to_u64(), run.count.to_u64(), run.first.to_u64())
     }
     p.desk.used = used

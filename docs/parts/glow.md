@@ -35,6 +35,9 @@ pub struct Finish {
     pub blur: f32 = 0.0
     /// How much a quick turn of the camera blurs, from 0 to 1. Things that move by themselves stay sharp.
     pub motion: f32 = 0.0
+    /// Shafts of light, where the sun falls past things into dusty air: 0 for none, 1 for a dusty hall. How far they are looked for, in metres. They need `space.shadows`.
+    pub shafts: f32 = 0.0
+    pub shafts_reach: f32 = 60.0
     /// Smooths edges once more, also those inside of pictures with holes and of bright shine.
     pub smooth: bool = false
 }

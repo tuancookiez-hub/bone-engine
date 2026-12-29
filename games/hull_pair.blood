@@ -37,7 +37,7 @@ priv fn hull_do_sort(mut w: Hulls, step: f32) {
         w.cores.push(if h.legs > 0.0f32 && h.form == .Pill { hull_core(Hull { place: h.place.plus(v3(0.0, h.legs * 0.5f32, 0.0)), size: v3(h.size.x, h.size.y - h.legs, h.size.z), ..h }, w.shapes.view_of()) } else { c })
         w.highs.push((at.y, r.y))
         let still = h.asleep || ((h.weight <= 0.0f32 || h.form == .Ground) && h.speed.dot(h.speed) == 0.0f32 && !turns)
-        w.near.all.push(Reach { x: at.x, y: at.z, rx: r.x, ry: r.z, layer: h.layer, meets: h.meets, still })
+        w.near.all.push(Reach { x: at.x, y: at.z, rx: r.x, ry: r.z, layer: h.layer, meets: h.meets, still, z: at.y, rz: r.y })
     }
     w.near.build()
 }

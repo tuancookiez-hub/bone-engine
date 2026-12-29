@@ -33,11 +33,14 @@ pub struct Finish {
     pub blur: f32 = 0.0
     /// How much a quick turn of the camera blurs, from 0 to 1. Things that move by themselves stay sharp.
     pub motion: f32 = 0.0
+    /// Shafts of light, where the sun falls past things into dusty air: 0 for none, 1 for a dusty hall. How far they are looked for, in metres. They need `space.shadows`.
+    pub shafts: f32 = 0.0
+    pub shafts_reach: f32 = 60.0
     /// Smooths edges once more, also those inside of pictures with holes and of bright shine.
     pub smooth: bool = false
 }
 /// Whether the picture is needed once more after it is done.
-priv fn glow_after(p: Painter, f: Finish) -> bool { p.solids.aim == 0 && (f.reflections > 0.0f32 || f.blur > 0.0f32 || f.motion > 0.0f32) }
+priv fn glow_after(p: Painter, f: Finish) -> bool { p.solids.aim == 0 && (f.reflections > 0.0f32 || f.blur > 0.0f32 || f.motion > 0.0f32 || f.shafts > 0.0f32) }
 priv fn glow_light(p: Painter, f: Finish) -> u64 { if glow_after(p, f) { p.solids.after_set } else { p.solids.light_set } }
 /// Makes it ready for that, or only the room for it when that was never used.
 priv fn after_orders(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Unsafe } {
