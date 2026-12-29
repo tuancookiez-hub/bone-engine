@@ -48,6 +48,8 @@ pub struct PhoneBox {
     pub page: u64 = 0
     /// How the picture is turned: 0 upright, 1 to the left, 2 on its head, 3 to the right.
     pub turn: u32 = 0
+    /// iPhone: the reminder that was touched.
+    pub tapped: str = ""
     /// The function of C that runs the game.
     pub play: u64 = 0
     /// A game in a view of an app: whom to call when there are words for the app, and what with. `heard` is the memory of the last words given out.

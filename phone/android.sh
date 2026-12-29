@@ -20,6 +20,11 @@ for abi in ${abis//,/ }; do
   mkdir -p "apk/lib/$abi"
   blood build door --release --emit cdylib --target "$target" -o "apk/lib/$abi/libapp.so"
 done
+# The few Java classes that a game with reminders needs. Blood writes them, on this computer.
+if grep -q 'bone.Notes' AndroidManifest.xml; then
+  if [ -z "${BLOOD_CC:-}" ] && ! command -v clang >/dev/null; then export BLOOD_CC=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/clang{,.exe} 2>/dev/null | head -1); fi
+  (cd "$here/.." && blood run phone/classes.blood -- "$to/apk/classes.dex")
+fi
 more=()
 if [ -d "$game/assets" ]; then more+=(-A "$game/assets"); fi
 if [ -f "$game/icon.png" ]; then
@@ -29,7 +34,7 @@ fi
 "$tools/aapt2" compile --dir res -o res.zip
 "$tools/aapt2" link res.zip ${more[@]+"${more[@]}"} -I "$platform/android.jar" --manifest AndroidManifest.xml -o raw.apk
 # Not packed: Android maps the library straight out of the app.
-(cd apk && zip -q0r ../raw.apk lib)
+(cd apk && zip -q0r ../raw.apk .)
 "$tools/zipalign" -f -P 16 4 raw.apk "$name.apk"
 key="$here/../out/phone/trial.keystore"
 [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias trial -dname CN=trial -keyalg RSA -validity 10000 2>/dev/null

@@ -1,0 +1,171 @@
+/// Reminders that come when the game is closed: "Your energy is full".
+///
+///     g.remind("energy", "Energy is full", "Your island is waiting", 3600.0)          // in an hour
+///     g.remind_daily("gift", "Daily gift", "Come and open it", 18, 30)                // every day at half past six in the evening
+///     g.forget_reminder("energy")                                                     // the player is back, so nobody has to call him
+///     if g.reminded() is .Some(id) { if id == "gift" { open_gift() } }                // the game was opened by touching one, told once
+///
+/// The first one asks the player whether he wants them, so set it at a moment when that makes sense, and offer to switch them off. Afterwards
+/// `if g.leaving { g.remind(...) }` is the best place. When he says no, nothing comes, and nothing else
+/// changes. Setting one with an id that is there already replaces it.
+///
+/// Android needs `"reminders": true` in the game's app.json, or nothing comes. There they may come some minutes late while the phone sleeps. On a PC nothing happens.
+namespace games
+
+pub fn Game.remind(mut g: Game, id: str, title: str, text: str, secs: f64) needs { Os, std.Unsafe } { remind_set(mut g, id, title, text, if secs < 1.0 { 1.0 } else { secs }, -1i32) }
+pub fn Game.remind_daily(mut g: Game, id: str, title: str, text: str, hour: i32, minute: i32) needs { Os, std.Unsafe } {
+    remind_set(mut g, id, title, text, 1.0, std.num.clamp(hour, 0i32, 23i32) * 60i32 + std.num.clamp(minute, 0i32, 59i32))
+}
+priv fn remind_set(mut g: Game, id: str, title: str, text: str, secs: f64, minute: i32) needs { Os, std.Unsafe } {
+    if !PHONE_APP || id == "" { return }
+    // Also in the last picture before the game goes out of sight, but then nobody is there to be asked.
+    let ask = !g.os.feel.asked && !g.os.away
+    match std.os.target() {
+        .Linux => { android_remind(g.os.box, id, title, text, secs, minute, ask); if ask { g.os.feel.asked = true } }
+        .MacOs => iphone_wish(g.os.window, "r$secs\u{1}$minute\u{1}$id\u{1}$title\u{1}$text")
+        _ => {}
+    }
+}
+pub fn Game.forget_reminder(mut g: Game, id: str) needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.away || id == "" { return }
+    match std.os.target() { .Linux => android_forget(g.os.box, id), .MacOs => iphone_wish(g.os.window, "f$id"), _ => {} }
+}
+
+/// The id of the reminder that the player touched, once.
+pub fn Game.reminded(mut g: Game) -> Option<str> needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.away || g.real_time - g.os.feel.tap_at < 1.0 { return .None }
+    g.os.feel.tap_at = g.real_time
+    let id = ""
+    match std.os.target() {
+        .Linux => { id = android_reminded(g.os.box) }
+        .MacOs => { let b = phone_take(g.os.box); id = b.tapped.clone(); b.tapped = ""; phone_put(g.os.box, move b) }
+        _ => {}
+    }
+    if id == "" { .None } else { .Some(id) }
+}
+
+// ---- Android: the class `Notes` of phone/classes.blood does the work, also when the game is gone.
+
+/// A class of the app itself. Java finds those only through the page, not from a thread of ours.
+priv fn android_notes(j: AndroidJava, activity: u64) -> u64 needs { Os, std.Unsafe } {
+    let loader = j.object(activity, c"getClassLoader", c"()Ljava/lang/ClassLoader;")
+    let name = android_words(j, "bone.Notes")
+    android_object(j, loader, c"loadClass", c"(Ljava/lang/String;)Ljava/lang/Class;", [name])
+}
+/// A function of a class that gives nothing back.
+priv fn android_static_none(j: AndroidJava, class: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) needs { Os, std.Unsafe } {
+    let m = OsAndroid.java_find(j.f(113), j.env, class, name, types)
+    if !j.calm() || m == 0 { return }
+    let _ = OsAndroid.java_call(j.f(143), j.env, class, m, with)
+    let _ = j.calm()
+}
+/// From Android 13 on the player is asked. Before that it was allowed to every app.
+priv fn android_ask_notes(j: AndroidJava, activity: u64) needs { Os, std.Unsafe } {
+    let version = android_class(j, c"android/os/Build$$VERSION")
+    if version == 0 { return }
+    let field = OsAndroid.java_find(j.f(144), j.env, version, c"SDK_INT", c"I")
+    if !j.calm() || field == 0 || OsAndroid.java_call(j.f(150), j.env, version, field, [0]) & 0xffffffff < 33 { return }
+    let right = android_words(j, "android.permission.POST_NOTIFICATIONS")
+    let m = j.method(activity, c"checkSelfPermission", c"(Ljava/lang/String;)I")
+    if m == 0 || OsAndroid.java_call(j.f(51), j.env, activity, m, [right]) & 0xffffffff == 0 || !j.calm() { return }
+    // A list of one, which Java makes of any words that are cut.
+    let list = android_object(j, right, c"split", c"(Ljava/lang/String;)[Ljava/lang/String;", [android_words(j, ",")])
+    if list != 0 { j.none(activity, c"requestPermissions", c"([Ljava/lang/String;I)V", [list, 7]) }
+}
+priv fn android_remind(box: u64, id: str, title: str, text: str, secs: f64, minute: i32, ask: bool) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let notes = android_notes(j, activity)
+    if notes != 0 {
+        let clock = android_class(j, c"java/lang/System")
+        let m = OsAndroid.java_find(j.f(113), j.env, clock, c"currentTimeMillis", c"()J")
+        let now = if m == 0 { 0 } else { OsAndroid.java_call(j.f(134), j.env, clock, m, [0]) }
+        let (name, head, words) = (android_words(j, id), android_words(j, title), android_words(j, text))
+        // It is kept before the player has answered: when he says no, Android shows nothing.
+        android_static_none(j, notes, c"set", c"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JI)V",
+            [activity, name, head, words, now + (secs * 1000.0).to_u64(), if minute < 0i32 { 0xffffffff } else { minute.to_u64() }])
+        android_static_none(j, notes, c"one", c"(Landroid/content/Context;Ljava/lang/String;)V", [activity, name])
+        if ask { android_ask_notes(j, activity) }
+    }
+    android_java_end(j, vm)
+}
+priv fn android_forget(box: u64, id: str) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let notes = android_notes(j, activity)
+    if notes != 0 { let name = android_words(j, id); android_static_none(j, notes, c"cancel", c"(Landroid/content/Context;Ljava/lang/String;)V", [activity, name]) }
+    android_java_end(j, vm)
+}
+priv fn android_reminded(box: u64) -> str needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return "" }
+    let notes = android_notes(j, activity)
+    let id = if notes == 0 { "" } else { android_read(j, android_static(j, notes, c"take", c"(Landroid/content/Context;)Ljava/lang/String;", [activity])) }
+    android_java_end(j, vm)
+    id
+}
+
+// ---- iPhone, on its main thread
+
+priv fn iphone_notes() -> u64 needs { Os } { if OsIphone.class_if(c"UNUserNotificationCenter") == 0 { 0 } else { OsIphone.note_center(OsIphone.class(c"UNUserNotificationCenter")).raw } }
+
+/// What stands behind the first letter of a wish.
+priv fn iphone_remind(words: str) needs { Os, std.Unsafe } {
+    let center = iphone_notes()
+    let parts: Vec<str> = []
+    for p in words.split("\u{1}") { parts.push(p.clone()) }
+    if center == 0 || parts.len() < 5 { return }
+    let secs = std.num.parse_f64(parts[0]) catch { _ => 1.0 }
+    let minute = std.text.parse_i64(parts[1]) catch { _ => -1 }
+    let what = OsIphone.make(OsIphone.class(c"UNMutableNotificationContent"))
+    OsIphone.set_title(what, iphone_text(parts[3]))
+    OsIphone.note_text(what, iphone_text(parts[4]))
+    OsIphone.note_sound(what, OsIphone.note_usual_sound(OsIphone.class(c"UNNotificationSound")))
+    let time = if minute >= 0 {
+        let day = OsIphone.make(OsIphone.class(c"NSDateComponents"))
+        OsIphone.day_hour(day, minute / 60)
+        OsIphone.day_minute(day, minute % 60)
+        let t = OsIphone.note_daily(OsIphone.class(c"UNCalendarNotificationTrigger"), day, true)
+        OsIphone.release(day.raw)
+        t
+    } else { OsIphone.note_after(OsIphone.class(c"UNTimeIntervalNotificationTrigger"), secs, false) }
+    let ask = OsIphone.note_ask(OsIphone.class(c"UNNotificationRequest"), iphone_text(parts[2]), what, time)
+    OsIphone.release(what.raw)
+    // It can only be handed over once the player has said yes, so it waits in the block that hears the answer. iOS asks one time and answers at once from then on.
+    // Marked as one that lives forever, so that nobody copies it: 64 bytes for each reminder.
+    let block = OsIphone.room(8, 8)
+    let word = [OsIphone.constant(-2i64, c"_NSConcreteGlobalBlock"), 1u64 << 28, OsIphone.on_allowed().raw(), block + 48, OsIphone.keep(ask).raw, center, 0, 48]
+    for i in 0u64..8 { put_long(block + i * 8, word[i]) }
+    OsIphone.note_allow(Apple { raw: center }, 6, block)
+}
+priv fn iphone_forget(id: str) needs { Os, std.Unsafe } {
+    let center = iphone_notes()
+    if center == 0 { return }
+    let list = OsIphone.one_thing(OsIphone.class(c"NSArray"), iphone_text(id))
+    OsIphone.note_drop(Apple { raw: center }, list)
+    OsIphone.note_hide(Apple { raw: center }, list)
+}
+/// The player has answered, on any thread.
+@c_fn("games_iphone_allowed") @target(os = "macos")
+pub fn iphone_on_allowed(block: u64, yes: bool, error: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let (ask, center) = (get_long(block + 32), get_long(block + 40))
+        if yes { OsIphone.note_add(Apple { raw: center }, Apple { raw: ask }, 0) }
+        OsIphone.release(ask)
+    } }
+}
+/// Before the app has finished starting, or a touch that started it would be lost.
+@c_fn("games_iphone_started") @target(os = "macos")
+pub fn iphone_on_started(this: u64, word: u64, app: u64, options: u64) -> bool {
+    provide { std.Unsafe } { provide { Os } { let center = iphone_notes(); if center != 0 { OsIphone.note_teller(Apple { raw: center }, Apple { raw: this }) } } }
+    true
+}
+@c_fn("games_iphone_tapped") @target(os = "macos")
+pub fn iphone_on_tapped(this: u64, word: u64, center: u64, answer: u64, done: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let id = iphone_words(OsIphone.note_id(OsIphone.note_asked(OsIphone.note_shown(Apple { raw: answer }))))
+        let box = phone_box()
+        if box != 0 { let b = phone_take(box); b.tapped = id; phone_put(box, move b) }
+        OsIphone.block_run(get_long(done + 16), done)
+    } }
+}

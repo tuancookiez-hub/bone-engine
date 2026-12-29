@@ -4,9 +4,9 @@ not changed. phone/android.sh and phone/iphone.sh call this. Runs with the Pytho
 
 The game needs `pub fn play()`, and may have a file app.json; every line of it may be left out:
 
-    { "name": "Coin Run", "id": "com.example.coinrun", "version": "1.0", "build": 1, "turn": "landscape", "deps": [] }
+    { "name": "Coin Run", "id": "com.example.coinrun", "version": "1.0", "build": 1, "turn": "landscape", "deps": [], "reminders": false }
 
-`turn` is landscape, portrait or any."""
+`turn` is landscape, portrait or any. `reminders` is for `g.remind` on Android (games/phone_remind.blood)."""
 import html, json, pathlib, re, shutil, sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -44,16 +44,30 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="{build}" android:versionName="{version}">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
-  <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400000" android:required="true"/>
-  <application android:label="{name}" android:hasCode="false" android:extractNativeLibs="false" android:appCategory="game" android:theme="@style/Game" android:enableOnBackInvokedCallback="false">
-    <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="{turn}"
+{rights}  <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400000" android:required="true"/>
+  <application android:label="{name}" android:hasCode="{code}" android:extractNativeLibs="false" android:appCategory="game" android:theme="@style/Game" android:enableOnBackInvokedCallback="false">
+    <activity android:name="{main}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="{turn}"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|fontScale|density|layoutDirection|locale">
       <meta-data android:name="android.app.lib_name" android:value="app"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
-  </application>
+{parts}  </application>
 </manifest>
 """
+# Only for games with reminders: what shows them when the game is gone, written by phone/classes.blood.
+REMIND_RIGHTS = '''  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+'''
+REMIND_PARTS = '''    <activity android:name="bone.Tap" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay"/>
+    <receiver android:name="bone.Notes" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.TIME_SET"/>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+      </intent-filter>
+    </receiver>
+'''
 # The picture goes behind the hole of the camera. `g.safe` tells the game what is free.
 STYLE = """<?xml version="1.0" encoding="utf-8"?>
 <resources><style name="Game" parent="@android:style/Theme.NoTitleBar.Fullscreen">
@@ -173,6 +187,8 @@ def ready(kind, game):
     facts = {k: html.escape(str(about[k])) for k in ("name", "id", "version", "build")}
     if kind == "android":
         turn = {"landscape": "sensorLandscape", "portrait": "sensorPortrait", "any": "fullSensor"}[about["turn"]]
+        remind = bool(about.get("reminders"))
+        facts.update(code="true" if remind else "false", main="bone.Main" if remind else "android.app.NativeActivity", rights=REMIND_RIGHTS if remind else "", parts=REMIND_PARTS if remind else "")
         write(to / "AndroidManifest.xml", MANIFEST.format(turn=turn, **facts))
         write(to / "res/values/style.xml", STYLE)
     else:

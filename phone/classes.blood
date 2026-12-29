@@ -1,0 +1,825 @@
+/// Writes the Java classes that a game with reminders needs on Android, byte by byte, so there is no Java file and no Java compiler:
+/// blood run phone/classes.blood -- classes.dex
+///
+/// They are part of the app and not made when it starts, because Android itself has to find them: a reminder comes when the game is gone, and then no Blood is loaded.
+/// `Notes` keeps the reminders, wakes at their time and after a restart of the phone, and shows them. `Tap` hears which one was touched and opens the game. `Main` is the
+/// page of the game. phone/android.sh runs this when app.json says "reminders": true.
+///
+/// Taken from Bone Native (tools/classes.blood), which has the same owner and licence, without the classes that games do not need.
+namespace classes
+
+/// `gives` and `takes` are types in Java's short notation. `still` belongs to the class itself: `static` in Java. `room` is how many
+/// places v0, v1 and so on the `code` needs for itself. p0, p1 and so on are what the method was given, first of all `this`.
+struct Method { name: str, gives: str, takes: Vec<str> = [], still: bool = false, room: u32 = 0, code: str = "" }
+
+struct Field { name: str, kind: str }
+
+struct Class { name: str, above: str, promise: str = "", still: Vec<Field> = [], own: Vec<Field> = [], methods: Vec<Method> }
+
+/// `super()`
+fn begin(above: str) -> Method { Method { name: "<init>", gives: "V", code: "direct p0 : $above.<init>() void\nreturn" } }
+
+fn all() -> Vec<Class> { [Class { name: "Lbone/Main;", above: "Landroid/app/NativeActivity;", methods: [begin("NativeActivity")] }, notes_class(), tap_class()] }
+
+/// The short names of the `code` below. A name in Java's own notation stays as it is.
+fn full(name: str) -> str {
+    if name.ends_with(";") { return name.clone() }
+    let known: Vec<(str, str)> = [
+        ("Integer", "Ljava/lang/Integer;"), ("Boolean", "Ljava/lang/Boolean;"), ("Long", "Ljava/lang/Long;")
+        ("void", "V"), ("int", "I"), ("long", "J"), ("boolean", "Z"), ("Object", "Ljava/lang/Object;"), ("String", "Ljava/lang/String;"), ("CharSequence", "Ljava/lang/CharSequence;")
+        ("System", "Ljava/lang/System;"), ("Calendar", "Ljava/util/Calendar;"), ("Context", "Landroid/content/Context;"), ("Intent", "Landroid/content/Intent;")
+        ("ComponentName", "Landroid/content/ComponentName;"), ("Prefs", "Landroid/content/SharedPreferences;"), ("Editor", "Landroid/content/SharedPreferences$$Editor;")
+        ("Receiver", "Landroid/content/BroadcastReceiver;"), ("Service", "Landroid/app/Service;"), ("AlarmManager", "Landroid/app/AlarmManager;")
+        ("AlarmClock", "Landroid/app/AlarmManager$$AlarmClockInfo;"), ("PendingIntent", "Landroid/app/PendingIntent;"), ("Notices", "Landroid/app/NotificationManager;")
+        ("Channel", "Landroid/app/NotificationChannel;"), ("Notice", "Landroid/app/Notification;"), ("NoticeBuilder", "Landroid/app/Notification$$Builder;")
+        ("Uri", "Landroid/net/Uri;"), ("SystemClock", "Landroid/os/SystemClock;"), ("PowerManager", "Landroid/os/PowerManager;"), ("WakeLock", "Landroid/os/PowerManager$$WakeLock;")
+        ("AudioManager", "Landroid/media/AudioManager;"), ("FocusListener", "Landroid/media/AudioManager$$OnAudioFocusChangeListener;"), ("SurfaceHolder", "Landroid/view/SurfaceHolder;")
+        ("Use", "Landroid/media/AudioAttributes;"), ("UseBuilder", "Landroid/media/AudioAttributes$$Builder;"), ("Player", "Landroid/media/MediaPlayer;")
+        ("Shaper", "Landroid/media/VolumeShaper;"), ("Shape", "Landroid/media/VolumeShaper$$Configuration;"), ("ShapeBuilder", "Landroid/media/VolumeShaper$$Configuration$$Builder;")
+        ("Operation", "Landroid/media/VolumeShaper$$Operation;"), ("Notes", "Lbone/Notes;"), ("Activity", "Landroid/app/Activity;"), ("NativeActivity", "Landroid/app/NativeActivity;"), ("Bundle", "Landroid/os/Bundle;"), ("Map", "Ljava/util/Map;"), ("Set", "Ljava/util/Set;"), ("Iterator", "Ljava/util/Iterator;")
+        ("LongText", "Landroid/app/Notification$$BigTextStyle;"), ("NoticeStyle", "Landroid/app/Notification$$Style;"), ("Alarm", "Lbone/Alarm;"), ("Ring", "Lbone/Ring;")
+    ]
+    for k in known { if k.0 == name { return k.1.clone() } }
+    assert false
+    ""
+}
+
+fn types(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names { out.push(full(n)) }
+    out
+}
+
+fn step(name: str, gives: str, takes: Vec<str>, room: u32, code: str) -> Method { Method { name: name.clone(), gives: full(gives), takes: types(takes), still: true, room, code: code.clone() } }
+
+/// The notifications that the app plans. Each has an id, and four small files hold what belongs to it: its title, its text, when it is
+/// due, and for a daily one its minute since midnight, else -1. Android forgets alarms when the phone restarts, then `all` tells it again.
+/// They need not be exact, so nobody is asked for that: Android may bring one some minutes late while the phone sleeps.
+fn notes_class() -> Class {
+    Class {
+        name: "Lbone/Notes;", above: "Landroid/content/BroadcastReceiver;"
+        methods: [
+            begin("Receiver")
+            step("box", "Prefs", ["Context", "String"], 1, """
+                int v0 0
+                virtual p0 p1 v0 : Context.getSharedPreferences(String, int) Prefs to v0
+                return v0
+                """)
+            step("put", "void", ["Context", "String", "String", "String"], 1, """
+                static p0 p1 : Notes.box(Context, String) Prefs to v0
+                interface v0 : Prefs.edit() Editor to v0
+                interface v0 p2 p3 : Editor.putString(String, String) Editor
+                interface v0 : Editor.commit() boolean
+                return
+                """)
+            step("drop", "void", ["Context", "String", "String"], 1, """
+                static p0 p1 : Notes.box(Context, String) Prefs to v0
+                interface v0 : Prefs.edit() Editor to v0
+                interface v0 p2 : Editor.remove(String) Editor
+                interface v0 : Editor.commit() boolean
+                return
+                """)
+            step("forget", "void", ["Context", "String"], 1, """
+                text v0 bone.note.title
+                static p0 v0 p1 : Notes.drop(Context, String, String) void
+                text v0 bone.note.text
+                static p0 v0 p1 : Notes.drop(Context, String, String) void
+                text v0 bone.note.at
+                static p0 v0 p1 : Notes.drop(Context, String, String) void
+                text v0 bone.note.daily
+                static p0 v0 p1 : Notes.drop(Context, String, String) void
+                return
+                """)
+            step("set", "void", ["Context", "String", "String", "String", "long", "int"], 1, """
+                text v0 bone.note.title
+                static p0 v0 p1 p2 : Notes.put(Context, String, String, String) void
+                text v0 bone.note.text
+                static p0 v0 p1 p3 : Notes.put(Context, String, String, String) void
+                text v0 bone.note.at
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                interface v0 : Prefs.edit() Editor to v0
+                interface v0 p1 p4 p5 : Editor.putLong(String, long) Editor
+                interface v0 : Editor.commit() boolean
+                text v0 bone.note.daily
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                interface v0 : Prefs.edit() Editor to v0
+                interface v0 p1 p6 : Editor.putInt(String, int) Editor
+                interface v0 : Editor.commit() boolean
+                return
+                """)
+            // What comes back to `onReceive`, and what opens the app. The category keeps those of two ids apart.
+            step("send", "PendingIntent", ["Context", "String"], 3, """
+                new v0 Intent
+                text v1 bone.note
+                direct v0 v1 : Intent.<init>(String) void
+                text v1 bone.Notes
+                virtual v0 p0 v1 : Intent.setClassName(Context, String) Intent
+                virtual v0 p1 : Intent.addCategory(String) Intent
+                text v1 id
+                virtual v0 v1 p1 : Intent.putExtra(String, String) Intent
+                int v1 0
+                int v2 201326592
+                static p0 v1 v0 v2 : PendingIntent.getBroadcast(Context, int, Intent, int) PendingIntent to v0
+                return v0
+                """)
+            step("page", "PendingIntent", ["Context", "String"], 3, """
+                new v0 Intent
+                text v1 bone.open
+                direct v0 v1 : Intent.<init>(String) void
+                text v1 bone.Tap
+                virtual v0 p0 v1 : Intent.setClassName(Context, String) Intent
+                virtual v0 p1 : Intent.addCategory(String) Intent
+                text v1 id
+                virtual v0 v1 p1 : Intent.putExtra(String, String) Intent
+                int v1 268435456
+                virtual v0 v1 : Intent.addFlags(int) Intent
+                int v1 2
+                int v2 201326592
+                static p0 v1 v0 v2 : PendingIntent.getActivity(Context, int, Intent, int) PendingIntent to v0
+                return v0
+                """)
+            // Gives one to Android. A daily one finds its next day here.
+            step("one", "void", ["Context", "String"], 10, """
+                text v0 bone.note.daily
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                int v1 -1
+                interface v0 p1 v1 : Prefs.getInt(String, int) int to v2
+                text v0 bone.note.at
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                under_zero v2 once
+                static : Calendar.getInstance() Calendar to v3
+                int v5 0
+                int v4 11
+                virtual v3 v4 v5 : Calendar.set(int, int) void
+                int v4 12
+                virtual v3 v4 v2 : Calendar.set(int, int) void
+                int v4 13
+                virtual v3 v4 v5 : Calendar.set(int, int) void
+                int v4 14
+                virtual v3 v4 v5 : Calendar.set(int, int) void
+                virtual v3 : Calendar.getTimeInMillis() long to v6
+                static : System.currentTimeMillis() long to v8
+                compare v4 v6 v8
+                over_zero v4 keep
+                int v4 5
+                int v5 1
+                virtual v3 v4 v5 : Calendar.add(int, int) void
+                virtual v3 : Calendar.getTimeInMillis() long to v6
+                label keep
+                interface v0 : Prefs.edit() Editor to v1
+                interface v1 p1 v6 v7 : Editor.putLong(String, long) Editor
+                interface v1 : Editor.commit() boolean
+                label once
+                long v6 0
+                interface v0 p1 v6 v7 : Prefs.getLong(String, long) long to v6
+                text v1 alarm
+                virtual p0 v1 : Context.getSystemService(String) Object to v1
+                cast v1 AlarmManager
+                static p0 p1 : Notes.send(Context, String) PendingIntent to v2
+                int v3 0
+                virtual v1 v3 v6 v7 v2 : AlarmManager.setAndAllowWhileIdle(int, long, PendingIntent) void
+                return
+                """)
+            step("show", "void", ["Context", "String"], 8, """
+                text v0 bone.note.title
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                int v1 0
+                interface v0 p1 v1 : Prefs.getString(String, String) String to v2
+                is_zero v2 end
+                text v0 bone.note.text
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                interface v0 p1 v1 : Prefs.getString(String, String) String to v3
+                text v0 notification
+                virtual p0 v0 : Context.getSystemService(String) Object to v0
+                cast v0 Notices
+                new v4 Channel
+                text v5 Notifications
+                int v7 4
+                direct v4 v5 v5 v7 : Channel.<init>(String, CharSequence, int) void
+                virtual v0 v4 : Notices.createNotificationChannel(Channel) void
+                new v4 NoticeBuilder
+                direct v4 p0 v5 : NoticeBuilder.<init>(Context, String) void
+                int v6 17301598
+                virtual v4 v6 : NoticeBuilder.setSmallIcon(int) NoticeBuilder
+                virtual v4 v2 : NoticeBuilder.setContentTitle(CharSequence) NoticeBuilder
+                virtual v4 v3 : NoticeBuilder.setContentText(CharSequence) NoticeBuilder
+                new v6 LongText
+                direct v6 : LongText.<init>() void
+                virtual v6 v3 : LongText.bigText(CharSequence) LongText
+                virtual v4 v6 : NoticeBuilder.setStyle(NoticeStyle) NoticeBuilder
+                int v6 1
+                virtual v4 v6 : NoticeBuilder.setAutoCancel(boolean) NoticeBuilder
+                static p0 p1 : Notes.page(Context, String) PendingIntent to v6
+                virtual v4 v6 : NoticeBuilder.setContentIntent(PendingIntent) NoticeBuilder
+                virtual v4 : NoticeBuilder.build() Notice to v4
+                int v6 3
+                virtual v0 p1 v6 v4 : Notices.notify(String, int, Notice) void
+                text v0 bone.note.daily
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                int v1 -1
+                interface v0 p1 v1 : Prefs.getInt(String, int) int to v1
+                under_zero v1 done
+                static p0 p1 : Notes.one(Context, String) void
+                return
+                label done
+                static p0 p1 : Notes.forget(Context, String) void
+                label end
+                return
+                """)
+            step("cancel", "void", ["Context", "String"], 2, """
+                text v0 alarm
+                virtual p0 v0 : Context.getSystemService(String) Object to v0
+                cast v0 AlarmManager
+                static p0 p1 : Notes.send(Context, String) PendingIntent to v1
+                virtual v0 v1 : AlarmManager.cancel(PendingIntent) void
+                static p0 p1 : Notes.forget(Context, String) void
+                text v0 notification
+                virtual p0 v0 : Context.getSystemService(String) Object to v0
+                cast v0 Notices
+                int v1 3
+                virtual v0 p1 v1 : Notices.cancel(String, int) void
+                return
+                """)
+            step("all", "void", ["Context"], 3, """
+                text v0 bone.note.at
+                static p0 v0 : Notes.box(Context, String) Prefs to v0
+                interface v0 : Prefs.getAll() Map to v0
+                interface v0 : Map.keySet() Set to v0
+                interface v0 : Set.iterator() Iterator to v0
+                label next
+                interface v0 : Iterator.hasNext() boolean to v1
+                is_zero v1 end
+                interface v0 : Iterator.next() Object to v1
+                cast v1 String
+                static p0 v1 : Notes.one(Context, String) void
+                int v2 0
+                is_zero v2 next
+                label end
+                return
+                """)
+            // The id of the one that was tapped, once.
+            step("take", "String", ["Context"], 4, """
+                text v0 bone.note
+                static p0 v0 : Notes.box(Context, String) Prefs to v1
+                text v2 opened
+                int v3 0
+                interface v1 v2 v3 : Prefs.getString(String, String) String to v1
+                is_zero v1 end
+                static p0 v0 v2 : Notes.drop(Context, String, String) void
+                label end
+                return v1
+                """)
+            Method {
+                name: "onReceive", gives: "V", takes: types(["Context", "Intent"]), room: 2
+                code: """
+                virtual p2 : Intent.getAction() String to v0
+                text v1 bone.note
+                virtual v1 v0 : Object.equals(Object) boolean to v1
+                is_zero v1 other
+                text v0 id
+                virtual p2 v0 : Intent.getStringExtra(String) String to v0
+                static p1 v0 : Notes.show(Context, String) void
+                return
+                label other
+                static p1 : Notes.all(Context) void
+                return
+                """
+            }
+        ]
+    }
+}
+
+/// A tap on a notification comes here first, because the page that is already open would not hear which one it was. It has nothing to show.
+fn tap_class() -> Class {
+    Class {
+        name: "Lbone/Tap;", above: "Landroid/app/Activity;"
+        methods: [
+            begin("Activity")
+            Method {
+                name: "onCreate", gives: "V", takes: types(["Bundle"]), room: 5
+                code: """
+                super p0 p1 : Activity.onCreate(Bundle) void
+                virtual p0 : Activity.getIntent() Intent to v0
+                text v1 id
+                virtual v0 v1 : Intent.getStringExtra(String) String to v0
+                text v1 bone.note
+                text v2 opened
+                static p0 v1 v2 v0 : Notes.put(Context, String, String, String) void
+                new v0 Intent
+                text v1 android.intent.action.MAIN
+                direct v0 v1 : Intent.<init>(String) void
+                text v1 bone.Main
+                virtual v0 p0 v1 : Intent.setClassName(Context, String) Intent
+                int v1 268435456
+                virtual v0 v1 : Intent.addFlags(int) Intent
+                virtual p0 v0 : Activity.startActivity(Intent) void
+                virtual p0 : Activity.finish() void
+                return
+                """
+            }
+        ]
+    }
+}
+
+struct Dex { b: Vec<u8> = [] }
+
+fn Dex.half(mut d: Dex, v: u32) {
+    d.b.push((v & 255).to_u8())
+    d.b.push((v >> 8 & 255).to_u8())
+}
+
+fn Dex.word(mut d: Dex, v: u32) {
+    d.half(v & 0xFFFF)
+    d.half(v >> 16)
+}
+
+/// Seven bits in each byte.
+fn Dex.small(mut d: Dex, v: u32) {
+    let left = v
+    while left > 127 {
+        d.b.push((left & 127 | 128).to_u8())
+        left = left >> 7
+    }
+    d.b.push(left.to_u8())
+}
+
+fn Dex.at(d: Dex) -> u32 { d.b.len().to_u32() }
+
+fn Dex.set(mut d: Dex, at: u32, v: u32) {
+    for i in 0u32..4u32 { d.b[(at + i).to_u64()] = (v >> (i * 8) & 255).to_u8() }
+}
+
+fn Dex.even(mut d: Dex) { while d.b.len() % 4 != 0 { d.b.push(0) } }
+
+fn add(mut list: Vec<str>, s: str) { if !place_in(list, s) { list.push(s.clone()) } }
+
+fn place_in(list: Vec<str>, s: str) -> bool { list.any { x => x == s } }
+
+fn place(list: Vec<str>, s: str) -> u32 {
+    for i in 0..list.len() { if list[i] == s { return i.to_u32() } }
+    assert false
+    0
+}
+
+/// A method's short form: one letter for each type, objects are L.
+fn short(m: Method) -> str {
+    let out = if m.gives.len() > 1 { "L" } else { m.gives.clone() }
+    for t in m.takes { out.push(if t.len() > 1 { "L" } else { t }) }
+    out
+}
+
+fn list_key(m: Method) -> str {
+    let out = ""
+    for t in m.takes { out.push(t) }
+    out
+}
+
+/// Numbers that sort as their texts do.
+fn key(a: u32, b: u32, c: u32) -> str { "${1000 + a}${1000 + b}${1000 + c}" }
+
+/// One line of `code`, taken apart. `into` is where the answer goes, or -1.
+struct Line { op: str, regs: Vec<u32> = [], value: i64 = 0, text: str = "", class: str = "", name: str = "", gives: str = "", takes: Vec<str> = [], into: i64 = -1 }
+
+fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == 32 || c == 58 || c == 46 || c == 44 || c == 40 || c == 41 {
+            if now.len() > 0 { out.push(std.mem.take(mut now)) }
+        } else {
+            now.push_byte(c)
+        }
+    }
+    if now.len() > 0 { out.push(now) }
+    out
+}
+
+fn whole(s: str) -> i64 { std.text.parse_i64(s) catch { _ => 0 } }
+
+fn Method.places(m: Method) -> u32 { m.takes.fold(if m.still { 0u32 } else { 1u32 }) { n, t => n + if t == "J" { 2u32 } else { 1u32 } } }
+
+/// The number of `v3` or `p1`, or -1 for any other word.
+fn register(m: Method, w: str) -> i64 {
+    if w.len() < 2 || w.byte(1) < 48 || w.byte(1) > 57 { return -1 }
+    let n = whole(w.replace("v", "").replace("p", ""))
+    if w.starts_with("v") {
+        assert n < m.room.to_i64()
+        return n
+    }
+    if w.starts_with("p") { m.room.to_i64() + n } else { -1 }
+}
+
+fn read(m: Method) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for raw in m.code.lines() {
+        let line = raw.trim()
+        if line.len() == 0 { continue }
+        let w = words(line)
+        let l = Line { op: w[0].clone() }
+        let at: u64 = 1
+        while at < w.len() && register(m, w[at]) >= 0 {
+            l.regs.push(register(m, w[at]).to_u32())
+            at += 1
+        }
+        if l.op == "text" {
+            // All that follows the register, with its spaces and points.
+            l.text = line.replace("text ${w[1]} ", "")
+        } else if is_call(l.op) {
+            l.class = full(w[at])
+            l.name = w[at + 1].clone()
+            let end = w.len()
+            if w[end - 2] == "to" {
+                l.into = register(m, w[end - 1])
+                end -= 2
+            }
+            for i in at + 2..end - 1 { l.takes.push(full(w[i])) }
+            l.gives = full(w[end - 1])
+        } else if l.op.contains("-") || l.op == "take" || l.op == "keep" {
+            l.class = full(w[at])
+            l.name = w[at + 1].clone()
+            l.gives = full(w[at + 2])
+        } else if l.op == "new" || l.op == "cast" || l.op == "array" {
+            l.class = full(w[at])
+        } else if at < w.len() {
+            l.text = w[at].clone()
+            l.value = whole(w[at])
+        }
+        out.push(move l)
+    }
+    out
+}
+
+fn is_call(op: str) -> bool { op == "virtual" || op == "super" || op == "direct" || op == "static" || op == "interface" }
+
+fn Line.as_method(l: Line) -> Method { Method { name: l.name.clone(), gives: l.gives.clone(), takes: l.takes.clone() } }
+
+/// What a method gives and takes, as a text that sorts the way the format wants it.
+fn proto_key(types: Vec<str>, m: Method) -> str {
+    let out = "${1000 + place(types, m.gives)}"
+    for t in m.takes { out.push("${1000 + place(types, t)}") }
+    out
+}
+
+/// Everything has its number, in the order of its letters.
+struct Names { strings: Vec<str> = [], types: Vec<str> = [], protos: Vec<str> = [], fields: Vec<str> = [], methods: Vec<str> = [] }
+
+fn Names.method(n: Names, class: str, m: Method) -> str { key(place(n.types, class), place(n.strings, m.name), place(n.protos, proto_key(n.types, m))) }
+
+fn Names.field(n: Names, class: str, name: str, kind: str) -> str { key(place(n.types, class), place(n.strings, name), place(n.types, kind)) }
+
+fn Names.know(mut n: Names, m: Method) {
+    add(mut n.strings, m.name)
+    add(mut n.strings, short(m))
+    add(mut n.types, m.gives)
+    for t in m.takes { add(mut n.types, t) }
+}
+
+fn collect(list: Vec<Class>) -> Names {
+    let n = Names {}
+    for c in list {
+        for t in [c.name.clone(), c.above.clone(), c.promise.clone()] { if t.len() > 0 { add(mut n.types, t) } }
+        for fields in [c.still.clone(), c.own.clone()] { for f in fields {
+            add(mut n.strings, f.name)
+            add(mut n.types, f.kind)
+        } }
+        for m in c.methods {
+            n.know(m)
+            for l in read(m) {
+                if l.class.len() > 0 { add(mut n.types, l.class) }
+                if l.op == "text" { add(mut n.strings, l.text) } else if is_call(l.op) { n.know(l.as_method()) } else if l.name.len() > 0 {
+                    add(mut n.strings, l.name)
+                    add(mut n.types, l.gives)
+                }
+            }
+        }
+    }
+    add(mut n.types, "J")
+    n.types.sort()
+    for t in n.types.clone() { add(mut n.strings, t) }
+    n.strings.sort()
+    for c in list {
+        for m in c.methods {
+            add(mut n.protos, proto_key(n.types, m))
+            for l in read(m) { if is_call(l.op) { add(mut n.protos, proto_key(n.types, l.as_method())) } }
+        }
+    }
+    n.protos.sort()
+    for c in list {
+        for fields in [c.still.clone(), c.own.clone()] { for f in fields { let k = n.field(c.name, f.name, f.kind); add(mut n.fields, k) } }
+        for m in c.methods {
+            let mine = n.method(c.name, m)
+            add(mut n.methods, mine)
+            for l in read(m) {
+                if is_call(l.op) {
+                    let k = n.method(l.class, l.as_method())
+                    add(mut n.methods, k)
+                } else if l.name.len() > 0 {
+                    let k = n.field(l.class, l.name, l.gives)
+                    add(mut n.fields, k)
+                }
+            }
+        }
+    }
+    n.fields.sort()
+    n.methods.sort()
+    n
+}
+
+/// The steps of a method in the numbers of Android's machine, 16 bits each.
+fn assemble(n: Names, m: Method) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let labels: Vec<(str, u32)> = []
+    // Jumps whose way is not known yet: where they begin, where the way is written, and the label.
+    let jumps: Vec<(u64, u64, str)> = []
+    for l in read(m) {
+        let a = if l.regs.len() > 0 { l.regs[0] << 8 } else { 0 }
+        let low = (l.value & 0xFFFF).to_u32()
+        let high = (l.value >> 16 & 0xFFFF).to_u32()
+        if is_call(l.op) {
+            let op: u32 = match l.op {
+                "virtual" => 0x6E
+                "super" => 0x6F
+                "direct" => 0x70
+                "static" => 0x71
+                _ => 0x72
+            }
+            let r = l.regs.clone()
+            let count = r.len().to_u32()
+            assert count == l.as_method().places() - (if l.op == "static" { 1u32 } else { 0u32 })
+            while r.len() < 5 { r.push(0) }
+            for one in r { assert one < 16 }
+            out.push(op | r[4] << 8 | count << 12)
+            out.push(place(n.methods, n.method(l.class, l.as_method())))
+            out.push(r[0] | r[1] << 4 | r[2] << 8 | r[3] << 12)
+            if l.into >= 0 { out.push((if l.gives == "J" { 0x0Bu32 } else if l.gives.len() > 1 { 0x0Cu32 } else { 0x0Au32 }) | l.into.to_u32() << 8) }
+        } else if l.op == "text" {
+            out.push(0x1A | a)
+            out.push(place(n.strings, l.text))
+        } else if l.op == "int" {
+            if l.value >= -8 && l.value < 8 {
+                out.push(0x12 | a | (low & 15) << 12)
+            } else {
+                out.push(0x14 | a)
+                out.push(low)
+                out.push(high)
+            }
+        } else if l.op == "long" {
+            // It takes two places.
+            assert l.regs[0] + 1 < m.room
+            out.push(0x17 | a)
+            out.push(low)
+            out.push(high)
+        } else if l.op == "new" || l.op == "cast" {
+            out.push((if l.op == "new" { 0x22u32 } else { 0x1Fu32 }) | a)
+            out.push(place(n.types, l.class))
+        } else if l.op == "array" {
+            // A new list for so many objects: where it goes, and how many.
+            assert l.regs[0] < 16 && l.regs[1] < 16
+            out.push(0x23 | a | l.regs[1] << 12)
+            out.push(place(n.types, l.class))
+        } else if l.op == "into" {
+            // An object, the list, and its place in there.
+            out.push(0x4D | a)
+            out.push(l.regs[1] | l.regs[2] << 8)
+        } else if l.op == "take" || l.op == "keep" {
+            // A field that holds an object: `take` reads it, `keep` writes it.
+            assert l.regs[0] < 16 && l.regs[1] < 16
+            out.push((if l.op == "take" { 0x54u32 } else { 0x5Bu32 }) | a | l.regs[1] << 12)
+            out.push(place(n.fields, n.field(l.class, l.name, l.gives)))
+        } else if l.op == "static-take" || l.op == "static-keep" {
+            out.push((if l.op == "static-take" { 0x62u32 } else { 0x69u32 }) | a)
+            out.push(place(n.fields, n.field(l.class, l.name, l.gives)))
+        } else if l.op == "static-get" || l.op == "static-put" {
+            out.push((if l.op == "static-get" { 0x62u32 } else { 0x69u32 }) | a)
+            out.push(place(n.fields, n.field(l.class, l.name, l.gives)))
+        } else if l.op == "field-get" || l.op == "field-put" {
+            out.push((if l.op == "field-get" { 0x52u32 } else { 0x59u32 }) | a | l.regs[1] << 12)
+            out.push(place(n.fields, n.field(l.class, l.name, l.gives)))
+        } else if l.op == "or" || l.op == "plus_small" {
+            out.push((if l.op == "or" { 0xDEu32 } else { 0xD8u32 }) | a)
+            out.push(l.regs[1] | (low & 255) << 8)
+        } else if l.op == "plus" || l.op == "less" || l.op == "compare" {
+            out.push((if l.op == "plus" { 0x9Bu32 } else if l.op == "less" { 0x9Cu32 } else { 0x31u32 }) | a)
+            out.push(l.regs[1] | l.regs[2] << 8)
+        } else if l.op == "label" {
+            labels.push((l.text.clone(), out.len().to_u32()))
+        } else if l.op == "return" {
+            out.push(if l.regs.is_empty() { 0x0E } else { (if m.gives == "J" { 0x10u32 } else if m.gives.len() > 1 { 0x11u32 } else { 0x0Fu32 }) | a })
+        } else {
+            let op: u32 = match l.op {
+                "is_zero" => 0x38
+                "some" => 0x39
+                "under_zero" => 0x3A
+                "over_zero" => 0x3C
+                _ => 0
+            }
+            assert op != 0
+            jumps.push((out.len(), out.len() + 1, l.text.clone()))
+            out.push(op | a)
+            out.push(0)
+        }
+    }
+    for j in jumps {
+        let found = false
+        for l in labels {
+            if l.0 != j.2 { continue }
+            found = true
+            out[j.1] = (l.1.to_i64() - j.0.to_i64() & 0xFFFF).to_u32()
+        }
+        assert found
+    }
+    out
+}
+
+/// The most that one call hands over.
+fn handed(m: Method) -> u32 {
+    let most: u32 = 0
+    for l in read(m) { if is_call(l.op) { most = std.num.max(most, l.regs.len().to_u32()) } }
+    most
+}
+
+fn write(list: Vec<Class>) -> Vec<u8> {
+    let n = collect(list)
+    let strings = n.strings.clone()
+    let types = n.types.clone()
+    let protos = n.protos.clone()
+    // Every method that is named anywhere, for the lists of what they take.
+    let all: Vec<Method> = []
+    for c in list {
+        for m in c.methods {
+            all.push(m.clone())
+            for l in read(m) { if is_call(l.op) { all.push(l.as_method()) } }
+        }
+    }
+
+    let d = Dex {}
+    for c in [100u32, 101, 120, 10, 48, 51, 53, 0] { d.b.push(c.to_u8()) }
+    while d.b.len() < 0x70 { d.b.push(0) }
+    let string_ids = d.at()
+    for _ in strings { d.word(0) }
+    let type_ids = d.at()
+    for t in types { d.word(place(strings, t)) }
+    let proto_ids = d.at()
+    for _ in protos { for _ in 0..3 { d.word(0) } }
+    // The class, the type, the name; for a method the class, its proto, the name.
+    let field_ids = d.at()
+    for f in n.fields { d.known(f) }
+    let method_ids = d.at()
+    for m in n.methods { d.known(m) }
+    let class_ids = d.at()
+    for _ in list { for _ in 0..8 { d.word(0) } }
+    let data = d.at()
+
+    // What methods take, and what classes promise.
+    let lists = d.at()
+    let list_count: u32 = 0
+    let done: Vec<str> = []
+    for m in all {
+        let p = place(protos, proto_key(types, m))
+        d.set(proto_ids + p * 12, place(strings, short(m)))
+        d.set(proto_ids + p * 12 + 4, place(types, m.gives))
+        let k = list_key(m)
+        if m.takes.len() == 0 || place_in(done, k) { continue }
+        done.push(k.clone())
+        d.even()
+        // Every method that takes the same shares the list.
+        for m2 in all { if list_key(m2) == k { d.set(proto_ids + place(protos, proto_key(types, m2)) * 12 + 8, d.at()) } }
+        d.word(m.takes.len().to_u32())
+        for t in m.takes { d.half(place(types, t)) }
+        list_count += 1
+    }
+    for i in 0..list.len() {
+        let at = class_ids + i.to_u32() * 32
+        d.set(at, place(types, list[i].name))
+        // Public and final.
+        d.set(at + 4, 0x11)
+        d.set(at + 8, place(types, list[i].above))
+        d.set(at + 16, 0xFFFF_FFFF)
+        if list[i].promise.len() == 0 { continue }
+        d.even()
+        d.set(at + 12, d.at())
+        d.word(1)
+        d.half(place(types, list[i].promise))
+        list_count += 1
+    }
+
+    // The bodies that are not Blood, each with the name of its method.
+    d.even()
+    let codes = d.at()
+    let bodies_of: Vec<(str, u32)> = []
+    for c in list {
+        for m in c.methods {
+            if m.code.len() == 0 { continue }
+            d.even()
+            bodies_of.push((n.method(c.name, m), d.at()))
+            let steps = assemble(n, m)
+            for v in [m.room + m.places(), m.places(), handed(m), 0] { d.half(v) }
+            d.word(0)
+            d.word(steps.len().to_u32())
+            for v in steps { d.half(v) }
+        }
+    }
+
+    let texts = d.at()
+    for i in 0..strings.len() {
+        d.set(string_ids + i.to_u32() * 4, d.at())
+        d.small(strings[i].len().to_u32())
+        for k in 0..strings[i].len() { d.b.push(strings[i].byte(k)) }
+        d.b.push(0)
+    }
+    let bodies = d.at()
+    for i in 0..list.len() {
+        d.set(class_ids + i.to_u32() * 32 + 24, d.at())
+        let c = list[i]
+        // Constructors and static methods come first, on their own.
+        let straight = c.methods.fold(0u32) { k, m => if m.is_straight() { k + 1 } else { k } }
+        for v in [c.still.len().to_u32(), c.own.len().to_u32(), straight, c.methods.len().to_u32() - straight] { d.small(v) }
+        d.fields_of(n, c.name, c.still, 9)
+        d.fields_of(n, c.name, c.own, 1)
+        for first in [true, false] {
+            // In the order of their numbers, each as its distance from the one before.
+            let last: u32 = 0
+            let order: Vec<u32> = []
+            for m in c.methods { if m.is_straight() == first { order.push(place(n.methods, n.method(c.name, m))) } }
+            order.sort()
+            for number in order {
+                for m in c.methods {
+                    let me = n.method(c.name, m)
+                    if place(n.methods, me) != number { continue }
+                    d.small(number - last)
+                    last = number
+                    // Public; with "constructor", with "static", or with "native".
+                    d.small(if m.name == "<init>" { 0x10001 } else if m.code.len() == 0 { 0x101 } else if m.still { 9 } else { 1 })
+                    let at: u32 = 0
+                    for b in bodies_of { if b.0 == me { at = b.1 } }
+                    d.small(at)
+                }
+            }
+        }
+    }
+    d.even()
+    let map = d.at()
+    let count = list.len().to_u32()
+    let parts: [(u32, u32, u32); 12] = [
+        (0, 1, 0), (1, strings.len().to_u32(), string_ids), (2, types.len().to_u32(), type_ids), (3, protos.len().to_u32(), proto_ids)
+        (4, n.fields.len().to_u32(), field_ids), (5, n.methods.len().to_u32(), method_ids), (6, count, class_ids), (0x1001, list_count, lists)
+        (0x2001, bodies_of.len().to_u32(), codes), (0x2002, strings.len().to_u32(), texts), (0x2000, count, bodies), (0x1000, 1, map)
+    ]
+    d.word(12)
+    for p in parts {
+        d.half(p.0)
+        d.half(0)
+        d.word(p.1)
+        d.word(p.2)
+    }
+    let end = d.at()
+    let head: [u32; 6] = [end, 0x70, 0x1234_5678, 0, 0, map]
+    for i in 0u32..6u32 { d.set(32 + i * 4, head[i.to_u64()]) }
+    for i in 0u32..6u32 {
+        let p = parts[(i + 1).to_u64()]
+        d.set(56 + i * 8, p.1)
+        d.set(60 + i * 8, p.2)
+    }
+    d.set(104, end - data)
+    d.set(108, data)
+    // SHA-1 over all that follows it, then Adler-32 over all that follows that.
+    let sign = std.crypto.sha1(d.b[32..])
+    for i in 0u64..20u64 { d.b[12 + i] = sign[i] }
+    let a: u32 = 1
+    let b: u32 = 0
+    for i in 12..d.b.len() {
+        a = (a + d.b[i].to_u32()) % 65521
+        b = (b + a) % 65521
+    }
+    d.set(8, b << 16 | a)
+    d.b
+}
+
+fn Method.is_straight(m: Method) -> bool { m.still || m.name == "<init>" }
+
+fn Dex.fields_of(mut d: Dex, n: Names, class: str, fields: Vec<Field>, kind: u32) {
+    let order: Vec<u32> = []
+    for f in fields { order.push(place(n.fields, n.field(class, f.name, f.kind))) }
+    order.sort()
+    let last: u32 = 0
+    for number in order {
+        d.small(number - last)
+        d.small(kind)
+        last = number
+    }
+}
+
+/// A field or a method from its key.
+fn Dex.known(mut d: Dex, k: str) {
+    let v: Vec<u32> = [0, 0, 0]
+    for i in 0..k.len() { v[i / 4] = v[i / 4] * 10 + (k.byte(i) - 48).to_u32() }
+    d.half(v[0] - 1000)
+    d.half(v[2] - 1000)
+    d.word(v[1] - 1000)
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let to = std.os.args()
+    std.sys.Fs.write(to[0], write(all()))?
+}

@@ -25,7 +25,7 @@ if [ "$kind" = android ]; then
   more=(); if [ -d "$game/assets" ]; then more+=(-A "$game/assets"); fi
   "$tools/aapt2" link --proto-format res.zip ${more[@]+"${more[@]}"} -I "$platform/android.jar" --manifest AndroidManifest.xml -o proto.zip
   rm -rf base base.zip "$short.aab"; mkdir -p base/manifest
-  (cd base && unzip -q ../proto.zip && mv AndroidManifest.xml manifest/ && cp -R ../apk/lib . && zip -qr ../base.zip .)
+  (cd base && unzip -q ../proto.zip && mv AndroidManifest.xml manifest/ && cp -R ../apk/lib . && { [ ! -f ../apk/classes.dex ] || { mkdir dex && cp ../apk/classes.dex dex/; }; } && zip -qr ../base.zip .)
   # Libraries stay unpacked, as in the .apk, and lie at pages of 16 KB.
   echo '{"optimizations":{"uncompressNativeLibraries":{"enabled":true,"alignment":"PAGE_ALIGNMENT_16K"}}}' > bundle.json
   java -jar "$BUNDLETOOL" build-bundle --modules=base.zip --config=bundle.json --output="$short.aab"

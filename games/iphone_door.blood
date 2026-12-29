@@ -12,6 +12,8 @@ pub fn iphone_begin(argc: i32, argv: u64, play: u64) -> i32 needs { Os, std.Unsa
     phone_put(box, move b)
     iphone_remember(box)
     let app = OsIphone.new_class(OsIphone.class(c"UIResponder"), c"BoneGameApp", 0)
+    iphone_method(app, c"application:didFinishLaunchingWithOptions:", OsIphone.on_started().raw(), c"B@:@@")
+    iphone_method(app, c"userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", OsIphone.on_tapped().raw(), c"v@:@@@?")
     OsIphone.end_class(app)
     let scene = OsIphone.new_class(OsIphone.class(c"UIResponder"), c"BoneGameScene", 0)
     for name in [c"UISceneDelegate", c"UIWindowSceneDelegate"] {

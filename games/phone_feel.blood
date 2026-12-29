@@ -15,7 +15,7 @@ namespace games
 pub enum Buzz { Tick, Soft, Firm, Hard, Good, Bad }
 
 /// What the phone was asked, and when.
-struct PhoneFeel { sensor: u64 = 0, queue: u64 = 0, on: bool = false, none: bool = false, x: f32 = 0.0, y: f32 = 0.0, turn: u32 = 0, turn_at: f64 = -10.0, saves: bool = false, saves_at: f64 = -10.0 }
+struct PhoneFeel { sensor: u64 = 0, queue: u64 = 0, on: bool = false, none: bool = false, x: f32 = 0.0, y: f32 = 0.0, turn: u32 = 0, turn_at: f64 = -10.0, saves: bool = false, saves_at: f64 = -10.0, asked: bool = false, tap_at: f64 = -10.0 }
 
 pub fn Game.buzz(mut g: Game, how: Buzz = .Soft) needs { Os, std.Unsafe } {
     if !PHONE_APP || g.os.away { return }

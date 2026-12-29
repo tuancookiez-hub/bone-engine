@@ -56,6 +56,7 @@ The same game code runs on Windows, Mac, Linux, Android and the iPhone. Android 
 | `g.limit = 60`, `g.steady(60)`, `g.saves_power()` | No more pictures than that; 3D with fewer dots when the phone is too slow; whether the player saves the battery |
 | `games.Loading` | Pictures, models and sounds loaded beside the game, with a page that shows how far it is: `games/loading.blood` |
 | `games.TextField`, `games.clip_read()` | The keyboard on the screen comes by itself while a field is typed into, and the clipboard is the phone's. The keyboard covers the lower half |
+| `g.remind("id", "title", "text", secs)`, `g.remind_daily`, `g.reminded()` | Reminders when the game is closed: `games/phone_remind.blood`. Android needs `"reminders": true` in app.json |
 | `g.share("...")`, `g.open_link("...")` | The phone's own page for sending words, and its browser |
 | `games.on_phone()`, `games.system()` | Whether this is a phone, and which system: `.Windows`, `.Mac`, `.Linux`, `.Android`, `.Iphone` |
 | `g.looks(.Full)` | Everything that a PC shows. A phone begins with `.Phone`: no shade in corners, two steps of the sun's shadow instead of four. `.Least` is for old ones. See `games/phone_looks.blood` |

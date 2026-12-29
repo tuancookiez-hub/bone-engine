@@ -7,7 +7,7 @@ pub fn main() -> u8 {
     0u8
 }
 
-struct Wishes { loud: f32 = 0.7, slow: bool = false, full: bool = false, language: u64 = 0, shapes: bool = true }
+struct Wishes { loud: f32 = 0.7, slow: bool = false, full: bool = false, language: u64 = 0, shapes: bool = true, remind: bool = false }
 
 pub fn play() needs { games.Machine } {
     let g = games.Game.start("Basics")
@@ -113,6 +113,7 @@ pub fn play() needs { games.Machine } {
             let _ = menu.slider("Music", mut wish.loud)
             let _ = menu.tick("Slow motion", mut wish.slow)
             if menu.tick("Full screen", mut wish.full) { g.full_screen(wish.full) }
+            if games.on_phone() && menu.tick("Remind me in an hour", mut wish.remind) { if wish.remind { g.remind("back", "Harbour", "Your ships are back", 3600.0) } else { g.forget_reminder("back") } }
             let _ = menu.choice("Language", ["English", "Deutsch", "Español"], mut wish.language)
             menu.words("Jump: ${g.actions.name_of("jump")}")
             menu.row()

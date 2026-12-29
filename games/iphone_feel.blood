@@ -16,6 +16,8 @@ pub fn iphone_on_wish(this: u64, word: u64, words: u64) {
         if all.len() == 0 { return }
         let rest = all[1..all.len()].clone()
         if all.starts_with("b") { iphone_knock(rest) }
+        if all.starts_with("r") { iphone_remind(rest) }
+        if all.starts_with("f") { iphone_forget(rest) }
         if all.starts_with("k") { let _ = if rest == "1" { OsIphone.typing_on(view) } else { OsIphone.typing_off(view) } }
         if all.starts_with("o") {
             let link = OsIphone.link(OsIphone.class(c"NSURL"), iphone_text(rest))
