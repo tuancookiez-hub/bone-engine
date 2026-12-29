@@ -126,7 +126,7 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
     for i in 0..runs.len() {
         let run = runs[i]
         let end = std.num.min(if i + 1 < runs.len() { runs[i + 1].first } else { count }, count)
-        if run.first >= end { continue }
+        if run.first >= end && run.kept == 0u32 { continue }
         let shapes = run.sheet == SHAPE_SHEET
         if !shapes && (run.sheet.to_u64() >= p.sheets.len() || p.sheets[run.sheet.to_u64()].image == 0) { continue }
         let look = views[run.view.to_u64()]
@@ -147,6 +147,17 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
             let _ = Card.c8(v.bind_set, t.orders, 0, p.layout, 0, 1, set, 0, 0)
             sheet = run.sheet
         }
+        if run.kept != 0u32 && run.kept.to_u64() <= p.kept.len() {
+            // Out of a room of its own: `games/tiles_kept.blood`.
+            let k = p.kept[(run.kept - 1u32).to_u64()]
+            put_long(set, k.buffer)
+            let _ = Card.c5(v.bind_corners, t.orders, 0, 1, set, from)
+            let _ = Card.c5(v.draw, t.orders, 4, k.count.to_u64(), 0, 0)
+            put_long(set, t.pictures.buffer)
+            let _ = Card.c5(v.bind_corners, t.orders, 0, 1, set, from)
+            p.draws += 1
+        }
+        if run.first >= end { continue }
         let _ = Card.c5(v.draw, t.orders, 4, end - run.first, 0, run.first)
         p.draws += 1
     }

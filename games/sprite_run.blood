@@ -3,7 +3,7 @@ namespace games
 
 /// Pictures from number `first` on belong to this sheet and are seen this way, until the next of these.
 @derive(Copy)
-struct Run { first: u64, sheet: u32, view: u32 }
+struct Run { first: u64, sheet: u32, view: u32, kept: u32 = 0 }
 
 /// Everything pushed into `pictures` from now on belongs to this sheet, until another is named or the next picture of the window begins.
 /// Costs nothing when it is the same one.
@@ -29,6 +29,7 @@ pub fn Game.look_page(mut g: Game) {
 /// Nothing drawn yet, the first sheet, and the page itself. `Game.next` does this.
 pub fn Game.clear(mut g: Game) {
     g.pictures.clear()
+    g.painter.kept.clear()
     g.runs.clear()
     g.runs.push(Run { first: 0, sheet: 0u32, view: 0u32 })
     g.views.clear()
@@ -71,7 +72,7 @@ priv fn run_change(mut runs: Vec<Run>, first: u64, sheet: u32, view: u32) {
     let last = runs.len() - 1
     if runs[last].sheet == sheet && runs[last].view == view { return }
     // Nothing was drawn since the last change: it was for nothing, and what came before may go on.
-    if runs[last].first == first {
+    if runs[last].first == first && runs[last].kept == 0u32 {
         if last > 0 && runs[last - 1].sheet == sheet && runs[last - 1].view == view { runs.truncate(last); return }
         runs[last] = Run { first, sheet, view }
         return

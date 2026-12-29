@@ -54,6 +54,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [tiles](tiles.md): Maps of tiles, of any size
 - [tiles_edge](tiles_edge.md): Tiles that choose their own edges
 - [tiles_file](tiles_file.md): Maps made with the editors Tiled (`.tmj` or `.json`) and LDtk (`.ldtk`)
+- [tiles_kept](tiles_kept.md): Large maps of tiles that stay on the card, in pieces of 64 by 64
 
 ## 3D
 
@@ -76,6 +77,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [sheet_surface](sheet_surface.md): Surfaces
 - [sky](sky.md): The sky, worked out from where the sun stands
 - [solid](solid.md): Solid things in 3D, with a sky, a sun, shadows and lamps
+- [solid_hide](solid_hide.md): Leaves out what stands behind walls
 - [solid_line](solid_line.md): Lines and boxes in 3D, to see what the rules see
 - [solid_ray](solid_ray.md): From a place on the page to a ray into the world, and back
 - [space](space.md): Places, turns and the camera in 3D
@@ -165,6 +167,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [net](net.md): Playing together over a network
 - [net_line](net_line.md): The line to one other computer
 - [net_pack](net_pack.md): Messages between computers
+- [net_seal](net_seal.md): A line that nobody else can read or change, for players who share a word
 - [net_shared](net_shared.md): Values that are the same on all computers
 - [net_smooth](net_smooth.md): What moves smoothly although news of it comes only now and then, and one's own moves before the host has answered
 
@@ -219,12 +222,14 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [iphone_feel](iphone_feel.md): The iPhone's part of `phone_feel.blood`
 - [lamps_more](lamps_more.md): Lamps with a size, lamps that throw a picture, fog with a shape, bounced light, glass that bends, and skies with real brightness
 - [live](live.md): Changing the rules while the game runs
+- [microphone](microphone.md): Listening, for games that are played by voice or that let players talk
 - [os](os.md): Everything that the engine asks the system for goes through the few functions of this file
 - [puppet](puppet.md): Figures with bones in 2D, made of pieces
 - [shaders](shaders.md)
 - [shaders_metal](shaders_metal.md)
 - [speak](speak.md): The system's own voice reads something out
 - [still](still.md): Things that never move
+- [video](video.md): Films inside a game
 - [vulkan](vulkan.md): The graphics card, spoken to directly through Vulkan
 - [web](web.md): Fetching something from the web, beside the game
 - [web_door](web_door.md): The browser

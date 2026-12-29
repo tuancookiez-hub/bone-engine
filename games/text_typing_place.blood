@@ -1,0 +1,29 @@
+/// Chinese, Japanese and Korean typing on Windows: the system's own window for choosing signs comes up beside the cursor of the field. What was chosen arrives as usual letters.
+namespace games
+
+priv fn typing_place(mut g: Game, x: f32, y: f32, h: f32) needs { Os, std.Unsafe } { match std.os.target() { .Windows => windows_typing_place(mut g, x, y, h), _ => {} } }
+priv fn windows_typing_place(mut g: Game, x: f32, y: f32, h: f32) needs { OsWindows, std.Unsafe } {
+    let (w, all_h) = run_screen(g)
+    let k = page_zoom(g.fit, w, all_h, g.wide, g.high)
+    let (px, py) = ((x * k + (w - g.wide * k) / 2.0f32).to_i32(), ((y + h) * k + (all_h - g.high * k) / 2.0f32).to_i32())
+    if g.kit.typing_x == px && g.kit.typing_y == py || g.os.window == 0 { return }
+    g.kit.typing_x = px
+    g.kit.typing_y = py
+    let l = OsWindows.pad_library(c"imm32.dll")
+    if l == 0 { return }
+    let place = OsWindows.desk(1, 64)
+    let it = OsWindows.web(OsWindows.pad_find_in(l, c"ImmGetContext"), g.os.window, 0, 0, 0, 0, 0, 0)
+    if it != 0 {
+        // 2: at a point. The list of signs stands under it.
+        put(place, 2u32)
+        put(place + 4, px.cast_unsigned())
+        put(place + 8, py.cast_unsigned())
+        let _ = OsWindows.web(OsWindows.pad_find_in(l, c"ImmSetCompositionWindow"), it, place, 0, 0, 0, 0, 0)
+        put(place + 32, 0u32)
+        put(place + 36, 64u32)
+        put(place + 40, px.cast_unsigned())
+        put(place + 44, py.cast_unsigned())
+        let _ = OsWindows.web(OsWindows.pad_find_in(l, c"ImmReleaseContext"), g.os.window, it, 0, 0, 0, 0, 0)
+    }
+    OsWindows.desk_free(place)
+}

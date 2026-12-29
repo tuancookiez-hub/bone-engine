@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 82 partly, 29 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 88 partly, 23 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -18,7 +18,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Free polygons, arcs, lines with pictures on them | 🟡 | ✅ | ✅ | · | Lines with pictures on them missing | C3 |
 |  | Camera that follows, zooms, turns, shakes | ✅ | ✅ | ✅ | · |  |  |
 |  | Tile maps: draw, mirror, only what is seen | ✅ | ✅ | ✅ | ✅ |  |  |
-|  | Large tile maps kept on the card in pieces | ❌ | · | ✅ | · |  | A17 |
+|  | Large tile maps kept on the card in pieces | 🟡 | · | ✅ | · | In pieces, on Windows, Linux and Android; not looked at | A17 |
 |  | Tiles that choose their own edges; Tiled, LDtk and Aseprite files | 🟡 | · | · | · | Edges, Tiled and Aseprite seen working; LDtk written, not tried | C5 |
 | ★ | Lights and shadows in 2D | ✅ | ✅ | · | · | No bumps on pictures yet | C1 |
 |  | Glow and your own shaders in 2D | 🟡 | ✅ | ✅ | · | Own shaders yes, glow no | C2 |
@@ -73,7 +73,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | | What | Bone | Godot | Bevy | Fyrox | Note | List |
 |---|---|---|---|---|---|---|---|
 |  | Leave out what is outside the view | ✅ | ✅ | ✅ | · |  |  |
-|  | Leave out what stands behind walls | ❌ | ✅ | ✅ | · |  | A6 |
+|  | Leave out what stands behind walls | 🟡 | ✅ | ✅ | · | Behind boxes that the game names; not tried; not found by itself | A6 |
 | ★ | Simpler models far away, made by the engine | ✅ | ✅ | 🟡 | · | Not for figures with bones | A5 |
 | ★ | Still things stay on the card | ✅ | · | ✅ | ✅ |  | A7 |
 |  | The card decides itself what to draw | ❌ | · | ✅ | · |  | A8 |
@@ -152,7 +152,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Sounds made in code | ✅ | ✅ | ✅ | 🟡 |  |  |
 |  | Random pitch and choice | 🟡 | ✅ | · | · | Built, not heard | H1 |
 |  | More effects: chorus, equaliser, compressor | 🟡 | ✅ | · | 🟡 | All three written, nobody has listened | H2 |
-|  | Surround, microphone, Opus | ❌ | 🟡 | · | · | Godot: surround and microphone | H3 |
+|  | Surround, microphone, Opus | 🟡 | 🟡 | · | · | Microphone on Windows, not tried; no surround, no Opus | H3 |
 |  | Above and below can be heard (HRTF) | 🟡 | · | · | ✅ | For headphones; written, nobody has listened | new |
 |  | MIDI keyboards; the system's voice reads text | 🟡 | ✅ | · | · | The voice on Windows, not tried; no MIDI | new |
 
@@ -196,7 +196,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Full screen, window size, icon, several windows, own pointer | 🟡 | ✅ | ✅ | · | Built, not tried; one window only | F3 |
 |  | Rumble | 🟡 | ✅ | ✅ | · | Pads on Windows, the phone itself; not tried | F4 |
 |  | Motion sensors | 🟡 | ✅ | · | · | Tilt on phones; compiled, not run | F4 |
-|  | Chinese, Japanese, Korean typing | ❌ | ✅ | ✅ | · |  | F5 |
+|  | Chinese, Japanese, Korean typing | 🟡 | ✅ | ✅ | · | The system's window beside the cursor, on Windows; not tried | F5 |
 |  | File dialogs, pens with pressure | 🟡 | ✅ | · | · | File dialogs on Windows, not tried; no pens | F6 |
 |  | See-through, borderless and always-on-top windows | 🟡 | ✅ | ✅ | · | Borderless and on top, built, not tried | new |
 |  | Files dropped into the window | 🟡 | · | ✅ | · | Built for Windows, not tried | new |
@@ -256,7 +256,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Host, join, sure and quick messages | ✅ | ✅ | · | · | Tried with two programs on one PC only |  |
 |  | Own moves shown before the host answers | ✅ | · | · | · |  |  |
 |  | Values that keep themselves equal on all computers | 🟡 | ✅ | · | · | Written, not tried | new |
-|  | Encrypted, finding games, through routers, WebSocket | ❌ | ✅ | · | · |  | I3 |
+|  | Encrypted, finding games, through routers, WebSocket | 🟡 | ✅ | · | · | Sealed with a shared word, and finding games in the same network; not tried; no routers, no WebSocket | I3 |
 |  | Fetching things from web pages (HTTP) | 🟡 | ✅ | 🟡 | · | Windows; tried with a server on the same PC | new |
 |  | Server without a window | 🟡 | ✅ | ✅ | · | Written, not tried | I4 |
 
@@ -274,7 +274,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Headsets (VR) | ❌ | ✅ | · | · |  | I7 |
 |  | Files packed into one, extra packs later | 🟡 | ✅ | · | · | Written, not tried | I5 |
 |  | Crash report, starting the card again | 🟡 | · | ✅ | · | Report written, not tried; the card is not started again | I6 |
-|  | Video files in a game | ❌ | ✅ | · | · |  | I8 |
+|  | Video files in a game | 🟡 | ✅ | · | · | .avi with JPEG pictures, its sound apart; not looked at | I8 |
 |  | Buying inside the app, adverts | 🟡 | ✅ | · | · | Buying: a kit for both stores, nothing bought yet. No adverts | I9 |
 
 ## Proof and help

@@ -1,0 +1,72 @@
+/// Listening, for games that are played by voice or that let players talk. Windows so far. Nothing is recorded before `start`, and nothing is kept or sent by the engine.
+///
+///     let mic = games.Microphone.new()
+///     if !mic.start() { ... }                                          // none there, or not allowed. Ask the player first, in the game
+///     while g.next() {
+///         let new = mic.take()                                         // what came since the last picture: 48,000 numbers a second
+///         if mic.loud > 0.1 { jump() }
+///     }
+///     mic.stop()
+///
+/// `games.Sound.of(numbers, 1)` makes a sound of them to play.
+namespace games
+
+pub struct Microphone { pub loud: f32 = 0.0, priv line: u64 = 0, priv room: u64 = 0, priv next: u64 = 0 }
+priv const MIC_PIECES: u64 = 16
+priv const MIC_PIECE: u64 = 960
+
+pub fn Microphone.new() -> Microphone { Microphone {} }
+pub fn Microphone.start(mut m: Microphone) -> bool needs { Os, std.Unsafe } { if m.line != 0 { return true }; match std.os.target() { .Windows => windows_mic(mut m), _ => false } }
+pub fn Microphone.take(mut m: Microphone) -> Vec<i16> needs { Os, std.Unsafe } { if m.line == 0 { return [] }; match std.os.target() { .Windows => windows_mic_take(mut m), _ => [] } }
+pub fn Microphone.stop(mut m: Microphone) needs { Os, std.Unsafe } { if m.line == 0 { return }; match std.os.target() { .Windows => windows_mic_stop(mut m), _ => {} } }
+
+priv fn mic_call(name: std.ffi.CStr, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u32 needs { OsWindows, std.Unsafe } {
+    let l = OsWindows.pad_library(c"winmm.dll")
+    if l == 0 { return 1u32 }
+    (OsWindows.web(OsWindows.pad_find_in(l, name), a, b, c, d, e, f, 0) & 0xffffffff).to_u32()
+}
+priv fn windows_mic(mut m: Microphone) -> bool needs { OsWindows, std.Unsafe } {
+    m.room = OsWindows.desk(1, 128 + MIC_PIECES * (64 + MIC_PIECE * 2))
+    // One side, 48,000 numbers of 16 bits a second.
+    put(m.room + 16, 0x10001u32)
+    put(m.room + 20, 48000u32)
+    put(m.room + 24, 96000u32)
+    put(m.room + 28, 0x100002u32)
+    put(m.room + 32, 0u32)
+    if mic_call(c"waveInOpen", m.room, 0xffffffff, m.room + 16, 0, 0, 0) != 0u32 { OsWindows.desk_free(m.room); m.room = 0; return false }
+    m.line = get_long(m.room)
+    m.next = 0
+    for i in 0..MIC_PIECES {
+        let at = m.room + 128 + i * 64
+        put_long(at, m.room + 128 + MIC_PIECES * 64 + i * MIC_PIECE * 2)
+        put(at + 8, (MIC_PIECE * 2).to_u32())
+        let _ = mic_call(c"waveInPrepareHeader", m.line, at, 48, 0, 0, 0)
+        let _ = mic_call(c"waveInAddBuffer", m.line, at, 48, 0, 0, 0)
+    }
+    if mic_call(c"waveInStart", m.line, 0, 0, 0, 0, 0) != 0u32 { windows_mic_stop(mut m); return false }
+    true
+}
+priv fn windows_mic_take(mut m: Microphone) -> Vec<i16> needs { OsWindows, std.Unsafe } {
+    let (out, most): (Vec<i16>, f32) = ([], 0.0)
+    for _ in 0..MIC_PIECES {
+        let at = m.room + 128 + m.next * 64
+        // 1: it is full.
+        if get(at + 24) & 1u32 == 0u32 { break }
+        let (from, n) = (get_long(at), (get(at + 12) / 2u32).to_u64())
+        for i in 0..std.num.min(n, MIC_PIECE) { let v = std.ffi.Ptr.from_raw<i16>(from + i * 2).read(); most = std.f32.max(most, v.to_f32().abs() / 32768.0f32); out.push(v) }
+        put(at + 24, get(at + 24) & 0xfffffffeu32)
+        let _ = mic_call(c"waveInAddBuffer", m.line, at, 48, 0, 0, 0)
+        m.next = (m.next + 1) % MIC_PIECES
+    }
+    if out.len() > 0 { m.loud = most }
+    out
+}
+priv fn windows_mic_stop(mut m: Microphone) needs { OsWindows, std.Unsafe } {
+    let _ = mic_call(c"waveInReset", m.line, 0, 0, 0, 0, 0)
+    for i in 0..MIC_PIECES { let _ = mic_call(c"waveInUnprepareHeader", m.line, m.room + 128 + i * 64, 48, 0, 0, 0) }
+    let _ = mic_call(c"waveInClose", m.line, 0, 0, 0, 0, 0)
+    OsWindows.desk_free(m.room)
+    m.line = 0
+    m.room = 0
+    m.loud = 0.0
+}

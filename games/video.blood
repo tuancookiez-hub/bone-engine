@@ -1,0 +1,72 @@
+/// Films inside a game: `.avi` files whose pictures are JPEG, as `games/film.blood` writes them. Any film becomes one with ffmpeg:
+///
+///     ffmpeg -i opening.mp4 -an -c:v mjpeg -q:v 4 -vf scale=1280:-2 -r 30 opening.avi
+///     ffmpeg -i opening.mp4 -vn opening.ogg
+///
+///     let film = g.video("opening.avi")                                // from assets
+///     let _ = g.play(sound)                                            // its sound is a sound file of its own; begin both together
+///     while g.next() {
+///         g.video_step(mut film)
+///         if film.cut is .Some(c) { g.draw(games.Sprite { cut: c, x: 640.0, y: 360.0, w: 1280.0, h: 720.0 }) }
+///         if film.over { ... }
+///     }
+///
+/// `film.cut` is on a sheet like any other, so a film can also be on a screen in 3D. Such files are large: about 5 MB for a second in 1280 by 720 at the finest, a tenth of that at `-q:v 10`.
+namespace games
+
+pub struct Video {
+    pub cut: Option<Cut> = .None
+    pub over: bool = false
+    pub again: bool = false
+    pub paused: bool = false
+    pub at: f64 = 0.0
+    /// Pictures a second.
+    pub rate: f64 = 30.0
+    priv file: Vec<u8> = []
+    priv parts: Vec<(u64, u64)> = []
+    priv shown: Option<u64> = .None
+}
+pub fn Video.seconds(v: Video) -> f64 { v.parts.len().to_f64() / v.rate }
+
+pub fn Game.video(mut g: Game, name: str) -> Video needs { Machine } {
+    let v = Video {}
+    let found = start_file(name)
+    let .Some(b) = found else { std.sys.Stdio.eprintln("$name: not found"); v.over = true; return v }
+    if !video_parts(mut v, b.view_of()) { std.sys.Stdio.eprintln("$name: no .avi film with JPEG pictures"); v.over = true; return v }
+    v.file = b
+    v
+}
+priv fn video_parts(mut v: Video, b: [u8]) -> bool {
+    if b.len() < 224 || !sound_word(b, 0, "RIFF") || !sound_word(b, 8, "AVI ") { return false }
+    let at: u64 = 12
+    while at + 12 <= b.len() {
+        let size = std.bytes.load_u32_le(b, at + 4).to_u64()
+        // Lists are gone into, everything else is passed by.
+        if sound_word(b, at, "LIST") { at += 12; continue }
+        if at + 8 + size > b.len() { break }
+        if sound_word(b, at, "strh") && size >= 32 && sound_word(b, at + 8, "vids") {
+            let (scale, rate) = (std.bytes.load_u32_le(b, at + 28), std.bytes.load_u32_le(b, at + 32))
+            if scale > 0u32 && rate > 0u32 { v.rate = std.f64.clamp(rate.to_f64() / scale.to_f64(), 1.0, 240.0) }
+        }
+        // "00dc" and "00db".
+        if size > 4 && b[at + 2] == 100u8 && (b[at + 3] == 99u8 || b[at + 3] == 98u8) && b[at + 8] == 0xffu8 && b[at + 9] == 0xd8u8 { v.parts.push((at + 8, at + 8 + size)) }
+        at += 8 + size + size % 2
+    }
+    v.parts.len() > 0
+}
+pub fn Video.restart(mut v: Video) { v.at = 0.0; v.over = v.parts.len() == 0; v.shown = .None }
+/// Goes on by the time of this picture. When the PC is too slow, pictures are left out, so that it stays with its sound.
+pub fn Game.video_step(mut g: Game, mut v: Video) needs { Card, std.Unsafe } {
+    if v.over || v.parts.len() == 0 { return }
+    let n = (v.at * v.rate).to_u64()
+    if !v.paused { v.at += g.step.to_f64() }
+    if n >= v.parts.len() { if v.again { v.at = 0.0 } else { v.over = true }; return }
+    if v.shown == .Some(n) { return }
+    v.shown = .Some(n)
+    let (from, to) = v.parts[n]
+    let made: Option<Image> = try Image.jpeg(v.file[from..to])
+    let .Some(image) = made else { return }
+    let fits = if v.cut is .Some(c) { c.sheet.w == image.w && c.sheet.h == image.h } else { false }
+    if fits { if v.cut is .Some(c) { g.painter.change_sheet(c.sheet, 0u32, 0u32, image.w, image.h, image.dots.view_of()) } }
+    else if v.cut is .None { v.cut = .Some(g.painter.add_image(image).whole()) }
+}

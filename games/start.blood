@@ -27,6 +27,9 @@ pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, 
 
 /// Everything beyond the pictures, made when it is first asked for.
 pub struct Kit {
+    /// `games/text_typing_place.blood`.
+    priv typing_x: i32 = 0
+    priv typing_y: i32 = 0
     /// `games/live.blood`.
     priv live_next: f64 = 0.0
     /// `games/film.blood`.

@@ -1,0 +1,66 @@
+/// Large maps of tiles that stay on the card, in pieces of 64 by 64. Only pieces that are seen are drawn, each in one go, and only a changed one is written anew.
+///
+///     let kept = games.KeptTiles.new()
+///     g.look(cam)
+///     g.show_tiles_kept(mut kept, map, cuts.view_of())                 // in place of draw_tiles
+///     map.set(4, 7, 3u32); kept.changed(4, 7)                          // tell it of every change, or `kept.all_changed()`
+///
+/// All tiles must be on one sheet; otherwise, and on Mac, iPhone and in the browser, they are drawn as by `draw_tiles`. Worth it from some thousand tiles in sight on.
+namespace games
+
+@derive(Copy)
+priv struct KeptPiece { room: Room = Room {}, count: u32 = 0, stale: bool = true }
+/// One go of drawing out of a room of its own.
+@derive(Copy)
+struct KeptDraw { buffer: u64, count: u32 }
+pub struct KeptTiles { priv pieces: Vec<KeptPiece> = [], priv across: u64 = 0, priv cols: u64 = 0, priv rows: u64 = 0 }
+const KEPT: u64 = 64
+
+pub fn KeptTiles.new() -> KeptTiles { KeptTiles {} }
+pub fn KeptTiles.changed(mut k: KeptTiles, col: u64, row: u64) { if col < k.cols && row < k.rows { k.pieces[row / KEPT * k.across + col / KEPT].stale = true } }
+pub fn KeptTiles.all_changed(mut k: KeptTiles) { for i in 0..k.pieces.len() { k.pieces[i].stale = true } }
+/// Gives the memory back, a few pictures later.
+pub fn KeptTiles.end(mut k: KeptTiles, mut g: Game) { for p in k.pieces { if p.room.buffer != 0 { g.painter.solids.leaving.push((p.room, 4u32)) } }; k.pieces.clear(); k.cols = 0; k.rows = 0 }
+
+pub fn Game.show_tiles_kept(mut g: Game, mut k: KeptTiles, t: Tiles, cuts: [Cut]) needs { Card, std.Unsafe } {
+    let one = cuts.len() > 0
+    for c in cuts { if c.sheet.n != cuts[0].sheet.n { one = false } }
+    let plain = match std.os.target() { .MacOs => true, .Wasm => true, _ => false }
+    if !one || plain { g.draw_tiles(t, cuts); return }
+    if k.cols != t.cols || k.rows != t.rows {
+        k.end(mut g)
+        k.cols = t.cols
+        k.rows = t.rows
+        k.across = (t.cols + KEPT - 1) / KEPT
+        k.pieces = Vec.filled(k.across * ((t.rows + KEPT - 1) / KEPT), KeptPiece {})
+    }
+    let (left, right) = tiles_range(g.seen.left, g.seen.right, t.x, t.wide, t.cols)
+    let (top, bottom) = tiles_range(g.seen.top, g.seen.bottom, t.y, t.high, t.rows)
+    if left >= right || top >= bottom { return }
+    g.on(cuts[0].sheet)
+    for y in top / KEPT..(bottom - 1) / KEPT + 1 { for x in left / KEPT..(right - 1) / KEPT + 1 {
+        let i = y * k.across + x
+        if k.pieces[i].stale { let p = k.pieces[i]; k.pieces[i] = kept_make(mut g, p, t, cuts, x * KEPT, y * KEPT) }
+        let p = k.pieces[i]
+        if p.count == 0u32 { continue }
+        g.painter.kept.push(KeptDraw { buffer: p.room.buffer, count: p.count })
+        let last = g.runs[g.runs.len() - 1]
+        g.runs.push(Run { first: g.pictures.len(), sheet: last.sheet, view: last.view, kept: g.painter.kept.len().to_u32() })
+    } }
+}
+priv fn kept_make(mut g: Game, before: KeptPiece, t: Tiles, cuts: [Cut], col0: u64, row0: u64) -> KeptPiece needs { Card, std.Unsafe } {
+    let all: Vec<Picture> = []
+    for row in row0..std.num.min(row0 + KEPT, t.rows) { for col in col0..std.num.min(col0 + KEPT, t.cols) {
+        let cell = t.cells[row * t.cols + col]
+        let n = (cell & 0x1fffffffu32).to_u64()
+        if n == 0 || n > cuts.len() { continue }
+        let (c, x, y) = (cuts[n - 1], t.x + (col.to_f32() + 0.5f32) * t.wide, t.y + (row.to_f32() + 0.5f32) * t.high)
+        all.push(if cell == n.to_u32() { Picture { x, y, w: t.wide, h: t.high, turn: 0.0, tint: WHITE, from: c.from, to: c.to } } else { tiles_marked(c, cell, x, y, t.wide, t.high, WHITE) })
+    } }
+    // The card may still read the old one.
+    if before.room.buffer != 0 { g.painter.solids.leaving.push((before.room, 4u32)) }
+    if all.len() == 0 { return KeptPiece { stale: false } }
+    let room = card_room(mut g.painter, Room {}, all.len() * 32, 0x80u32)
+    let _ = Card.copy_pictures(room.at, all.view_of(), all.len() * 32)
+    KeptPiece { room, count: all.len().to_u32(), stale: false }
+}

@@ -36,6 +36,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     p.solids.seen.views.push(camera)
     shade_suns(mut p.solids.light_plan, mut p.solids.seen.views, s, now.way, all_x, all_y)
     shade_lamps(mut p.solids.light_plan, mut p.solids.seen.views, s, camera)
+    hide_all(mut p.solids.seen.hides, s.walls.view_of(), s.eye.place)
     let count = solid_look(mut p.solids.seen, p.solids.models.view_of(), s.things.view_of())
 
     let t = p.solids.turns[p.turn]

@@ -1,0 +1,164 @@
+/// A line that nobody else can read or change, for players who share a word. And finding games in the same network.
+///
+///     let key = games.net_key("the word of this group")                // takes a moment; do it once
+///     let net = games.Net.host(7777, games.NetHow { open: true, key })     // the others: Net.join(place, games.NetHow { key })
+///
+/// Without the same word nobody gets in. It hides what is said and notices any change on the way (ChaCha20-Poly1305, with keys of their own for each line). Whoever records a line can try out words at home,
+/// so take long ones, or `games.net_word()` for a random one to show to friends. It does not hide that somebody plays, nor stop a player who cheats.
+///
+///     let find = games.NetFind.new(1u32)                               // the number of the game, as in NetHow.game
+///     find.tell("Ann's game", 7777)                                    // the host, once; then `find.step(g.time)` in each picture
+///     find.look(g.time)                                                // whoever searches, in each picture
+///     for f in find.found { ... f.name, f.place }                      // f.place is for `Net.join`
+namespace games
+
+pub fn net_key(word: str) -> [u8; 32] {
+    let out = [0u8; 32]
+    let made: Option<Vec<u8>> = try std.crypto.pbkdf2_hmac_sha256(std.bytes.of_str(word), std.bytes.of_str("Bone Engine line 1"), 100000u32, 32)
+    if made is .Some(k) { for i in 0u64..32 { out[i] = k[i] } }
+    out
+}
+/// A random word of 16 letters that are not taken for each other. Empty when the system gives no random numbers.
+pub fn net_word() -> str needs { std.sys.Random } {
+    let dice = std.sys.Random.bytes(16) catch { _ => { return "" } }
+    let letters = "abcdefghjkmnpqrstuvwxyz234567899"
+    let b: Vec<u8> = []
+    for i in 0u64..16 { if i > 0 && i % 4 == 0 { b.push(45u8) }; b.push(letters.byte((dice[i] & 31u8).to_u64())) }
+    b.to_str() ?? ""
+}
+
+priv const NET_SEALED: u8 = 8
+/// In front: what it is, the token, a number that is never used twice. Behind: 16 bytes that prove it.
+priv const NET_SEAL_HEAD: u64 = 17
+/// Which numbers came already, so that a packet that was recorded does nothing a second time.
+@derive(Copy)
+priv struct NetSeen { newest: u64 = 0, bits: u64 = 0 }
+
+priv fn net_locked(n: Net) -> bool { for b in n.how.key { if b != 0u8 { return true } }; false }
+/// The key of one line, made of the word's key and what both sides said at the start.
+priv fn net_line_key(n: Net, asked: u64, token: u64) -> [u8; 32] {
+    let info: Vec<u8> = []
+    info.push_str("bone line")
+    info.push_u64_le(asked)
+    info.push_u64_le(token)
+    info.push_u32_le(n.how.game)
+    std.crypto.hmac_sha256(n.how.key, info.view_of())
+}
+priv fn net_nonce(host: bool, count: u64) -> [u8; 12] {
+    let out = [0u8; 12]
+    out[0] = if host { 1u8 } else { 2u8 }
+    for i in 0u64..8 { out[4 + i] = ((count >> (i * 8)) & 255).to_u8() }
+    out
+}
+/// The count goes on over all lines of a host, so no number is ever used twice with the same key.
+priv fn net_seal(mut n: Net, i: u64, plain: [u8]) -> Option<Vec<u8>> {
+    n.sealed += 1
+    let b: Vec<u8> = [NET_SEALED]
+    b.push_u64_le(n.peers[i].token)
+    b.push_u64_le(n.sealed)
+    let room: std.bytes.Bytes = std.bytes.Bytes.new()
+    let done = true
+    let head = b.clone()
+    try { std.crypto.chacha20_poly1305_seal(n.peers[i].key, net_nonce(n.state == .Hosting, n.sealed), head.view_of(), plain, mut room)? } catch { _ => { done = false } }
+    if !done { return .None }
+    b.push_bytes(room.view_of())
+    .Some(b)
+}
+priv fn net_unseal(mut n: Net, i: u64, b: [u8]) -> Option<Vec<u8>> {
+    if b.len() < NET_SEAL_HEAD + 16 { return .None }
+    let count = std.bytes.load_u64_le(b, 9)
+    let s = n.peers[i].seen
+    if count == 0 || count <= s.newest && (s.newest - count >= 64 || (s.bits >> (s.newest - count)) & 1 == 1) { return .None }
+    let room: std.bytes.Bytes = std.bytes.Bytes.new()
+    let done = true
+    try { std.crypto.chacha20_poly1305_open(n.peers[i].key, net_nonce(n.state != .Hosting, count), b[0..NET_SEAL_HEAD], b[NET_SEAL_HEAD..b.len()], mut room)? } catch { _ => { done = false } }
+    if !done { return .None }
+    if count > s.newest { let d = count - s.newest; s.bits = if d >= 64 { 1 } else { s.bits << d | 1 }; s.newest = count } else { s.bits |= 1 << (s.newest - count) }
+    n.peers[i].seen = s
+    .Some(room.view_of().to_vec())
+}
+/// Sends something on a line that stands, sealed when there is a key.
+priv fn net_out_to(mut n: Net, i: u64, b: [u8]) needs { std.sys.Net } {
+    let to = n.peers[i].addr
+    if !net_locked(n) { net_out(n, to, b); return }
+    if net_seal(mut n, i, b) is .Some(s) { net_out(n, to, s.view_of()) }
+}
+
+// Finding games.
+
+pub struct NetFound { pub name: str, pub place: str, priv at: f64 }
+pub struct NetFind { pub found: Vec<NetFound> = [], priv game: u32, priv socket: i32 = -1, priv telling: bool = false, priv name: str = "", priv port: u32 = 0, priv asked: f64 = -100.0 }
+priv const NET_FIND_PORT: u16 = 47624
+priv const NET_FIND_NAME: u32 = 0x46454e42
+
+pub fn NetFind.new(game: u32) -> NetFind { NetFind { game } }
+/// The host answers whoever asks from now on. False when the port for it is taken, such as by another host on the same computer.
+pub fn NetFind.tell(mut f: NetFind, name: str, port: u32) -> bool needs { std.sys.Net } {
+    f.close()
+    f.name = if name.len() > 60 { name[0..name.floor_char_boundary(60)].clone() } else { name.clone() }
+    f.port = port
+    f.telling = net_find_open(mut f, NET_FIND_PORT)
+    f.telling
+}
+priv fn net_find_open(mut f: NetFind, port: u16) -> bool needs { std.sys.Net } {
+    let fd = std.sys.bind_udp(std.sys.SocketAddr.unspecified(port)) catch { _ => { return false } }
+    let good = true
+    std.sys.Net.set_nonblocking(fd, true) catch { _ => { good = false } }
+    if port == 0u16 { std.sys.Net.set_broadcast(fd, true) catch { _ => { good = false } } }
+    if !good { std.sys.Net.close_quiet(move fd); return false }
+    f.socket = std.os.into_raw(move fd)
+    true
+}
+pub fn NetFind.close(mut f: NetFind) needs { std.sys.Net } { if f.socket >= 0 { let fd = std.os.from_raw(f.socket); std.sys.Net.close_quiet(move fd) }; f.socket = -1; f.telling = false }
+pub fn NetFind.step(mut f: NetFind, now: f64) needs { std.sys.Net } { if f.telling { net_find_in(mut f, now) } }
+/// Asks once a second. Games that were silent for five seconds go again.
+pub fn NetFind.look(mut f: NetFind, now: f64) needs { std.sys.Net } {
+    if f.telling { return }
+    if f.socket < 0 && !net_find_open(mut f, 0u16) { return }
+    if now - f.asked >= 1.0 {
+        f.asked = now
+        let b: Vec<u8> = []
+        b.push_u32_le(NET_FIND_NAME)
+        b.push_u32_le(f.game)
+        // Padded, so that a question is as long as the longest answer.
+        for _ in 0u64..64 { b.push(0u8) }
+        let fd = std.os.from_raw(f.socket)
+        let _: Option<u64> = try std.sys.Net.send_to(fd, std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([255u8, 255u8, 255u8, 255u8]), NET_FIND_PORT), b.view_of())
+        let _ = std.os.into_raw(move fd)
+    }
+    net_find_in(mut f, now)
+    let i: u64 = 0
+    while i < f.found.len() { if now - f.found[i].at > 5.0 { let _ = f.found.try_remove(i) } else { i += 1 } }
+}
+priv fn net_find_in(mut f: NetFind, now: f64) needs { std.sys.Net } {
+    let fd = std.os.from_raw(f.socket)
+    let came: Vec<(std.sys.SocketAddr, Vec<u8>)> = []
+    for _ in 0u64..50 {
+        let room: std.bytes.Bytes = std.bytes.Bytes.new()
+        let (got, dry): (Option<std.sys.DatagramInfo>, bool) = (.None, false)
+        try { got = .Some(std.sys.Net.recv_from(fd, mut room, 200)?) } catch { e => { dry = e.kind == .WouldBlock } }
+        if dry { break }
+        if got is .Some(info) { came.push((info.addr, room.view_of().to_vec())) }
+    }
+    for (from, b) in came {
+        if b.len() < 8 || std.bytes.load_u32_le(b.view_of(), 0) != NET_FIND_NAME || std.bytes.load_u32_le(b.view_of(), 4) != f.game { continue }
+        if f.telling {
+            if b.len() != 72 { continue }
+            let a: Vec<u8> = []
+            a.push_u32_le(NET_FIND_NAME)
+            a.push_u32_le(f.game)
+            a.push_u32_le(f.port)
+            a.push_str(f.name)
+            let _: Option<u64> = try std.sys.Net.send_to(fd, from, a.view_of())
+        } else if b.len() >= 12 && b.len() <= 72 {
+            let port = std.bytes.load_u32_le(b.view_of(), 8)
+            if port == 0u32 || port > 65535u32 { continue }
+            let place = from.with_port(port.to_u16()).text()
+            let name = b[12..b.len()].to_str() ?? "?"
+            let known = false
+            for i in 0..f.found.len() { if f.found[i].place == place { f.found[i].at = now; f.found[i].name = name.clone(); known = true } }
+            if !known && f.found.len() < 64 { f.found.push(NetFound { name: name.clone(), place, at: now }) }
+        }
+    }
+    f.socket = std.os.into_raw(move fd)
+}

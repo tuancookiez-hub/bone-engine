@@ -23,7 +23,7 @@
 /// ahead of the answer: `games/net_smooth.blood`.
 ///
 /// What it protects from: packets that make no sense, senders with a wrong address, strangers who do not know the talk, and more clients than wanted. What it does not: whoever sits on the way can
-/// read everything, as nothing is hidden. The host must check whether what a client wants to do is allowed.
+/// read everything, unless there is a key: `games/net_seal.blood`. The host must check whether what a client wants to do is allowed.
 namespace games
 
 @derive(Copy, Eq, Show)
@@ -49,6 +49,8 @@ pub struct NetHow {
     pub game: u32 = 1
     /// After so many seconds of silence the other one is gone.
     pub patience: f64 = 8.0
+    /// From `games.net_key`: nobody without it can join, read or change anything. `games/net_seal.blood`.
+    pub key: [u8; 32] = [0u8; 32]
 }
 
 priv const NET_NAME: u32 = 0x454e4f42
@@ -62,7 +64,7 @@ priv const NET_FULL: u8 = 7
 /// In front of each packet of a line: what it is, the token, and the host's clock.
 priv const NET_HEAD: u64 = 13
 
-priv struct NetPeer { who: NetWho, addr: std.sys.SocketAddr, token: u64, line: NetLine, told: bool }
+priv struct NetPeer { who: NetWho, addr: std.sys.SocketAddr, token: u64, line: NetLine, told: bool, key: [u8; 32] = [0u8; 32], seen: NetSeen = NetSeen {} }
 
 pub struct Net {
     pub state: NetState = .Off
@@ -73,6 +75,7 @@ pub struct Net {
     /// A client: its own number.
     pub me: NetWho = HOST
     priv socket: i32 = -1
+    priv sealed: u64 = 0
     /// A host proves with this that somebody can be reached where he says. It never leaves the computer.
     priv secret: [u8; 16] = [0; 16]
     priv peers: Vec<NetPeer> = []
@@ -128,7 +131,7 @@ priv fn net_open(mut n: Net, addr: std.sys.SocketAddr) -> bool needs { std.sys.N
 pub fn Net.close(mut n: Net) needs { std.sys.Net } {
     if n.socket < 0 { return }
     // Three times, as each may be lost.
-    for _ in 0u64..3 { for i in 0..n.peers.len() { let (to, t) = (n.peers[i].addr, n.peers[i].token); net_out(n, to, net_note(NET_BYE, t).view_of()) } }
+    for _ in 0u64..3 { for i in 0..n.peers.len() { let t = n.peers[i].token; net_out_to(mut n, i, net_note(NET_BYE, t).view_of()) } }
     let fd = std.os.from_raw(n.socket)
     std.sys.Net.close_quiet(move fd)
     n.socket = -1
@@ -162,8 +165,8 @@ pub fn Net.kick(mut n: Net, who: NetWho) needs { std.sys.Net } {
     let i: u64 = 0
     while i < n.peers.len() {
         if n.peers[i].who != who { i += 1; continue }
-        let (to, t) = (n.peers[i].addr, n.peers[i].token)
-        for _ in 0u64..3 { net_out(n, to, net_note(NET_BYE, t).view_of()) }
+        let t = n.peers[i].token
+        for _ in 0u64..3 { net_out_to(mut n, i, net_note(NET_BYE, t).view_of()) }
         net_gone(mut n, i, "sent away")
     }
 }
@@ -224,7 +227,7 @@ pub fn Net.send(mut n: Net, now: f64) needs { std.sys.Net } {
             b.push_u64_le(n.peers[i].token)
             b.push_u32_le(clock)
             b.push_bytes(p.view_of())
-            net_out(n, n.peers[i].addr, b.view_of())
+            net_out_to(mut n, i, b.view_of())
         }
     }
 }
@@ -247,14 +250,28 @@ priv fn net_proof(n: Net, from: std.sys.SocketAddr, key: u64) -> u64 {
 }
 
 priv fn net_gone(mut n: Net, i: u64, why: str) {
-    let who = n.peers[i].who
+    let (who, told) = (n.peers[i].who, n.peers[i].told || n.state != .Hosting)
     let _ = n.peers.try_remove(i)
-    n.news.push(NetNews { kind: .Left, who, safe: true, read: NetRead {} })
+    if told { n.news.push(NetNews { kind: .Left, who, safe: true, read: NetRead {} }) }
     if n.state != .Hosting { n.state = .Lost; n.why = why.clone() }
 }
 
 priv fn net_in(mut n: Net, from: std.sys.SocketAddr, b: [u8]) needs { std.sys.Net } {
     if b.len() < 9 { return }
+    if !net_locked(n) { net_in_plain(mut n, from, b); return }
+    // With a key only what comes before the line stands may be open.
+    if b[0] != NET_SEALED { if b[0] == NET_HELLO || b[0] == NET_ANSWER || n.state == .Joining && (b[0] == NET_PROOF || b[0] == NET_FULL) { net_in_plain(mut n, from, b) }; return }
+    let token = std.bytes.load_u64_le(b, 1)
+    if n.state == .Joining && n.peers.len() > 0 && n.token != 0 && token == n.token { let k = net_line_key(n, n.key, token); n.peers[0].key = k; n.peers[0].token = token }
+    let at: Option<u64> = .None
+    for i in 0..n.peers.len() { if n.peers[i].token == token && n.peers[i].addr == from { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    let .Some(plain) = net_unseal(mut n, i, b) else { return }
+    if plain.len() < 9 { return }
+    if !n.peers[i].told && n.state == .Hosting { n.peers[i].told = true; let who = n.peers[i].who; n.news.push(NetNews { kind: .Joined, who, safe: true, read: NetRead {} }) }
+    net_in_plain(mut n, from, plain.view_of())
+}
+priv fn net_in_plain(mut n: Net, from: std.sys.SocketAddr, b: [u8]) needs { std.sys.Net } {
     if b[0] == NET_HELLO || b[0] == NET_ANSWER {
         if n.state != .Hosting || b.len() != 25 || std.bytes.load_u32_le(b, 1) != NET_NAME || std.bytes.load_u32_le(b, 5) != n.how.game { return }
         let key = std.bytes.load_u64_le(b, 9)
@@ -268,11 +285,17 @@ priv fn net_in(mut n: Net, from: std.sys.SocketAddr, b: [u8]) needs { std.sys.Ne
             let who = NetWho { n: n.next_who }
             n.next_who += 1u32
             let line = NetLine { heard: n.now }
-            n.peers.push(NetPeer { who, addr: from, token, line, told: true })
-            n.news.push(NetNews { kind: .Joined, who, safe: true, read: NetRead {} })
+            // With a key nobody is told of him before he proved that he has it, too.
+            let locked = net_locked(n)
+            n.peers.push(NetPeer { who, addr: from, token, line, told: !locked, key: if locked { net_line_key(n, key, token) } else { [0u8; 32] } })
+            if !locked { n.news.push(NetNews { kind: .Joined, who, safe: true, read: NetRead {} }) }
             known = .Some(who)
         }
-        if known is .Some(who) { let r = net_note(NET_WELCOME, token); r.push_u32_le(who.n); net_out(n, from, r.view_of()) }
+        if known is .Some(who) {
+            let r = net_note(NET_WELCOME, token)
+            r.push_u32_le(who.n)
+            for i in 0..n.peers.len() { if n.peers[i].who == who { net_out_to(mut n, i, r.view_of()) } }
+        }
         return
     }
     let token = std.bytes.load_u64_le(b, 1)

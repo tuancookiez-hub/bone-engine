@@ -18,6 +18,7 @@ const SEEN_DECAL: u64 = 0xff00000000000000
 struct SolidSeen {
     /// Who looks this time, and for each thing one bit for everybody who sees it.
     views: Vec<SeenBy> = []
+    hides: Vec<HideBy> = []
     masks: Vec<u32> = []
     /// Where the things of each model begin in `masks`.
     starts: Vec<u64> = []
@@ -63,7 +64,7 @@ priv fn solid_inside(s: SeenBy, p: V3, radius: f32) -> bool {
 }
 
 /// Which views see a thing, with bit 31 for one that can be seen through.
-priv fn solid_mask(t: Solid, m: ModelRoom, views: [SeenBy]) -> u32 {
+priv fn solid_mask(t: Solid, m: ModelRoom, views: [SeenBy], hides: [HideBy]) -> u32 {
     let (x, y, z) = (t.size.x.abs(), t.size.y.abs(), t.size.z.abs())
     let most = if x > y { if x > z { x } else { z } } else if y > z { y } else { z }
     let at = t.place.plus(t.spin.turn(v3(m.middle.x * t.size.x, m.middle.y * t.size.y, m.middle.z * t.size.z)))
@@ -72,7 +73,7 @@ priv fn solid_mask(t: Solid, m: ModelRoom, views: [SeenBy]) -> u32 {
     let mask: u32 = if through { 0x80000000 } else { 0 }
     for i in 0..views.len() {
         if i > 0 && (through || !m.shades) { break }
-        if solid_inside(views[i], at, radius) { mask |= 1u32 << i.to_u32() }
+        if solid_inside(views[i], at, radius) && (i > 0 || hides.len() == 0 || !hide_hides(hides, at, radius)) { mask |= 1u32 << i.to_u32() }
     }
     mask
 }
@@ -84,22 +85,23 @@ priv fn solid_look(mut e: SolidSeen, models: [ModelRoom], things: [Vec<Solid>]) 
     for i in 0..things.len() { e.starts.push(all); all += things[i].len() }
     while e.masks.len() < all { e.masks.push(0u32) }
     let views = e.views.view_of()
+    let hides = e.hides.view_of()
     for i in 0..things.len() {
         let n = things[i].len()
         if n == 0 { continue }
         let (m, list) = (models[i], things[i].view_of())
-        solid_look_at(mut e.masks[e.starts[i]..e.starts[i] + n], list, m, views)
+        solid_look_at(mut e.masks[e.starts[i]..e.starts[i] + n], list, m, views, hides)
     }
     let count: u64 = 0
     for i in 0..all { let b = e.masks[i] & 0x7fffffffu32; while b != 0u32 { b = b & (b - 1u32); count += 1 } }
     count
 }
-priv fn solid_look_at(mut masks: [u32], list: [Solid], m: ModelRoom, views: [SeenBy]) needs { std.tasks.Tasks } {
+priv fn solid_look_at(mut masks: [u32], list: [Solid], m: ModelRoom, views: [SeenBy], hides: [HideBy]) needs { std.tasks.Tasks } {
     if masks.len() < 3000 {
-        for k in 0..masks.len() { masks[k] = solid_mask(list[k], m, views) }
+        for k in 0..masks.len() { masks[k] = solid_mask(list[k], m, views, hides) }
         return
     }
-    std.tasks.par_for_chunks_mut(mut masks, 1024) { part, mut some => for k in 0..some.len() { some[k] = solid_mask(list[part * 1024 + k], m, views) } }
+    std.tasks.par_for_chunks_mut(mut masks, 1024) { part, mut some => for k in 0..some.len() { some[k] = solid_mask(list[part * 1024 + k], m, views, hides) } }
 }
 
 /// Writes the things to the card, one view after the other, and notes what has to be drawn. See-through ones come last, the farthest first.

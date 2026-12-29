@@ -124,6 +124,8 @@ pub struct Space {
     pub fog_high: f32 = 0.0
     /// The first 1024 that can be seen are used.
     pub lamps: Vec<Lamp> = []
+    /// What hides other things: `games/solid_hide.blood`.
+    pub walls: Vec<Wall> = []
     /// Clouds of fog, up to eight: `games/lamps_more.blood`.
     pub mists: Vec<Mist> = []
     /// Models with many triangles get simpler ones for far away, from now on: `games/mesh_simpler.blood`. Takes a moment while loading.

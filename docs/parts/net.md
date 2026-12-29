@@ -25,7 +25,7 @@ A client talks to `games.HOST` only. `net.state` tells how it stands, `net.why` 
 ahead of the answer: `games/net_smooth.blood`.
 
 What it protects from: packets that make no sense, senders with a wrong address, strangers who do not know the talk, and more clients than wanted. What it does not: whoever sits on the way can
-read everything, as nothing is hidden. The host must check whether what a client wants to do is allowed.
+read everything, unless there is a key: `games/net_seal.blood`. The host must check whether what a client wants to do is allowed.
 
 
 ```blood
@@ -60,6 +60,8 @@ pub struct NetHow {
     pub game: u32 = 1
     /// After so many seconds of silence the other one is gone.
     pub patience: f64 = 8.0
+    /// From `games.net_key`: nobody without it can join, read or change anything. `games/net_seal.blood`.
+    pub key: [u8; 32] = [0u8; 32]
 }
 ```
 

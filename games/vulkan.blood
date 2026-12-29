@@ -256,6 +256,8 @@ pub struct Painter {
     packs: u32 = 0
     /// How many times the card was told to draw for the last picture of the window.
     pub draws: u64 = 0
+    /// `games/tiles_kept.blood`.
+    kept: Vec<KeptDraw> = []
 }
 
 priv fn good(what: i32) { assert what == 0i32 }
