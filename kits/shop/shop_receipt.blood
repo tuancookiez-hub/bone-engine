@@ -1,0 +1,118 @@
+/// Taken from Bone Native (bone/shop.blood), which has the same owner and licence.
+namespace shop
+
+// Apple's receipt: which purchases the iPhone knows. It is a file signed by Apple, a tree of pieces in a very old form (ASN.1). Here it is only
+// read to know what to show. Whoever must be sure lets a server check it.
+
+/// One purchase of the receipt. The times are seconds since 1970, 0 for none.
+struct Slip { id: str = "", product: str = "", count: i64 = 1, ends: i64 = 0, revoked: bool = false }
+
+/// The kind of a piece, where its content begins, and where it ends. At nonsense it ends the list.
+priv fn slip_piece(b: Vec<u8>, at: u64, end: u64) -> (u32, u64, u64) {
+    if at + 2 > end { return (0, end, end) }
+    let kind = b[at].to_u32()
+    let first = b[at + 1].to_u64()
+    if first < 128 { return if at + 2 + first <= end { (kind, at + 2, at + 2 + first) } else { (0, end, end) } }
+    let many = first - 128
+    // Without a length it reaches to the end of what is around it.
+    if many == 0 { return (kind, at + 2, end) }
+    if many > 4 || at + 2 + many > end { return (0, end, end) }
+    let long: u64 = 0
+    for i in 0..many { long = long * 256 + b[at + 2 + i].to_u64() }
+    let from = at + 2 + many
+    if from + long <= end { (kind, from, from + long) } else { (0, end, end) }
+}
+
+priv fn slip_number(b: Vec<u8>, from: u64, end: u64) -> i64 {
+    let n: i64 = 0
+    let last = std.num.min(end, from + 7)
+    for i in from..last { n = n * 256 + b[i].to_i64() }
+    n
+}
+
+/// The text inside a content that is a piece itself.
+priv fn slip_text(b: Vec<u8>, from: u64, end: u64) -> str {
+    let (_, at, stop) = slip_piece(b, from, end)
+    let out = std.bytes.Bytes.new()
+    for i in at..stop { out.push_byte(b[i]) }
+    out.into_str_lossy()
+}
+
+/// The entries of a list: each has a number that tells what it is, a version, and the content.
+priv fn slip_entries(b: Vec<u8>, from: u64, end: u64) -> Vec<(i64, u64, u64)> {
+    let out: Vec<(i64, u64, u64)> = []
+    let (_, at, stop) = slip_piece(b, from, end)
+    while at < stop {
+        let (kind, inside, next) = slip_piece(b, at, stop)
+        if kind != 0x30 { break }
+        let (_, a, a_end) = slip_piece(b, inside, next)
+        let (_, _, v_end) = slip_piece(b, a_end, next)
+        let (what, c, c_end) = slip_piece(b, v_end, next)
+        if what == 4 { out.push((slip_number(b, a, a_end), c, c_end)) }
+        at = next
+    }
+    out
+}
+
+/// All purchases in the receipt. Empty when it cannot be read.
+fn slips(b: Vec<u8>) -> Vec<Slip> {
+    let out: Vec<Slip> = []
+    // The envelope: a kind and a box, in it a list whose third piece holds a kind and a box with the content.
+    let end = b.len()
+    let (_, a, a_end) = slip_piece(b, 0, end)
+    let (_, _, a2) = slip_piece(b, a, a_end)
+    let (_, c, c_end) = slip_piece(b, a2, a_end)
+    let (_, d, d_end) = slip_piece(b, c, c_end)
+    let (_, _, d2) = slip_piece(b, d, d_end)
+    let (_, _, d3) = slip_piece(b, d2, d_end)
+    let (_, e, e_end) = slip_piece(b, d3, d_end)
+    let (_, _, e2) = slip_piece(b, e, e_end)
+    let (_, f, f_end) = slip_piece(b, e2, e_end)
+    let (kind, g, g_end) = slip_piece(b, f, f_end)
+    // The content is one text of bytes, or a list with one in it.
+    if kind == 0x24 {
+        let (_, inner, inner_end) = slip_piece(b, g, g_end)
+        g = inner
+        g_end = inner_end
+    } else if kind != 4 {
+        return out
+    }
+    for entry in slip_entries(b, g, g_end) {
+        if entry.0 != 17 { continue }
+        let s = Slip {}
+        for x in slip_entries(b, entry.1, entry.2) {
+            if x.0 == 1701 {
+                let (_, from, to) = slip_piece(b, x.1, x.2)
+                s.count = slip_number(b, from, to)
+            }
+            if x.0 == 1702 { s.product = slip_text(b, x.1, x.2) }
+            if x.0 == 1703 { s.id = slip_text(b, x.1, x.2) }
+            if x.0 == 1708 { s.ends = slip_time(slip_text(b, x.1, x.2)) }
+            if x.0 == 1712 { s.revoked = slip_text(b, x.1, x.2).len() > 0 }
+        }
+        if s.product.len() > 0 { out.push(move s) }
+    }
+    out
+}
+
+/// Seconds since 1970 of "2026-12-26T10:15:00Z", or 0.
+priv fn slip_time(s: str) -> i64 {
+    if s.len() < 19 { return 0 }
+    let n: [i64; 6] = [0; 6]
+    let from: [u64; 6] = [0, 5, 8, 11, 14, 17]
+    for i in 0u64..6 { n[i] = std.text.parse_i64(s[from[i]..(if i == 0 { 4 } else { from[i] + 2 })]) catch { _ => 0 } }
+    // Years that begin in March have their leap day at the end.
+    let year = n[0] - (if n[1] <= 2 { 1i64 } else { 0i64 })
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + ((n[1] + 9) % 12 * 153 + 2) / 5 + n[2] - 1 - 719468
+    days * 86400 + n[3] * 3600 + n[4] * 60 + n[5]
+}
+
+/// What of it is owned at the time `now`: neither used up, nor over, nor given back. A subscription has one slip for each time it was paid.
+fn slips_owned(list: Vec<Slip>, used: Vec<str>, now: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in list {
+        if s.revoked || s.ends > 0 && s.ends <= now || (used.any { x => x == s.product }) || (out.any { x => x == s.product }) { continue }
+        out.push(s.product.clone())
+    }
+    out
+}

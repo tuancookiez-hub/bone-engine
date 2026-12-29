@@ -1,0 +1,291 @@
+/// Google Play's part: its own library Play Billing, called through Java. Its answers wait in a queue (games/java.blood) and are read here, on the game's thread.
+///
+/// Taken from Bone Native (bone/shopdroid.blood), which has the same owner and licence, and made for a game's loop.
+namespace shop
+
+/// A purchase that Google has told of.
+struct AndroidPaid { token: str, product: str, count: i64 = 1, kept: bool = false }
+
+struct ShopAndroid {
+    queue: u64 = 0
+    /// Google's client, and what it is doing: 0 nothing, 1 it connects, 2 it is there, 3 there is none.
+    client: u64 = 0
+    stage: u32 = 0
+    /// When to try again after it could not be reached.
+    again: f64 = 0.0
+    /// Google's descriptions, which it wants back to buy something, what it did not know, and how many answers are still to come.
+    found: Vec<(str, u64)> = []
+    unknown: Vec<str> = []
+    asked: u32 = 0
+    trouble: str = ""
+    /// What is owned, as the answers come, how many are still to come, and whether one of them was none.
+    have: Vec<str> = []
+    looks: u32 = 0
+    broken: bool = false
+    /// Purchases that the game has heard of since it started.
+    told: Vec<str> = []
+    known: Vec<AndroidPaid> = []
+    buying: str = ""
+}
+
+priv fn android_google(kind: Kind) -> str { if kind == .Sub { "subs" } else { "inapp" } }
+priv fn android_code(j: games.Java, result: u64) -> i64 needs { games.Machine } { if result == 0 { -1 } else { j.whole(result, c"getResponseCode", c"()I", [0]) } }
+/// Google's reason, with its number.
+priv fn android_why(j: games.Java, result: u64) -> str needs { games.Machine } {
+    let code = android_code(j, result)
+    let name = match code {
+        2 | 12 => "no connection"
+        3 => "no Google Play for purchases here"
+        4 => "not for sale to this player"
+        5 => "a mistake in the game or in the Play Console"
+        7 => "owned already"
+        8 => "not owned"
+        _ => "failed"
+    }
+    "$name ($code) ${j.read(j.object(result, c"getDebugMessage", c"()Ljava/lang/String;", [0]))}"
+}
+
+fn android_next(mut s: Shop, now: f64) needs { games.Machine } {
+    if s.android.stage == 3 { return }
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    if s.android.stage == 0 && now >= s.android.again { android_connect(mut s, j); s.android.again = now + 30.0 }
+    while j.next(s.android.queue) is .Some(h) { android_heard(mut s, j, h) }
+    j.close()
+}
+
+/// Finds Google's shop on this phone. It connects again by itself later on.
+priv fn android_connect(mut s: Shop, j: games.Java) needs { games.Machine } {
+    if s.android.queue == 0 { s.android.queue = j.queue() }
+    let queue = s.android.queue
+    if s.android.client == 0 {
+        let builder = j.of_class("com.android.billingclient.api.BillingClient", c"newBuilder", c"(Landroid/content/Context;)Lcom/android/billingclient/api/BillingClient$$Builder;", [j.page()])
+        let hears = j.ear("com.android.billingclient.api.PurchasesUpdatedListener", "paid", queue)
+        if builder == 0 || hears == 0 { s.android.stage = 3; s.news.push(.Missing); return }
+        let _ = j.object(builder, c"setListener", c"(Lcom/android/billingclient/api/PurchasesUpdatedListener;)Lcom/android/billingclient/api/BillingClient$$Builder;", [hears])
+        let pends = j.of_class("com.android.billingclient.api.PendingPurchasesParams", c"newBuilder", c"()Lcom/android/billingclient/api/PendingPurchasesParams$$Builder;", [0])
+        pends = j.object(pends, c"enableOneTimeProducts", c"()Lcom/android/billingclient/api/PendingPurchasesParams$$Builder;", [0])
+        pends = j.object(pends, c"build", c"()Lcom/android/billingclient/api/PendingPurchasesParams;", [0])
+        let _ = j.object(builder, c"enablePendingPurchases", c"(Lcom/android/billingclient/api/PendingPurchasesParams;)Lcom/android/billingclient/api/BillingClient$$Builder;", [pends])
+        let _ = j.object(builder, c"enableAutoServiceReconnection", c"()Lcom/android/billingclient/api/BillingClient$$Builder;", [0])
+        s.android.client = j.hold(j.object(builder, c"build", c"()Lcom/android/billingclient/api/BillingClient;", [0]))
+    }
+    if s.android.client == 0 { s.news.push(.Failed("Google's library did not start")); return }
+    s.android.stage = 1
+    j.none(s.android.client, c"startConnection", c"(Lcom/android/billingclient/api/BillingClientStateListener;)V", [j.ear("com.android.billingclient.api.BillingClientStateListener", "state", queue)])
+}
+
+/// Asks for the products and for what is owned.
+priv fn android_begin(mut s: Shop, j: games.Java) needs { games.Machine } {
+    if s.android.asked == 0 {
+        for f in s.android.found { j.drop(f.1) }
+        s.android.found.clear()
+        s.android.unknown.clear()
+        s.android.trouble = ""
+        // One question may hold only one of Google's two kinds.
+        for google in ["inapp", "subs"] {
+            let list = j.make("java.util.ArrayList", c"()V", [0])
+            let any = false
+            for w in s.wares {
+                if android_google(w.kind) != google { continue }
+                let one = j.of_class("com.android.billingclient.api.QueryProductDetailsParams$$Product", c"newBuilder", c"()Lcom/android/billingclient/api/QueryProductDetailsParams$$Product$$Builder;", [0])
+                one = j.object(one, c"setProductId", c"(Ljava/lang/String;)Lcom/android/billingclient/api/QueryProductDetailsParams$$Product$$Builder;", [j.words(w.id)])
+                one = j.object(one, c"setProductType", c"(Ljava/lang/String;)Lcom/android/billingclient/api/QueryProductDetailsParams$$Product$$Builder;", [j.words(google)])
+                let _ = j.yes(list, c"add", c"(Ljava/lang/Object;)Z", [j.object(one, c"build", c"()Lcom/android/billingclient/api/QueryProductDetailsParams$$Product;", [0])])
+                any = true
+            }
+            if !any { continue }
+            s.android.asked += 1u32
+            let ask = j.of_class("com.android.billingclient.api.QueryProductDetailsParams", c"newBuilder", c"()Lcom/android/billingclient/api/QueryProductDetailsParams$$Builder;", [0])
+            ask = j.object(ask, c"setProductList", c"(Ljava/util/List;)Lcom/android/billingclient/api/QueryProductDetailsParams$$Builder;", [list])
+            ask = j.object(ask, c"build", c"()Lcom/android/billingclient/api/QueryProductDetailsParams;", [0])
+            j.none(s.android.client, c"queryProductDetailsAsync", c"(Lcom/android/billingclient/api/QueryProductDetailsParams;Lcom/android/billingclient/api/ProductDetailsResponseListener;)V", [ask, j.ear("com.android.billingclient.api.ProductDetailsResponseListener", "found", s.android.queue)])
+        }
+    }
+    android_have(mut s, j)
+}
+priv fn android_have(mut s: Shop, j: games.Java) needs { games.Machine } {
+    if s.android.looks > 0u32 { return }
+    s.android.have.clear()
+    s.android.broken = false
+    for google in ["inapp", "subs"] {
+        s.android.looks += 1u32
+        let ask = j.of_class("com.android.billingclient.api.QueryPurchasesParams", c"newBuilder", c"()Lcom/android/billingclient/api/QueryPurchasesParams$$Builder;", [0])
+        ask = j.object(ask, c"setProductType", c"(Ljava/lang/String;)Lcom/android/billingclient/api/QueryPurchasesParams$$Builder;", [j.words(google)])
+        ask = j.object(ask, c"build", c"()Lcom/android/billingclient/api/QueryPurchasesParams;", [0])
+        j.none(s.android.client, c"queryPurchasesAsync", c"(Lcom/android/billingclient/api/QueryPurchasesParams;Lcom/android/billingclient/api/PurchasesResponseListener;)V", [ask, j.ear("com.android.billingclient.api.PurchasesResponseListener", "have", s.android.queue)])
+    }
+}
+fn android_look(mut s: Shop) needs { games.Machine } {
+    if s.android.stage != 2u32 { s.android.again = 0.0; return }
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    if s.products.len() == 0 { android_begin(mut s, j) } else { android_have(mut s, j) }
+    j.close()
+}
+
+priv fn android_heard(mut s: Shop, j: games.Java, h: games.JavaHeard) needs { games.Machine } {
+    // What `on_page` gave is no list, so it must not be read as one.
+    let result = if h.name == "run" { h.args } else { j.item(h.args, 0) }
+    if h.tag == "state" {
+        // Lost: it comes back by itself with the next question.
+        if h.name != "onBillingSetupFinished" { return }
+        let code = android_code(j, result)
+        if code == 0 { if s.android.stage != 2u32 { s.android.stage = 2; android_begin(mut s, j) } } else if code == 3 || code == -2 { s.android.stage = 3; s.news.push(.Missing) } else {
+            s.android.stage = 0
+            s.news.push(.Failed(android_why(j, result)))
+        }
+    } else if h.tag == "found" { android_found(mut s, j, result, j.item(h.args, 1)) } else if h.tag == "have" {
+        if android_code(j, result) != 0 {
+            // Without a full answer nothing is said about what is owned, or somebody would lose what he paid for.
+            s.android.broken = true
+            s.news.push(.Failed(android_why(j, result)))
+        } else { let list = j.item(h.args, 1); for i in 0..j.count(list) { let own = android_slip(mut s, j, j.at(list, i)); if own is .Some(id) { s.android.have.push(id) } } }
+        if s.android.looks > 0u32 { s.android.looks -= 1u32 }
+        if s.android.looks > 0u32 || s.android.broken { return }
+        s.owned = s.android.have.clone()
+        s.news.push(.Owned)
+    } else if h.tag == "paid" { android_paid(mut s, j, result, j.item(h.args, 1)) } else if h.tag == "page" {
+        // `launchBillingFlow` itself gave this, in place of a list. When it could not open the page, the reason may come twice, so it is told once.
+        let code = android_code(j, result)
+        if code != 0 && s.android.buying != "" { s.news.push(.Refused(std.mem.take(mut s.android.buying), android_why(j, result))); if code == 7 { android_have(mut s, j) } }
+    } else if h.tag.starts_with("done ") {
+        let id = h.tag[5..h.tag.len()].clone()
+        let code = android_code(j, result)
+        // 8: it was used up before.
+        if code == 0 || code == 8 { for i in 0..s.android.known.len() { if s.android.known[i].token == id { s.android.known[i].kept = true } } } else {
+            // The purchase stays as it is, and is told again.
+            let left: Vec<str> = []
+            for t in s.android.told { if t != id { left.push(t.clone()) } }
+            s.android.told = left
+            s.news.push(.Failed(android_why(j, result)))
+        }
+    }
+}
+
+/// The answer to one of the two questions for products.
+priv fn android_found(mut s: Shop, j: games.Java, result: u64, found: u64) needs { games.Machine } {
+    if android_code(j, result) != 0 { s.android.trouble = android_why(j, result) } else {
+        let list = j.object(found, c"getProductDetailsList", c"()Ljava/util/List;", [0])
+        for i in 0..j.count(list) { let p = j.at(list, i); s.android.found.push((j.read(j.object(p, c"getProductId", c"()Ljava/lang/String;", [0])), j.hold(p))) }
+        let not = j.object(found, c"getUnfetchedProductList", c"()Ljava/util/List;", [0])
+        for i in 0..j.count(not) { s.android.unknown.push(j.read(j.object(j.at(not, i), c"getProductId", c"()Ljava/lang/String;", [0]))) }
+    }
+    if s.android.asked > 0u32 { s.android.asked -= 1u32 }
+    if s.android.asked > 0u32 { return }
+    if s.android.trouble != "" { s.news.push(.Failed(s.android.trouble.clone())) }
+    if s.android.trouble != "" && s.android.found.len() == 0 { return }
+    // In the order in which the game sells them.
+    s.products.clear()
+    for w in s.wares { for f in s.android.found { if f.0 == w.id {
+        let (_, p) = android_way(j, f.1)
+        s.products.push(Product { id: w.id.clone(), kind: w.kind, title: j.read(j.object(f.1, c"getName", c"()Ljava/lang/String;", [0])), text: j.read(j.object(f.1, c"getDescription", c"()Ljava/lang/String;", [0]))
+            price: p.price.clone(), amount: p.amount, currency: p.currency.clone(), period: p.period.clone(), trial: p.trial.clone() })
+    } } }
+    s.news.push(.Ready(s.android.unknown.clone()))
+}
+
+/// The usual way to buy a product, and the mark by which Google knows it. For a subscription that is the first that begins with days for nothing, or else the first that Google names: it names
+/// only those that this player may have.
+priv fn android_way(j: games.Java, about: u64) -> (str, Product) needs { games.Machine } {
+    let best = Product { id: "" }
+    let mark = ""
+    let subs = j.object(about, c"getSubscriptionOfferDetails", c"()Ljava/util/List;", [0])
+    for i in 0..j.count(subs) {
+        let o = j.at(subs, i)
+        let phases = j.object(j.object(o, c"getPricingPhases", c"()Lcom/android/billingclient/api/ProductDetails$$PricingPhases;", [0]), c"getPricingPhaseList", c"()Ljava/util/List;", [0])
+        let p = Product { id: "" }
+        let n = j.count(phases)
+        for k in 0..n {
+            let x = j.at(phases, k)
+            let amount = j.long(x, c"getPriceAmountMicros", c"()J", [0]).to_f64() / 1000000.0
+            let period = j.read(j.object(x, c"getBillingPeriod", c"()Ljava/lang/String;", [0]))
+            if k + 1 == n {
+                // The last one goes on for good.
+                p.price = j.read(j.object(x, c"getFormattedPrice", c"()Ljava/lang/String;", [0]))
+                p.amount = amount
+                p.currency = j.read(j.object(x, c"getPriceCurrencyCode", c"()Ljava/lang/String;", [0]))
+                p.period = period
+            } else if amount == 0.0 { p.trial = period }
+        }
+        if mark == "" || p.trial != "" && best.trial == "" { best = p; mark = j.read(j.object(o, c"getOfferToken", c"()Ljava/lang/String;", [0])) }
+    }
+    if subs != 0 { return (mark, best) }
+    let o = j.object(about, c"getOneTimePurchaseOfferDetails", c"()Lcom/android/billingclient/api/ProductDetails$$OneTimePurchaseOfferDetails;", [0])
+    if o != 0 {
+        best.price = j.read(j.object(o, c"getFormattedPrice", c"()Ljava/lang/String;", [0]))
+        best.amount = j.long(o, c"getPriceAmountMicros", c"()J", [0]).to_f64() / 1000000.0
+        best.currency = j.read(j.object(o, c"getPriceCurrencyCode", c"()Ljava/lang/String;", [0]))
+        mark = j.read(j.object(o, c"getOfferToken", c"()Ljava/lang/String;", [0]))
+    }
+    (mark, best)
+}
+
+/// Reads one purchase and tells the game when it is new. The answer is the product, when it is owned.
+priv fn android_slip(mut s: Shop, j: games.Java, p: u64) -> Option<str> needs { games.Machine } {
+    let state = j.whole(p, c"getPurchaseState", c"()I", [0])
+    let one = AndroidPaid {
+        token: j.read(j.object(p, c"getPurchaseToken", c"()Ljava/lang/String;", [0])), product: j.read(j.at(j.object(p, c"getProducts", c"()Ljava/util/List;", [0]), 0))
+        count: j.whole(p, c"getQuantity", c"()I", [0]), kept: j.yes(p, c"isAcknowledged", c"()Z", [0])
+    }
+    // 1: paid. 2: it waits for the money, and gets the same name again when that is there.
+    let name = if state == 1 { one.token.clone() } else { "waits ${one.token}" }
+    let new = !(s.android.told.any { x => x == name })
+    if state == 2 { if new { s.android.told.push(name); s.news.push(.Pending(one.product.clone())) }; return .None }
+    if state != 1 { return .None }
+    let at: Option<u64> = s.android.known.find_index({ k => k.token == one.token })
+    if at is .Some(i) { one.kept = one.kept || s.android.known[i].kept } else { s.android.known.push(AndroidPaid { token: one.token.clone(), product: one.product.clone(), count: one.count, kept: one.kept }) }
+    let used = shop_kind(s.wares, one.product) == .Used
+    // One that is used up is gone from Google's list once it was delivered.
+    if new && (used || !one.kept) { s.android.told.push(name); s.news.push(.Bought(Purchase { id: one.token.clone(), product: one.product.clone(), count: one.count })) }
+    if used { .None } else { .Some(one.product.clone()) }
+}
+
+/// Google's page has closed, or something was bought outside of the game.
+priv fn android_paid(mut s: Shop, j: games.Java, result: u64, list: u64) needs { games.Machine } {
+    let code = android_code(j, result)
+    let product = std.mem.take(mut s.android.buying)
+    if code == 0 { for i in 0..j.count(list) { let _ = android_slip(mut s, j, j.at(list, i)) } } else if code == 1 { s.news.push(.Cancelled(product)) } else if product != "" {
+        s.news.push(.Refused(product, android_why(j, result)))
+        // Owned already: perhaps it was never delivered.
+        if code == 7 { android_have(mut s, j) }
+    }
+}
+
+fn android_buy(mut s: Shop, id: str) needs { games.Machine } {
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    let about: u64 = 0
+    for f in s.android.found { if f.0 == id { about = f.1 } }
+    let (mark, _) = android_way(j, about)
+    let item = j.of_class("com.android.billingclient.api.BillingFlowParams$$ProductDetailsParams", c"newBuilder", c"()Lcom/android/billingclient/api/BillingFlowParams$$ProductDetailsParams$$Builder;", [0])
+    item = j.object(item, c"setProductDetails", c"(Lcom/android/billingclient/api/ProductDetails;)Lcom/android/billingclient/api/BillingFlowParams$$ProductDetailsParams$$Builder;", [about])
+    if mark != "" { item = j.object(item, c"setOfferToken", c"(Ljava/lang/String;)Lcom/android/billingclient/api/BillingFlowParams$$ProductDetailsParams$$Builder;", [j.words(mark)]) }
+    let list = j.make("java.util.ArrayList", c"()V", [0])
+    let _ = j.yes(list, c"add", c"(Ljava/lang/Object;)Z", [j.object(item, c"build", c"()Lcom/android/billingclient/api/BillingFlowParams$$ProductDetailsParams;", [0])])
+    let flow = j.of_class("com.android.billingclient.api.BillingFlowParams", c"newBuilder", c"()Lcom/android/billingclient/api/BillingFlowParams$$Builder;", [0])
+    flow = j.object(flow, c"setProductDetailsParamsList", c"(Ljava/util/List;)Lcom/android/billingclient/api/BillingFlowParams$$Builder;", [list])
+    flow = j.object(flow, c"build", c"()Lcom/android/billingclient/api/BillingFlowParams;", [0])
+    s.android.buying = id.clone()
+    if flow == 0 || !j.on_page(s.android.client, c"launchBillingFlow", c"(Landroid/app/Activity;Lcom/android/billingclient/api/BillingFlowParams;)Lcom/android/billingclient/api/BillingResult;", [j.page(), flow], "page", s.android.queue) {
+        s.news.push(.Refused(std.mem.take(mut s.android.buying), "Google's page did not open"))
+    }
+    j.close()
+}
+
+fn android_done(mut s: Shop, p: Purchase) needs { games.Machine } {
+    let opened = games.java_open()
+    let .Some(j) = opened else { return }
+    let at: Option<u64> = s.android.known.find_index({ k => k.token == p.id })
+    let (id, tag) = (j.words(p.id), "done ${p.id}")
+    if shop_kind(s.wares, p.product) == .Used {
+        let ask = j.of_class("com.android.billingclient.api.ConsumeParams", c"newBuilder", c"()Lcom/android/billingclient/api/ConsumeParams$$Builder;", [0])
+        ask = j.object(j.object(ask, c"setPurchaseToken", c"(Ljava/lang/String;)Lcom/android/billingclient/api/ConsumeParams$$Builder;", [id]), c"build", c"()Lcom/android/billingclient/api/ConsumeParams;", [0])
+        j.none(s.android.client, c"consumeAsync", c"(Lcom/android/billingclient/api/ConsumeParams;Lcom/android/billingclient/api/ConsumeResponseListener;)V", [ask, j.ear("com.android.billingclient.api.ConsumeResponseListener", tag, s.android.queue)])
+    } else if at is .Some(i) { if !s.android.known[i].kept {
+        let ask = j.of_class("com.android.billingclient.api.AcknowledgePurchaseParams", c"newBuilder", c"()Lcom/android/billingclient/api/AcknowledgePurchaseParams$$Builder;", [0])
+        ask = j.object(j.object(ask, c"setPurchaseToken", c"(Ljava/lang/String;)Lcom/android/billingclient/api/AcknowledgePurchaseParams$$Builder;", [id]), c"build", c"()Lcom/android/billingclient/api/AcknowledgePurchaseParams;", [0])
+        j.none(s.android.client, c"acknowledgePurchase", c"(Lcom/android/billingclient/api/AcknowledgePurchaseParams;Lcom/android/billingclient/api/AcknowledgePurchaseResponseListener;)V", [ask, j.ear("com.android.billingclient.api.AcknowledgePurchaseResponseListener", tag, s.android.queue)])
+    } }
+    j.close()
+}

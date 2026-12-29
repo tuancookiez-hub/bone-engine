@@ -1,0 +1,112 @@
+/// Objective-C for kits on the iPhone, from the game's own thread: a shop, scores, adverts. Games do not need it. The other half of this is `games/java.blood`.
+///
+///     if games.objc_open() is .Some(o) {
+///         let bundle = o.send(o.class("NSBundle"), c"mainBundle")
+///         say(o.read(o.send(bundle, c"bundleIdentifier")))
+///         o.close()                                                  // always: whatever was not held is gone afterwards
+///     }
+///
+/// An object is a number, 0 is none, and asking 0 for something gives 0. iOS stops the app when an object does not know what it is asked, so look the names up.
+///
+/// Apple answers through delegates, on any thread. `ear` makes one that hears the methods you name. What it hears waits in it until the kit asks:
+///
+///     let ear = o.ear("MyKitEar", [c"request:didFailWithError:"])    // once, and kept. The name must be your kit's own
+///     let _ = o.send(request, c"setDelegate:", ear)
+///     while o.next(ear) is .Some(h) { say(h.name); o.done(h) }       // h.a, h.b, h.c are what came with it, held until `done`
+///
+/// Such a method may give nothing back, and may be handed objects only, three at most. Whatever opens a page or belongs to the screen goes through `on_main`.
+namespace games
+
+@derive(Copy)
+pub struct Objc { priv pool: u64 }
+pub struct ObjcHeard { pub name: str, pub a: u64 = 0, pub b: u64 = 0, pub c: u64 = 0 }
+
+/// Nothing on other systems.
+pub fn objc_open() -> Option<Objc> needs { Os } {
+    if !PHONE_APP { return .None }
+    match std.os.target() { .MacOs => .Some(Objc { pool: OsIphone.pool() }), _ => .None }
+}
+pub fn Objc.close(o: Objc) needs { Os } { OsIphone.pool_end(o.pool) }
+/// 0 when the app was linked without its framework: see `frameworks` in kit.json.
+pub fn Objc.class(o: Objc, name: str) -> u64 needs { Os, std.Unsafe } { let words = phone_text(name); OsIphone.class_named(words.view_of()) }
+pub fn Objc.words(o: Objc, words: str) -> u64 needs { Os } { iphone_text(words).raw }
+pub fn Objc.read(o: Objc, words: u64) -> str needs { Os, std.Unsafe } { iphone_words(words) }
+/// Asks an object. What it gives may be an object, a whole number, or a truth in the lowest byte: see `yes`.
+pub fn Objc.send(o: Objc, to: u64, name: std.ffi.CStr, a: u64 = 0, b: u64 = 0, c: u64 = 0) -> u64 needs { Os } { if to == 0 { 0 } else { OsIphone.send(to, OsIphone.word(name), a, b, c) } }
+pub fn Objc.yes(o: Objc, to: u64, name: std.ffi.CStr, a: u64 = 0) -> bool needs { Os } { o.send(to, name, a) & 255 != 0 }
+pub fn Objc.real(o: Objc, to: u64, name: std.ffi.CStr) -> f64 needs { Os } { if to == 0 { 0.0 } else { OsIphone.send_real(to, OsIphone.word(name)) } }
+/// `count` and `objectAtIndex:` of an `NSArray`.
+pub fn Objc.count(o: Objc, list: u64) -> u64 needs { Os } { o.send(list, c"count") }
+pub fn Objc.at(o: Objc, list: u64, i: u64) -> u64 needs { Os } { o.send(list, c"objectAtIndex:", i) }
+/// Keeps an object beyond `close`, until `drop`. What `new` and `init...` give is held already.
+pub fn Objc.hold(o: Objc, x: u64) -> u64 needs { Os } { if x == 0 { 0 } else { OsIphone.keep(Apple { raw: x }).raw } }
+pub fn Objc.drop(o: Objc, x: u64) needs { Os } { if x != 0 { OsIphone.release(x) } }
+/// Asks it on the main thread, a moment later. For methods with one object or none.
+pub fn Objc.on_main(o: Objc, to: u64, name: std.ffi.CStr, with: u64 = 0) needs { Os } { if to != 0 { OsIphone.later(Apple { raw: to }, OsIphone.word(name), Apple { raw: with }, false) } }
+/// The bytes of an `NSData`.
+pub fn Objc.bytes(o: Objc, data: u64) -> Vec<u8> needs { Os, std.Unsafe } {
+    let out: Vec<u8> = []
+    let (n, from) = (o.send(data, c"length"), o.send(data, c"bytes"))
+    if from != 0 { for i in 0..n { out.push(std.ffi.Ptr.from_raw<u8>(from + i).read()) } }
+    out
+}
+
+struct ObjcEar { heard: Vec<ObjcHeard> = [] }
+
+/// An object that hears these methods. It lives as long as the app.
+pub fn Objc.ear(o: Objc, name: str, methods: [std.ffi.CStr]) -> u64 needs { Os, std.Unsafe } {
+    let own = phone_text(name)
+    let class = OsIphone.class_named(own.view_of())
+    if class == 0 {
+        let new = OsIphone.new_class_named(OsIphone.class(c"NSObject"), own.view_of(), 0)
+        for m in methods { iphone_method(new, m, OsIphone.on_ear().raw(), c"v@:@@@") }
+        OsIphone.end_class(new)
+        class = new.raw
+    }
+    let ear = OsIphone.make(Apple { raw: class })
+    // 0: the box is a plain number for Objective-C, nothing that it has to keep.
+    OsIphone.tie(ear, OsIphone.word(c"gamesEar"), std.hot.box_new_shared<ObjcEar>(ObjcEar {}), 0)
+    ear.raw
+}
+priv fn objc_box(ear: u64) -> u64 needs { Os } { OsIphone.tied(Apple { raw: ear }, OsIphone.word(c"gamesEar")) }
+priv fn objc_take(box: u64) -> ObjcEar needs { Os } {
+    loop {
+        if std.hot.try_box_take<ObjcEar>(box) is .Some(e) { return move e }
+        os_pause(1u32)
+    }
+}
+/// What was heard next, the oldest first.
+pub fn Objc.next(o: Objc, ear: u64) -> Option<ObjcHeard> needs { Os } {
+    let box = if ear == 0 { 0 } else { objc_box(ear) }
+    if box == 0 { return .None }
+    let e = objc_take(box)
+    let out: Option<ObjcHeard> = .None
+    if e.heard.len() > 0 {
+        let left: Vec<ObjcHeard> = []
+        for i in 0..e.heard.len() {
+            let h = ObjcHeard { name: e.heard[i].name.clone(), a: e.heard[i].a, b: e.heard[i].b, c: e.heard[i].c }
+            if i == 0 { out = .Some(move h) } else { left.push(move h) }
+        }
+        e.heard = left
+    }
+    std.hot.box_put<ObjcEar>(box, move e)
+    out
+}
+pub fn Objc.done(o: Objc, h: ObjcHeard) needs { Os } { for x in [h.a, h.b, h.c] { o.drop(x) } }
+
+@c_fn("games_objc_ear") @target(os = "macos")
+pub fn objc_on_ear(this: u64, word: u64, a: u64, b: u64, c: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let name = phone_words(OsIphone.word_name(word))
+        let given: u64 = 0
+        for i in 0..name.len() { if name.byte(i) == ':' { given += 1 } }
+        // What was not handed over is whatever lay there before.
+        let x: [u64; 3] = [if given > 0 { a } else { 0 }, if given > 1 { b } else { 0 }, if given > 2 { c } else { 0 }]
+        for one in x { if one != 0 { let _ = OsIphone.keep(Apple { raw: one }) } }
+        let box = objc_box(this)
+        if box == 0 { return }
+        let e = objc_take(box)
+        e.heard.push(ObjcHeard { name, a: x[0], b: x[1], c: x[2] })
+        std.hot.box_put<ObjcEar>(box, move e)
+    } }
+}

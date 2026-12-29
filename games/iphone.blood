@@ -45,6 +45,15 @@ pub shareable extern service OsIphone {
     priv fn pool_end(pool: u64) = "objc_autoreleasePoolPop";
     priv fn release(o: u64) = "objc_release";
     priv fn keep(o: Apple) -> Apple = "objc_retain";
+    // For kits: `objc.blood`.
+    priv fn class_named(@ptr name: [u8]) -> u64 = "objc_getClass";
+    priv fn new_class_named(parent: Apple, @ptr name: [u8], extra: u64) -> Apple = "objc_allocateClassPair";
+    priv fn word_name(word: u64) -> u64 = "sel_getName";
+    priv fn tie(o: Apple, key: AppleWord, what: u64, how: u64) = "objc_setAssociatedObject";
+    priv fn tied(o: Apple, key: AppleWord) -> u64 = "objc_getAssociatedObject";
+    priv fn send(o: u64, word: AppleWord, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend";
+    priv fn send_real(o: u64, word: AppleWord) -> f64 = "objc_msgSend";
+    @c_symbol("games_objc_ear") priv fn on_ear() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>;
     // Reminders: `phone_remind.blood`.
     @indirect priv fn block_run(f: u64, block: u64);
     @objc("currentNotificationCenter") priv fn note_center(class: Apple) -> Apple;

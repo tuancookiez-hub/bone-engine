@@ -1,0 +1,154 @@
+/// Buying inside of a game, in the App Store and in Google Play, the same for both.
+///
+///     let shop = shop.Shop.open([shop.Ware.once("no_ads"), shop.Ware.used("coins_100"), shop.Ware.sub("club")])
+///     while g.next() {
+///         for n in shop.next(mut g) { match n {
+///             .Bought(p) => {
+///                 if p.product == "coins_100" { coins += 100 * p.count }
+///                 write_save()                                   // first write it down,
+///                 shop.delivered(mut g, p)                       // then say so. Until then it is told again at each start, so nothing is lost
+///             }
+///             .Refused(product, why) => ...
+///             _ => {}
+///         } }
+///         if menu.button("100 coins   ${shop.price("coins_100")}", off: !shop.can_buy("coins_100")) { shop.buy(mut g, "coins_100") }
+///         if menu.button("Restore purchases") { shop.restore(mut g) }          // Apple wants this button when something stays or runs
+///         let ads = !shop.owns("no_ads")
+///     }
+///
+/// `Bought` can come at any time, also at the start: for something paid when the game ended in between, or paid later in a store. Google gives the money back after three days without `delivered`.
+/// The ids must exist at App Store Connect and in the Play Console, with the same names. Prices come from there, ready to show in the player's money: never write one into the game.
+///
+/// What is owned is known a moment after the start, and not without internet at the first one. Write it into your save too, and take it away only after `Owned` came without it.
+/// This trusts the phone. Where cheating hurts others, a server has to check `Purchase.id`.
+///
+/// On a PC there is no shop: `Missing` comes and nothing can be bought. To try a page there, `Shop.pretend([...])` in place of `open` gives everything for nothing. Phones ignore the difference.
+namespace shop
+
+/// `Once` is bought one time and stays, `Used` is used up and can be bought again, `Sub` is paid for again and again.
+@derive(Copy, Eq, Show)
+pub enum Kind { Once, Used, Sub }
+
+pub struct Ware { pub id: str, pub kind: Kind }
+pub fn Ware.once(id: str) -> Ware { Ware { id: id.clone(), kind: .Once } }
+pub fn Ware.used(id: str) -> Ware { Ware { id: id.clone(), kind: .Used } }
+pub fn Ware.sub(id: str) -> Ware { Ware { id: id.clone(), kind: .Sub } }
+
+/// As the shop describes it, in the player's language and money.
+pub struct Product {
+    pub id: str
+    pub kind: Kind = .Once
+    pub title: str = ""
+    pub text: str = ""
+    /// Ready to show, such as "4,99 €".
+    pub price: str = ""
+    /// The same as a number, and the three letters of the money, such as "EUR".
+    pub amount: f64 = 0.0
+    pub currency: str = ""
+    /// How long a subscription runs until it is paid again: "P1W" is a week, "P1M" a month, "P1Y" a year. "" for the others.
+    pub period: str = ""
+    /// How long a new customer pays nothing, in the same form, or "".
+    pub trial: str = ""
+}
+
+/// `id` names this one purchase, for a server too.
+pub struct Purchase { pub id: str, pub product: str, pub count: i64 = 1 }
+
+pub enum News {
+    /// `products` is filled: prices can be shown. The ids are those that the shop does not know: misspelled, not yet there, or not for this country.
+    Ready(Vec<str>)
+    /// Paid. Give it to the player, write that down, then call `delivered`.
+    Bought(Purchase)
+    /// `owned` is complete now.
+    Owned
+    /// Not paid yet: a parent must agree, or the player pays in a store. `Bought` comes later, perhaps in some days.
+    Pending(str)
+    /// The player has changed his mind.
+    Cancelled(str)
+    /// The product, or "", and why, in words for you and not for the player.
+    Refused(str, str)
+    /// There is no shop here.
+    Missing
+    /// The shop did not answer, without internet for example. It is asked again by itself.
+    Failed(str)
+}
+
+pub struct Shop {
+    pub products: Vec<Product> = []
+    /// The ids of what stays and of subscriptions that run.
+    pub owned: Vec<str> = []
+    wares: Vec<Ware> = []
+    news: Vec<News> = []
+    pretends: bool = false
+    open: bool = false
+    /// When it was looked for news.
+    looked: f64 = -10.0
+    android: ShopAndroid = ShopAndroid {}
+    apple: ShopApple = ShopApple {}
+}
+
+/// Once, when the game starts, with all that it sells.
+pub fn Shop.open(wares: [Ware]) -> Shop {
+    let all: Vec<Ware> = []
+    for w in wares { all.push(w.clone()) }
+    Shop { wares: all }
+}
+pub fn Shop.pretend(wares: [Ware]) -> Shop { let s = Shop.open(wares); s.pretends = !games.on_phone(); s }
+
+pub fn Shop.product(s: Shop, id: str) -> Option<Product> { for p in s.products { if p.id == id { return .Some(p.clone()) } }; .None }
+/// "" until the shop has answered.
+pub fn Shop.price(s: Shop, id: str) -> str { for p in s.products { if p.id == id { return p.price.clone() } }; "" }
+pub fn Shop.owns(s: Shop, id: str) -> bool { s.owned.any { x => x == id } }
+pub fn Shop.can_buy(s: Shop, id: str) -> bool { s.products.any { p => p.id == id } && !s.owns(id) }
+
+fn shop_kind(wares: Vec<Ware>, id: str) -> Kind { for w in wares { if w.id == id { return w.kind } }; .Once }
+fn Shop.has(mut s: Shop, id: str) { if !s.owns(id) { s.owned.push(id.clone()) } }
+
+/// Once for each picture: what has happened.
+pub fn Shop.next(mut s: Shop, mut g: games.Game) -> Vec<News> needs { games.Machine } {
+    if s.pretends { shop_pretend_next(mut s) } else if !games.on_phone() {
+        if !s.open { s.open = true; s.news.push(.Missing) }
+    } else {
+        // Something may have been paid or given back while the player was elsewhere.
+        if g.came_back { s.looked = -10.0; shop_look(mut s) }
+        if g.real_time - s.looked >= 0.2 {
+            s.looked = g.real_time
+            match std.os.target() { .Linux => android_next(mut s, g.real_time), .MacOs => apple_next(mut s), _ => {} }
+        }
+    }
+    std.mem.take(mut s.news)
+}
+
+/// Opens the phone's own page to buy it. `Bought`, `Pending`, `Cancelled` or `Refused` follows.
+pub fn Shop.buy(mut s: Shop, mut g: games.Game, id: str) needs { games.Machine } {
+    if s.pretends { s.news.push(.Bought(Purchase { id: "pretend $id", product: id.clone() })); return }
+    if !games.on_phone() { s.news.push(.Missing); return }
+    if !(s.products.any { p => p.id == id }) { s.news.push(.Refused(id.clone(), "the shop does not know it, or has not answered yet")); return }
+    match std.os.target() { .Linux => android_buy(mut s, id), .MacOs => apple_buy(mut s, id), _ => {} }
+}
+/// The player has what he paid for, and it is written down.
+pub fn Shop.delivered(mut s: Shop, mut g: games.Game, p: Purchase) needs { games.Machine } {
+    if shop_kind(s.wares, p.product) != .Used { s.has(p.product) }
+    if s.pretends || !games.on_phone() { return }
+    match std.os.target() { .Linux => android_done(mut s, p), .MacOs => apple_done(mut s, p.id), _ => {} }
+}
+/// Brings back what was bought on another phone. The iPhone may ask for the password, so only after a press of a button. `Owned` follows.
+pub fn Shop.restore(mut s: Shop, mut g: games.Game) needs { games.Machine } {
+    if s.pretends { s.news.push(.Owned); return }
+    if !games.on_phone() { return }
+    match std.os.target() { .Linux => shop_look(mut s), .MacOs => apple_restore(mut s), _ => {} }
+}
+/// The phone's page where subscriptions are ended or changed. Offer it when you sell some.
+pub fn Shop.manage(mut s: Shop, mut g: games.Game) needs { games.Machine } {
+    g.open_link(if games.system() == .Android { "https://play.google.com/store/account/subscriptions" } else { "https://apps.apple.com/account/subscriptions" })
+}
+/// Asks anew what is owned.
+priv fn shop_look(mut s: Shop) needs { games.Machine } { match std.os.target() { .Linux => android_look(mut s), .MacOs => apple_look(mut s), _ => {} } }
+
+priv fn shop_pretend_next(mut s: Shop) {
+    if s.open { return }
+    s.open = true
+    for w in s.wares { s.products.push(Product { id: w.id.clone(), kind: w.kind, title: w.id.clone(), text: "Pretended", price: "$$0.99", amount: 0.99, currency: "USD", period: if w.kind == .Sub { "P1M" } else { "" } }) }
+    s.news.push(.Ready([]))
+    s.news.push(.Owned)
+}

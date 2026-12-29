@@ -1,0 +1,10 @@
+Package {
+    name: "example_shop"
+    version: "0.1.0"
+    entry: "example_shop.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "games", source: .Path { path: "../../games" }, allow_ffi: true }
+        Dep { name: "shop", source: .Path { path: "../../kits/shop" }, allow_ffi: true }
+    ]
+}

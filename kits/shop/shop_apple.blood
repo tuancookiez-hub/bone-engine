@@ -1,0 +1,172 @@
+/// Apple's part: the older one of its two shops (StoreKit), because the newer one is for Swift only. What is owned now it does not say itself: that is read from the receipt, a file that Apple
+/// keeps in the app. Its answers wait in an ear (games/objc.blood) and are read here, on the game's thread.
+///
+/// Taken from Bone Native (bone/shopphone.blood), which has the same owner and licence, and made for a game's loop.
+namespace shop
+
+struct ShopApple {
+    ear: u64 = 0
+    /// Apple's descriptions, which it wants back to buy something, and the question that is on its way.
+    list: u64 = 0
+    asking: u64 = 0
+    /// What was paid and not delivered: its id, and Apple's object for it.
+    paid: Vec<(str, u64)> = []
+    /// What Apple gave back in a restore.
+    restored: Vec<str> = []
+}
+
+priv fn apple_queue(o: games.Objc) -> u64 needs { games.Machine } { o.send(o.class("SKPaymentQueue"), c"defaultQueue") }
+priv fn apple_why(o: games.Objc, error: u64) -> str needs { games.Machine } { if error == 0 { "no reason given" } else { o.read(o.send(error, c"localizedDescription")) } }
+
+fn apple_next(mut s: Shop) needs { games.Machine } {
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    if !s.open {
+        s.open = true
+        if o.class("SKPaymentQueue") == 0 { s.news.push(.Missing) } else {
+            s.apple.ear = o.ear("BoneShopKitEar", [
+                c"productsRequest:didReceiveResponse:", c"request:didFailWithError:", c"paymentQueue:updatedTransactions:", c"paymentQueueRestoreCompletedTransactionsFinished:"
+                c"paymentQueue:restoreCompletedTransactionsFailedWithError:", c"paymentQueue:didRevokeEntitlementsForProductIdentifiers:"
+            ])
+            // From here on Apple tells of everything that was paid and not delivered.
+            o.on_main(apple_queue(o), c"addTransactionObserver:", s.apple.ear)
+            apple_ask(mut s, o)
+            apple_owned(mut s, o)
+        }
+    }
+    while o.next(s.apple.ear) is .Some(h) { apple_heard(mut s, o, h); o.done(h) }
+    o.close()
+}
+
+/// Asks Apple for the products.
+priv fn apple_ask(mut s: Shop, o: games.Objc) needs { games.Machine } {
+    let set = o.send(o.class("NSMutableSet"), c"new")
+    for w in s.wares { let _ = o.send(set, c"addObject:", o.words(w.id)) }
+    if s.apple.asking != 0 { let _ = o.send(s.apple.asking, c"setDelegate:", 0); o.on_main(s.apple.asking, c"cancel"); o.drop(s.apple.asking) }
+    s.apple.asking = o.send(o.send(o.class("SKProductsRequest"), c"alloc"), c"initWithProductIdentifiers:", set)
+    o.drop(set)
+    let _ = o.send(s.apple.asking, c"setDelegate:", s.apple.ear)
+    o.on_main(s.apple.asking, c"start")
+}
+
+priv fn apple_heard(mut s: Shop, o: games.Objc, h: games.ObjcHeard) needs { games.Machine } {
+    match h.name {
+        "productsRequest:didReceiveResponse:" => {
+            o.drop(s.apple.list)
+            s.apple.list = o.hold(o.send(h.b, c"products"))
+            // In the order in which the game sells them.
+            s.products.clear()
+            for w in s.wares { for i in 0..o.count(s.apple.list) {
+                let p = o.at(s.apple.list, i)
+                if o.read(o.send(p, c"productIdentifier")) == w.id { s.products.push(apple_describe(o, p, w)) }
+            } }
+            let unknown: Vec<str> = []
+            let wrong = o.send(h.b, c"invalidProductIdentifiers")
+            for i in 0..o.count(wrong) { unknown.push(o.read(o.at(wrong, i))) }
+            s.news.push(.Ready(unknown))
+        }
+        "request:didFailWithError:" => s.news.push(.Failed(apple_why(o, h.b)))
+        "paymentQueue:updatedTransactions:" => for i in 0..o.count(h.b) { apple_paid(mut s, o, o.at(h.b, i)) }
+        // 2: the player did not want to give the password.
+        "paymentQueue:restoreCompletedTransactionsFailedWithError:" => s.news.push(if o.send(h.b, c"code") == 2 { .Cancelled("") } else { .Failed(apple_why(o, h.b)) })
+        // All that was bought before has come back, or Apple gave the money back for something.
+        _ => apple_owned(mut s, o)
+    }
+}
+
+/// A purchase has a new state.
+priv fn apple_paid(mut s: Shop, o: games.Objc, paid: u64) needs { games.Machine } {
+    let payment = o.send(paid, c"payment")
+    let product = o.read(o.send(payment, c"productIdentifier"))
+    match o.send(paid, c"transactionState") {
+        1 => {
+            let id = o.read(o.send(paid, c"transactionIdentifier"))
+            if s.apple.paid.any({ p => p.0 == id }) { return }
+            s.apple.paid.push((id.clone(), o.hold(paid)))
+            s.news.push(.Bought(Purchase { id, product, count: if payment == 0 { 1 } else { o.send(payment, c"quantity").to_i64() } }))
+        }
+        2 => {
+            let error = o.send(paid, c"error")
+            s.news.push(if error != 0 && o.send(error, c"code") == 2 { .Cancelled(product) } else { .Refused(product, apple_why(o, error)) })
+            o.on_main(apple_queue(o), c"finishTransaction:", paid)
+        }
+        // Given back: it was delivered long ago.
+        3 => { s.apple.restored.push(product); o.on_main(apple_queue(o), c"finishTransaction:", paid) }
+        4 => s.news.push(.Pending(product))
+        _ => {}
+    }
+}
+
+priv fn apple_describe(o: games.Objc, p: u64, w: Ware) -> Product needs { games.Machine } {
+    let (price, money, first) = (o.send(p, c"price"), o.send(p, c"priceLocale"), o.send(p, c"introductoryPrice"))
+    // A price as people write it in the shop's country.
+    let f = o.send(o.class("NSNumberFormatter"), c"new")
+    let _ = o.send(f, c"setNumberStyle:", 2)
+    let _ = o.send(f, c"setLocale:", money)
+    let words = if price == 0 { "" } else { o.read(o.send(f, c"stringFromNumber:", price)) }
+    o.drop(f)
+    Product {
+        id: w.id.clone(), kind: w.kind, title: o.read(o.send(p, c"localizedTitle")), text: o.read(o.send(p, c"localizedDescription")), price: words, amount: o.real(price, c"doubleValue")
+        currency: o.read(o.send(money, c"currencyCode")), period: apple_period(o, o.send(p, c"subscriptionPeriod"), 1)
+        // 2: the first time costs nothing.
+        trial: if first != 0 && o.send(first, c"paymentMode") == 2 { apple_period(o, o.send(first, c"subscriptionPeriod"), o.send(first, c"numberOfPeriods")) } else { "" }
+    }
+}
+/// "P1M" and the like, `times` over.
+priv fn apple_period(o: games.Objc, period: u64, times: u64) -> str needs { games.Machine } {
+    if period == 0 { return "" }
+    let letter = match o.send(period, c"unit") { 0 => "D", 1 => "W", 2 => "M", _ => "Y" }
+    "P${o.send(period, c"numberOfUnits") * times}$letter"
+}
+
+/// What is owned now.
+priv fn apple_owned(mut s: Shop, o: games.Objc) needs { games.Machine } {
+    let at = o.send(o.send(o.class("NSBundle"), c"mainBundle"), c"appStoreReceiptURL")
+    let file: Vec<u8> = if at == 0 { [] } else { o.bytes(o.send(o.class("NSData"), c"dataWithContentsOfURL:", at)) }
+    let all = slips(file)
+    let used: Vec<str> = []
+    for w in s.wares { if w.kind == .Used { used.push(w.id.clone()) } }
+    let now = o.send(o.class("NSDate"), c"date")
+    let own = slips_owned(all, used, o.real(now, c"timeIntervalSince1970").to_i64())
+    // What Apple has just given back counts even when there is no receipt yet.
+    if all.len() == 0 { for id in s.apple.restored { if !(used.any { x => x == id }) && !(own.any { x => x == id }) { own.push(id.clone()) } } }
+    s.owned = own
+    s.news.push(.Owned)
+}
+
+fn apple_look(mut s: Shop) needs { games.Machine } {
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    if s.apple.ear != 0 {
+        // Without internet at the start there are no products yet.
+        if s.products.len() == 0 { apple_ask(mut s, o) }
+        apple_owned(mut s, o)
+    }
+    o.close()
+}
+fn apple_buy(mut s: Shop, id: str) needs { games.Machine } {
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    if o.yes(o.class("SKPaymentQueue"), c"canMakePayments") {
+        for i in 0..o.count(s.apple.list) {
+            let p = o.at(s.apple.list, i)
+            if o.read(o.send(p, c"productIdentifier")) == id { o.on_main(apple_queue(o), c"addPayment:", o.send(o.class("SKPayment"), c"paymentWithProduct:", p)); break }
+        }
+    } else { s.news.push(.Refused(id.clone(), "this phone does not allow purchases")) }
+    o.close()
+}
+fn apple_done(mut s: Shop, id: str) needs { games.Machine } {
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    let left: Vec<(str, u64)> = []
+    for p in s.apple.paid { if p.0 == id { o.on_main(apple_queue(o), c"finishTransaction:", p.1); o.drop(p.1) } else { left.push((p.0.clone(), p.1)) } }
+    s.apple.paid = left
+    o.close()
+}
+fn apple_restore(mut s: Shop) needs { games.Machine } {
+    let opened = games.objc_open()
+    let .Some(o) = opened else { return }
+    s.apple.restored.clear()
+    o.on_main(apple_queue(o), c"restoreCompletedTransactions")
+    o.close()
+}

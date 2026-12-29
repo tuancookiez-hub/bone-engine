@@ -1,9 +1,10 @@
-/// Writes the Java classes that a game with reminders needs on Android, byte by byte, so there is no Java file and no Java compiler:
-/// blood run phone/classes.blood -- classes.dex
+/// Writes the Java classes that a game with reminders or with kits needs on Android, byte by byte, so there is no Java file and no Java compiler:
+/// blood run phone/classes.blood -- classes.dex [reminders] [ears]
 ///
 /// They are part of the app and not made when it starts, because Android itself has to find them: a reminder comes when the game is gone, and then no Blood is loaded.
 /// `Notes` keeps the reminders, wakes at their time and after a restart of the phone, and shows them. `Tap` hears which one was touched and opens the game. `Main` is the
-/// page of the game. phone/android.sh runs this when app.json says "reminders": true.
+/// page of the game. phone/android.sh runs this when app.json says "reminders": true. `Ear` and `Later`
+/// are for kits, see games/java.blood: the one hears any listener, the other does something on the thread of the page.
 ///
 /// Taken from Bone Native (tools/classes.blood), which has the same owner and licence, without the classes that games do not need.
 namespace classes
@@ -19,13 +20,114 @@ struct Class { name: str, above: str, promise: str = "", still: Vec<Field> = [],
 /// `super()`
 fn begin(above: str) -> Method { Method { name: "<init>", gives: "V", code: "direct p0 : $above.<init>() void\nreturn" } }
 
-fn all() -> Vec<Class> { [Class { name: "Lbone/Main;", above: "Landroid/app/NativeActivity;", methods: [begin("NativeActivity")] }, notes_class(), tap_class()] }
+fn all(wants: Vec<str>) -> Vec<Class> {
+    let list: Vec<Class> = [Class { name: "Lbone/Main;", above: "Landroid/app/NativeActivity;", methods: [begin("NativeActivity")] }]
+    if place_in(wants, "reminders") { list.push(notes_class()); list.push(tap_class()) }
+    if place_in(wants, "ears") { list.push(ear_class()); list.push(later_class()) }
+    list
+}
+
+/// Hears everything that an interface tells, and puts it into a queue: its tag, the name of the method, and what came with it. What every object of Java can do it does itself.
+fn ear_class() -> Class {
+    Class {
+        name: "Lbone/Ear;", above: "Ljava/lang/Object;", promise: "Ljava/lang/reflect/InvocationHandler;", own: [Field { name: "tag", kind: full("String") }, Field { name: "heard", kind: full("Queue") }]
+        methods: [
+            begin("Object")
+            step("ear", "Object", ["Class", "String", "Queue"], 3, """
+                new v0 Ear
+                direct v0 : Ear.<init>() void
+                keep p1 v0 : Ear.tag String
+                keep p2 v0 : Ear.heard Queue
+                int v1 1
+                array v1 v1 [Ljava/lang/Class;
+                int v2 0
+                into p0 v1 v2
+                virtual p0 : Class.getClassLoader() ClassLoader to v2
+                static v2 v1 v0 : Proxy.newProxyInstance(ClassLoader, [Ljava/lang/Class;, Handler) Object to v0
+                return v0
+                """)
+            Method {
+                name: "invoke", gives: full("Object"), takes: types(["Object", "Method", "[Ljava/lang/Object;"]), room: 3
+                code: """
+                virtual p2 : Method.getDeclaringClass() Class to v0
+                virtual v0 : Class.getName() String to v0
+                text v1 java.lang.Object
+                virtual v0 v1 : Object.equals(Object) boolean to v0
+                is_zero v0 other
+                virtual p2 p0 p3 : Method.invoke(Object, [Ljava/lang/Object;) Object to v0
+                return v0
+                label other
+                int v0 3
+                array v1 v0 [Ljava/lang/Object;
+                int v0 0
+                take v2 p0 : Ear.tag String
+                into v2 v1 v0
+                int v0 1
+                virtual p2 : Method.getName() String to v2
+                into v2 v1 v0
+                int v0 2
+                into p3 v1 v0
+                take v2 p0 : Ear.heard Queue
+                virtual v2 v1 : Queue.add(Object) boolean
+                int v0 0
+                return v0
+                """
+            }
+        ]
+    }
+}
+
+/// Calls a method later, where `Activity.runOnUiThread` wants it, and puts what it gave into the queue.
+fn later_class() -> Class {
+    Class {
+        name: "Lbone/Later;", above: "Ljava/lang/Object;", promise: "Ljava/lang/Runnable;"
+        own: [Field { name: "on", kind: full("Object") }, Field { name: "what", kind: full("Method") }, Field { name: "with", kind: "[Ljava/lang/Object;" }, Field { name: "tag", kind: full("String") }, Field { name: "heard", kind: full("Queue") }]
+        methods: [
+            Method {
+                name: "<init>", gives: "V", takes: types(["Object", "Method", "[Ljava/lang/Object;", "String", "Queue"])
+                code: """
+                direct p0 : Object.<init>() void
+                keep p1 p0 : Later.on Object
+                keep p2 p0 : Later.what Method
+                keep p3 p0 : Later.with [Ljava/lang/Object;
+                keep p4 p0 : Later.tag String
+                keep p5 p0 : Later.heard Queue
+                return
+                """
+            }
+            Method {
+                name: "run", gives: "V", room: 4
+                code: """
+                take v0 p0 : Later.on Object
+                take v1 p0 : Later.what Method
+                take v2 p0 : Later.with [Ljava/lang/Object;
+                virtual v1 v0 v2 : Method.invoke(Object, [Ljava/lang/Object;) Object to v3
+                int v0 3
+                array v1 v0 [Ljava/lang/Object;
+                int v0 0
+                take v2 p0 : Later.tag String
+                into v2 v1 v0
+                int v0 1
+                text v2 run
+                into v2 v1 v0
+                int v0 2
+                into v3 v1 v0
+                take v2 p0 : Later.heard Queue
+                virtual v2 v1 : Queue.add(Object) boolean
+                return
+                """
+            }
+        ]
+    }
+}
 
 /// The short names of the `code` below. A name in Java's own notation stays as it is.
 fn full(name: str) -> str {
     if name.ends_with(";") { return name.clone() }
     let known: Vec<(str, str)> = [
         ("Integer", "Ljava/lang/Integer;"), ("Boolean", "Ljava/lang/Boolean;"), ("Long", "Ljava/lang/Long;")
+        ("Queue", "Ljava/util/concurrent/ConcurrentLinkedQueue;"), ("Method", "Ljava/lang/reflect/Method;"), ("Class", "Ljava/lang/Class;"), ("ClassLoader", "Ljava/lang/ClassLoader;")
+        ("Proxy", "Ljava/lang/reflect/Proxy;"), ("Handler", "Ljava/lang/reflect/InvocationHandler;"), ("Ear", "Lbone/Ear;"), ("Later", "Lbone/Later;")
         ("void", "V"), ("int", "I"), ("long", "J"), ("boolean", "Z"), ("Object", "Ljava/lang/Object;"), ("String", "Ljava/lang/String;"), ("CharSequence", "Ljava/lang/CharSequence;")
         ("System", "Ljava/lang/System;"), ("Calendar", "Ljava/util/Calendar;"), ("Context", "Landroid/content/Context;"), ("Intent", "Landroid/content/Intent;")
         ("ComponentName", "Landroid/content/ComponentName;"), ("Prefs", "Landroid/content/SharedPreferences;"), ("Editor", "Landroid/content/SharedPreferences$$Editor;")
@@ -821,5 +923,5 @@ fn Dex.known(mut d: Dex, k: str) {
 
 pub fn main() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let to = std.os.args()
-    std.sys.Fs.write(to[0], write(all()))?
+    std.sys.Fs.write(to[0], write(all(to)))?
 }

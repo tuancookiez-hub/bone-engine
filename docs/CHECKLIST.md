@@ -103,7 +103,8 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] Keyboard on the screen and the clipboard (`phone_typing`): built, not run. Missing: Chinese, Japanese, Korean; moving a field away from under the keyboard
 - [~] One command for a finished app for both stores (`phone/store.sh`): the iPhone part follows Bone Native's TestFlight script; not run
 - [~] Reminders when the game is closed (`phone_remind`), and the Java classes Android needs for them, written by Blood (`phone/classes.blood`, from Bone Native): compiled for both phones, not run
-- [ ] Kits: buying in the app and adverts, scores and achievements of Game Center and Play Games. Android needs Google's own libraries for these; Bone Native fetches and shrinks them already (`tools/libs.sh`)
+- [~] The first kit, `kits/shop`: buying in both stores. Compiled for both phones, nothing bought yet. `kits/README.md` tells how others make one; `java.blood` and `objc.blood` are what kits stand on
+- [ ] Kits: adverts (the owner has to say which company), scores and achievements of Game Center and Play Games
 - [ ] Older Android phones without good Vulkan (I2)
 - [ ] When the owner says test: a real iPhone and a real Android phone (J3)
 

@@ -1,0 +1,45 @@
+/// A page that sells three things, with the kit `kits/shop`. On a PC it only pretends. On phones the ids must exist in the stores.
+namespace example_shop
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Shop")
+    let store = shop.Shop.pretend([shop.Ware.used("coins_100"), shop.Ware.once("no_ads"), shop.Ware.sub("club")])
+    let menu = games.Menu.new()
+    let (coins, says): (i64, str) = (0, "")
+    while g.next() {
+        for n in store.next(mut g) { match n {
+            .Ready(unknown) => says = if unknown.len() == 0 { "" } else { "Unknown to the shop: ${unknown[0]}" }
+            .Bought(p) => {
+                if p.product == "coins_100" { coins += 100 * p.count }
+                says = "Thank you!"
+                // A real game writes its save here, before it says so.
+                store.delivered(mut g, p)
+            }
+            .Owned => {}
+            .Pending(_) => says = "Waiting for the payment"
+            .Cancelled(_) => says = ""
+            .Refused(_, why) => says = why.clone()
+            .Missing => says = "No shop here"
+            .Failed(why) => says = why.clone()
+        } }
+        menu.begin(mut g)
+        menu.title("Shop")
+        menu.words("$coins coins${if says == "" { "" } else { "     $says" }}")
+        for (id, words) in [("coins_100", "100 coins"), ("no_ads", "No adverts"), ("club", "Club, each month")] {
+            let own = store.owns(id)
+            if menu.button("$words     ${if own { "yours" } else { store.price(id) }}", !store.can_buy(id)) { store.buy(mut g, id) }
+        }
+        menu.gap()
+        menu.row()
+        if menu.button("Restore") { store.restore(mut g) }
+        if menu.button("Subscriptions") { store.manage(mut g) }
+        menu.done()
+        menu.end(mut g)
+        g.show()
+    }
+}

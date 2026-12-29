@@ -1,0 +1,106 @@
+/// Android's Java for kits, from the game's own thread: a shop, scores, adverts. Games do not need it.
+///
+///     if games.java_open() is .Some(j) {
+///         let words = j.object(j.page(), c"getPackageName", c"()Ljava/lang/String;", [0])
+///         say(j.read(words))
+///         j.close()                                                  // always: whatever was not held is gone afterwards
+///     }
+///
+/// Android answers through listeners, on any thread. With "ears" in the `classes` of a kit's kit.json, `ear` makes one for any interface. What it hears waits in a queue until the kit asks:
+///
+///     let queue = j.queue()                                          // once, and kept
+///     j.none(client, c"start", c"(Lcom/example/Listener;)V", [j.ear("com.example.Listener", "started", queue)])
+///     while j.next(queue) is .Some(h) { if h.tag == "started" { let code = j.whole(j.item(h.args, 0), c"getCode", c"()I", [0]) } }
+///
+/// An object is a number, 0 is none, and asking 0 for something gives 0. `with` is never empty: `[0]` when there is nothing to hand over. A failure of Java is written nowhere and gives 0.
+namespace games
+
+@derive(Copy)
+pub struct Java { priv env: u64, priv activity: u64, priv vm: u64 }
+/// What a listener was told: the tag that it was given, the method, and a list of what came with it.
+pub struct JavaHeard { pub tag: str, pub name: str, pub args: u64 }
+
+priv fn Java.j(j: Java) -> AndroidJava { AndroidJava { env: j.env } }
+
+/// Nothing on other systems, or while the app has no page.
+pub fn java_open() -> Option<Java> needs { Os, std.Unsafe } {
+    if !PHONE_APP { return .None }
+    match std.os.target() {
+        .Linux => {
+            let box = phone_box()
+            if box == 0 { return .None }
+            let (j, activity, vm) = android_java(box)
+            if j.env == 0 { .None } else { .Some(Java { env: j.env, activity, vm }) }
+        }
+        _ => .None
+    }
+}
+pub fn Java.close(j: Java) needs { Os, std.Unsafe } { android_java_end(j.j(), j.vm) }
+/// The page of the app, an `Activity`.
+pub fn Java.page(j: Java) -> u64 { j.activity }
+pub fn Java.words(j: Java, words: str) -> u64 needs { Os, std.Unsafe } { android_words(j.j(), words) }
+pub fn Java.read(j: Java, words: u64) -> str needs { Os, std.Unsafe } { android_read(j.j(), words) }
+/// A class by its name with points, also of the app and its libraries.
+pub fn Java.class(j: Java, name: str) -> u64 needs { Os, std.Unsafe } {
+    let loader = j.j().object(j.activity, c"getClassLoader", c"()Ljava/lang/ClassLoader;")
+    android_object(j.j(), loader, c"loadClass", c"(Ljava/lang/String;)Ljava/lang/Class;", [j.words(name)])
+}
+pub fn Java.make(j: Java, class: str, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } { android_new(j.j(), j.class(class), types, with) }
+/// A function of a class that gives an object.
+pub fn Java.of_class(j: Java, class: str, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } { android_static(j.j(), j.class(class), name, types, with) }
+pub fn Java.object(j: Java, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } { android_object(j.j(), o, name, types, with) }
+pub fn Java.none(j: Java, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) needs { Os, std.Unsafe } { j.j().none(o, name, types, with) }
+priv fn java_number(j: Java, o: u64, how: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } {
+    let m = j.j().method(o, name, types)
+    if m == 0 { return 0 }
+    let r = OsAndroid.java_call(j.j().f(how), j.env, o, m, with)
+    if j.j().calm() { r } else { 0 }
+}
+/// An `int`, with its sign.
+pub fn Java.whole(j: Java, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> i64 needs { Os, std.Unsafe } {
+    let r = java_number(j, o, 51, name, types, with) & 0xffffffff
+    if r >= 0x80000000 { r.to_i64() - 0x100000000 } else { r.to_i64() }
+}
+pub fn Java.long(j: Java, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> i64 needs { Os, std.Unsafe } { java_number(j, o, 54, name, types, with).to_i64() }
+pub fn Java.yes(j: Java, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> bool needs { Os, std.Unsafe } { java_number(j, o, 39, name, types, with) & 255 != 0 }
+
+/// Keeps an object beyond `close`, until `drop`.
+pub fn Java.hold(j: Java, o: u64) -> u64 needs { Os, std.Unsafe } { if o == 0 { 0 } else { OsAndroid.java1(j.j().f(21), j.env, o) } }
+pub fn Java.drop(j: Java, o: u64) needs { Os, std.Unsafe } { if o != 0 { let _ = OsAndroid.java1(j.j().f(22), j.env, o) } }
+/// One of a Java array of objects.
+pub fn Java.item(j: Java, list: u64, i: u64) -> u64 needs { Os, std.Unsafe } {
+    if list == 0 { return 0 }
+    let o = OsAndroid.java_letters(j.j().f(173), j.env, list, i)
+    if j.j().calm() { o } else { 0 }
+}
+/// How long a `java.util.List` is, and one of it.
+pub fn Java.count(j: Java, list: u64) -> u64 needs { Os, std.Unsafe } { let n = j.whole(list, c"size", c"()I", [0]); if n > 0 { n.to_u64() } else { 0 } }
+pub fn Java.at(j: Java, list: u64, i: u64) -> u64 needs { Os, std.Unsafe } { j.object(list, c"get", c"(I)Ljava/lang/Object;", [i]) }
+
+/// Where listeners put what they hear. Held already.
+pub fn Java.queue(j: Java) -> u64 needs { Os, std.Unsafe } { j.hold(j.make("java.util.concurrent.ConcurrentLinkedQueue", c"()V", [0])) }
+/// A listener for an interface.
+pub fn Java.ear(j: Java, interface_: str, tag: str, queue: u64) -> u64 needs { Os, std.Unsafe } {
+    let class = j.class(interface_)
+    if class == 0 { return 0 }
+    j.of_class("bone.Ear", c"ear", c"(Ljava/lang/Class;Ljava/lang/String;Ljava/util/concurrent/ConcurrentLinkedQueue;)Ljava/lang/Object;", [class, j.words(tag), queue])
+}
+pub fn Java.next(j: Java, queue: u64) -> Option<JavaHeard> needs { Os, std.Unsafe } {
+    let one = j.object(queue, c"poll", c"()Ljava/lang/Object;", [0])
+    if one == 0 { return .None }
+    .Some(JavaHeard { tag: j.read(j.item(one, 0)), name: j.read(j.item(one, 1)), args: j.item(one, 2) })
+}
+/// Calls a method on the thread of the page, which everything that opens a page or a view wants. What it gives comes into the queue with this tag and the name "run", in place of the list.
+/// `with` are objects only. False: there is no such method.
+pub fn Java.on_page(j: Java, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64], tag: str, queue: u64) -> bool needs { Os, std.Unsafe } {
+    let m = j.j().method(o, name, types)
+    if m == 0 { return false }
+    let what = OsAndroid.java3(j.j().f(9), j.env, OsAndroid.java1(j.j().f(31), j.env, o), m, 0)
+    let list = OsAndroid.java3(j.j().f(172), j.env, with.len(), j.class("java.lang.Object"), 0)
+    if !j.j().calm() || what == 0 || list == 0 { return false }
+    for i in 0..with.len() { let _ = OsAndroid.java3(j.j().f(174), j.env, list, i, with[i]) }
+    let later = j.make("bone.Later", c"(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;Ljava/lang/String;Ljava/util/concurrent/ConcurrentLinkedQueue;)V", [o, what, list, j.words(tag), queue])
+    if later == 0 { return false }
+    j.none(j.activity, c"runOnUiThread", c"(Ljava/lang/Runnable;)V", [later])
+    true
+}

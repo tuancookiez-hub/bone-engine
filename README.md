@@ -202,6 +202,10 @@ Blood 0.0.26. Windows and Linux need a Vulkan driver, a Mac has Metal:
 A program looks for its pictures in the folder `assets` beside it or where it was started, so it belongs into the folder of its example. `blood test` runs the tests.
 Without the tools of Microsoft in the PATH, `powershell -File b.ps1 build ...` finds them first. Keep the project outside of your user folder: Blood refused to compile in there.
 
+## Kits
+
+Extras that a game adds only when it wants them, such as buying inside of the game: [kits/README.md](kits/README.md), also for making your own.
+
 ## Licence
 
 [MIT](LICENSE). The fox and other files of the examples: [examples/models/assets/LICENSES.md](examples/models/assets/LICENSES.md).

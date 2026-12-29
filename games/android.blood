@@ -71,6 +71,7 @@ pub shareable extern service OsAndroid {
 
     /// Java, through the table of functions that it gives to every thread it knows.
     @indirect priv fn java1(f: u64, env: u64, a: u64) -> u64;
+    @indirect priv fn java3(f: u64, env: u64, a: u64, b: u64, c: u64) -> u64;
     @indirect priv fn java_letters(f: u64, env: u64, text: u64, more: u64) -> u64;
     @indirect priv fn java_find(f: u64, env: u64, class: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64;
     @indirect priv fn java_call(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> u64;

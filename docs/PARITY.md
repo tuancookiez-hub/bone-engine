@@ -132,7 +132,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **I6** | What happens after a crash: a report, and starting the card again | M | Bevy |
 | [ ] | **I7** | Headsets (VR) | L | Godot |
 | [ ] | **I8** | Video files in a game | M | Godot |
-| [ ] | **I9** | Buying in the app, for phones | M | Godot |
+| [~] | **I9** | Buying in the app, for phones. **Now:** the kit `shop`, for both stores. Compiled, nothing bought yet. Missing: adverts | M | Godot |
 
 ## J. Proof
 

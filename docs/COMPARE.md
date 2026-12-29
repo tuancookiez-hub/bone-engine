@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **79 there, 33 partly, 93 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **79 there, 34 partly, 92 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -273,7 +273,7 @@ Sources: Godot's list of features and manual (4.7), Bevy's list of examples (0.2
 |  | Files packed into one, extra packs later | ❌ | ✅ | · | · |  | I5 |
 |  | Crash report, starting the card again | ❌ | · | ✅ | · |  | I6 |
 |  | Video files in a game | ❌ | ✅ | · | · |  | I8 |
-|  | Buying inside the app, adverts | ❌ | ✅ | · | · |  | I9 |
+|  | Buying inside the app, adverts | 🟡 | ✅ | · | · | Buying: a kit for both stores, nothing bought yet. No adverts | I9 |
 
 ## Proof and help
 

@@ -157,6 +157,26 @@ def beside(package):
     write(package, re.sub(r'(name: "games", source: \.Path \{ path: ")[^"]*', r"\1../games", text))
 
 
+def kits(package, base, to, found):
+    """Brings along the kits that a package names as folders, and theirs, each beside the engine under its own name."""
+    text = package.read_bytes().decode()
+    for name, path in re.findall(r'name: "([^"]+)", source: \.Path \{ path: "([^"]+)" \}', text):
+        if name == "games":
+            continue
+        if name in ("game", "door"):
+            sys.exit(f"a kit cannot be called {name}")
+        text = text.replace(f'"{path}"', f'"../{name}"')
+        if name not in found:
+            home = (base / path).resolve()
+            if not (home / "package.blood").is_file():
+                sys.exit(f"{package}: there is no kit in {home}")
+            found[name] = home
+            copy(home, to / name)
+            kits(to / name / "package.blood", home, to, found)
+    write(package, text)
+    beside(package)
+
+
 def ready(kind, game):
     name, space = called(game)
     about = {"name": game.name[:1].upper() + game.name[1:], "id": "com.example." + re.sub(r"\W", "", name.replace("_", "")), "version": "1.0", "build": 1, "turn": "landscape"}
@@ -176,8 +196,12 @@ def ready(kind, game):
         # Android's own library, which Blood does not link by itself.
         engine = (to / "games/package.blood").read_bytes().decode()
         write(to / "games/package.blood", engine.replace("        windows: Link {", '        common: Link { libs: ["android"] }\n        windows: Link {'))
-    beside(to / "game/package.blood")
-    write(to / "workspace.blood", 'Workspace { members: ["games", "game", "door"] }\n')
+    found = {}
+    kits(to / "game/package.blood", game, to, found)
+    # What a kit needs besides Blood stands in its kit.json: see phone/README.md.
+    needs = [(home, json.loads((home / "kit.json").read_text("utf-8"))) for home in found.values() if (home / "kit.json").is_file()]
+    members = ", ".join(f'"{m}"' for m in ["games", *found, "game", "door"])
+    write(to / "workspace.blood", f"Workspace {{ members: [{members}] }}\n")
     names = '"ANativeActivity_onCreate", "uname"' if kind == "android" else '"game_main"'
     write(to / "door/package.blood", 'Package {\n    name: "door"\n    version: "0.1.0"\n    ffi: Ffi { symbols: ["game_play", ' + names + "] }\n    deps: [\n"
           '        Dep { name: "games", source: .Path { path: "../games" }, allow_ffi: true }\n'
@@ -188,7 +212,11 @@ def ready(kind, game):
     if kind == "android":
         turn = {"landscape": "sensorLandscape", "portrait": "sensorPortrait", "any": "fullSensor"}[about["turn"]]
         remind = bool(about.get("reminders"))
-        facts.update(code="true" if remind else "false", main="bone.Main" if remind else "android.app.NativeActivity", rights=REMIND_RIGHTS if remind else "", parts=REMIND_PARTS if remind else "")
+        classes = sorted({c for _, n in needs for c in n.get("classes", [])} | ({"reminders"} if remind else set()))
+        rights = "".join(f'  <uses-permission android:name="{html.escape(r)}"/>\n' for r in sorted({r for _, n in needs for r in n.get("permissions", [])}))
+        facts.update(code="true" if classes else "false", main="bone.Main" if classes else "android.app.NativeActivity", rights=rights + (REMIND_RIGHTS if remind else ""), parts=REMIND_PARTS if remind else "")
+        # For android.sh, one line each: the classes to write, the folders with lists of libraries, the id.
+        write(to / "needs.txt", " ".join(classes) + "\n" + ",".join((home / n["libs"]).as_posix() for home, n in needs if n.get("libs")) + "\n" + about["id"] + "\n")
         write(to / "AndroidManifest.xml", MANIFEST.format(turn=turn, **facts))
         write(to / "res/values/style.xml", STYLE)
     else:
@@ -196,6 +224,7 @@ def ready(kind, game):
         turns["any"] = turns["portrait"] + turns["landscape"]
         write(to / "Info.plist", PLIST.format(turns="".join(f"<string>UIInterfaceOrientation{t}</string>" for t in turns[about["turn"]]), **facts))
         write(to / "PrivacyInfo.xcprivacy", PRIVACY)
+        write(to / "frameworks.txt", "".join(f"-framework {f}\n" for f in sorted({f for _, n in needs for f in n.get("frameworks", [])})))
     return to
 
 
