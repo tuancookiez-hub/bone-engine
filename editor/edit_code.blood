@@ -48,9 +48,8 @@ priv fn code_save(mut e: Edit) -> bool needs { games.Machine } {
 priv fn code_run(mut e: Edit, what: str, words: Vec<str>) needs { games.Machine, std.sys.Process } {
     if e.coding.waits is .Some(_) { return }
     let _ = std.sys.Fs.remove("${e.project}/$what.txt") ?? ()
-    let c = std.sys.command("powershell.exe")
-    for w in ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass"] { std.sys.arg(mut c, w) }
-    for w in words { std.sys.arg(mut c, w) }
+    let c = std.sys.command(words[0])
+    for i in 1..words.len() { std.sys.arg(mut c, words[i]) }
     c.cwd = e.project.clone()
     try {
         let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })?
@@ -58,7 +57,7 @@ priv fn code_run(mut e: Edit, what: str, words: Vec<str>) needs { games.Machine,
         e.coding.waits = .Some(std.perf.now_ns())
         e.coding.what = what.clone()
         e.coding.faults = [if what == "tool" { "The tool is working" } else { "Looking for mistakes" }]
-    } catch { _ => say(mut e, "Windows could not start the script", true) }
+    } catch { _ => say(mut e, "The script could not be started", true) }
 }
 fn code_look(mut e: Edit) needs { games.Machine } {
     let .Some(began) = e.coding.waits else { return }
@@ -107,11 +106,8 @@ fn code_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine,
     let shader = e.coding.file.ends_with(".surf") || e.coding.file.ends_with(".pict")
     if e.ui.button(mut g, if shader { "Make it ready" } else { "Check" }, games.area(a.x + a.w - 232.0f32, y, 112.0, 30.0), red: true, off: e.coding.waits is .Some(_), name: "check code") {
         if code_save(mut e) {
-            let engine = std.path.parent(find_engine() ?? "") ?? ""
-            std.sys.write_text("${e.project}/make.ps1", MAKE_SCRIPT) catch { _ => { say(mut e, "${e.project} cannot be written", true); return } }
-            let words: Vec<str> = ["-File", "${e.project}/make.ps1", "-Engine", if engine == "" { "." } else { engine.clone() }]
-            if shader { words.push("-Shader"); words.push(e.coding.file.clone()) } else { words.push("-Check") }
-            code_run(mut e, "checked", words)
+            let some = make_words(e, if shader { "shader" } else { "check" }, e.coding.file)
+            if some is .Some(words) { code_run(mut e, "checked", words) } else { say(mut e, "${e.project} cannot be written", true) }
         }
     }
     if e.ui.button(mut g, "Save", games.area(a.x + a.w - 306.0f32, y, 66.0, 30.0), off: !e.coding.unsaved, name: "save code") || g.held(games.KEY_CONTROL) && g.pressed(83u32) { let _ = code_save(mut e) }
@@ -155,14 +151,22 @@ fn code_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine,
 fn tools_find(e: Edit) -> Vec<str> needs { games.Machine } {
     let out: Vec<str> = []
     let some: Vec<std.sys.DirEntry> = std.sys.Fs.list("${e.project}/tools") catch { _ => [] }
-    for d in some { if d.kind == .File && std.text.lower(d.name).ends_with(".ps1") && out.len() < 20 { out.push(d.name[0..d.name.len() - 4].clone()) } }
+    let end = if games.system() == .Windows { ".ps1" } else { ".sh" }
+    for d in some { if d.kind == .File && std.text.lower(d.name).ends_with(end) && out.len() < 20 { out.push(d.name[0..d.name.len() - end.len()].clone()) } }
     out
 }
+priv fn sh_quoted(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
 priv fn quoted(s: str) -> str { s.replace("'", "''") }
 fn tool_start(mut e: Edit, name: str) needs { games.Machine, std.sys.Process } {
     if e.file == "" || e.unsaved { save(mut e) }
     if e.unsaved { return }
+    if games.system() != .Windows {
+        // The same on Mac and Linux, for tools that end in .sh; the three words come in this order.
+        let line = "sh ${sh_quoted("${e.project}/tools/$name.sh")} ${sh_quoted(e.project)} ${sh_quoted(e.assets)} ${sh_quoted("${e.assets}/${e.file}")} > tool.tmp 2>&1; mv tool.tmp tool.txt"
+        code_run(mut e, "tool", ["/bin/sh", "-c", line])
+        return
+    }
     // What it says goes into a file, which is there only when it has finished.
     let line = "& '${quoted("${e.project}/tools/$name.ps1")}' -Project '${quoted(e.project)}' -Assets '${quoted(e.assets)}' -Scene '${quoted("${e.assets}/${e.file}")}' *>&1 | Out-String -Width 400 | Set-Content tool.tmp -Encoding utf8; Move-Item tool.tmp tool.txt -Force"
-    code_run(mut e, "tool", ["-Command", line])
+    code_run(mut e, "tool", ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", line])
 }

@@ -258,6 +258,8 @@ pub struct Painter {
     pub draws: u64 = 0
     /// `games/tiles_kept.blood`.
     kept: Vec<KeptDraw> = []
+    /// `games/text_sharp.blood`.
+    sharp: u64 = 0
 }
 
 priv fn good(what: i32) { assert what == 0i32 }

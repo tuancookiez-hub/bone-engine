@@ -1,0 +1,28 @@
+/// Words for players who use a screen reader, such as NVDA or Narrator. Windows so far. They hear it in the voice and at the speed they are used to; without such a program nothing happens.
+///
+///     let reader = games.ScreenReader.new()
+///     if menu.now_on() is .Some(words) { reader.say(g, words) }         // the chosen button, whenever another one is chosen
+///
+/// For players without one, `games/speak.blood` uses the system's own voice.
+namespace games
+
+pub struct ScreenReader { priv it: u64 = 0 }
+pub fn ScreenReader.new() -> ScreenReader { ScreenReader {} }
+pub fn ScreenReader.say(mut r: ScreenReader, g: Game, words: str) needs { Os, std.Unsafe } { match std.os.target() { .Windows => windows_reader(mut r, g.os.window, g.os.module, words), _ => {} } }
+
+/// A small word that nobody sees lies in the window. It gets the text, and Windows tells the reader that it was chosen.
+priv fn windows_reader(mut r: ScreenReader, window: u64, module: u64, words: str) needs { OsWindows, std.Unsafe } {
+    if window == 0 { return }
+    let at = OsWindows.desk(1, 9000)
+    let short: str = if words.len() > 2000 { words[0..words.floor_char_boundary(2000)].clone() } else { words.clone() }
+    put_text(at, "STATIC")
+    put_text(at + 64, short)
+    if r.it == 0 { r.it = OsWindows.window(0u32, at, at + 64, 0x50000000u32, -10i32, -10i32, 1i32, 1i32, window, 0, module, 0) }
+    let l = OsWindows.pad_library(c"user32.dll")
+    if r.it != 0 && l != 0 {
+        let _ = OsWindows.web(OsWindows.pad_find_in(l, c"SetWindowTextW"), r.it, at + 64, 0, 0, 0, 0, 0)
+        // 0x8005: it is chosen now. The third number, -4, is the inside of the window.
+        let _ = OsWindows.web(OsWindows.pad_find_in(l, c"NotifyWinEvent"), 0x8005, r.it, 0xfffffffc, 0, 0, 0, 0)
+    }
+    OsWindows.desk_free(at)
+}

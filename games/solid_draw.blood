@@ -11,7 +11,7 @@ priv fn put_v3(at: u64, a: V3, k: f32, last: f32) needs { std.Unsafe } {
 priv fn put_four(at: u64, a: f32, b: f32, c: f32, d: f32) needs { std.Unsafe } { put_v3(at, v3(a, b, c), 1.0, d) }
 
 /// Whether distances are drawn before everything else.
-priv fn solid_wants_far(p: Painter, s: Space) -> bool { p.solids.deep || s.finish.occlusion > 0.0f32 || s.lines.len() > 0 || s.flecks.len() > 0 || p.solids.decals || p.solids.bends || s.finish.contact > 0.0f32 || glow_after(p, s.finish) }
+priv fn solid_wants_far(p: Painter, s: Space) -> bool { p.solids.deep || s.finish.occlusion > 0.0f32 || s.lines.len() > 0 || s.flecks.len() > 0 || s.seas.len() > 0 || p.solids.decals || p.solids.bends || s.finish.contact > 0.0f32 || glow_after(p, s.finish) }
 
 /// Brings the scene and all things that are seen to the card. Comes before any order of this picture is written, because it uses the desk from the front.
 priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Card, std.Unsafe, std.tasks.Tasks } {
@@ -202,6 +202,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
     }
     solid_things(mut p, orders, SEEN_THROUGH, 3u32)
     skin_orders(mut p, s, orders, SEEN_THROUGH, 3u32)
+    sea_orders(mut p, s, orders)
     fleck_orders(mut p, orders, p.solids.turns[p.turn].flecks)
     card_pass_end(mut p, orders)
 

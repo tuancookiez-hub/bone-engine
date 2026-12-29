@@ -99,6 +99,14 @@ pub const FLECK_CORNERS: [u32; 1985]
 ```
 
 ```blood
+pub const SEA_CORNERS: [u32; 2735]
+```
+
+```blood
+pub const SHARP_DOTS: [u32; 397]
+```
+
+```blood
 pub const FLECK_DOTS: [u32; 1762]
 ```
 

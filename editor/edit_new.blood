@@ -51,17 +51,25 @@ fn open_project(mut e: Edit, path: str) -> bool needs { games.Machine } {
     true
 }
 
+/// What build.cmd calls the program.
+priv fn game_name(e: Edit) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${e.project}/build.cmd") catch { _ => "" }
+    let parts: Vec<str> = []
+    for p in text.split("\"") { parts.push(p.clone()) }
+    for p in parts { if p.ends_with(".exe") { return p[0..p.len() - 4].clone() } }
+    ""
+}
 priv fn find_program(mut e: Edit) needs { std.sys.Fs } {
     e.fresh.program = ""
     for place in [e.project.clone(), "${e.project}/out"] {
         let some = std.sys.Fs.list(place) catch { _ => { let none: Vec<std.sys.DirEntry> = []; none } }
-        for d in some { if e.fresh.program == "" && d.kind == .File && std.text.lower(d.name).ends_with(".exe") { e.fresh.program = "$place/${d.name}" } }
+        for d in some { if e.fresh.program == "" && d.kind == .File && (std.text.lower(d.name).ends_with(".exe") || games.system() != .Windows && d.name == game_name(e)) { e.fresh.program = "$place/${d.name}" } }
     }
 }
 /// Starts it by itself, so that it goes on when the editor ends.
 fn start_program(mut e: Edit) needs { games.Machine, std.sys.Process } {
     if e.unsaved { save(mut e) }
-    let c = std.sys.command(e.fresh.program.replace("/", "\\"))
+    let c = std.sys.command(if games.system() == .Windows { e.fresh.program.replace("/", "\\") } else { e.fresh.program.clone() })
     c.cwd = e.project.clone()
     try {
         let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true })?
@@ -110,20 +118,56 @@ if (Test-Path assets) { Copy-Item assets $to -Recurse }
 Done 'ok'
 "#
 
+/// The same for Mac and Linux.
+const MAKE_SCRIPT_SH: str = r#"#!/bin/sh
+# Makes the finished game in the folder "finished":  sh make.sh [ENGINE] [check | shader FILE]
+cd "$(dirname "$0")" || exit 1
+engine="$1"; told=made
+if [ "$2" = check ] || [ "$2" = shader ]; then told=checked; fi
+rm -f "$told.txt"
+done_() { printf '%s\n' "$1" > "$told.tmp"; mv "$told.tmp" "$told.txt"; exit; }
+PATH="$PATH:$HOME/.blood/bin:/usr/local/bin:/opt/homebrew/bin"
+if [ "$2" = shader ]; then
+  to="assets/$(basename "${3%.*}").spv"
+  words=$(python3 "$engine/games/shaders/own.py" "$3" "$to" 2>&1) || done_ "$words"
+  done_ "$to is ready"
+fi
+command -v blood > /dev/null || done_ 'Blood was not found. It is needed to make a game: https://blood-lang.org'
+if [ "$2" = check ]; then words=$(blood check --all-errors 2>&1) && done_ 'No mistakes'; done_ "$words"; fi
+line=$(grep -o 'blood build [^ ]* --release -o "[^"]*"' build.cmd) || done_ 'build.cmd of the project was not found'
+entry=$(echo "$line" | cut -d' ' -f3); name=$(echo "$line" | cut -d'"' -f2); name="${name%.exe}"
+blood build "$entry" --release -o "$name" > build.log 2>&1 || done_ 'It could not be built: build.log says why'
+to="finished/$name"; rm -rf "$to"; mkdir -p "$to"; cp "$name" "$to/"
+[ -d assets ] && cp -r assets "$to/"
+done_ ok
+"#
+/// Writes the script that this system understands, and gives back the program and the words to start it with.
+fn make_words(e: Edit, how: str, file: str = "") -> Option<Vec<str>> needs { games.Machine } {
+    let engine = std.path.parent(find_engine() ?? "") ?? ""
+    let place = if engine == "" { "." } else { engine.clone() }
+    let windows = games.system() == .Windows
+    let path = if windows { "${e.project}/make.ps1" } else { "${e.project}/make.sh" }
+    std.sys.write_text(path, if windows { MAKE_SCRIPT } else { MAKE_SCRIPT_SH }) catch { _ => { return .None } }
+    let out: Vec<str> = if windows { ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", path, "-Engine", place] } else { ["/bin/sh", path, place] }
+    if how == "check" { out.push(if windows { "-Check" } else { "check" }) }
+    if how == "shader" { out.push(if windows { "-Shader" } else { "shader" }); out.push(file.clone()) }
+    .Some(out)
+}
+
 fn make_program(mut e: Edit) needs { games.Machine, std.sys.Process } {
     if e.fresh.makes is .Some(_) { return }
     if e.unsaved { save(mut e) }
-    let engine = std.path.parent(find_engine() ?? "") ?? ""
     let _ = std.sys.Fs.remove("${e.project}/made.txt") ?? ()
-    std.sys.write_text("${e.project}/make.ps1", MAKE_SCRIPT) catch { _ => { say(mut e, "${e.project} cannot be written", true); return } }
-    let c = std.sys.command("powershell.exe")
-    for a in ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "${e.project}/make.ps1", "-Engine", if engine == "" { "." } else { engine.clone() }] { std.sys.arg(mut c, a) }
+    let some = make_words(e, "")
+    let .Some(words) = some else { say(mut e, "${e.project} cannot be written", true); return }
+    let c = std.sys.command(words[0])
+    for i in 1..words.len() { std.sys.arg(mut c, words[i]) }
     try {
         let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })?
         match move std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) } }
         e.fresh.makes = .Some(std.perf.now_ns())
         say(mut e, "Making the game. This takes a minute or two; go on working")
-    } catch { _ => say(mut e, "Windows could not start the script make.ps1", true) }
+    } catch { _ => say(mut e, "The script that makes the game could not be started", true) }
 }
 /// Looks now and then whether it is finished.
 fn make_look(mut e: Edit) needs { games.Machine } {

@@ -23,9 +23,16 @@ priv fn scene_fall_add(mut l: Level, i: u64) {
         else if kind == .Floor { off = v3(0.0, -0.1, 0.0); Hull.box(p.place, v3(size.x, 0.2, size.z)) }
         else if kind == .Model {
             // The box around it, whose middle need not be the middle of the model.
-            let (low, high) = scene_fall_mesh(l, i, size).room()
+            let mesh = scene_fall_mesh(l, i, size)
+            let (low, high) = mesh.room()
             off = low.plus(high).times(0.5)
-            Hull.box(p.place, high.minus(low))
+            if l.things[i].skin == .True && !moves { off = V3 {}; let n = l.stage.solids.hulls.ground(mesh); Hull.of(n, p.place, 0.0) }
+            else if l.things[i].skin != .Box {
+                let points = mesh_points(mesh)
+                for k in 0..points.len() { points[k] = points[k].minus(off) }
+                let n = l.stage.solids.hulls.points(points.view_of())
+                Hull.of(n, p.place)
+            } else { Hull.box(p.place, high.minus(low)) }
         }
         else if kind is .Cylinder | .Cone { let n = l.stage.solids.hulls.points(mesh_points(scene_fall_mesh(l, i, size)).view_of()); Hull.of(n, p.place) } else { Hull.box(p.place, size) }
     h.place = p.place.plus(p.spin.turn(off))

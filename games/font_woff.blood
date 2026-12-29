@@ -1,0 +1,30 @@
+/// Fonts as web pages have them (`.woff`): the same tables, each packed. `Font.read` takes them like any other. The newer `.woff2` is packed in another way and is not read.
+namespace games
+
+priv fn font_put(mut b: Vec<u8>, v: u32) { b.push((v >> 24u32).to_u8()); b.push(((v >> 16u32) & 255u32).to_u8()); b.push(((v >> 8u32) & 255u32).to_u8()); b.push((v & 255u32).to_u8()) }
+priv fn font_unwoff(b: [u8]) -> Vec<u8> fails { FontError } {
+    let count = font_u16(b, 12)?.to_u64()
+    if count == 0 || count > 200 { fail .Broken }
+    let (head, body): (Vec<u8>, Vec<u8>) = ([], [])
+    font_put(mut head, font_u32(b, 4)?)
+    font_put(mut head, count.to_u32() << 16u32)
+    font_put(mut head, 0u32)
+    let from = 12 + count * 16
+    for i in 0..count {
+        let at = 44 + i * 20
+        let (name, place, packed, long, sum) = (font_u32(b, at)?, font_u32(b, at + 4)?.to_u64(), font_u32(b, at + 8)?.to_u64(), font_u32(b, at + 12)?.to_u64(), font_u32(b, at + 16)?)
+        if place + packed > b.len() || packed > long || body.len() + long > 200000000 { fail .Cut }
+        font_put(mut head, name)
+        font_put(mut head, sum)
+        font_put(mut head, (from + body.len()).to_u32())
+        font_put(mut head, long.to_u32())
+        if packed == long { body.push_bytes(b[place..place + long]) } else {
+            let raw = std.compress.deflate.inflate_zlib(b[place..place + packed], std.compress.deflate.Options { max_out: long, size_hint: long, max_blocks: 0xffffffff }) catch { _ => fail .Broken }
+            if raw.len() != long { fail .Broken }
+            body.push_bytes(raw.view_of())
+        }
+        while body.len() % 4 != 0 { body.push(0u8) }
+    }
+    head.push_bytes(body.view_of())
+    head
+}

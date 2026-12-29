@@ -227,6 +227,12 @@ fn body_values(mut e: Edit, mut g: games.Game, mut p: Pen, from: games.SceneThin
     let lines = ["None", "Stands still", "Falls and is pushed", "Only tells who touches"]
     if e.ui.choice(mut g, "body", field(mut p), lines, mut n) { t.body = if n == 0 { .None } else if n == 1 { .Still } else if n == 2 { .Moving } else { .Hollow }; gave(mut e, t, .Body) }
     if t.body == .None { return }
+    if t.kind == .Model {
+        let k: u64 = match t.skin { .Box => 0, .Tight => 1, .True => 2 }
+        label(e, mut g, p, "Shape")
+        if e.ui.choice(mut g, "skin", field(mut p), ["The box around it", "A tight skin, no dents", "Its true shape"], mut k) { t.skin = if k == 0 { .Box } else if k == 1 { .Tight } else { .True }; gave(mut e, t, .Body) }
+        if t.skin == .True && t.body == .Moving { remark(e, mut g, mut p, "What moves takes the tight skin: true shapes have to stand still.") }
+    }
     if t.kind != .Tiles { if ticks(mut e, mut g, mut p, "Not seen in the game", mut t.only_body, "For walls, floors and goals that nobody should see") { gave(mut e, t, .OnlyBody) } }
     if t.body == .Hollow { return }
     if t.body == .Moving {

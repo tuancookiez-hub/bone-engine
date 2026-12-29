@@ -5193,6 +5193,243 @@ vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buff
 }
 "#
 
+pub const SEA_CORNERS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Scene
+{
+    float4x4 see;
+    float4x4 sun_see[4];
+    float4 eye;
+    float4 right;
+    float4 up;
+    float4 back;
+    float4 sun;
+    float4 sun_tint;
+    float4 sun_dots;
+    float4 shade;
+    float4 above;
+    float4 below;
+    float4 fog;
+    float4 haze;
+    float4 cells;
+    float4 day;
+    float4 day_tint;
+    float4 air;
+    float4 cloud;
+    float4 night;
+    float4 extra;
+    float4x4 before_see;
+    float4 last;
+    float4 dusty;
+};
+struct Sea
+{
+    float4 place;
+    float4 box;
+    float4 way;
+    float pull;
+    uint sizes;
+    uint first;
+    uint last;
+};
+struct shader_out
+{
+    float2 at [[user(locn0)]];
+    float4 colour [[user(locn1)]];
+    float4 kind [[user(locn2)]];
+    float4 air [[user(locn3)]];
+    float3 around [[user(locn4)]];
+    float3 world [[user(locn5)]];
+    float4 gl_Position [[position]];
+};
+static inline __attribute__((always_inline))
+uint mixed(thread uint& x)
+{
+    x ^= (x >> uint(16));
+    x *= 2146121005u;
+    x ^= (x >> uint(15));
+    x *= 2221713035u;
+    x ^= (x >> uint(16));
+    return x;
+}
+static inline __attribute__((always_inline))
+float dice(thread const uint& n, thread const uint& k)
+{
+    uint param = (n * 7u) + k;
+    uint _268 = mixed(param);
+    return float(_268 & 16777215u) / 16777216.0;
+}
+static inline __attribute__((always_inline))
+float2 on_globe(thread const float3& d)
+{
+    float _50;
+    if ((abs(d.x) + abs(d.z)) < 9.9999997473787516355514526367188e-06)
+    {
+        _50 = 9.9999997473787516355514526367188e-06;
+    }
+    else
+    {
+        _50 = d.x;
+    }
+    return float2((precise::atan2(d.z, _50) / 6.283185482025146484375) + 0.5, acos(fast::clamp(d.y, -1.0, 1.0)) / 3.1415927410125732421875);
+}
+static inline __attribute__((always_inline))
+float3 sky_row(thread const float3& d, thread const float& row, texture2d<float> sky_soft, sampler sky_softSmplr)
+{
+    float3 param = d;
+    float2 uv = on_globe(param);
+    return sky_soft.sample(sky_softSmplr, float2(uv.x, (fast::clamp(uv.y * 64.0, 0.5, 63.5) + (row * 64.0)) / 384.0), level(0.0)).xyz;
+}
+static inline __attribute__((always_inline))
+float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sky_softSmplr, constant Scene& scene)
+{
+    float3 eye = scene.eye.xyz - (scene.back.xyz * scene.below.w);
+    float3 way = world - eye;
+    float far = length(way);
+    if (scene.fog.w <= 0.0)
+    {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    float thick = scene.fog.w * far;
+    if (scene.haze.y > 0.0)
+    {
+        float low = fast::clamp((eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
+        float rise = fast::clamp(way.y * scene.haze.y, -60.0, 60.0);
+        float _180;
+        if (abs(rise) > 0.001000000047497451305389404296875)
+        {
+            _180 = (1.0 - exp(-rise)) / rise;
+        }
+        else
+        {
+            _180 = 1.0;
+        }
+        thick *= (exp(-low) * _180);
+    }
+    float3 d = way / float3(fast::max(far, 9.9999997473787516355514526367188e-05));
+    float3 _206;
+    if (scene.above.w > 0.0)
+    {
+        float3 param = fast::normalize(float3(d.x, fast::max(d.y, 0.0) + 0.02999999932944774627685546875, d.z));
+        float param_1 = 1.0;
+        _206 = sky_row(param, param_1, sky_soft, sky_softSmplr);
+    }
+    else
+    {
+        _206 = scene.fog.xyz;
+    }
+    float3 colour = _206;
+    return float4(colour, exp(-fast::min(thick, 60.0)));
+}
+vertex shader_out shader(constant Sea& _279 [[buffer(30)]], constant Scene& scene [[buffer(4)]], texture2d<float> sky_soft [[texture(8)]], sampler sky_softSmplr [[sampler(8)]], uint gl_InstanceIndex [[instance_id]], uint gl_VertexIndex [[vertex_id]])
+{
+    shader_out out = {};
+    float2 more = float2(as_type<half2>(as_type<uint>(_279.place.w)));
+    float2 size2 = float2(as_type<half2>(_279.sizes));
+    uint n = uint(int(gl_InstanceIndex));
+    uint param = n;
+    uint param_1 = 0u;
+    uint param_2 = n;
+    uint param_3 = 1u;
+    float t = (_279.box.w / (more.x * (0.75 + (0.5 * dice(param, param_1))))) + dice(param_2, param_3);
+    float age = fract(t);
+    uint param_4 = n + (uint(int(floor(t))) * 1000003u);
+    uint _330 = mixed(param_4);
+    uint m = _330;
+    uint param_5 = m;
+    uint param_6 = 1u;
+    uint param_7 = m;
+    uint param_8 = 2u;
+    uint param_9 = m;
+    uint param_10 = 3u;
+    float3 r = (float3(dice(param_5, param_6), dice(param_7, param_8), dice(param_9, param_10)) * 2.0) - float3(1.0);
+    uint param_11 = m;
+    uint param_12 = 4u;
+    float z = (dice(param_11, param_12) * 2.0) - 1.0;
+    uint param_13 = m;
+    uint param_14 = 5u;
+    float a = dice(param_13, param_14) * 6.283185482025146484375;
+    float q = sqrt(1.0 - (z * z));
+    float long_ = age * more.x;
+    uint param_15 = m;
+    uint param_16 = 6u;
+    float3 v = _279.way.xyz + ((float3(q * cos(a), z, q * sin(a)) * _279.way.w) * dice(param_15, param_16));
+    float3 p = ((_279.place.xyz + (r * _279.box.xyz)) + (v * long_)) + float3(0.0, (((-0.5) * _279.pull) * long_) * long_, 0.0);
+    float3 now = v - float3(0.0, _279.pull * long_, 0.0);
+    uint param_17 = m;
+    uint param_18 = 7u;
+    float size = mix(size2.x, size2.y, age) * (0.699999988079071044921875 + (0.60000002384185791015625 * dice(param_17, param_18)));
+    float2 c = float2(float(int(gl_VertexIndex) & 1), float(int(gl_VertexIndex) >> 1));
+    float2 d = (c - float2(0.5)) * size;
+    out.world = (p + (fast::normalize(scene.right.xyz) * d.x)) + (fast::normalize(scene.up.xyz) * d.y);
+    float stretch = (float(_279.last >> uint(24)) / 255.0) * 0.100000001490116119384765625;
+    float len = length(now) * stretch;
+    if (len > size)
+    {
+        float3 along = fast::normalize(now);
+        float3 across = cross(along, scene.eye.xyz - p);
+        float3 _518;
+        if (length(across) > 9.9999997473787516355514526367188e-05)
+        {
+            _518 = fast::normalize(across);
+        }
+        else
+        {
+            _518 = fast::normalize(scene.right.xyz);
+        }
+        out.world = (p + (_518 * d.x)) + ((along * (c.y - 0.5)) * (len + size));
+    }
+    out.at = float2(c.x, 1.0 - c.y);
+    float4 one = unpack_unorm4x8_to_float(_279.first);
+    float4 two = unpack_unorm4x8_to_float(_279.last);
+    out.colour = float4(powr(mix(one.xyz, two.xyz, float3(age)), float3(2.2000000476837158203125)) * more.y, (one.w * smoothstep(0.0, 0.07999999821186065673828125, age)) * (1.0 - smoothstep(0.60000002384185791015625, 1.0, age)));
+    out.kind = float4(more.y, 0.0, 0.20000000298023223876953125, 0.0);
+    float3 param_19 = p;
+    out.air = haze_to(param_19, sky_soft, sky_softSmplr, scene);
+    out.around = float3(0.0);
+    out.gl_Position = scene.see * float4(out.world, 1.0);
+    out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
+    return out;
+}
+"#
+
+pub const SHARP_DOTS_METAL: str = r#"#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+struct Mine
+{
+    char _m0_pad[32];
+    float4 mine;
+    float seconds;
+};
+struct shader_out
+{
+    float4 dot_ [[color(0)]];
+};
+struct shader_in
+{
+    float2 at [[user(locn0)]];
+    float4 tint [[user(locn1)]];
+};
+fragment shader_out shader(shader_in in [[stage_in]], constant Mine& _50 [[buffer(30)]], texture2d<float> sheet [[texture(0)]], sampler sheetSmplr [[sampler(0)]])
+{
+    shader_out out = {};
+    float d = sheet.sample(sheetSmplr, in.at).w - 0.5;
+    float w = fast::max(fwidth(d) * 0.699999988079071044921875, 9.9999997473787516355514526367188e-05);
+    float inside = fast::clamp(((d / w) * 0.5) + 0.5, 0.0, 1.0);
+    float4 c = in.tint * inside;
+    if (_50.mine.x > 0.0)
+    {
+        float _all = fast::clamp((((d + _50.mine.x) / w) * 0.5) + 0.5, 0.0, 1.0);
+        c += (((float4(_50.mine.yzw, 1.0) * _all) * (1.0 - inside)) * in.tint.w);
+    }
+    out.dot_ = c;
+    return out;
+}
+"#
+
 pub const FLECK_DOTS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
 #include <metal_stdlib>
 #include <simd/simd.h>
@@ -6653,6 +6890,8 @@ priv fn shader_metal(s: Shader) -> str {
         .AfterDots => AFTER_DOTS_METAL
         .CopyDots => COPY_DOTS_METAL
         .FleckCorners => FLECK_CORNERS_METAL
+        .SeaCorners => SEA_CORNERS_METAL
+        .SharpDots => SHARP_DOTS_METAL
         .FleckDots => FLECK_DOTS_METAL
         .DecalCorners => DECAL_CORNERS_METAL
         .DecalDots => DECAL_DOTS_METAL

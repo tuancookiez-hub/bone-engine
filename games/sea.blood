@@ -1,0 +1,62 @@
+/// Rain, snow, dust, sparks, plankton: up to a million small pictures in 3D, whose ways the card works out by itself. They cost the processor nothing, but they know of nobody: they fall through roofs.
+///
+///     while g.next() {
+///         g.sea(games.Sea { count: 200000, place: g.space.eye.place, size: games.v3(20.0, 10.0, 20.0), way: games.v3(0.0, -9.0, 0.0), life: 1.2, thick: 0.01, stretch: 0.03, tint: games.tint(0.7, 0.8, 0.9, 0.4) })
+///         ...
+///     }
+///
+/// Each lives `life` seconds and begins anew somewhere else in the box. They are not sorted, so thin and shining ones look best. What has to bounce, or to come out of a moving thing: `games/particles3.blood`.
+namespace games
+
+@derive(Copy)
+pub struct Sea {
+    pub count: u32 = 10000
+    /// The middle of the box in which they begin, and half of its size.
+    pub place: V3 = V3 {}
+    pub size: V3 = V3 { x: 10.0, y: 5.0, z: 10.0 }
+    /// Metres a second, and how much they differ from it, to all sides.
+    pub way: V3 = V3 { x: 0.0, y: -1.0, z: 0.0 }
+    pub spread: f32 = 0.3
+    pub pull: f32 = 0.0
+    pub life: f32 = 3.0
+    /// Metres across, at the start and at the end. 0 at the end: as at the start.
+    pub thick: f32 = 0.03
+    pub thick_last: f32 = 0.0
+    /// Drawn out by what they fly in so many seconds, up to 0.1.
+    pub stretch: f32 = 0.0
+    pub tint: u32 = WHITE
+    pub tint_last: Option<u32> = .None
+    pub bright: f32 = 1.0
+    /// Soft puffs in place of dots.
+    pub puff: bool = false
+}
+pub fn Game.sea(mut g: Game, s: Sea) { if s.count > 0u32 && s.life > 0.0f32 { g.space.seas.push(s) } }
+
+priv fn sea_orders(mut p: Painter, s: Space, orders: u64) needs { Card, std.Unsafe } {
+    if s.seas.len() == 0 { return }
+    if p.solids.flecks.sea == 0 { return }
+    card_use(mut p, orders, p.solids.flecks.sea)
+    let used = p.desk.used
+    for x in s.seas {
+        p.desk.used = used
+        solid_bind(mut p, orders, 0, if x.puff { p.solids.flecks.puff.set } else { p.solids.flecks.dot_.set })
+        let at = p.desk.block(64, 0u32)
+        put_v3(at, x.place, 1.0, std.f32.from_bits(half_two(x.life, x.bright)))
+        put_v3(at + 16, x.size, 1.0, s.time)
+        put_v3(at + 32, x.way, 1.0, x.spread)
+        put_float(at + 48, x.pull)
+        put(at + 52, half_two(x.thick, if x.thick_last > 0.0f32 { x.thick_last } else { x.thick }))
+        put(at + 56, x.tint)
+        put(at + 60, (x.tint_last ?? x.tint) & 0xffffffu32 | byte(std.f32.clamp(x.stretch * 10.0f32, 0.0, 1.0)) << 24u32)
+        card_numbers(mut p, orders, p.solids.layout, false, 0, 64, at)
+        card_draw(p, orders, 4, std.num.min(x.count, 1000000u32).to_u64(), 0)
+    }
+    p.desk.used = used
+}
+/// Two numbers of 16 bits in one, as `unpackHalf2x16` reads them.
+priv fn half_two(a: f32, b: f32) -> u32 { half_one(a) | half_one(b) << 16u32 }
+priv fn half_one(v: f32) -> u32 {
+    let b = v.to_bits()
+    let (sign, e, m) = ((b >> 16u32) & 0x8000u32, ((b >> 23u32) & 255u32).to_i32() - 112i32, (b >> 13u32) & 0x3ffu32)
+    if e <= 0i32 { sign } else if e >= 31i32 { sign | 0x7bffu32 } else { sign | e.to_u32() << 10u32 | m }
+}

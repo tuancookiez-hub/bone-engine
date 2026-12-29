@@ -123,6 +123,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [text_game](text_game.md): Text in a game that begins with `Game.start`
 - [text_move](text_move.md): Words that move, and words with lines
 - [text_place](text_place.md): Where in a written text its letters stand
+- [text_sharp](text_sharp.md): Letters that stay sharp in every size
 - [text_write](text_write.md): Writes text
 - [words](words.md): The words of a game in several languages
 - [words_files](words_files.md): Translations in the two forms that other tools know
@@ -217,6 +218,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [figure_made](figure_made.md): Figures with bones that are put together in code, without a file
 - [figure_person](figure_person.md): A simple person, made in code, to try a game with before there is a real one
 - [font](font.md): A font file (.ttf, .otf, .ttc), read by hand
+- [ground_made](ground_made.md): Ground to raise, lower and paint, while the game runs or in a tool of your own
 - [iphone](iphone.md): The iPhone's part of `os.blood`, as far as the game's own thread asks
 - [iphone_door](iphone_door.md): How a game begins on the iPhone, and what the iPhone's own thread tells it
 - [iphone_feel](iphone_feel.md): The iPhone's part of `phone_feel.blood`
@@ -226,6 +228,8 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [moves_file](moves_file.md): Animations wired up as boxes and ways between them, in a small text file that ends in `.moves`
 - [os](os.md): Everything that the engine asks the system for goes through the few functions of this file
 - [puppet](puppet.md): Figures with bones in 2D, made of pieces
+- [screen_reader](screen_reader.md): Words for players who use a screen reader, such as NVDA or Narrator
+- [sea](sea.md): Rain, snow, dust, sparks, plankton
 - [shaders](shaders.md)
 - [shaders_metal](shaders_metal.md)
 - [speak](speak.md): The system's own voice reads something out

@@ -62,6 +62,10 @@ pub const SCENE_BONE: u32
 ```
 
 ```blood
+pub enum SceneSkin { Box, Tight, True }
+```
+
+```blood
 pub enum SceneBody { None, Still, Moving, Hollow }
 ```
 
@@ -113,6 +117,8 @@ pub struct SceneThing {
     /// How much a camera sees from top to bottom, in degrees.
     pub wide: f32 = 45.0
     pub body: SceneBody = .None
+    /// What of a model others meet: the box around it, a tight skin without dents, or its true shape, which has to stand still.
+    pub skin: SceneSkin = .Box
     pub weight: f32 = 1.0
     pub grip: f32 = 0.4
     pub bounce: f32 = 0.0

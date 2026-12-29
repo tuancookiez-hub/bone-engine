@@ -246,6 +246,7 @@ priv fn scene_read_thing(mut t: SceneThing, w: [SceneWord], line: u64) -> bool f
         }
         "weight" => { t.weight = scene_f(w, 1, line)? }
         "grip" => { t.grip = scene_f(w, 1, line)? }
+        "skin" => { let to = if w.len() > 1 { w[1].text.clone() } else { "" }; t.skin = if to == "tight" { .Tight } else if to == "true" { .True } else { .Box } }
         "bounce" => { t.bounce = scene_f(w, 1, line)? }
         "tile" => { t.tile_w = scene_n(w, 1, line, 4096)?.to_u32(); t.tile_h = scene_n(w, 2, line, 4096)?.to_u32(); if t.tile_w == 0u32 || t.tile_h == 0u32 { fail SceneFault { line, why: "a tile needs a size" } } }
         "map" => { t.cols = scene_n(w, 1, line, 4096)?; t.rows = scene_n(w, 2, line, 4096)?; t.cells = [] }

@@ -123,7 +123,7 @@ fn give(mut t: games.SceneThing, from: games.SceneThing, what: What) {
         .FlipX => { t.flip_x = from.flip_x }
         .FlipY => { t.flip_y = from.flip_y }
         .Side => { t.side = from.side }
-        .Body => { t.body = from.body }
+        .Body => { t.body = from.body; t.skin = from.skin }
         .Loose => { t.loose = from.loose }
         .OnlyBody => { t.only_body = from.only_body }
         .Cover => { t.cover = from.cover }

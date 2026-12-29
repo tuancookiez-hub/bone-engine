@@ -1,0 +1,159 @@
+/// Ground to raise, lower and paint, while the game runs or in a tool of your own.
+///
+///     let land = games.Ground.new(129, 129, 1.0)                       // so many corners, a metre apart, its middle at 0, 0
+///     if land.ray(ray.from, ray.way, 200.0) is .Some(p) {
+///         if g.held(65u32) { land.raise(p, 6.0, 4.0f32 * g.step) }     // four metres a second, within six metres
+///         if g.held(66u32) { land.smooth(p, 6.0, g.step * 4.0f32) }
+///         if g.held(67u32) { land.paint(p, 5.0, sand, g.step * 3.0f32) }
+///     }
+///     g.show_ground(mut land)
+///     let y = land.high_at(x, z)                                       // to stand on
+///     let shape = hulls.ground(land.mesh())                            // for the physics, when the shaping is done
+///     let bytes = land.bytes()                                         // for a file; `Ground.read(bytes)`
+///
+/// It is made in pieces of 32 by 32, and only changed ones are made anew. Paint is colour; a sheet given as `land.sheet` lies under it everywhere.
+namespace games
+
+pub struct Ground {
+    pub sheet: Option<Sheet> = .None
+    /// How often the sheet repeats in a metre.
+    pub times: f32 = 0.25
+    pub kind: u32 = 0
+    priv wide: u64, priv deep: u64, priv step: f32
+    priv high: Vec<f32>, priv tints: Vec<u32>
+    priv pieces: Vec<GroundPiece>, priv across: u64
+}
+@derive(Copy)
+priv struct GroundPiece { model: Option<Model> = .None, stale: bool = true }
+const GROUND_PIECE: u64 = 32
+
+pub fn Ground.new(wide: u64, deep: u64, step: f32) -> Ground {
+    let (w, d) = (std.num.clamp(wide, 2, 4097), std.num.clamp(deep, 2, 4097))
+    let across = (w - 1 + GROUND_PIECE - 1) / GROUND_PIECE
+    Ground { wide: w, deep: d, step: std.f32.max(step, 0.001), high: Vec.filled(w * d, 0.0f32), tints: Vec.filled(w * d, tint(0.36, 0.45, 0.25)), pieces: Vec.filled(across * ((d - 1 + GROUND_PIECE - 1) / GROUND_PIECE), GroundPiece {}), across, kind: made(0.95) }
+}
+/// The place of a corner in its rows, as a number with parts.
+priv fn ground_at(g: Ground, x: f32, z: f32) -> (f32, f32) { (x / g.step + (g.wide - 1).to_f32() / 2.0f32, z / g.step + (g.deep - 1).to_f32() / 2.0f32) }
+pub fn Ground.high_at(g: Ground, x: f32, z: f32) -> f32 {
+    let (px, pz) = ground_at(g, x, z)
+    let (cx, cz) = (std.f32.clamp(px, 0.0, (g.wide - 1).to_f32() - 0.0001f32), std.f32.clamp(pz, 0.0, (g.deep - 1).to_f32() - 0.0001f32))
+    let (i, k) = (std.num.min(cx.to_u64(), g.wide - 2), std.num.min(cz.to_u64(), g.deep - 2))
+    let (u, v, at) = (cx - i.to_f32(), cz - k.to_f32(), k * g.wide + i)
+    // As the two triangles of the square lie.
+    let (a, b, c, d) = (g.high[at], g.high[at + 1], g.high[at + g.wide], g.high[at + g.wide + 1])
+    if u + v <= 1.0f32 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0f32 - u) + (b - d) * (1.0f32 - v) }
+}
+/// Where a ray meets it.
+pub fn Ground.ray(g: Ground, from: V3, way: V3, reach: f32) -> Option<V3> {
+    let d = way.unit()
+    let (t, was, step) = (0.0f32, 0.0f32, g.step * 0.5f32)
+    while t <= reach {
+        let p = from.plus(d.times(t))
+        if p.y < g.high_at(p.x, p.z) {
+            let (a, b) = (was, t)
+            for _ in 0..12 { let m = (a + b) / 2.0f32; let q = from.plus(d.times(m)); if q.y < g.high_at(q.x, q.z) { b = m } else { a = m } }
+            let q = from.plus(d.times(b))
+            let (px, pz) = ground_at(g, q.x, q.z)
+            return if px >= 0.0f32 && pz >= 0.0f32 && px <= (g.wide - 1).to_f32() && pz <= (g.deep - 1).to_f32() { .Some(q) } else { .None }
+        }
+        was = t
+        t += step
+    }
+    .None
+}
+/// All corners within a circle, and how much each is meant: 1 in the middle, 0 at the rim.
+priv fn ground_brush(g: Ground, p: V3, radius: f32) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = []
+    let ((px, pz), r) = (ground_at(g, p.x, p.z), std.f32.max(radius / g.step, 0.5))
+    let (x1, z1) = (std.f32.min(px + r, (g.wide - 1).to_f32()), std.f32.min(pz + r, (g.deep - 1).to_f32()))
+    if x1 < 0.0f32 || z1 < 0.0f32 { return out }
+    for z in std.f32.max(pz - r, 0.0).to_u64()..z1.to_u64() + 1 { for x in std.f32.max(px - r, 0.0).to_u64()..x1.to_u64() + 1 {
+        let (dx, dz) = (x.to_f32() - px, z.to_f32() - pz)
+        let k = 1.0f32 - (dx * dx + dz * dz) / (r * r)
+        if k > 0.0f32 { out.push((z * g.wide + x, k * k)) }
+    } }
+    out
+}
+priv fn ground_touched(mut g: Ground, at: u64) {
+    let (x, z) = (at % g.wide, at / g.wide)
+    // One further, as the light of an edge depends on its neighbours.
+    let rows = g.pieces.len() / g.across
+    for pz in (if z > 1 { z - 2 } else { 0 }) / GROUND_PIECE..std.num.min((z + 1) / GROUND_PIECE + 1, rows) { for px in (if x > 1 { x - 2 } else { 0 }) / GROUND_PIECE..std.num.min((x + 1) / GROUND_PIECE + 1, g.across) { g.pieces[pz * g.across + px].stale = true } }
+}
+pub fn Ground.set_high(mut g: Ground, x: u64, z: u64, high: f32) { if x < g.wide && z < g.deep { g.high[z * g.wide + x] = high; let at = z * g.wide + x; ground_touched(mut g, at) } }
+/// Less than 0 lowers it.
+pub fn Ground.raise(mut g: Ground, p: V3, radius: f32, much: f32) { for (at, k) in ground_brush(g, p, radius) { g.high[at] += much * k; ground_touched(mut g, at) } }
+/// `much` from 0 to 1.
+pub fn Ground.smooth(mut g: Ground, p: V3, radius: f32, much: f32) {
+    let some = ground_brush(g, p, radius)
+    let sum: f32 = 0.0
+    let new: Vec<f32> = []
+    for (at, _) in some {
+        let (x, z) = (at % g.wide, at / g.wide)
+        sum = g.high[z * g.wide + (if x > 0 { x - 1 } else { x })] + g.high[z * g.wide + std.num.min(x + 1, g.wide - 1)] + g.high[(if z > 0 { z - 1 } else { z }) * g.wide + x] + g.high[std.num.min(z + 1, g.deep - 1) * g.wide + x]
+        new.push(sum / 4.0f32)
+    }
+    for i in 0..some.len() { let (at, k) = some[i]; g.high[at] += (new[i] - g.high[at]) * std.f32.clamp(much * k, 0.0, 1.0); ground_touched(mut g, at) }
+}
+/// Makes it as high as the place itself.
+pub fn Ground.level(mut g: Ground, p: V3, radius: f32, much: f32) { for (at, k) in ground_brush(g, p, radius) { g.high[at] += (p.y - g.high[at]) * std.f32.clamp(much * k, 0.0, 1.0); ground_touched(mut g, at) } }
+pub fn Ground.paint(mut g: Ground, p: V3, radius: f32, colour: u32, much: f32) { for (at, k) in ground_brush(g, p, radius) { g.tints[at] = ground_mix(g.tints[at], colour, std.f32.clamp(much * k, 0.0, 1.0)); ground_touched(mut g, at) } }
+priv fn ground_mix(a: u32, b: u32, k: f32) -> u32 {
+    let out: u32 = 0xff000000
+    for s in [0u32, 8u32, 16u32] {
+        let (x, y) = (((a >> s) & 255u32).to_f32(), ((b >> s) & 255u32).to_f32())
+        // Rounded towards the new colour, so that little strokes arrive too.
+        let v = x + (y - x) * k
+        out |= (if y > x { std.f32.ceil(v) } else { std.f32.floor(v) }).to_u32() << s
+    }
+    out
+}
+priv fn ground_mesh(g: Ground, x0: u64, z0: u64, x1: u64, z1: u64) -> Mesh {
+    let m = Mesh {}
+    for z in z0..z1 + 1 { for x in x0..x1 + 1 {
+        let (l, r, b, f) = (if x > 0 { x - 1 } else { x }, std.num.min(x + 1, g.wide - 1), if z > 0 { z - 1 } else { z }, std.num.min(z + 1, g.deep - 1))
+        let n = v3(-(g.high[z * g.wide + r] - g.high[z * g.wide + l]) / ((r - l).to_f32() * g.step), 1.0, -(g.high[f * g.wide + x] - g.high[b * g.wide + x]) / ((f - b).to_f32() * g.step)).unit()
+        let (px, pz) = ((x.to_f32() - (g.wide - 1).to_f32() / 2.0f32) * g.step, (z.to_f32() - (g.deep - 1).to_f32() / 2.0f32) * g.step)
+        m.corners.push(Corner { x: px, y: g.high[z * g.wide + x], z: pz, nx: n.x, ny: n.y, nz: n.z, u: px * g.times, v: pz * g.times, tint: g.tints[z * g.wide + x] })
+    } }
+    let w = (x1 - x0 + 1).to_u32()
+    for z in 0u32..(z1 - z0).to_u32() { for x in 0u32..w - 1u32 { let a = z * w + x; for k in [a, a + w, a + 1u32, a + 1u32, a + w, a + w + 1u32] { m.order.push(k) } } }
+    m
+}
+pub fn Ground.mesh(g: Ground) -> Mesh { ground_mesh(g, 0, 0, g.wide - 1, g.deep - 1) }
+pub fn Game.show_ground(mut g: Game, mut l: Ground) needs { Card, std.Unsafe } {
+    for i in 0..l.pieces.len() {
+        if l.pieces[i].stale {
+            let (x, z) = (i % l.across * GROUND_PIECE, i / l.across * GROUND_PIECE)
+            let m = ground_mesh(l, x, z, std.num.min(x + GROUND_PIECE, l.wide - 1), std.num.min(z + GROUND_PIECE, l.deep - 1))
+            l.pieces[i].stale = false
+            if l.pieces[i].model is .Some(n) { g.model_again(n, m) } else { let n = g.model_in(m, Paint { sheet: l.sheet }); l.pieces[i].model = .Some(n) }
+        }
+        if l.pieces[i].model is .Some(n) { g.solid(n, Solid { place: V3 {}, kind: l.kind }) }
+    }
+}
+pub fn Ground.bytes(g: Ground) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_str("BONELAND")
+    b.push_u32_le(g.wide.to_u32())
+    b.push_u32_le(g.deep.to_u32())
+    b.push_u32_le(g.step.to_bits())
+    for v in g.high { b.push_u32_le(v.to_bits()) }
+    for v in g.tints { b.push_u32_le(v) }
+    b
+}
+pub fn Ground.read(b: [u8]) -> Option<Ground> {
+    let sign = std.bytes.of_str("BONELAND")
+    if b.len() < 20 { return .None }
+    for i in 0u64..8 { if b[i] != sign[i] { return .None } }
+    let (w, d, step) = (std.bytes.load_u32_le(b, 8).to_u64(), std.bytes.load_u32_le(b, 12).to_u64(), std.f32.from_bits(std.bytes.load_u32_le(b, 16)))
+    if w < 2 || d < 2 || w > 4097 || d > 4097 || b.len() != 20 + w * d * 8 || !(step > 0.0f32 && step < 100000.0f32) { return .None }
+    let g = Ground.new(w, d, step)
+    for i in 0..w * d {
+        let v = std.f32.from_bits(std.bytes.load_u32_le(b, 20 + i * 4))
+        if !(v.abs() < 1000000.0f32) { return .None }
+        g.high[i] = v
+        g.tints[i] = std.bytes.load_u32_le(b, 20 + w * d * 4 + i * 4)
+    }
+    .Some(g)
+}

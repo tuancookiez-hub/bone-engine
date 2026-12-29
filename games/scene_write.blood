@@ -97,6 +97,7 @@ priv fn scene_thing_text(mut out: str, t: SceneThing) {
     if t.body != .None { scene_line(mut out, "body", match t.body { .Still => "still", .Moving => "moving", .Hollow => "hollow", .None => "none" }) }
     scene_line_f(mut out, "weight", t.weight, n.weight)
     scene_line_f(mut out, "grip", t.grip, n.grip)
+    if t.skin != .Box { scene_line(mut out, "skin", if t.skin == .Tight { "tight" } else { "true" }) }
     scene_line_f(mut out, "bounce", t.bounce, n.bounce)
     scene_more_text(mut out, t, n)
     if t.kind == .Tiles { scene_tiles_text(mut out, t) }

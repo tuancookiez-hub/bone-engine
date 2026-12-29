@@ -77,7 +77,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **D8** | Shader editor | L | Godot |
 | [~] | **D9** | Shapes of ground painted by hand; 3D blocks on a grid; cutting shapes out of shapes | L | Godot |
 | [ ] | **D10** | Extensions for the editor | L | Godot |
-| [ ] | **D11** | The editor on Mac and Linux, looked at | M | Godot |
+| [~] | **D11** | The editor on Mac and Linux, looked at | M | Godot |
 
 ## E. Menus and what is shown in play
 
@@ -86,7 +86,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [x] | **E1** | ★ Rows, columns, grids and corners that place themselves. Today every button is given its exact place. **Now:** `menu`, seen. Corners by `begin(x:, y:)` | M | Godot, Bevy |
 | [~] | **E2** | ★ Menus by game pad and keyboard. **Now:** `menu`. Built, no key or pad tried | S | Godot, Bevy |
 | [x] | **E3** | Styles: one place for colours, corners and fonts of all buttons. **Now:** `MenuStyle`, seen | S | Godot, Bevy |
-| [ ] | **E4** | Help for screen readers | M | Godot, Bevy |
+| [~] | **E4** | Help for screen readers | M | Godot, Bevy |
 | [~] | **E5** | Moving words (shaking, waving, typed letter by letter) | S | Godot |
 | [ ] | **E6** | Variable fonts, WOFF; the spelling rules of Khmer, Burmese and Tibetan | M | Godot |
 

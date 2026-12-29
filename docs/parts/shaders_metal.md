@@ -99,6 +99,14 @@ pub const FLECK_CORNERS_METAL: str
 ```
 
 ```blood
+pub const SEA_CORNERS_METAL: str
+```
+
+```blood
+pub const SHARP_DOTS_METAL: str
+```
+
+```blood
 pub const FLECK_DOTS_METAL: str
 ```
 

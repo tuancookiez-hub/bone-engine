@@ -88,6 +88,7 @@ priv fn font_must(b: [u8], start: u64, name: u32, least: u64) -> FontTable fails
 
 /// Reads a font from the bytes of its file. From a collection (.ttc) it takes the one with number `nth`.
 pub fn Font.read(move file: Vec<u8>, nth: u32 = 0) -> Font fails { FontError } {
+    if file.len() >= 44 && font_u32(file.view_of(), 0)? == 0x774F4646u32 { return Font.read(font_unwoff(file.view_of())?, nth)? }
     let b = file.view_of()
     if b.len < 12 { fail .NotAFont }
     let start: u64 = 0

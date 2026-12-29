@@ -143,6 +143,8 @@ pub struct Space {
     priv lines: Vec<Line3> = []
     /// From `particles3`.
     priv flecks: Vec<Fleck> = []
+    /// `games/sea.blood`.
+    priv seas: Vec<Sea> = []
     /// Further cameras of this picture, the screens that `split` uses, and whether `eye` itself rests: `games/screens.blood`.
     priv looks: Vec<ScreenLook> = []
     /// What is shown of `games/still.blood`.
@@ -184,4 +186,5 @@ priv fn space_clear(mut s: Space, time: f64) {
     s.rests = false
     figure_clear(mut s)
     s.flecks.clear()
+    s.seas.clear()
 }

@@ -190,6 +190,7 @@ pub fn Game.particles3(mut g: Game, p: Particles3) {
 /// The card's side of it.
 struct FleckCard {
     program: u64 = 0
+    sea: u64 = 0
     dot_: Dress = Dress {}
     puff: Dress = Dress {}
     /// The dress of each other sheet that was used.
@@ -204,6 +205,7 @@ priv fn fleck_begin(mut p: Painter) needs { Card, std.Unsafe } {
     p.solids.flecks.program = solid_program(mut p, .FleckCorners, .FleckDots, [0u32, 64u32, 1u32],
         [0u32, 0u32, 109u32, 0u32, 1u32, 0u32, 109u32, 16u32, 2u32, 0u32, 37u32, 32u32, 3u32, 0u32, 91u32, 36u32, 4u32, 0u32, 109u32, 44u32],
         SolidPlan { pass, layout, samples: 4, strip: true, mix: 1, far_test: 6 })
+    p.solids.flecks.sea = solid_program(mut p, .SeaCorners, .FleckDots, [], [], SolidPlan { pass, layout, samples: 4, strip: true, mix: 1, far_test: 6 })
     let (dot_, puff): (Vec<u32>, Vec<u32>) = ([], [])
     for y in 0u32..64u32 { for x in 0u32..64u32 {
         let (dx, dy) = ((x.to_f32() - 31.5f32) / 31.5f32, (y.to_f32() - 31.5f32) / 31.5f32)

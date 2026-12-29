@@ -248,7 +248,8 @@ pub fn Ui.say(u: Ui, mut g: Game, words: str, a: Area, how: UiSay = UiSay {}) {
 
 /// A sign in the middle of `a`.
 pub fn Ui.sign(u: Ui, mut g: Game, sign: u32, a: Area, tint: u32) {
-    if u.fonts.len() == 0 || !u.fonts[0].has_signs { return }
+    if u.fonts.len() == 0 { return }
+    if !u.fonts[0].has_signs { ui_sign_drawn(mut g, sign, a.x + a.w / 2.0f32, a.y + a.h / 2.0f32, tint); return }
     g.write_in(u.fonts[0].signs, std.text.from_scalar(sign), std.f32.round(a.x + a.w / 2.0f32), std.f32.round(a.y + a.h / 2.0f32), TextLook { tint, side: .Middle, stand: .Middle })
 }
 

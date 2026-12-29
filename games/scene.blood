@@ -54,6 +54,9 @@ pub fn SceneKind.solid(k: SceneKind) -> bool { k is .Box | .Ball | .Floor | .Cyl
 pub const SCENE_BONE: u32 = 0xffd6e3e9
 
 @derive(Copy, Eq, Show)
+pub enum SceneSkin { Box, Tight, True }
+
+@derive(Copy, Eq, Show)
 pub enum SceneBody { None, Still, Moving, Hollow }
 
 /// A value of the game's own.
@@ -100,6 +103,8 @@ pub struct SceneThing {
     pub wide: f32 = 45.0
 
     pub body: SceneBody = .None
+    /// What of a model others meet: the box around it, a tight skin without dents, or its true shape, which has to stand still.
+    pub skin: SceneSkin = .Box
     pub weight: f32 = 1.0
     pub grip: f32 = 0.4
     pub bounce: f32 = 0.0

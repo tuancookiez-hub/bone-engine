@@ -1,0 +1,103 @@
+/// Letters that stay sharp in every size: for titles that grow, for words in the world while the camera comes nearer, for signs. Usual text with `g.write` is better when it is small and stands still.
+///
+///     let sharp = games.SharpText.new()
+///     g.write_sharp(mut sharp, style, "Harbour", 640.0, 200.0, games.SharpLook { size: 40.0f32 + grow, side: .Middle, rim: 0.1 })
+///
+/// Each letter is worked out once, when it is first used. Coloured emoji have no edge and are left out. In the browser use `g.write`.
+namespace games
+
+@derive(Copy)
+priv struct SharpLetter { font: u64, shape: u32, cut: Option<Cut>, left: f32, top: f32, w: f32, h: f32 }
+pub struct SharpText { priv sheet: Option<Sheet> = .None, priv letters: Vec<SharpLetter> = [], priv x: u32 = 0, priv y: u32 = 0, priv row: u32 = 0 }
+@derive(Copy)
+pub struct SharpLook {
+    pub size: f32 = 40.0
+    pub tint: u32 = WHITE
+    pub side: TextSide = .Left
+    /// As a part of the letters' size, up to 0.12.
+    pub rim: f32 = 0.0
+    pub rim_colour: V3 = V3 {}
+    pub turn: f32 = 0.0
+}
+/// Dots for the height of a letter on the sheet, how far around it the distance is known, and the sheet's size.
+const SHARP_TALL: f32 = 48.0
+const SHARP_REACH: f32 = 6.0
+const SHARP_SHEET: u32 = 2048
+const SHARP_EFFECT: u32 = 0xfffffffe
+
+pub fn SharpText.new() -> SharpText { SharpText {} }
+priv fn sharp_letter(mut s: SharpText, mut g: Game, font: u64, shape: u32) -> SharpLetter {
+    for l in s.letters { if l.font == font && l.shape == shape { return l } }
+    let l = SharpLetter { font, shape, cut: .None, left: 0.0, top: 0.0, w: 0.0, h: 0.0 }
+    let d = FontDrawing {}
+    let good = true
+    let scale = SHARP_TALL / g.kit.texts[0].fonts[font].units
+    try { font_draw(g.kit.texts[0].fonts[font], shape, scale, 0.0, SHARP_REACH, 400u32, mut d)? } catch { _ => { good = false } }
+    if good && d.w > 0u32 {
+        if s.x + d.w > SHARP_SHEET { s.x = 0; s.y += s.row; s.row = 0 }
+        if s.y + d.h <= SHARP_SHEET {
+            if s.sheet is .Some(sheet) {
+                let (dots, w, h) = (sharp_far(d), d.w, d.h)
+                g.painter.change_sheet(sheet, s.x, s.y, w, h, dots.view_of())
+                l.cut = .Some(sheet.cut(s.x, s.y, w, h))
+                l.left = d.left / SHARP_TALL
+                l.top = d.top / SHARP_TALL
+                l.w = w.to_f32() / SHARP_TALL
+                l.h = h.to_f32() / SHARP_TALL
+                s.x += w
+                s.row = std.num.max(s.row, h)
+            }
+        }
+    }
+    s.letters.push(l)
+    l
+}
+/// For each dot how far the nearest edge is: half at the edge, more inside.
+priv fn sharp_far(d: FontDrawing) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in 0..d.h.to_u64() { for x in 0..d.w.to_u64() {
+        let (px, py, best) = (x.to_f32() + 0.5f32, y.to_f32() + 0.5f32, SHARP_REACH * SHARP_REACH)
+        for l in d.lines {
+            let (dx, dy) = (l.x1 - l.x0, l.y1 - l.y0)
+            let t = std.f32.clamp(((px - l.x0) * dx + (py - l.y0) * dy) / std.f32.max(dx * dx + dy * dy, 0.000001), 0.0, 1.0)
+            let (ex, ey) = (px - l.x0 - dx * t, py - l.y0 - dy * t)
+            best = std.f32.min(best, ex * ex + ey * ey)
+        }
+        let far = std.f32.sqrt(best) / (2.0f32 * SHARP_REACH)
+        let v = byte(if d.cover[y * d.w.to_u64() + x] > 0.5f32 { 0.5f32 + far } else { 0.5f32 - far })
+        out.push(v | v << 8u32 | v << 16u32 | v << 24u32)
+    } }
+    out
+}
+pub fn Game.write_sharp(mut g: Game, mut s: SharpText, style: TextStyle, words: str, x: f32, y: f32, look: SharpLook = SharpLook {}) needs { Machine } {
+    if std.os.target() is .Wasm { g.write_in(style, words, x, y, TextLook { size: look.size, tint: look.tint, side: look.side, turn: look.turn }); return }
+    if s.sheet is .None { s.sheet = .Some(g.painter.add_image(Image.empty(SHARP_SHEET, SHARP_SHEET))) }
+    let shapes: Vec<TextShape> = []
+    g.kit.texts[0].shapes(style, words, TextLook { size: look.size, side: look.side }, mut shapes)
+    let (sin, cos) = std.f32.sin_cos(look.turn)
+    let usual = g.views[run_view(g).to_u64()]
+    // The rim as the sheet counts it.
+    let rim = std.f32.min(look.rim, 0.12) * SHARP_TALL / (2.0f32 * SHARP_REACH)
+    g.views.push(View { effect: SHARP_EFFECT, mine: [rim, look.rim_colour.x, look.rim_colour.y, look.rim_colour.z], ..usual })
+    let view = (g.views.len() - 1).to_u32()
+    for t in shapes {
+        let l = sharp_letter(mut s, mut g, t.font, t.shape)
+        let .Some(cut) = l.cut else { continue }
+        run_change(mut g.runs, g.pictures.len(), cut.sheet.n, view)
+        let (px, py) = (t.x + (l.left + l.w / 2.0f32) * look.size, t.y + (l.top + l.h / 2.0f32) * look.size)
+        g.pictures.push(Picture { x: x + px * cos - py * sin, y: y + px * sin + py * cos, w: l.w * look.size, h: l.h * look.size, turn: look.turn, tint: look.tint, from: cut.from, to: cut.to })
+    }
+    g.views.push(usual)
+    let sheet = run_sheet(g)
+    run_change(mut g.runs, g.pictures.len(), sheet, (g.views.len() - 1).to_u32())
+}
+priv fn sharp_program(mut p: Painter) -> u64 needs { Card, std.Unsafe } {
+    if p.sharp == 0 {
+        if std.os.target() is .MacOs { let made = metal_effect(p, shader_metal(.SharpDots)); p.sharp = made } else {
+            let used = p.desk.used
+            p.sharp = p.make_pipeline(PICTURE_CORNERS, SHARP_DOTS, used)
+            p.desk.used = used
+        }
+    }
+    p.sharp
+}

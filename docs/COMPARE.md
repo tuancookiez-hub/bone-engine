@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 92 partly, 19 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 99 partly, 12 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -83,7 +83,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Giving models back after a level | 🟡 | ✅ | ✅ | · | Built, not run yet | A12 |
 |  | Keep prepared card programs between starts | 🟡 | ✅ | · | · | Written, not tried | A13 |
 |  | Draw 3D smaller and scale it up (FSR, DLSS) | 🟡 | ✅ | ✅ | · | Enlarged and sharpened, chooses by itself; no FSR or DLSS | A14 |
-|  | Particles on the card, hundreds of thousands | ❌ | ✅ | · | · |  | A15 |
+|  | Particles on the card, hundreds of thousands | 🟡 | ✅ | · | · | Up to a million, but they meet nothing; not looked at | A15 |
 | ★ | Game rules on all cores with one short call | 🟡 | · | ✅ | · | Written, not tried | A4 |
 |  | Drawing orders on several cores | ❌ | · | ✅ | · |  | A16 |
 |  | 2D physics on all cores | 🟡 | · | · | · | Heaps shared out among cores; not measured; joints stay on one | A20 |
@@ -130,7 +130,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Quick things do not pass through walls | 🟡 | · | · | · | Straight yes, very quick turning no | new |
 |  | Cloth and soft things | 🟡 | ✅ | · | · | Cloth works, soft things are missing | G1 |
 |  | Going back to an earlier step | 🟡 | · | · | · | Written, not tried | G2 |
-|  | Collision shapes made from a model in the editor | ❌ | ✅ | · | · |  | G3 |
+|  | Collision shapes made from a model in the editor | 🟡 | ✅ | · | · | A tight skin or its true shape, chosen in the editor; not tried | G3 |
 |  | See all collision shapes while playing | ✅ | · | · | · |  | new |
 
 ## Finding ways and behaviour
@@ -165,8 +165,8 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Several colours and sizes in one text | ✅ | ✅ | ✅ | · |  |  |
 |  | Pictures in a line, underline, strike through | 🟡 | 🟡 | ✅ | · | Both lines work, pictures in a line are missing | new |
 |  | Moving letters | ✅ | ✅ | · | · |  | E5 |
-|  | Variable fonts, WOFF; Khmer, Burmese, Tibetan | ❌ | ✅ | 🟡 | · |  | E6 |
-|  | Letters sharp at any size (distance fields) | ❌ | ✅ | · | · |  | new |
+|  | Variable fonts, WOFF; Khmer, Burmese, Tibetan | 🟡 | ✅ | 🟡 | · | .woff read, not tried; no .woff2, no variable fonts, not these scripts | E6 |
+|  | Letters sharp at any size (distance fields) | 🟡 | ✅ | · | · | Written, not looked at; not in the browser | new |
 |  | Game in several languages with plurals | ✅ | ✅ | · | · |  |  |
 |  | Translation files other tools know (CSV, gettext); menus mirrored for Arabic | 🟡 | ✅ | · | · | CSV works, gettext not tried; menus are not mirrored | new |
 
@@ -182,7 +182,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Styles in one place | ✅ | ✅ | ✅ | ✅ |  | E3 |
 |  | Drag and drop between fields | 🟡 | ✅ | ✅ | · | Written, not tried by hand | new |
 |  | Trees, split panes, panels that dock | 🟡 | ✅ | ✅ | ✅ | Trees and panes work; panels cannot be moved to other edges | new |
-|  | Screen readers | ❌ | ✅ | ✅ | · |  | E4 |
+|  | Screen readers | 🟡 | ✅ | ✅ | · | On Windows, words that the game hands over; not tried with a reader | E4 |
 
 ## Input and window
 
@@ -239,9 +239,9 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | One button that makes the finished game, icon and name | 🟡 | ✅ | · | · | "Make the game" in the editor for Windows; no icon of its own. One command for each phone store, not run | D6 |
 |  | Look into the running game, pause, step by step | 🟡 | ✅ | ✅ | · | Pause and single steps are written, not tried; no looking into it | D7 |
 |  | Shader editor | 🟡 | ✅ | · | · | As text, made ready by a button; no boxes; not tried | D8 |
-|  | Painted ground, 3D blocks on a grid, cutting shapes | 🟡 | 🟡 | · | 🟡 | Blocks in code; no painting of ground, no cutting | D9 |
+|  | Painted ground, 3D blocks on a grid, cutting shapes | 🟡 | 🟡 | · | 🟡 | Blocks seen; ground to raise and paint in code, not tried; no cutting | D9 |
 |  | Extensions for the editor | 🟡 | ✅ | · | · | Scripts in the project's folder tools, started from the menu; they add no panels; not tried | D10 |
-|  | Editor on Mac and Linux | ❌ | ✅ | · | ✅ |  | D11 |
+|  | Editor on Mac and Linux | 🟡 | ✅ | · | ✅ | Compiles up to the last step; never started there | D11 |
 |  | Write code and find faults in it inside the editor | 🟡 | ✅ | · | · | A window for the code, and Check with a click to the line; no stopping inside a running game; not tried | new |
 |  | Several copies of the game at once, for multiplayer | 🟡 | ✅ | · | · | Two, from the editor; not tried | new |
 |  | Measuring, snapping to corners | 🟡 | ✅ | · | · | The way between two things; no snapping to corners | new |
@@ -268,7 +268,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Mac and Linux | 🟡 | ✅ | ✅ | ✅ | Ran before the join. Not since |  |
 |  | Android and iPhone | 🟡 | ✅ | ✅ | ✅ | Emulator and simulator only, before the join |  |
 | ★ | Web browser | 🟡 | ✅ | ✅ | ✅ | 2D, words, menus and sound; builds, never run; no 3D and no saving yet | I1 |
-|  | Windows on ARM | ❌ | ✅ | · | · |  | new |
+|  | Windows on ARM | 🟡 | ✅ | · | · | Compiles; the last step needs Microsoft's libraries for ARM | new |
 |  | Consoles | ❌ | 🟡 | · | · | Godot: through other companies | new |
 |  | Direct3D 12, OpenGL for old devices | ❌ | ✅ | 🟡 | · |  | I2 |
 |  | Headsets (VR) | ❌ | ✅ | · | · |  | I7 |
