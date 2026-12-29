@@ -11,7 +11,9 @@ layout(location = 0) out vec4 dot_;
 #endif
 vec3 picture(vec3 d) {
     vec2 uv = vec2(fract(atan(d.z, abs(d.x) + abs(d.z) < 0.00001 ? 0.00001 : d.x) / 6.2831853 + 0.5 + scene.extra.z / 6.2831853), acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);
-    return pow(textureLod(sheet, uv, 0.0).rgb, vec3(2.2)) * scene.air.rgb;
+    vec4 c = textureLod(sheet, uv, 0.0);
+    // One with real brightness has in its last number how bright its dot is.
+    return pow(c.rgb, vec3(2.2)) * (scene.dusty.w > 0.0 ? c.a * c.a * scene.dusty.w : 1.0) * scene.air.rgb;
 }
 void main() {
 #ifdef GLOBE

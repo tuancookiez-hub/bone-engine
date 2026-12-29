@@ -64,6 +64,8 @@ pub struct Body {
     /// For how long it has hardly moved, and with whom it fell asleep. The engine looks after these.
     pub calm: f32 = 0.0
     pub pile: u32 = 0
+    /// Other corners than those of a box: `Body.free` and `Body.pill` in `games/body_free.blood`.
+    pub free: Corners = Corners {}
 }
 ```
 
@@ -144,6 +146,12 @@ One step. Give it the same time each step.
 
 ```blood
 pub fn Bodies.step(mut w: Bodies, step: f32)
+```
+
+The same on all cores, for many hundreds of bodies that press on each other. What hangs together stays together, so the result does not depend on how many cores there are; it differs a little from that of `step`, so use one of them all the time. With joints it does the same as `step`.
+
+```blood
+pub fn Bodies.step_all(mut w: Bodies, step: f32) needs { std.tasks.Tasks }
 ```
 
 In [`games/body.blood`](../../games/body.blood).

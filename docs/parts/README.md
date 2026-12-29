@@ -92,6 +92,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 
 - [body](body.md): Simple physics
 - [body_ask](body_ask.md): Questions to the bodies
+- [body_free](body_free.md): Shapes with up to eight corners, and pills, for the 2D physics and for questions of a game's own
 - [body_joint](body_joint.md): Joints in 2D
 - [body_near](body_near.md): Which of very many things could touch, through `games.Grid`
 - [body_shape](body_shape.md): Circles, boxes and turned boxes
@@ -216,6 +217,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [iphone](iphone.md): The iPhone's part of `os.blood`, as far as the game's own thread asks
 - [iphone_door](iphone_door.md): How a game begins on the iPhone, and what the iPhone's own thread tells it
 - [iphone_feel](iphone_feel.md): The iPhone's part of `phone_feel.blood`
+- [lamps_more](lamps_more.md): Lamps with a size, lamps that throw a picture, fog with a shape, bounced light, glass that bends, and skies with real brightness
 - [live](live.md): Changing the rules while the game runs
 - [os](os.md): Everything that the engine asks the system for goes through the few functions of this file
 - [puppet](puppet.md): Figures with bones in 2D, made of pieces

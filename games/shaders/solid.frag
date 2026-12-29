@@ -91,6 +91,24 @@ struct Surface {
 void main() {
     vec2 uv = at * more.x;
     int has = int(paint.y);
+    if ((has & 512) != 0) {
+        // Deep bumps: the way of sight goes down into the surface until it is under it. `parts` has the height in red.
+        vec3 n0 = normalize(normal), v0 = normalize(scene.eye.xyz - world), dx = dFdx(world), dy = dFdy(world);
+        if (!gl_FrontFacing) n0 = -n0;
+        vec2 ux = dFdx(uv), uy = dFdy(uv);
+        vec3 a = cross(dy, n0), b = cross(n0, dx);
+        float det = dot(a, dx);
+        if (abs(det) > 0.0) {
+            vec2 go = -vec2(dot(a * ux.x + b * uy.x, v0), dot(a * ux.y + b * uy.y, v0)) / det * more.z / max(dot(n0, v0), 0.15);
+            float steps = mix(28.0, 10.0, clamp(dot(n0, v0), 0.0, 1.0)), deep = 0.0, was = 0.0;
+            vec2 at0 = uv;
+            for (int i = 0; i < 28; i++) {
+                float there = 1.0 - textureGrad(parts, uv, ux, uy).r;
+                if (deep >= there) { float k = (there - deep) / min((there - deep) - was, -0.0001); uv = mix(uv, uv - go / steps, clamp(k, 0.0, 1.0)); break; }
+                was = there - deep; deep += 1.0 / steps; uv = at0 + go * deep;
+            }
+        }
+    }
     vec4 cover = texture(sheet, uv) * colour;
 #ifdef CUT
     gl_SampleMask[0] = cut_samples(cover.a, paint.x, fwidth(cover.a));
@@ -131,6 +149,13 @@ void main() {
         }
     }
     float rough = made.x, metal = made.y;
+    vec3 along = vec3(0.0);
+    if ((has & 256) != 0) {
+        // The way in which it was brushed: across its picture.
+        vec3 dx = dFdx(world), dy = dFdy(world);
+        along = cross(dy, flat_) * dFdx(uv).x + cross(flat_, dx) * dFdy(uv).x;
+        along = dot(along, along) > 0.0 ? normalize(along) : vec3(0.0);
+    }
     if ((has & 2) != 0) { vec4 p = texture(parts, uv); rough *= p.g; metal *= p.b; }
     vec3 made_glow = vec3(0.0);
 #ifdef OWN
@@ -146,6 +171,31 @@ void main() {
     vec3 shine;
     vec3 matt = lit(rough, mix(vec3(0.04), base, metal), n, v, scene.sun.xyz, shine);
     float arrives = sunlight(world, flat_, far);
+    if (scene.dusty.z > 0.0 && scene.extra.y > 0.0 && arrives > 0.0 && far < scene.dusty.z * 60.0) {
+        // Small shadows at the foot of things, for which those of the sun are too coarse.
+        float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        for (int i = 0; i < 12; i++) {
+            vec3 p = world + flat_ * far * 0.002 + scene.sun.xyz * scene.dusty.z * (float(i) + turn) / 12.0;
+            vec4 s = scene.see * vec4(p, 1.0);
+            float deep = dot(scene.eye.xyz - p, scene.back.xyz), over_ = deep - textureLod(fars, s.xy / s.w * 0.5 + 0.5, 0.0).r;
+            if (over_ > deep * 0.003 && over_ < scene.dusty.z * 0.6) { arrives *= clamp(float(i) / 12.0, 0.0, 1.0); break; }
+        }
+    }
+    vec3 bent = n;
+    if ((has & 256) != 0 && along != vec3(0.0)) {
+        // Brushed: light runs out along the grooves' sides.
+        vec3 c = cross(along, v);
+        bent = normalize(mix(n, normalize(cross(c, along)), 0.75));
+        vec3 none = lit(rough, mix(vec3(0.04), base, metal), normalize(mix(n, normalize(scene.sun.xyz + v - along * dot(scene.sun.xyz + v, along)), 0.75)), v, scene.sun.xyz, shine);
+        shine *= max(dot(n, scene.sun.xyz), 0.0);
+    }
+    if ((has & 128) != 0) {
+        // Skin: light goes in and comes out a little farther on, red the farthest.
+        float c = dot(n, scene.sun.xyz);
+        vec3 soft = clamp((vec3(c) + vec3(0.45, 0.16, 0.09)) / (1.0 + vec3(0.45, 0.16, 0.09)), 0.0, 1.0);
+        matt = soft * soft / 3.14159265 * 0.96;
+        arrives = max(arrives, 0.0);
+    }
     if ((has & 32) != 0) {
         // Cartoon: lit or not, one hard spot of shine, and a thin light rim.
         float side = smoothstep(0.02, 0.06, dot(n, scene.sun.xyz) * arrives), spot = smoothstep(0.0, 0.01, dot(n, normalize(v + scene.sun.xyz)) - 1.0 + rough * rough * 0.02) * step(rough, 0.6) * side;
@@ -160,13 +210,21 @@ void main() {
 
     // From all around: matt, and mirrored.
     float open = open_here(far);
-    vec3 r = reflect(-v, n), around, mirrored;
+    vec3 r = reflect(-v, bent), around, mirrored;
     if (scene.above.w > 0.0) {
         around = sky_row(n, 5.0);
         mirrored = sky_mirrored(r, rough);
     } else {
         around = mix(scene.below.rgb, scene.above.rgb, n.y * 0.5 + 0.5);
         mirrored = mix(scene.below.rgb, scene.above.rgb, smoothstep(-rough - 0.1, rough + 0.1, r.y));
+    }
+    vec4 back_ = bounced(world, n);
+    if (back_.w >= 0.0) {
+        vec3 whole = around;
+        around = around * back_.w + back_.rgb;
+        // A closed room does not mirror the sky.
+        float k = dot(around, vec3(0.3333)) / max(dot(whole, vec3(0.3333)), 0.0001);
+        mirrored *= min(k, 1.0);
     }
     vec4 beside = near_mirrored(world, flat_, r, rough, far);
     mirrored = mix(mirrored, beside.rgb, beside.a);
@@ -196,6 +254,22 @@ void main() {
         solid *= 1.0 - exp(-3.0 * deep / more.y);
         over *= clamp(deep * 12.0, 0.0, 1.0);
     }
+#ifdef BENDS
+    // Glass that bends what is behind it, which was drawn before. Nothing hides it but what is nearer.
+    if (texelFetch(fars, ivec2(gl_FragCoord.xy), 0).r < far - 0.0005 * far) discard;
+    vec2 here = gl_FragCoord.xy / vec2(scene.right.w, scene.up.w);
+    vec3 in_ = refract(-v, n, 1.0 / (1.0 + more.w));
+    vec4 q2 = scene.see * vec4(world + in_ * more.z, 1.0);
+    vec2 there2 = q2.w > 0.0 ? clamp(q2.xy / q2.w * 0.5 + 0.5, vec2(0.001), vec2(0.999)) : here;
+    // Something before the glass must not be drawn into it.
+    if (textureLod(fars, there2, 0.0).r < far) there2 = here;
+    vec3 behind = vec3(0.0);
+    float blur = rough * rough * 0.06;
+    if (blur < 0.0006) behind = textureLod(before, there2, 0.0).rgb;
+    else for (int i = 0; i < 16; i++) { float a = float(i) * 2.3999632; behind += textureLod(before, there2 + vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 16.0) * blur, 0.0).rgb / 16.0; }
+    dot_ = vec4(behind * base * (1.0 - solid) + ((under + own) * solid + over) * air.a + air.rgb * (1.0 - air.a) * solid, 1.0);
+    return;
+#endif
     // What shines on glass is as bright as on anything else, however little there is of the glass.
     vec3 light = (under + own) * solid + over;
     dot_ = vec4(light * air.a + air.rgb * (1.0 - air.a) * solid, solid);

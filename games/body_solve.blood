@@ -43,7 +43,7 @@ priv struct BodyOld { low: Entity, high: Entity, next: u32, press: f32, rub: f32
 /// Which side of two bodies counts. None when they do not come together in this step.
 priv fn body_choose(a: Shape, b: Shape, g: Gap, dx: f32, dy: f32, step: f32, slack: f32) -> Option<Gap> {
     let skim = slack * 2.0f32
-    if !(a.round && b.round) && a.sin == 0.0f32 && b.sin == 0.0f32 {
+    if !(a.round && b.round) && a.sin == 0.0f32 && b.sin == 0.0f32 && a.free.count + b.free.count == 0u32 {
         // A floor made of many tiles must be as smooth as one piece: what only skims a tile's edge does not bump against its side.
         let (fx, fy) = ((b.x - a.x).abs() - a.hw - b.hw, (b.y - a.y).abs() - a.hh - b.hh)
         let (thin_x, thin_y) = (fx <= 0.0f32 && fx >= -skim, fy <= 0.0f32 && fy >= -skim)

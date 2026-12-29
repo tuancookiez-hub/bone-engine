@@ -38,6 +38,8 @@ pub struct Finish {
     /// Shafts of light, where the sun falls past things into dusty air: 0 for none, 1 for a dusty hall. How far they are looked for, in metres. They need `space.shadows`.
     pub shafts: f32 = 0.0
     pub shafts_reach: f32 = 60.0
+    /// Small shadows of the sun at the foot of things, so many metres long, such as 0.3. 0: none.
+    pub contact: f32 = 0.0
     /// Smooths edges once more, also those inside of pictures with holes and of bright shine.
     pub smooth: bool = false
 }

@@ -44,6 +44,22 @@ void main() {
         float w0 = 1.0 / max(own * own * 1111.0, 0.02);
         c = (sum - c + c * w0) / (all - 1.0 + w0);
     }
+    for (int m = 0; m < 8; m++) {
+        // Clouds of fog: as thick in the middle as told, and nothing at the rim. The sum along the way of sight is known exactly.
+        vec4 place = lamps.mists[m * 3], size = lamps.mists[m * 3 + 1], tone = lamps.mists[m * 3 + 2];
+        if (tone.w <= 0.0) continue;
+        vec2 mid = (scene.see * vec4(-scene.back.xyz, 0.0)).xy;
+        vec3 ray = scene.right.xyz * (at.x * 2.0 - 1.0 - mid.x) - scene.up.xyz * (at.y * 2.0 - 1.0 - mid.y) - scene.back.xyz;
+        vec3 o = (scene.eye.xyz - place.xyz) / size.xyz, d = ray / size.xyz;
+        float dd = dot(d, d), od = dot(o, d), oo = dot(o, o), root = od * od - dd * (oo - 1.0);
+        if (root <= 0.0) continue;
+        root = sqrt(root);
+        float t0 = max((-od - root) / dd, 0.0), t1 = min((-od + root) / dd, far);
+        if (t1 <= t0) continue;
+        float sum = (1.0 - oo) * (t1 - t0) - od * (t1 * t1 - t0 * t0) - dd * (t1 * t1 * t1 - t0 * t0 * t0) / 3.0;
+        vec3 light = (scene.above.w > 0.0 ? sky_row(vec3(0.0, 1.0, 0.0), 5.0) : scene.above.rgb) + scene.sun_tint.rgb * 0.1 * sunlight(scene.eye.xyz + ray * (t0 + t1) * 0.5, vec3(0.0), (t0 + t1) * 0.5);
+        c.rgb = mix(tone.rgb * light, c.rgb, exp(-max(sum, 0.0) * length(ray) * tone.w));
+    }
     if (scene.dusty.x > 0.0 && scene.sun_tint.w > 0.0) {
         // Along the way of sight: how much of it lies in the sun.
         vec2 mid = (scene.see * vec4(-scene.back.xyz, 0.0)).xy;

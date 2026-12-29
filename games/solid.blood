@@ -45,6 +45,11 @@ pub struct Lamp {
     /// Throws shadows. There is room for 16 cones; a lamp to all sides takes the room of six. The first ones that are seen get it.
     /// A bulb that is drawn around the lamp must not throw any itself: `Paint { throws_shadows: false }`.
     pub shadows: bool = false
+    /// How thick it is, in metres, and half of a long one, as a way: a tube of light. It is mirrored that large. `games/lamps_more.blood`.
+    pub thick: f32 = 0.0
+    pub along: V3 = V3 {}
+    /// Which picture of `g.lamp_pictures` it throws, counted from 1. Only for cones.
+    pub picture: u32 = 0
 }
 
 /// A shape on the card, with the paint that is wrapped around it.
@@ -76,16 +81,21 @@ pub struct Paint {
     pub times: f32 = 1.0
     /// For water with `.Through`: it is clear at the shore and has all of its colour where it is so many metres to the ground. 0: the same everywhere.
     pub deep: f32 = 0.0
+    /// Glass with `.Through` that bends what is behind it: how much, 0.5 as real glass, and how thick it is in metres. Its colour is its tint, and frosted glass is rough.
+    pub bend: f32 = 0.0
+    pub thick: f32 = 0.1
+    /// Bumps that hide each other, so many metres deep. The height is the red of `parts`. Not together with `own` or `bend`.
+    pub relief: f32 = 0.0
     /// A program of the game's own, and two numbers for it: `games/effect.blood`.
     pub own: Effect = NO_EFFECT
     pub own_a: f32 = 0.0
-    /// How it takes the light: `.Usual`, `.Cartoon` in two flat steps, `.Lacquer` with a clear coat over the colour, as cars have.
+    /// How it takes the light: `.Usual`, `.Cartoon` in two flat steps, `.Lacquer` with a clear coat over the colour, as cars have, `.Skin`, and `.Brushed` for metal that was brushed across its picture.
     pub kind: PaintKind = .Usual
     pub own_b: f32 = 0.0
 }
 
 @derive(Copy, Eq)
-pub enum PaintKind { Usual, Cartoon, Lacquer }
+pub enum PaintKind { Usual, Cartoon, Lacquer, Skin, Brushed }
 
 /// The camera, the light and everything that stands in the world.
 pub struct Space {
@@ -114,6 +124,8 @@ pub struct Space {
     pub fog_high: f32 = 0.0
     /// The first 1024 that can be seen are used.
     pub lamps: Vec<Lamp> = []
+    /// Clouds of fog, up to eight: `games/lamps_more.blood`.
+    pub mists: Vec<Mist> = []
     /// Models with many triangles get simpler ones for far away, from now on: `games/mesh_simpler.blood`. Takes a moment while loading.
     pub simpler: bool = false
     /// Glow, brightness, colours and the shade in corners.

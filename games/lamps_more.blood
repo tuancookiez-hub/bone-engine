@@ -1,0 +1,305 @@
+/// Lamps with a size, lamps that throw a picture, fog with a shape, bounced light, glass that bends, and skies with real brightness.
+///
+///     g.space.lamps.push(games.Lamp { place, thick: 0.1, along: games.v3(1.0, 0.0, 0.0) })          // a tube, two metres long
+///     g.lamp_pictures(g.surface("windows.png"))                        // squares side by side, black where no light comes through
+///     g.space.lamps.push(games.Lamp { place, way, wide: 0.9, picture: 1, shadows: true })
+///     g.space.mists = [games.Mist { place, size: games.v3(8.0, 1.5, 8.0), thick: 0.3 }]              // kept until you change it
+///     let glass = g.model_in(bottle, games.Paint { cover: .Through, bend: 0.5, thick: 0.2 })         // shown with a tint that is hardly solid
+///     g.space.air = g.sky_hdr("evening.hdr")                           // twice as wide as high; poly haven and others have free ones
+///
+/// Light that walls and floors throw back is worked out once, while loading, for things that stand still. It takes some seconds on all cores, so keep the result in a file:
+///
+///     let light = g.light_bake([(room, games.Solid { place: games.V3 {}, tint })], games.v3(-10.0, 0.0, -10.0), games.v3(10.0, 6.0, 10.0))
+///     g.light_use(light)                                               // from now on. `light.bytes()` and `LightGrid.read(bytes)` for a file
+///
+/// The sun stands as in `g.space.sun` at that moment; when it moves, bake again, or keep several. The sky may change: what is kept is how much of it each place sees.
+namespace games
+
+@derive(Copy)
+pub struct Mist { pub place: V3 = V3 {}, pub size: V3 = V3 { x: 5.0, y: 1.0, z: 5.0 }, pub thick: f32 = 0.2, pub colour: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+pub fn Game.lamp_pictures(mut g: Game, sheet: Sheet) needs { Card, std.Unsafe } {
+    g.solid_open()
+    g.painter.rest()
+    g.painter.solids.faces = g.painter.sheets[sheet.n.to_u64()].view
+    for i in 0..g.painter.solids.turns.len() { g.painter.desk.used = 0; solid_name_image(mut g.painter, g.painter.solids.turns[i].set, 10u32, g.painter.smooth, g.painter.solids.faces) }
+}
+
+/// Fog and the grid, behind the lamps.
+priv fn lamps_more_ready(mut p: Painter, s: Space, to: u64) needs { std.Unsafe } {
+    for i in 0u64..8 {
+        let at = to + LAMP_MISTS + i * 48
+        if i >= s.mists.len() { put_float(at + 44, 0.0); continue }
+        let m = s.mists[i]
+        put_v3(at, m.place, 1.0, 0.0)
+        put_v3(at + 16, v3(std.f32.max(m.size.x.abs(), 0.001), std.f32.max(m.size.y.abs(), 0.001), std.f32.max(m.size.z.abs(), 0.001)), 1.0, 0.0)
+        put_v3(at + 32, m.colour, 1.0, m.thick)
+    }
+    if p.solids.turns[p.turn].grid == p.solids.grid_n { return }
+    p.solids.turns[p.turn].grid = p.solids.grid_n
+    for i in 0u64..12 { put_float(to + LAMP_GRID + i * 4, p.solids.grid_head[i]) }
+    for i in 0..p.solids.grid.len() { put_float(to + LAMP_GRID + 432 + i * 4, p.solids.grid[i]) }
+}
+
+/// The light so far is copied, and glass drawn over it that shows the copy bent.
+priv fn bend_orders(mut p: Painter, s: Space, orders: u64, see: [f32; 16]) needs { Card, std.Unsafe } {
+    solid_pass_begin(mut p, orders, p.solids.paint_pass, p.solids.after_frame, p.solids.w, p.solids.h, 0, 0u32)
+    card_use(mut p, orders, p.solids.copy)
+    solid_bind(mut p, orders, 0, p.solids.after_from)
+    card_draw(p, orders, 3, 1, 0)
+    card_pass_end(mut p, orders)
+    solid_pass_begin(mut p, orders, p.solids.over_pass, p.solids.over_frame, p.solids.w, p.solids.h, 0, 0u32)
+    solid_bind(mut p, orders, 1, p.solids.turns[p.turn].set)
+    solid_view(mut p, orders, see)
+    solid_things(mut p, orders, SEEN_THROUGH, 4u32)
+    card_pass_end(mut p, orders)
+}
+
+// Skies with real brightness.
+
+/// An image in Radiance's form (`.hdr`). In `range` how bright the brightest dot is.
+pub fn hdr_read(b: [u8]) -> Option<(Image, f32)> {
+    // Lines of text up to an empty one, then the size: "-Y 512 +X 1024".
+    let (at, last): (u64, u64) = (0, 0)
+    while at + 1 < b.len() && !(b[at] == 10u8 && b[at + 1] == 10u8) { at += 1; if at > 10000 { return .None } }
+    at += 2
+    last = at
+    while at < b.len() && b[at] != 10u8 { at += 1 }
+    if at >= b.len() { return .None }
+    let line = b[last..at].to_str() ?? ""
+    at += 1
+    let words: Vec<str> = []
+    for w in line.split(" ") { let k = w.trim(); if k != "" { words.push(k.clone()) } }
+    if words.len() != 4 || words[0] != "-Y" || words[2] != "+X" { return .None }
+    let (h, w) = ((std.num.parse_u64(words[1]) ?? 0), (std.num.parse_u64(words[3]) ?? 0))
+    if w < 8 || h < 1 || w > 16384 || h > 8192 { return .None }
+    let all: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    for y in 0..h {
+        if at + 4 > b.len() { return .None }
+        if b[at] != 2u8 || b[at + 1] != 2u8 || b[at + 2] >= 128u8 {
+            // Not packed.
+            if at + (h - y) * w * 4 > b.len() { return .None }
+            for i in 0..(h - y) * w * 4 { all[y * w * 4 + i] = b[at + i] }
+            break
+        }
+        at += 4
+        for c in 0u64..4 {
+            let x: u64 = 0
+            while x < w {
+                if at + 1 >= b.len() { return .None }
+                let n = b[at].to_u64()
+                at += 1
+                if n > 128 { let k = n - 128; if x + k > w { return .None }; for _ in 0..k { all[(y * w + x) * 4 + c] = b[at]; x += 1 }; at += 1 }
+                else { if n == 0 || x + n > w || at + n > b.len() { return .None }; for _ in 0..n { all[(y * w + x) * 4 + c] = b[at]; x += 1; at += 1 } }
+            }
+        }
+    }
+    // A card reads up to 4096 dots across everywhere: larger ones lose every second dot.
+    let part: u64 = 1
+    while w / part > 4096 { part *= 2 }
+    let out = Image.empty((w / part).to_u32(), (h / part).to_u32())
+    let most: f32 = 0.0
+    for i in 0..w * h { if all[i * 4 + 3] > 0u8 { let k = std.f32.exp2(all[i * 4 + 3].to_f32() - 136.0f32); for c in 0u64..3 { most = std.f32.max(most, all[i * 4 + c].to_f32() * k) } } }
+    // The sun itself in a picture can be ten thousand times brighter than the rest: that is for `space.sun`.
+    let range = std.f32.clamp(most, 1.0, 200.0)
+    for y in 0u32..out.h { for x in 0u32..out.w {
+        let i = (y.to_u64() * part * w + x.to_u64() * part) * 4
+        let k = if all[i + 3] > 0u8 { std.f32.exp2(all[i + 3].to_f32() - 136.0f32) } else { 0.0f32 }
+        let c = [all[i].to_f32() * k, all[i + 1].to_f32() * k, all[i + 2].to_f32() * k]
+        let high = std.f32.max(std.f32.max(c[0], c[1]), c[2])
+        let a = std.f32.ceil(std.f32.sqrt(std.f32.clamp(high / range, 0.0, 1.0)) * 255.0f32) / 255.0f32
+        let scale = a * a * range
+        let v: u32 = byte(a) << 24u32
+        if scale > 0.0f32 { for n in 0u64..3 { v |= byte(std.f32.pow(std.f32.min(c[n] / scale, 1.0), 0.45454545)) << (n.to_u32() * 8u32) } }
+        out.set(x, y, v)
+    } }
+    .Some((out, range))
+}
+/// The sky as a picture that also lights the world. When it cannot be read, the usual sky stays.
+pub fn Game.sky_hdr(mut g: Game, name: str) -> Air needs { Machine } {
+    if start_file(name) is .Some(b) { if hdr_read(b.view_of()) is .Some(h) { let (image, range) = h; return Air { kind: .Picture, picture: .Some(g.painter.add_image(image)), range } } }
+    std.sys.Stdio.eprintln("$name: not found, or no .hdr picture")
+    Air {}
+}
+
+// Bounced light.
+
+pub struct LightGrid { priv head: [f32; 12] = [0.0; 12], priv all: Vec<f32> = [] }
+@derive(Copy)
+pub struct BakeHow {
+    /// How many places along x, y and z. All together at most 2048.
+    pub across: u32 = 16
+    pub up: u32 = 6
+    pub deep: u32 = 16
+    pub rays: u32 = 256
+    /// How often light is thrown back.
+    pub bounces: u32 = 3
+}
+@derive(Copy)
+priv struct BakeSide { a: V3, ab: V3, ac: V3, colour: V3 }
+@derive(Copy)
+priv struct BakeNode { low: V3, high: V3, first: u32, count: u32, right: u32 }
+priv struct BakeWorld { sides: Vec<BakeSide> = [], nodes: Vec<BakeNode> = [], sun: V3 = V3 {}, sun_colour: V3 = V3 {}, sky: V3 = V3 {} }
+@derive(Copy)
+priv struct BakeHit { far: f32, n: V3, colour: V3, inside: bool }
+
+pub fn Game.light_use(mut g: Game, l: LightGrid) needs { Card, std.Unsafe } { g.solid_open(); g.painter.solids.grid = l.all.clone(); g.painter.solids.grid_head = l.head; g.painter.solids.grid_n += 1u32 }
+/// How strong it is: 1 as it is, 0 not at all.
+pub fn Game.light_power(mut g: Game, much: f32) { g.painter.solids.grid_head[3] = if g.painter.solids.grid.len() > 0 { much } else { 0.0 }; g.painter.solids.grid_n += 1u32 }
+pub fn LightGrid.bytes(l: LightGrid) -> Vec<u8> { let b: Vec<u8> = []; b.push_str("BONELITE"); for v in l.head { b.push_u32_le(std.f32.to_bits(v)) }; for v in l.all { b.push_u32_le(std.f32.to_bits(v)) }; b }
+pub fn LightGrid.read(b: [u8]) -> Option<LightGrid> {
+    let sign = std.bytes.of_str("BONELITE")
+    if b.len() < 56 || b.len() > 200000 { return .None }
+    for i in 0u64..8 { if b[i] != sign[i] { return .None } }
+    let l = LightGrid {}
+    for i in 0u64..12 { l.head[i] = std.f32.from_bits(save_u32(b, 8 + i * 4)) }
+    for i in 0..(b.len() - 56) / 4 { l.all.push(std.f32.from_bits(save_u32(b, 56 + i * 4))) }
+    let (x, y, z) = (l.head[8], l.head[9], l.head[10])
+    if !(x >= 1.0f32 && y >= 1.0f32 && z >= 1.0f32 && x * y * z <= 2048.0f32) || l.all.len() != (x * y * z).to_u64() * 24 { return .None }
+    .Some(l)
+}
+
+/// `things`: shapes and where they stand, with their tint as colour. `low` and `high` are the corners of the part of the world in which light is worked out; outside of it all is as before.
+pub fn Game.light_bake(g: Game, things: [(Mesh, Solid)], low: V3, high: V3, how: BakeHow = BakeHow {}) -> LightGrid needs { std.tasks.Tasks } {
+    let now = sky_now(g.space)
+    let w = BakeWorld { sun: now.way, sun_colour: now.colour, sky: if g.space.air.kind is .Plain { g.space.sky } else { v3(0.55, 0.75, 1.0).times(g.space.sun_power * 0.13f32 * g.space.air.power) } }
+    for t in things {
+        let (m, s) = (t.0.clone(), t.1)
+        let one = bake_colour(s.tint)
+        for i in 0..m.order.len() / 3 {
+            let (a, b, c) = (m.corners[m.order[i * 3].to_u64()], m.corners[m.order[i * 3 + 1].to_u64()], m.corners[m.order[i * 3 + 2].to_u64()])
+            let p = bake_place(a, s)
+            let own = bake_colour(a.tint)
+            w.sides.push(BakeSide { a: p, ab: bake_place(b, s).minus(p), ac: bake_place(c, s).minus(p), colour: v3(one.x * own.x, one.y * own.y, one.z * own.z) })
+        }
+    }
+    let (nx, ny, nz) = (std.num.clamp(how.across, 2u32, 128u32), std.num.clamp(how.up, 1u32, 64u32), std.num.clamp(how.deep, 2u32, 128u32))
+    while nx * ny * nz > 2048u32 { if nx >= nz && nx > 2u32 { nx -= 1u32 } else if nz > 2u32 { nz -= 1u32 } else { ny -= 1u32 } }
+    let size = v3((high.x - low.x) / nx.to_f32(), (high.y - low.y) / ny.to_f32(), (high.z - low.z) / nz.to_f32())
+    let first = low.plus(size.times(0.5))
+    let l = LightGrid { head: [first.x, first.y, first.z, 1.0, size.x, size.y, size.z, 0.0, nx.to_f32(), ny.to_f32(), nz.to_f32(), 0.0], all: Vec.filled((nx * ny * nz).to_u64() * 24, 0.0f32) }
+    if w.sides.len() == 0 { for i in 0..l.all.len() / 4 { l.all[i * 4 + 3] = 1.0 }; return l }
+    let n = w.sides.len()
+    let _ = bake_node(mut w, 0, n)
+    let (rays, bounces) = (std.num.clamp(how.rays, 16u32, 8192u32), std.num.min(how.bounces, 8u32))
+    let world = w
+    std.tasks.par_for_chunks_mut(mut l.all, 24) { k, mut some =>
+        let i = k.to_u32()
+        bake_probe(world, mut some, v3(first.x + (i % nx).to_f32() * size.x, first.y + (i / nx / nz).to_f32() * size.y, first.z + (i / nx % nz).to_f32() * size.z), rays, bounces, k + 1)
+    }
+    l
+}
+priv fn bake_place(c: Corner, s: Solid) -> V3 { s.place.plus(s.spin.turn(v3(c.x * s.size.x, c.y * s.size.y, c.z * s.size.z))) }
+priv fn bake_colour(t: u32) -> V3 { v3(glb_part(t, 0u32), glb_part(t, 8u32), glb_part(t, 16u32)) }
+/// Boxes in boxes. Those at the end have up to four sides.
+priv fn bake_node(mut w: BakeWorld, from: u64, to: u64) -> u32 {
+    let (low, high) = (V3 { x: 1.0e30, y: 1.0e30, z: 1.0e30 }, V3 { x: -1.0e30, y: -1.0e30, z: -1.0e30 })
+    for i in from..to {
+        let s = w.sides[i]
+        for p in [s.a, s.a.plus(s.ab), s.a.plus(s.ac)] { low = v3(std.f32.min(low.x, p.x), std.f32.min(low.y, p.y), std.f32.min(low.z, p.z)); high = v3(std.f32.max(high.x, p.x), std.f32.max(high.y, p.y), std.f32.max(high.z, p.z)) }
+    }
+    let me = w.nodes.len()
+    w.nodes.push(BakeNode { low, high, first: from.to_u32(), count: (to - from).to_u32(), right: 0u32 })
+    if to - from <= 4 { return me.to_u32() }
+    let d = high.minus(low)
+    let axis: u32 = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 }
+    let some: Vec<(f32, BakeSide)> = []
+    for i in from..to { some.push((bake_middle(w.sides[i], axis), w.sides[i])) }
+    some.sort_unstable_by { (a: (f32, BakeSide), b: (f32, BakeSide)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    for i in 0..some.len() { w.sides[from + i] = some[i].1 }
+    let half = (from + to) / 2
+    let _ = bake_node(mut w, from, half)
+    let right = bake_node(mut w, half, to)
+    w.nodes[me].count = 0
+    w.nodes[me].right = right
+    me.to_u32()
+}
+priv fn bake_middle(s: BakeSide, axis: u32) -> f32 { if axis == 0u32 { s.a.x * 3.0f32 + s.ab.x + s.ac.x } else if axis == 1u32 { s.a.y * 3.0f32 + s.ab.y + s.ac.y } else { s.a.z * 3.0f32 + s.ab.z + s.ac.z } }
+/// `any`: whatever stands in the way will do.
+priv fn bake_ray(w: BakeWorld, from: V3, way: V3, any: bool) -> Option<BakeHit> {
+    let (todo, count) = ([0u32; 64], 1u64)
+    let best = BakeHit { far: 1.0e30, n: V3 {}, colour: V3 {}, inside: false }
+    let one = v3(1.0f32 / bake_some(way.x), 1.0f32 / bake_some(way.y), 1.0f32 / bake_some(way.z))
+    while count > 0 {
+        count -= 1
+        let at = todo[count]
+        let n = w.nodes[at.to_u64()]
+        let (ax, bx) = ((n.low.x - from.x) * one.x, (n.high.x - from.x) * one.x)
+        let (ay, by) = ((n.low.y - from.y) * one.y, (n.high.y - from.y) * one.y)
+        let (az, bz) = ((n.low.z - from.z) * one.z, (n.high.z - from.z) * one.z)
+        let near = std.f32.max(std.f32.max(std.f32.min(ax, bx), std.f32.min(ay, by)), std.f32.max(std.f32.min(az, bz), 0.0))
+        let end = std.f32.min(std.f32.min(std.f32.max(ax, bx), std.f32.max(ay, by)), std.f32.min(std.f32.max(az, bz), best.far))
+        if near > end * 1.00001f32 { continue }
+        if n.count == 0u32 { if count + 2 <= 64 { todo[count] = n.right; todo[count + 1] = at + 1u32; count += 2 }; continue }
+        for i in n.first..n.first + n.count {
+            let s = w.sides[i.to_u64()]
+            let p = way.cross(s.ac)
+            let det = s.ab.dot(p)
+            if det.abs() < 0.00000001f32 { continue }
+            let o = from.minus(s.a)
+            let u = o.dot(p) / det
+            if u < 0.0f32 || u > 1.0f32 { continue }
+            let q = o.cross(s.ab)
+            let v = way.dot(q) / det
+            if v < 0.0f32 || u + v > 1.0f32 { continue }
+            let far = s.ac.dot(q) / det
+            if far > 0.0005f32 && far < best.far {
+                let normal = s.ab.cross(s.ac).unit()
+                let inside = normal.dot(way) > 0.0f32
+                best = BakeHit { far, n: if inside { normal.times(-1.0) } else { normal }, colour: s.colour, inside }
+                if any { return .Some(best) }
+            }
+        }
+    }
+    if best.far < 1.0e29f32 { .Some(best) } else { .None }
+}
+priv fn bake_some(x: f32) -> f32 { if x.abs() > 0.0000001f32 { x } else if x < 0.0f32 { -0.0000001f32 } else { 0.0000001f32 } }
+/// What comes from a direction: light that was thrown back, and whether it is the sky itself.
+priv fn bake_light(w: BakeWorld, from: V3, way: V3, bounces: u32, mut dice: Dice) -> (V3, bool, bool) {
+    let (p, d, sum, much, hidden) = (from, way, V3 {}, v3(1.0, 1.0, 1.0), false)
+    for k in 0u32..bounces + 1u32 {
+        let hit = bake_ray(w, p, d, false)
+        let .Some(h) = hit else {
+            if k == 0u32 { return (V3 {}, true, false) }
+            // The ground beneath the world is dark.
+            let light = if d.y > 0.0f32 { w.sky } else { w.sky.times(0.15) }
+            return (sum.plus(v3(much.x * light.x, much.y * light.y, much.z * light.z)), false, hidden)
+        }
+        if k == 0u32 { hidden = h.inside }
+        p = p.plus(d.times(h.far)).plus(h.n.times(0.002))
+        much = v3(much.x * h.colour.x, much.y * h.colour.y, much.z * h.colour.z)
+        let c = h.n.dot(w.sun)
+        if c > 0.0f32 { let shade = bake_ray(w, p, w.sun, true); if shade is .None { let l = w.sun_colour.times(c / 3.1415927f32); sum = sum.plus(v3(much.x * l.x, much.y * l.y, much.z * l.z)) } }
+        // On in a direction that a matt surface likes.
+        let (z, a) = (dice.between(-1.0, 1.0), dice.between(0.0, 6.2831855))
+        let r = std.f32.sqrt(std.f32.max(1.0f32 - z * z, 0.0))
+        d = h.n.plus(v3(r * std.f32.cos(a), z, r * std.f32.sin(a)))
+        d = if d.dot(d) > 0.0001f32 { d.unit() } else { h.n }
+    }
+    (sum, false, hidden)
+}
+priv fn bake_probe(w: BakeWorld, mut out: [f32], place: V3, rays: u32, bounces: u32, n: u64) {
+    let dice = Dice.new(n)
+    let (sums, weights, dark): ([f32; 24], [f32; 6], u32) = ([0.0; 24], [0.0; 6], 0)
+    let turn = dice.between(0.0, 6.2831855)
+    for i in 0u32..rays {
+        // Evenly over the whole ball.
+        let y = 1.0f32 - (2.0f32 * i.to_f32() + 1.0f32) / rays.to_f32()
+        let (r, a) = (std.f32.sqrt(1.0f32 - y * y), i.to_f32() * 2.3999632f32 + turn)
+        let d = v3(r * std.f32.cos(a), y, r * std.f32.sin(a))
+        let (light, sky, hidden) = bake_light(w, place, d, bounces, mut dice)
+        if hidden { dark += 1u32 }
+        let sides = [d.x, -d.x, d.y, -d.y, d.z, -d.z]
+        for k in 0u64..6 {
+            if sides[k] <= 0.0f32 { continue }
+            weights[k] += sides[k]
+            sums[k * 4] += light.x * sides[k]
+            sums[k * 4 + 1] += light.y * sides[k]
+            sums[k * 4 + 2] += light.z * sides[k]
+            if sky { sums[k * 4 + 3] += sides[k] }
+        }
+    }
+    // Inside of a wall most rays meet sides from behind.
+    let lost = dark * 4u32 > rays
+    for k in 0u64..6 { let much = std.f32.max(weights[k], 0.0001); for c in 0u64..4 { out[k * 4 + c] = sums[k * 4 + c] / much }; if lost { out[k * 4 + 3] = -1.0 } }
+}

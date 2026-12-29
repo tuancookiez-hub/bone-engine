@@ -62,6 +62,8 @@ pub struct Body {
     /// For how long it has hardly moved, and with whom it fell asleep. The engine looks after these.
     pub calm: f32 = 0.0
     pub pile: u32 = 0
+    /// Other corners than those of a box: `Body.free` and `Body.pill` in `games/body_free.blood`.
+    pub free: Corners = Corners {}
 }
 
 pub fn Body.ball(x: f32, y: f32, r: f32, weight: f32 = 1.0) -> Body { Body { x, y, w: r * 2.0f32, h: r * 2.0f32, round: true, weight } }
@@ -70,7 +72,7 @@ pub fn Body.box(x: f32, y: f32, w: f32, h: f32, weight: f32 = 1.0) -> Body { Bod
 pub fn Body.loose(b: Body) -> Body { Body { tips: true, sleeps: true, ..b } }
 /// A box that nothing moves.
 pub fn Body.wall(x: f32, y: f32, w: f32, h: f32, turn: f32 = 0.0) -> Body { Body { x, y, w, h, turn, weight: 0.0 } }
-pub fn Body.shape(b: Body) -> Shape { if b.round { Shape.circle(b.x, b.y, b.w / 2.0f32) } else { Shape.box(b.x, b.y, b.w, b.h, b.turn) } }
+pub fn Body.shape(b: Body) -> Shape { if b.round { Shape.circle(b.x, b.y, b.w / 2.0f32) } else if b.free.count > 0u32 { Shape { free: b.free, ..Shape.box(b.x, b.y, b.w, b.h, b.turn) } } else { Shape.box(b.x, b.y, b.w, b.h, b.turn) } }
 
 /// Two that touched in the last step. `(dx, dy)` is the direction from `a` to `b`.
 @derive(Copy)
@@ -120,6 +122,8 @@ pub struct Bodies {
     priv tied: Vec<u32> = []
     priv roots: Vec<u32> = []
     priv piles: u32 = 0
+    priv flocks: Vec<BodyFlock> = []
+    priv homes: Vec<(u32, u32)> = []
 }
 
 /// With this gravity: about 1200 for a game seen from the side, 0 for one seen from above.
@@ -128,7 +132,25 @@ pub fn Bodies.new(pull_y: f32) -> Bodies { Bodies { pull_y } }
 /// One step. Give it the same time each step.
 pub fn Bodies.step(mut w: Bodies, step: f32) {
     if step <= 0.0f32 { return }
-    let count = w.list.items.len()
+    let rest = body_do_begin(mut w, step)
+    body_solve(mut w.moves.view_of_mut(), mut w.joins.view_of_mut(), mut w.hot, mut w.tips, mut w.joints.items.view_of_mut(), w.list.items.view_of(), w.pull_x, w.pull_y, step, w.parts, w.slack, rest)
+    body_do_end(mut w, step)
+}
+/// The same on all cores, for many hundreds of bodies that press on each other. What hangs together stays together, so the result does not depend on how many cores there are; it differs a little from
+/// that of `step`, so use one of them all the time. With joints it does the same as `step`.
+pub fn Bodies.step_all(mut w: Bodies, step: f32) needs { std.tasks.Tasks } {
+    if w.joints.len() > 0 { w.step(step); return }
+    if step <= 0.0f32 { return }
+    let rest = body_do_begin(mut w, step)
+    let count = body_do_flocks(mut w, step)
+    let (gx, gy, parts, slack) = (w.pull_x, w.pull_y, w.parts, w.slack)
+    std.tasks.par_for_chunks_mut(mut w.flocks[0..count], 1) { _, mut some => body_flock_solve(mut some[0], gx, gy, step, parts, slack, rest) }
+    body_do_unflock(mut w, count)
+    body_do_end(mut w, step)
+}
+
+/// All that comes before the pushing. Gives back how slow counts as resting.
+priv fn body_do_begin(mut w: Bodies, step: f32) -> f32 {
     let sleepers = body_do_wake_who_must(mut w)
     body_do_sort(mut w, step)
     if sleepers && body_do_wake_near(mut w) { body_do_sort(mut w, step) }
@@ -146,8 +168,10 @@ pub fn Bodies.step(mut w: Bodies, step: f32) {
         if w.moves[i].inverse > 0.0f32 { w.moves[i].dx = b.dx; w.moves[i].dy = b.dy }
         i += 1
     }
-    body_solve(mut w.moves.view_of_mut(), mut w.joins.view_of_mut(), mut w.hot, mut w.tips, mut w.joints.items.view_of_mut(), w.list.items.view_of(), w.pull_x, w.pull_y, step, w.parts, w.slack, rest)
-    for i in 0..count {
+    rest
+}
+priv fn body_do_end(mut w: Bodies, step: f32) {
+    for i in 0..w.list.items.len() {
         let m = w.moves[i]
         let t = w.tips.turns[i]
         let b = w.list.items[i]

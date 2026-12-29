@@ -4,6 +4,8 @@ struct Lamp {
     vec4 tint;      // colour times strength, and its first tile with shadows or -1
     vec4 way;       // where it points, and 1 for a cone
     vec4 cone;      // how the edge of the cone fades: times, plus; size of a dot of its shadow at one metre; how many tiles
+    vec4 body;      // half of a long lamp, as a way, and how thick it is
+    vec4 face;      // which square of the lamp pictures it throws, counted from 1, and how far to the side it shines one metre ahead
 };
 layout(set = 1, binding = 0) uniform Scene {
     mat4 see;
@@ -29,5 +31,5 @@ layout(set = 1, binding = 0) uniform Scene {
     vec4 extra;      // shade in corners, whether distances are known, how a picture of the sky is turned, brightness of the night
     mat4 before_see; // how the camera stood in the picture before
     vec4 last;       // how much nearby things are mirrored; which distance is sharp, how blurred the rest is; how blurred quick movement is
-    vec4 dusty;      // shafts of light: how strong, and how far they are looked for
+    vec4 dusty;      // shafts of light: how strong, and how far they are looked for; how long the small shadows at the foot of things are; how bright the brightest dot of a sky picture is, 0 for a usual one
 } scene;

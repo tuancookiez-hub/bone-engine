@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 75 partly, 36 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 82 partly, 29 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -35,31 +35,31 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Shapes, own meshes, ground from heights | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Real materials: rough, metal, glowing, bumps | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Glass and things with holes | ✅ | ✅ | ✅ | ✅ |  |  |
-|  | Glass that bends what is behind it | ❌ | ✅ | ✅ | · |  | new |
+|  | Glass that bends what is behind it | 🟡 | ✅ | ✅ | · | Written, not looked at | new |
 |  | Colours in the corners of a mesh | ✅ | · | ✅ | ✅ |  |  |
 |  | Many copies of one thing in one go | ✅ | · | ✅ | ✅ |  |  |
 |  | Sun with shadows in four steps | ✅ | ✅ | ✅ | · |  |  |
 |  | Lamps to all sides and cones, with shadows | ✅ | ✅ | ✅ | ✅ | Up to 1,024; 16 cones can throw shadows |  |
-|  | Lamps with a size or flat shape, softer far shadows, contact shadows | ❌ | ✅ | ✅ | · |  | B9 |
-|  | Lamps that throw a picture (window, torch) | ❌ | ✅ | ✅ | · |  | new |
+|  | Lamps with a size or flat shape, softer far shadows, contact shadows | 🟡 | ✅ | ✅ | · | Tubes and balls, small shadows at the foot of things; no softer far shadows; not looked at | B9 |
+|  | Lamps that throw a picture (window, torch) | 🟡 | ✅ | ✅ | · | Cones; not looked at | new |
 |  | Sky by the hour with clouds, stars and moon | ✅ | 🟡 | 🟡 | · | The rivals list a sky that follows the sun |  |
 |  | Sky from a picture | ✅ | ✅ | ✅ | ✅ |  |  |
-|  | Sky pictures with real brightness (HDR) | ❌ | ✅ | · | · |  | new |
+|  | Sky pictures with real brightness (HDR) | 🟡 | ✅ | · | · | .hdr files; not looked at; no .exr | new |
 |  | Haze, thinner higher up | ✅ | ✅ | ✅ | · |  |  |
-|  | Shafts of light, fog with a shape | 🟡 | ✅ | ✅ | ✅ | Shafts from the sun; no fog with a shape | B5 |
+|  | Shafts of light, fog with a shape | 🟡 | ✅ | ✅ | ✅ | Shafts seen; clouds of fog written, not looked at | B5 |
 |  | Glow around bright things | ✅ | ✅ | ✅ | · |  |  |
 |  | Shade in corners | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Brightness, contrast, colour, warmth, dark rim | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Brightness that follows the scene, film looks, colour tables | 🟡 | ✅ | ✅ | ✅ | One film look only | B8 |
 |  | Blur for near and far, and for movement | ✅ | ✅ | ✅ | · | Movement: of the camera only | B7 |
 | ★ | Reflections of nearby things | ✅ | ✅ | ✅ | · | In the picture, and flat mirrors; no probes | B2 |
-|  | Bounced light, baked or live | ❌ | ✅ | ✅ | ✅ |  | B3 |
+|  | Bounced light, baked or live | 🟡 | ✅ | ✅ | ✅ | Baked into a grid of places, in code; not looked at; not live | B3 |
 |  | Ray tracing | ❌ | · | ✅ | · | Bevy: Solari | new |
 | ★ | Decals: bullet holes, dirt, posters | ✅ | ✅ | ✅ | ✅ |  | B4 |
 | ★ | Your own shaders | 🟡 | ✅ | ✅ | ✅ | Seen on Windows, compiled for phones; not for figures with bones | B1 |
 |  | Smooth edges, four samples a dot | ✅ | ✅ | ✅ | · |  |  |
 |  | Steadier edges: TAA or FXAA | ✅ | ✅ | ✅ | ✅ | FXAA | B6 |
-|  | More surfaces: car paint, skin, brushed metal, cartoon, deep bumps | 🟡 | ✅ | ✅ | 🟡 | Lacquer and cartoon; no skin, brushed metal or deep bumps | B10 |
+|  | More surfaces: car paint, skin, brushed metal, cartoon, deep bumps | 🟡 | ✅ | ✅ | 🟡 | Lacquer and cartoon seen; skin, brushed metal and deep bumps written, not looked at | B10 |
 | ★ | Camera without perspective | ✅ | ✅ | ✅ | · |  | B11 |
 | ★ | Several cameras, split screen, mirrors, a screen inside the game | ✅ | ✅ | ✅ | ✅ | Up to six further ones; each costs about one more picture | B12 |
 |  | Words, pictures and trails standing in the 3D world | ✅ | ✅ | ✅ | · |  | B13 |
@@ -86,7 +86,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Particles on the card, hundreds of thousands | ❌ | ✅ | · | · |  | A15 |
 | ★ | Game rules on all cores with one short call | 🟡 | · | ✅ | · | Written, not tried | A4 |
 |  | Drawing orders on several cores | ❌ | · | ✅ | · |  | A16 |
-|  | 2D physics on all cores | ❌ | · | · | · | Our own weak spot | A20 |
+|  | 2D physics on all cores | 🟡 | · | · | · | Heaps shared out among cores; not measured; joints stay on one | A20 |
 | ★ | Find why the 2D horde got slower | 🟡 | · | · | · | 11% slower side by side with the same rules, because the program around them grew; not won back | A1 |
 | ★ | 3D physics fast enough for thousands of moving bodies | ✅ | ✅ | · | · | 6,000 awake bodies in about 10 ms on this PC; 10,000 are too many | A3 |
 |  | Picture limit and battery saver | 🟡 | ✅ | ✅ | · | Built, not run on a phone | A18 |
@@ -117,7 +117,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |---|---|---|---|---|---|---|---|
 |  | 2D bodies that fall, tip, roll and sleep | ✅ | ✅ | · | ✅ | Bevy uses add-ons for all physics |  |
 |  | 2D joints: hinge, rod, rope, spring | ✅ | ✅ | · | ✅ |  |  |
-|  | 2D shapes with free corners, pills | ❌ | ✅ | · | · | Circles and boxes only | new |
+|  | 2D shapes with free corners, pills | 🟡 | ✅ | · | · | Up to eight corners, and pills; not tried | new |
 |  | 3D bodies: box, ball, pill, any convex shape, groups | ✅ | ✅ | · | ✅ |  |  |
 |  | Ground from any mesh | ✅ | ✅ | · | · |  |  |
 |  | Joints, motors, springs, breaking | ✅ | ✅ | · | ✅ |  |  |

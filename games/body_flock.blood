@@ -1,0 +1,94 @@
+/// The pushing of the 2D physics in portions that have nothing to do with each other. Not for use in games: `Bodies.step_all` calls it.
+namespace games
+
+priv struct BodyFlock { who: Vec<u32> = [], bodies: Vec<Body> = [], moves: Vec<BodyMove> = [], joins: Vec<BodyJoin> = [], of: Vec<u32> = [], hot: Vec<BodyHot> = [], tips: BodyTips = BodyTips {}, none: Vec<BodyJoint> = [] }
+
+/// Portions of about 200 joins. Returns how many.
+priv fn body_do_flocks(mut w: Bodies, step: f32) -> u64 {
+    let n = w.list.items.len()
+    w.roots.clear()
+    w.homes.clear()
+    for i in 0..n { w.roots.push(i.to_u32()); w.homes.push((BODY_NONE, 0u32)) }
+    for j in w.joins {
+        if j.hollow || w.moves[j.a.to_u64()].inverse == 0.0f32 || w.moves[j.b.to_u64()].inverse == 0.0f32 { continue }
+        let (r, s) = (hull_root(mut w.roots, j.a), hull_root(mut w.roots, j.b))
+        if r != s { w.roots[s.to_u64()] = r }
+    }
+    // How much there is to do for each heap.
+    let costs: Vec<u32> = Vec.filled(n, 1u32)
+    for j in w.joins { if !j.hollow { let one = if w.moves[j.a.to_u64()].inverse > 0.0f32 { j.a } else { j.b }; costs[hull_root(mut w.roots, one).to_u64()] += 1u32 } }
+    let (count, full): (u64, u32) = (0, 1000000)
+    let place: Vec<u32> = Vec.filled(n, BODY_NONE)
+    for i in 0..n {
+        if w.moves[i].inverse == 0.0f32 {
+            // Lifts go on by themselves.
+            w.moves[i].ox = w.moves[i].dx * step
+            w.moves[i].oy = w.moves[i].dy * step
+            w.tips.turns[i].gone = w.tips.turns[i].spin * step
+            continue
+        }
+        let r = hull_root(mut w.roots, i.to_u32()).to_u64()
+        if place[r] == BODY_NONE {
+            if full >= 200u32 {
+                if w.flocks.len() == count { w.flocks.push(BodyFlock {}) }
+                body_flock_clear(mut w.flocks[count])
+                count += 1
+                full = 0
+            }
+            place[r] = (count - 1).to_u32()
+            full += costs[r]
+        }
+        let f = place[r].to_u64()
+        w.homes[i] = (place[r], body_flock_put(mut w.flocks[f], w.list.items[i], w.moves[i], w.tips.turns[i], i.to_u32()))
+    }
+    for k in 0..w.joins.len() {
+        let j = w.joins[k]
+        if j.hollow { continue }
+        let f = if w.moves[j.a.to_u64()].inverse > 0.0f32 { w.homes[j.a.to_u64()].0 } else { w.homes[j.b.to_u64()].0 }
+        let new = BodyJoin { a: body_flock_home(mut w, f, j.a), b: body_flock_home(mut w, f, j.b), ..j }
+        let at = f.to_u64()
+        if j.lean != BODY_NONE {
+            let l = w.tips.leans[j.lean.to_u64()]
+            let from = w.flocks[at].tips.tips.len().to_u32()
+            for q in l.from..l.from + l.count { w.flocks[at].tips.tips.push(w.tips.tips[q.to_u64()]) }
+            new.lean = w.flocks[at].tips.leans.len().to_u32()
+            w.flocks[at].tips.leans.push(BodyLean { a: new.a, b: new.b, from, join: w.flocks[at].joins.len().to_u32(), ..l })
+        }
+        w.flocks[at].joins.push(new)
+        w.flocks[at].of.push(k.to_u32())
+    }
+    count
+}
+priv fn body_flock_clear(mut f: BodyFlock) { f.who.clear(); f.bodies.clear(); f.moves.clear(); f.joins.clear(); f.of.clear(); f.tips.turns.clear(); f.tips.leans.clear(); f.tips.tips.clear() }
+priv fn body_flock_put(mut f: BodyFlock, b: Body, m: BodyMove, t: BodyTurn, who: u32) -> u32 { f.who.push(who); f.bodies.push(b); f.moves.push(m); f.tips.turns.push(t); (f.who.len() - 1).to_u32() }
+/// A fixed one can be in several.
+priv fn body_flock_home(mut w: Bodies, f: u32, i: u32) -> u32 {
+    let (home, at) = w.homes[i.to_u64()]
+    if home == f { return at }
+    let m = BodyMove { ox: 0.0, oy: 0.0, ..w.moves[i.to_u64()] }
+    let new = body_flock_put(mut w.flocks[f.to_u64()], w.list.items[i.to_u64()], m, BodyTurn { gone: 0.0, ..w.tips.turns[i.to_u64()] }, i)
+    w.homes[i.to_u64()] = (f, new)
+    new
+}
+priv fn body_flock_solve(mut f: BodyFlock, gx: f32, gy: f32, step: f32, parts: u32, slack: f32, rest: f32) {
+    body_solve(mut f.moves.view_of_mut(), mut f.joins.view_of_mut(), mut f.hot, mut f.tips, mut f.none.view_of_mut(), f.bodies.view_of(), gx, gy, step, parts, slack, rest)
+}
+priv fn body_do_unflock(mut w: Bodies, count: u64) {
+    for f in 0..count {
+        for i in 0..w.flocks[f].who.len() {
+            if w.flocks[f].moves[i].inverse == 0.0f32 { continue }
+            let at = w.flocks[f].who[i].to_u64()
+            w.moves[at] = w.flocks[f].moves[i]
+            w.tips.turns[at] = w.flocks[f].tips.turns[i]
+        }
+        for i in 0..w.flocks[f].joins.len() {
+            let (j, at) = (w.flocks[f].joins[i], w.flocks[f].of[i].to_u64())
+            w.joins[at].press = j.press
+            w.joins[at].rub = j.rub
+            w.joins[at].most = j.most
+            if j.lean == BODY_NONE { continue }
+            let (own, whole) = (w.flocks[f].tips.leans[j.lean.to_u64()], w.tips.leans[w.joins[at].lean.to_u64()])
+            for q in 0u32..own.count { w.tips.tips[(whole.from + q).to_u64()] = w.flocks[f].tips.tips[(own.from + q).to_u64()] }
+        }
+    }
+}

@@ -20,6 +20,8 @@ pub struct Shape {
     pub sin: f32 = 0.0
     pub cos: f32 = 1.0
     pub round: bool = false
+    /// Other corners than those of a box: `games/body_free.blood`.
+    pub free: Corners = Corners {}
 }
 ```
 

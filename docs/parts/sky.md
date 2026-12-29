@@ -31,6 +31,8 @@ pub struct Air {
     /// For `.Picture`, and how far it is turned, in radians.
     pub picture: Option<Sheet> = .None
     pub turn: f32 = 0.0
+    /// For a picture from `g.sky_hdr`: how bright its brightest dot is.
+    pub range: f32 = 0.0
 }
 ```
 

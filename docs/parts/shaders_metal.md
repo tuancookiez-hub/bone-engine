@@ -31,6 +31,10 @@ pub const SOLID_CUT_DOTS_METAL: str
 ```
 
 ```blood
+pub const SOLID_BENDS_DOTS_METAL: str
+```
+
+```blood
 pub const SHADE_CORNERS_METAL: str
 ```
 
@@ -84,6 +88,10 @@ pub const FINISH_DOTS_METAL: str
 
 ```blood
 pub const AFTER_DOTS_METAL: str
+```
+
+```blood
+pub const COPY_DOTS_METAL: str
 ```
 
 ```blood

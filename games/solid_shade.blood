@@ -4,7 +4,10 @@ namespace games
 const LAMPS_MOST: u64 = 1024
 const LAMP_CELLS: u64 = 3456
 const LAMP_NEAR: u64 = 32768
-const LAMP_BYTES: u64 = 211456
+const LAMP_BYTES: u64 = 441264
+/// Where the grid of bounced light begins, and the clouds of fog behind it.
+const LAMP_GRID: u64 = 244224
+const LAMP_MISTS: u64 = 244272
 
 /// How the light of this picture is laid out.
 struct SolidShade {
@@ -114,7 +117,7 @@ priv fn shade_cells(mut h: SolidShade, eye: Eye, kx: f32, ky: f32, dots: u32, to
     for i in 0..LAMP_CELLS { h.counts[i] = 0u32 }
     for i in 0..h.lamps.len() {
         let l = h.lamps[i]
-        let at = to + 1024 + i * 64
+        let at = to + 1024 + i * 96
         put_v3(at, l.place, 1.0, l.reach)
         put_v3(at + 16, l.colour, l.power, h.lamp_tiles[i])
         put_v3(at + 32, l.way.unit(), 1.0, if l.wide > 0.0f32 { 1.0 } else { 0.0 })
@@ -125,6 +128,8 @@ priv fn shade_cells(mut h: SolidShade, eye: Eye, kx: f32, ky: f32, dots: u32, to
         put_float(at + 52, -edge * times)
         put_float(at + 56, 2.0f32 * shade_side(l) / (dots / 4u32).to_f32())
         put_float(at + 60, if l.wide > 0.0f32 { 1.0 } else { 6.0 })
+        put_v3(at + 64, l.along, 1.0, l.thick)
+        put_four(at + 80, if l.wide > 0.0f32 { l.picture.to_f32() } else { 0.0 }, shade_side(l), 0.0, 0.0)
 
         let d = l.place.minus(eye.place)
         let (x, y, far) = (d.dot(r), d.dot(u), -d.dot(b))
@@ -148,13 +153,13 @@ priv fn shade_cells(mut h: SolidShade, eye: Eye, kx: f32, ky: f32, dots: u32, to
     let first: u32 = 0
     for i in 0..LAMP_CELLS {
         let n = h.counts[i]
-        put(to + 66560 + i * 4, first | (n << 16u32))
+        put(to + 99328 + i * 4, first | (n << 16u32))
         h.counts[i] = first
         first += n
     }
     for hit in h.hits {
         let cell = (hit >> 10u32).to_u64()
-        put(to + 80384 + h.counts[cell].to_u64() * 4, hit & 1023u32)
+        put(to + 113152 + h.counts[cell].to_u64() * 4, hit & 1023u32)
         h.counts[cell] += 1u32
     }
 }

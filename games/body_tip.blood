@@ -38,7 +38,7 @@ priv fn body_light(b: Body) -> f32 {
 /// Which side of two bodies counts, when they may be turned.
 priv fn body_choose_tip(a: Shape, b: Shape, g: Gap, dx: f32, dy: f32, step: f32, slack: f32) -> Option<Gap> {
     if a.sin == 0.0f32 && b.sin == 0.0f32 { return body_choose(a, b, g, dx, dy, step, slack) }
-    if !a.round && !b.round && (a.sin == 0.0f32 || b.sin == 0.0f32) {
+    if !a.round && !b.round && (a.sin == 0.0f32 || b.sin == 0.0f32) && a.free.count + b.free.count == 0u32 {
         // A floor of tiles, as in `body_choose`: what only skims an edge does not bump against the side of the tile.
         let ((aw, ah), (bw, bh), skim) = (a.around(), b.around(), slack * 3.0f32)
         let (fx, fy) = ((b.x - a.x).abs() - aw - bw, (b.y - a.y).abs() - ah - bh)
@@ -56,6 +56,7 @@ priv fn body_choose_tip(a: Shape, b: Shape, g: Gap, dx: f32, dy: f32, step: f32,
 
 /// The edge of a box that looks most in a direction: its two ends, where it looks, and its number.
 priv fn body_edge(s: Shape, dx: f32, dy: f32) -> (f32, f32, f32, f32, f32, f32, u32) {
+    if s.free.count > 0u32 { return body_edge_free(s, dx, dy) }
     let (x, y) = (dx * s.cos + dy * s.sin, dy * s.cos - dx * s.sin)
     let (nx, ny, tx, ty, half, n): (f32, f32, f32, f32, f32, u32) = if x.abs() * 1.0001f32 > y.abs() { (if x < 0.0f32 { -s.hw } else { s.hw }, 0.0f32, 0.0f32, 1.0f32, s.hh, if x < 0.0f32 { 0u32 } else { 1u32 }) }
         else { (0.0f32, if y < 0.0f32 { -s.hh } else { s.hh }, 1.0f32, 0.0f32, s.hw, if y < 0.0f32 { 2u32 } else { 3u32 }) }
@@ -80,6 +81,12 @@ priv fn body_lean_on(a: Shape, b: Shape, g: Gap, slack: f32, mut out: Vec<BodyTi
     let (gx, gy, hx, hy, nx, ny, k) = if ground_a { (px, py, qx, qy, anx, any, ka) } else { (rx, ry, sx, sy, bnx, bny, kb) }
     let (ux, uy, vx, vy) = if ground_a { (rx, ry, sx, sy) } else { (px, py, qx, qy) }
     let id = if ground_a { bn * 8u32 + an * 64u32 } else { an * 8u32 + bn * 64u32 + 4u32 }
+    if a.free.count + b.free.count > 0u32 && k < 0.985f32 {
+        // A round end or a corner: no edge lies on the other.
+        let (x, y) = body_spot_free(a, b, g)
+        out.push(BodyTip { ax: x - a.x, ay: y - a.y, bx: x - b.x, by: y - b.y, far: g.far, id: 1001u32 })
+        return
+    }
     let (tx, ty) = (-g.dy, g.dx)
     let (from, to) = (gx * tx + gy * ty, hx * tx + hy * ty)
     if from > to { let t = from; from = to; to = t }

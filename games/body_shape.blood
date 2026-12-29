@@ -18,6 +18,8 @@ pub struct Shape {
     pub sin: f32 = 0.0
     pub cos: f32 = 1.0
     pub round: bool = false
+    /// Other corners than those of a box: `games/body_free.blood`.
+    pub free: Corners = Corners {}
 }
 
 pub fn Shape.circle(x: f32, y: f32, r: f32) -> Shape { Shape { x, y, hw: r, hh: r, round: true } }
@@ -32,12 +34,18 @@ pub fn Shape.box(x: f32, y: f32, w: f32, h: f32, turn: f32 = 0.0) -> Shape {
 /// Half the width and height of the upright box around it.
 pub fn Shape.around(s: Shape) -> (f32, f32) {
     if s.round || s.sin == 0.0f32 { return (s.hw, s.hh) }
+    if s.free.count > 0u32 {
+        let (p, w, h) = (body_poly(s), 0.0f32, 0.0f32)
+        for i in 0..p.n { w = std.f32.max(w, (p.at[i][0] - s.x).abs()); h = std.f32.max(h, (p.at[i][1] - s.y).abs()) }
+        return (w + p.soft, h + p.soft)
+    }
     let (sin, cos) = (s.sin.abs(), s.cos.abs())
     (s.hw * cos + s.hh * sin, s.hw * sin + s.hh * cos)
 }
 
 /// Whether a place lies inside.
 pub fn Shape.holds(s: Shape, x: f32, y: f32) -> bool {
+    if s.free.count > 0u32 { return body_gap_free(s, Shape.circle(x, y, 0.0)).far <= 0.0f32 }
     let (dx, dy) = (x - s.x, y - s.y)
     if s.round { return dx * dx + dy * dy <= s.hw * s.hw }
     (dx * s.cos + dy * s.sin).abs() <= s.hw && (dy * s.cos - dx * s.sin).abs() <= s.hh
@@ -49,6 +57,7 @@ pub fn Shape.holds(s: Shape, x: f32, y: f32) -> bool {
 pub struct Gap { pub dx: f32, pub dy: f32, pub far: f32 }
 
 pub fn gap(a: Shape, b: Shape) -> Gap {
+    if a.free.count + b.free.count > 0u32 { return body_gap_free(a, b) }
     if a.round && b.round { return body_gap_round(b.x - a.x, b.y - a.y, a.hw + b.hw) }
     if a.round { let g = body_gap_box_round(b, a); return Gap { dx: -g.dx, dy: -g.dy, far: g.far } }
     if b.round { return body_gap_box_round(a, b) }
@@ -129,6 +138,10 @@ pub struct Struck { pub part: f32, pub x: f32, pub y: f32, pub dx: f32, pub dy: 
 
 /// A ray from a place, as long as `(dx, dy)`. One that starts inside hits at once, and the surface faces back along the ray.
 pub fn ray(x: f32, y: f32, dx: f32, dy: f32, s: Shape) -> Option<Struck> {
+    if s.free.count > 0u32 {
+        let .Some(h) = body_sweep_free(s, Shape.circle(x, y, 0.0), dx, dy) else { return .None }
+        return .Some(Struck { part: h.far, x: x + dx * h.far, y: y + dy * h.far, dx: h.dx, dy: h.dy })
+    }
     let (px, py) = (x - s.x, y - s.y)
     let hit = if s.round { body_ray_circle(px, py, dx, dy, s.hw) } else {
         body_ray_box(px * s.cos + py * s.sin, py * s.cos - px * s.sin, dx * s.cos + dy * s.sin, dy * s.cos - dx * s.sin, s.hw, s.hh, 0.0)
@@ -181,6 +194,7 @@ priv fn body_ray_box(x: f32, y: f32, dx: f32, dy: f32, hw: f32, hh: f32, r: f32)
 
 /// When the second shape moves by `(dx, dy)`: which part of the way it gets until it touches the first (in `far`), and the direction from the first to the second there.
 pub fn sweep(a: Shape, b: Shape, dx: f32, dy: f32) -> Option<Gap> {
+    if a.free.count + b.free.count > 0u32 { return body_sweep_free(a, b, dx, dy) }
     let (x, y) = (b.x - a.x, b.y - a.y)
     if a.round && b.round { return body_ray_circle(x, y, dx, dy, a.hw + b.hw) }
     if a.round {

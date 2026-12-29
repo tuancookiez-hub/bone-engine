@@ -5,12 +5,12 @@ out = ["// Written by shaders/build.py from shaders/*.vert and *.frag: programs 
 # Name, file, and words that switch parts of it on.
 for name, file, *on in (
     ("PICTURE_CORNERS", "picture.vert"), ("PICTURE_DOTS", "picture.frag"), ("SHAPE_CORNERS", "shape.vert"), ("SHAPE_DOTS", "shape.frag"),
-    ("SOLID_CORNERS", "solid.vert"), ("SOLID_DOTS", "solid.frag"), ("SOLID_CUT_DOTS", "solid.frag", "CUT"),
+    ("SOLID_CORNERS", "solid.vert"), ("SOLID_DOTS", "solid.frag"), ("SOLID_CUT_DOTS", "solid.frag", "CUT"), ("SOLID_BENDS_DOTS", "solid.frag", "BENDS"),
     ("SHADE_CORNERS", "shade.vert"), ("CUT_DOTS", "cut.frag"),
     ("SKIN_CORNERS", "skin.vert"), ("SKIN_SHADE_CORNERS", "skin_shade.vert"),
     ("LINE_CORNERS", "line.vert"), ("LINE_DOTS", "line.frag"),
     ("FULL_CORNERS", "full.vert"), ("FAR_DOTS", "far.frag"), ("CORNER_DOTS", "corner.frag"), ("CORNER_SOFT_DOTS", "corner_soft.frag"),
-    ("GLOW_DOWN_DOTS", "glow_down.frag"), ("GLOW_UP_DOTS", "glow_up.frag"), ("FINISH_DOTS", "finish.frag"), ("AFTER_DOTS", "after.frag"),
+    ("GLOW_DOWN_DOTS", "glow_down.frag"), ("GLOW_UP_DOTS", "glow_up.frag"), ("FINISH_DOTS", "finish.frag"), ("AFTER_DOTS", "after.frag"), ("COPY_DOTS", "copy.frag"),
     ("FLECK_CORNERS", "fleck.vert"), ("FLECK_DOTS", "fleck.frag"),
     ("DECAL_CORNERS", "decal.vert"), ("DECAL_DOTS", "decal.frag"), ("SKY_DOTS", "sky.frag"), ("SKY_GLOBE_DOTS", "sky.frag", "GLOBE"), ("SKY_SOFT_DOTS", "sky_soft.frag"),
 ):

@@ -9,7 +9,7 @@ struct MetalPass { colour: u64 = 9, whole: u64 = 9, far: u64 = 9, formats: [u32;
 struct MetalFrame { used: bool = false, images: [u64; 3] = [0, 0, 0] }
 /// Up to nine things for the programs: an image with how it is read, or a buffer.
 @derive(Copy)
-struct MetalSet { pool: u64 = 0, images: [u64; 10] = [0; 10], reads: [u64; 10] = [0; 10], buffers: [u64; 10] = [0; 10] }
+struct MetalSet { pool: u64 = 0, images: [u64; 11] = [0; 11], reads: [u64; 11] = [0; 11], buffers: [u64; 11] = [0; 11] }
 @derive(Copy)
 struct MetalProgram { state: u64, fars: u64, outside: bool, off: bool, strip: bool, inside: bool = false }
 
@@ -18,7 +18,7 @@ const METAL_ROWS: u64 = 26
 const METAL_PUSH: u64 = 30
 
 /// The first number of a set of the shaders, as in shaders/build_metal.py.
-priv fn metal_slot(n: u64) -> u64 { if n == 0 { 0 } else if n == 1 { 4 } else { 14 } }
+priv fn metal_slot(n: u64) -> u64 { if n == 0 { 0 } else if n == 1 { 4 } else { 15 } }
 
 priv fn metal_pixels(format: u32) -> u64 {
     match format { 37u32 => 70, 44u32 => 80, 83u32 => 65, 97u32 => 115, 100u32 => 55, 126u32 => 252, _ => { assert false; 0 } }
