@@ -75,7 +75,7 @@ priv fn figure_reach(m: ModelFile) -> f32 {
 }
 
 /// A `.glb` file, or a `.gltf` file with what lies beside it. One that is missing or broken becomes a pink box, and the reason is written out.
-pub fn Game.load_model(mut g: Game, name: str) -> Figure needs { Machine } { let m = figure_read(name); g.add_model(m, name) }
+pub fn Game.load_model(mut g: Game, name: str) -> Figure needs { Machine } { let m = figure_read(name); packed_model(mut m, pack_wish(g)); g.add_model(m, name) }
 priv fn figure_read(name: str) -> ModelFile needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
     let read: Option<ModelFile> = .None
     if start_file(name) is .Some(file) {
@@ -101,7 +101,7 @@ priv fn figure_read(name: str) -> ModelFile needs { Os, std.sys.Fs, std.sys.Env,
 /// The same for a model that is in memory already, read or made up.
 pub fn Game.add_model(mut g: Game, m: ModelFile, name: str = "model") -> Figure needs { Card, std.Unsafe } {
     let sheets: Vec<Sheet> = []
-    for p in m.pictures { sheets.push(g.painter.add_surface(p.image, p.wrap)) }
+    for p in m.pictures { sheets.push(if p.packed is .Some(x) { packed_add(mut g.painter, Squares { w: x.w, h: x.h, steps: x.steps, kind: x.kind, words: x.words.clone() }, p.wrap, false) } else { g.painter.add_surface(p.image, p.wrap) }) }
     let parts: Vec<FigurePart> = []
     for p in m.parts {
         let paint = m.paints[p.paint]

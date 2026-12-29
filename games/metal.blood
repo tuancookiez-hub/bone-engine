@@ -177,7 +177,8 @@ priv fn metal_open(layer: u64) -> Painter needs { Card, std.Unsafe } {
     let p = Painter {
         v: Vk { get: 0, instance: 0, device: 0 }, desk: Desk { at: Card.room(1, 65536), used: 0 }, physical: 0, queue: 0, family: 0u32, surface: 0, kinds: 0, format: 44u32, space: 0u32
         pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 1, smooth, crisp, pool: 0, turns: [], pages: Pages {}, waits: true, name: "Metal", most: 8192, metal: move m
-        surfaces: SurfaceCard { sharp: true }
+        // Every phone from Apple reads ASTC, every Mac BC7.
+        surfaces: SurfaceCard { sharp: true }, packs: if PHONE_APP { PACK_ASTC } else { PACK_BC7 }
     }
     metal_take_window(mut p, layer)
     Card.metal_pool_end(pool)
@@ -217,10 +218,10 @@ priv fn metal_end(mut p: Painter) needs { Card } {
 }
 
 /// A sheet on the card. The way it is read stands where Vulkan has the set. The dots follow as a change, with the next picture.
-priv fn metal_sheet(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u64, steps: u32) needs { Card } {
-    let image = metal_image(p.metal.device, METAL_SHEET, w, h, 1, 1, steps)
-    p.sheets[n.to_u64()] = OnCard { image, view: image, set: reads, w, h, steps }
-    p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots)
+priv fn metal_sheet(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u64, steps: u32, packed: u32) needs { Card } {
+    let image = metal_image(p.metal.device, if packed == 0u32 { METAL_SHEET } else { packed_metal(packed) }, w, h, 1, 1, steps)
+    p.sheets[n.to_u64()] = OnCard { image, view: image, set: reads, w, h, steps, packed }
+    if packed == 0u32 { p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots) }
 }
 
 /// Copies new dots of the sheets, before anything is drawn.
@@ -232,10 +233,13 @@ priv fn metal_changes(mut p: Painter, orders: Apple, room: Room) needs { Card } 
         let c = p.changes[i]
         let image = p.sheets[c.sheet.to_u64()].image
         if image == 0 { continue }
-        let row = c.w.to_u64() * 4
-        Card.metal_copy(copy, Apple { raw: room.buffer }, c.at * 4, row, row * c.h.to_u64(), MetalThree { a: c.w.to_u64(), b: c.h.to_u64(), c: 1 }, Apple { raw: image }, 0, 0,
+        let packed = p.sheets[c.sheet.to_u64()].packed != 0u32
+        // Packed, a row is one of squares.
+        let row = if packed { ((c.w + 3u32) / 4u32).to_u64() * 16 } else { c.w.to_u64() * 4 }
+        let rows = if packed { (c.h + 3u32) / 4u32 } else { c.h }
+        Card.metal_copy(copy, Apple { raw: room.buffer }, c.at * 4, row, row * rows.to_u64(), MetalThree { a: c.w.to_u64(), b: c.h.to_u64(), c: 1 }, Apple { raw: image }, 0, c.step.to_u64(),
             MetalThree { a: c.x.to_u64(), b: c.y.to_u64(), c: 0 })
-        if p.sheets[c.sheet.to_u64()].steps > 1u32 { Card.metal_make_steps(copy, Apple { raw: image }) }
+        if !packed && p.sheets[c.sheet.to_u64()].steps > 1u32 { Card.metal_make_steps(copy, Apple { raw: image }) }
     }
     Card.metal_end_part(copy)
     p.changes.clear()

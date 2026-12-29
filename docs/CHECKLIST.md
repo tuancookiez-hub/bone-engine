@@ -99,7 +99,7 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] Fewer dots for 3D (`g.space.sharp`): seen on Windows at 0.6. Phones begin with 0.8. `g.steady` and `g.limit`: compiled, not run
 - [~] Own shaders on iPhone and Mac (`own.py` writes a `.metal` beside the `.spv`): the text was not yet read by Apple's compiler
 - [~] Loading in the background with a loading screen (`loading`): built, not run
-- [ ] Packed pictures, so that memory lasts (A10)
+- [x] Packed pictures (`packed`): a quarter of the memory, made while loading. BC7 seen on Windows, ASTC decoded by another program, not on a phone
 - [~] Keyboard on the screen and the clipboard (`phone_typing`): built, not run. Missing: Chinese, Japanese, Korean; moving a field away from under the keyboard
 - [~] One command for a finished app for both stores (`phone/store.sh`): the iPhone part follows Bone Native's TestFlight script; not run
 - [ ] Android: a few Java classes in the app (Bone Native writes them in Blood already). Buying, adverts and reminders cannot work without them

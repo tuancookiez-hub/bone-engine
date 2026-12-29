@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **78 there, 33 partly, 94 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **79 there, 33 partly, 93 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -76,7 +76,7 @@ Sources: Godot's list of features and manual (4.7), Bevy's list of examples (0.2
 | ★ | Still things stay on the card | ❌ | · | ✅ | ✅ |  | A7 |
 |  | The card decides itself what to draw | ❌ | · | ✅ | · |  | A8 |
 |  | Nearest first, distances first everywhere | 🟡 | ✅ | · | · | Distances first only when shade in corners is on | A9 |
-| ★ | Packed pictures on the card | ❌ | ✅ | ✅ | ✅ |  | A10 |
+| ★ | Packed pictures on the card | ✅ | ✅ | ✅ | ✅ | BC7 seen on Windows; ASTC for phones not yet on a phone | A10 |
 | ★ | Loading in the background, loading screen | 🟡 | ✅ | ✅ | ✅ | Built, not run; not for scenes yet | A11 |
 | ★ | Giving models back after a level | 🟡 | ✅ | ✅ | · | Built, not run yet | A12 |
 |  | Keep prepared card programs between starts | ❌ | ✅ | · | · |  | A13 |

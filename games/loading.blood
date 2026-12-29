@@ -20,9 +20,9 @@ namespace games
 
 @derive(Copy, Eq)
 enum LoadKind { Image, Surface, Model, Sound }
-struct LoadWant { n: u64, kind: LoadKind, name: str, soft: bool, wrap: Wrap = Wrap {} }
+struct LoadWant { n: u64, kind: LoadKind, name: str, soft: bool, wrap: Wrap = Wrap {}, pack: PackWish = PackWish {} }
 /// What came out of a file, still in ordinary memory.
-struct LoadDone { n: u64, good: bool, name: str, soft: bool, wrap: Wrap, image: Option<Image> = .None, model: Option<ModelFile> = .None, sound: Option<Sound> = .None }
+struct LoadDone { n: u64, good: bool, name: str, soft: bool, wrap: Wrap, image: Option<Image> = .None, packed: Option<Squares> = .None, model: Option<ModelFile> = .None, sound: Option<Sound> = .None }
 /// The game and its helpers take this in turn, never for longer than it takes to move one thing.
 struct LoadBox { wants: Vec<LoadWant> = [], done: Vec<LoadDone> = [], workers: u64 = 0 }
 
@@ -60,7 +60,7 @@ pub fn Loading.heard(l: Loading, n: u64) -> u32 { assert l.spots[n].there; l.spo
 
 /// Once for each picture. True when everything is there.
 pub fn Loading.next(mut l: Loading, mut g: Game) -> bool needs { Machine } {
-    if l.fresh.len() > 0 { load_send(mut l) }
+    if l.fresh.len() > 0 { load_send(mut l, pack_wish(g)) }
     if l.finished == l.spots.len() { return true }
     let began = std.perf.now_ns()
     loop {
@@ -88,14 +88,14 @@ priv fn load_take(box: u64) -> LoadBox needs { Os } {
 }
 
 /// Hands over what was asked for, and sees to it that somebody works on it.
-priv fn load_send(mut l: Loading) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
+priv fn load_send(mut l: Loading, pack: PackWish) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
     if l.box == 0 { l.box = std.hot.box_new_shared<LoadBox>(LoadBox {}) }
     let b = load_take(l.box)
     let new: Vec<LoadWant> = std.mem.take(mut l.fresh)
     // They take the last one first, so what was asked for first goes to the end.
     let all: Vec<LoadWant> = []
-    while new.try_pop() is .Some(w) { all.push(move w) }
-    for w in b.wants { all.push(LoadWant { n: w.n, kind: w.kind, name: w.name.clone(), soft: w.soft, wrap: w.wrap }) }
+    while new.try_pop() is .Some(w) { w.pack = pack; all.push(move w) }
+    for w in b.wants { all.push(LoadWant { n: w.n, kind: w.kind, name: w.name.clone(), soft: w.soft, wrap: w.wrap, pack: w.pack }) }
     let missing = std.num.min(all.len(), 3u64) - std.num.min(b.workers, std.num.min(all.len(), 3u64))
     b.wants = all
     b.workers += missing
@@ -108,13 +108,13 @@ priv fn load_arrives(mut l: Loading, mut g: Game, move d: LoadDone) needs { Mach
     let spot = l.spots[d.n]
     match spot.kind {
         .Image => if d.image is .Some(i) {
-            let sheet = g.painter.add_image(i, d.soft)
+            let sheet = if d.packed is .Some(x) { packed_add(mut g.painter, move x, Wrap {}, true) } else { g.painter.add_image(i, d.soft) }
             if d.good { keep_note(mut g, d.name, sheet, false) }
             spot.cut = .Some(sheet.whole())
             spot.sheet = .Some(sheet)
         }
         .Surface => if d.image is .Some(i) {
-            let sheet = g.painter.add_surface(i, d.wrap)
+            let sheet = if d.packed is .Some(x) { packed_add(mut g.painter, move x, d.wrap, false) } else { g.painter.add_surface(i, d.wrap) }
             if d.good { keep_note(mut g, d.name, sheet, true) }
             spot.sheet = .Some(sheet)
         }
@@ -136,9 +136,9 @@ priv fn load_work(box: u64) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, 
         let .Some(w) = got else { return }
         let d = LoadDone { n: w.n, good: true, name: w.name.clone(), soft: w.soft, wrap: w.wrap }
         match w.kind {
-            .Image => { let (i, good) = start_image(w.name); d.image = .Some(i); d.good = good }
-            .Surface => { let (i, good) = surface_read(w.name); d.image = .Some(i); d.good = good }
-            .Model => { d.model = .Some(figure_read(w.name)) }
+            .Image => { let (i, good) = start_image(w.name); d.packed = packed_page(i, w.pack, w.soft); d.image = .Some(if d.packed is .Some(_) { Image.empty(1u32, 1u32) } else { i }); d.good = good }
+            .Surface => { let (i, good) = surface_read(w.name); d.packed = packed_surface(i, w.pack, w.wrap); d.image = .Some(if d.packed is .Some(_) { Image.empty(1u32, 1u32) } else { i }); d.good = good }
+            .Model => { let m = figure_read(w.name); packed_model(mut m, w.pack); d.model = .Some(m) }
             .Sound => { d.sound = .Some(start_sound(w.name)) }
         }
         let b = load_take(box)

@@ -20,7 +20,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **A7** | ★ Things that never move are kept on the card. Today every visible thing is copied again for every picture | M | Bevy |
 | [ ] | **A8** | The card decides by itself what to draw (compute and indirect drawing) | L | Bevy |
 | [ ] | **A9** | Draw the nearest things first, and offer distances first also without shade in corners | S | Godot |
-| [ ] | **A10** | ★ Packed pictures on the card (BC for PC, ASTC for phones): much less memory | L | Godot, Bevy |
+| [x] | **A10** | ★ Packed pictures on the card (BC for PC, ASTC for phones): much less memory. **Now:** `packed`: BC7 seen on the card; ASTC read back by another decoder, not yet by a phone. Packed while loading, from the usual files. Bumps stay unpacked | L | Godot, Bevy |
 | [~] | **A11** | ★ Load models, pictures and scenes in the background, with a loading screen. **Now:** `loading`: pictures, surfaces, models, sounds, on up to three cores, with a page. Built, not run. Missing: scenes, programs | M | Godot, Bevy |
 | [~] | **A12** | ★ Give models back when a level ends. Today a model stays until the game closes. **Now:** `keep`: `remember`, `give_back`. Built, not yet run | S | Godot, Bevy |
 | [ ] | **A13** | Keep the card's prepared programs between starts (pipeline cache): quicker start, fewer hitches | S | Godot |

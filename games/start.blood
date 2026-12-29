@@ -101,7 +101,8 @@ pub fn Game.file(g: Game, name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, 
 /// A PNG file as a sheet of its own. `soft: false` as the second word keeps the dots of pixel art hard. Cut it with `cell` or `cut`, or draw all of it: `g.draw(hero.at(x, y))`.
 pub fn Game.image(mut g: Game, name: str, soft: bool = true) -> Cut needs { Machine } {
     let (image, good) = start_image(name)
-    let sheet = g.painter.add_image(image, soft)
+    let packed = packed_page(image, pack_wish(g), soft)
+    let sheet = if packed is .Some(x) { packed_add(mut g.painter, move x, Wrap {}, true) } else { g.painter.add_image(image, soft) }
     if good { keep_note(mut g, name, sheet, false) }
     sheet.whole()
 }

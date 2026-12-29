@@ -153,7 +153,7 @@ Each file has a sample on top.
 | Free shapes, curves, words and bars in the 3D world, clicking on things | `shape_free`, `curve`, `board`, `pick` |
 | A figure that runs and jumps in 2D | `runner` |
 | Any value over time, with events; chance and noise | `timeline`, `dice` |
-| Loading beside the game, giving a level back, taking changed files | `loading`, `keep` |
+| Loading beside the game, giving a level back, taking changed files, packed pictures | `loading`, `keep`, `packed` |
 | Gestures, vibration, tilt, sharing, battery, the keyboard on the screen | `gestures`, `phone_feel`, `phone_typing` |
 | How fast it goes; what the physics feels | `speed`, `show_shapes` |
 | Finding ways on tile maps and in 3D, crowds that keep apart, doors that shut | `path`, `path_map`, `path_crowd` and the files beside them |

@@ -19,11 +19,11 @@ pub struct Sheet { pub n: u32, pub w: u32, pub h: u32 }
 
 /// A sheet as the card has it. `set` is what a drawing order names it by.
 @derive(Copy)
-struct OnCard { image: u64 = 0, memory: u64 = 0, view: u64 = 0, pool: u64 = 0, set: u64 = 0, w: u32 = 0, h: u32 = 0, fresh: bool = true, steps: u32 = 1, reads: u64 = 0 }
+struct OnCard { image: u64 = 0, memory: u64 = 0, view: u64 = 0, pool: u64 = 0, set: u64 = 0, w: u32 = 0, h: u32 = 0, fresh: bool = true, steps: u32 = 1, reads: u64 = 0, packed: u32 = 0 }
 
 /// New dots for a part of a sheet, on their way to the card with the next picture of the window. They begin at `at` in `Painter.staged`.
 @derive(Copy)
-struct Change { sheet: u32, x: u32, y: u32, w: u32, h: u32, at: u64 }
+struct Change { sheet: u32, x: u32, y: u32, w: u32, h: u32, at: u64, step: u32 = 0 }
 
 /// The first sheet, for games with only one: every picture belongs to it as long as no other is named. Giving it again replaces it.
 pub fn Painter.sheet(mut p: Painter, dots: [u32], w: u32, h: u32) needs { Card, std.Unsafe } {
@@ -50,6 +50,7 @@ priv fn sheet_free(mut p: Painter) -> u32 {
 /// New dots for a part of a sheet: `w` by `h` of them, their left upper corner at `x`, `y`. Pictures shown from the next `Game.show` on have them.
 pub fn Painter.change_sheet(mut p: Painter, sheet: Sheet, x: u32, y: u32, w: u32, h: u32, dots: [u32]) {
     let s = p.sheets[sheet.n.to_u64()]
+    assert s.packed == 0u32
     assert s.image != 0 && x + w <= s.w && y + h <= s.h && dots.len() == w.to_u64() * h.to_u64()
     if dots.len() == 0 { return }
     p.changes.push(Change { sheet: sheet.n, x, y, w, h, at: p.staged.len() })
@@ -79,22 +80,24 @@ priv fn card_free_sheet(p: Painter, s: OnCard) needs { Card } {
 }
 
 /// Makes the image and the names the card needs for it. The dots follow as a change. `reads` says how it is read, `steps` how many smaller ones it has.
-priv fn sheet_put(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u64, steps: u32) needs { Card, std.Unsafe } {
-    assert w > 0u32 && h > 0u32 && w <= p.most && h <= p.most && dots.len() == w.to_u64() * h.to_u64()
-    if std.os.target() is .MacOs { metal_sheet(mut p, n, dots, w, h, reads, steps); return }
+/// With `packed`, its dots are sent afterwards by `packed_send`.
+priv fn sheet_put(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u64, steps: u32, packed: u32 = 0) needs { Card, std.Unsafe } {
+    assert w > 0u32 && h > 0u32 && w <= p.most && h <= p.most && (packed != 0u32 || dots.len() == w.to_u64() * h.to_u64())
+    if std.os.target() is .MacOs { metal_sheet(mut p, n, dots, w, h, reads, steps, packed); return }
+    let format = packed_format(packed)
     let v = p.v
     p.desk.used = 0
     let out = p.desk.block(8, 0u32)
     let order = p.desk.block(88, 14u32)
     put(order + 20, 1u32)
-    put(order + 24, 37u32)
+    put(order + 24, format)
     put(order + 28, w)
     put(order + 32, h)
     put(order + 36, 1u32)
     put(order + 40, steps)
     put(order + 44, 1u32)
     put(order + 48, 1u32)
-    put(order + 56, if steps > 1u32 { 7u32 } else { 6u32 })
+    put(order + 56, if steps > 1u32 && packed == 0u32 { 7u32 } else { 6u32 })
     good(Card.c4(vk(v, c"vkCreateImage"), v.device, order, 0, out))
     let image = get_long(out)
     let wants = p.desk.block(24, 0u32)
@@ -105,7 +108,7 @@ priv fn sheet_put(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u6
     good(Card.c4(vk(v, c"vkAllocateMemory"), v.device, ask, 0, out))
     let memory = get_long(out)
     good(Card.c4(vk(v, c"vkBindImageMemory"), v.device, image, memory, 0))
-    let view = if steps > 1u32 { surface_view(mut p, image, steps) } else { card_image_view(mut p, image, 37u32) }
+    let view = if steps > 1u32 { surface_view(mut p, image, steps, format) } else { card_image_view(mut p, image, format) }
 
     let size = p.desk.numbers([1u32, 1u32])
     let pool_order = p.desk.block(40, 33u32)
@@ -131,8 +134,8 @@ priv fn sheet_put(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u6
     put(write + 36, 1u32)
     put_long(write + 40, what)
     let _ = Card.c5(vk(v, c"vkUpdateDescriptorSets"), v.device, 1, write, 0, 0)
-    p.sheets[n.to_u64()] = OnCard { image, memory, view, pool, set, w, h, fresh: true, steps }
-    p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots)
+    p.sheets[n.to_u64()] = OnCard { image, memory, view, pool, set, w, h, fresh: true, steps, packed }
+    if packed == 0u32 { p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots) }
 }
 
 /// Writes the waiting changes into the orders of this turn, before anything is drawn.
@@ -145,11 +148,13 @@ priv fn sheet_orders(mut p: Painter, orders: u64, room: Room) needs { Card, std.
         p.desk.used = used
         let c = p.changes[i]
         let s = p.sheets[c.sheet.to_u64()]
-        if s.steps > 1u32 { surface_turn(mut p, orders, s.image, if s.fresh { (0u32, 0u32, 1u32) } else { (5u32, 0x20u32, 0x80u32) }, (7u32, 0x1000u32, 0x1000u32), 0u32, s.steps) }
+        // A packed one comes step by step: before the first it is opened, after the last closed.
+        if s.packed != 0u32 && c.step > 0u32 { } else if s.steps > 1u32 { surface_turn(mut p, orders, s.image, if s.fresh { (0u32, 0u32, 1u32) } else { (5u32, 0x20u32, 0x80u32) }, (7u32, 0x1000u32, 0x1000u32), 0u32, s.steps) }
         else { card_turn_image(mut p, orders, s.image, if s.fresh { (0u32, 0u32, 1u32) } else { (5u32, 0x20u32, 0x80u32) }, (7u32, 0x1000u32, 0x1000u32)) }
         let part = p.desk.block(56, 0u32)
         put_long(part, c.at * 4)
         put(part + 16, 1u32)
+        put(part + 20, c.step)
         put(part + 28, 1u32)
         put(part + 32, c.x)
         put(part + 36, c.y)
@@ -157,7 +162,7 @@ priv fn sheet_orders(mut p: Painter, orders: u64, room: Room) needs { Card, std.
         put(part + 48, c.h)
         put(part + 52, 1u32)
         let _ = Card.c6(p.v.to_image, orders, room.buffer, s.image, 7, 1, part)
-        if s.steps > 1u32 { surface_steps(mut p, orders, s) } else { card_turn_image(mut p, orders, s.image, (7u32, 0x1000u32, 0x1000u32), (5u32, 0x20u32, 0x80u32)) }
+        if s.packed != 0u32 { if c.step + 1u32 == s.steps { surface_turn(mut p, orders, s.image, (7u32, 0x1000u32, 0x1000u32), (5u32, 0x20u32, 0x80u32), 0u32, s.steps) } } else if s.steps > 1u32 { surface_steps(mut p, orders, s) } else { card_turn_image(mut p, orders, s.image, (7u32, 0x1000u32, 0x1000u32), (5u32, 0x20u32, 0x80u32)) }
         s.fresh = false
         p.sheets[c.sheet.to_u64()] = s
     }

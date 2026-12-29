@@ -87,6 +87,6 @@ priv fn keep_next(mut g: Game) needs { std.sys.Fs, std.sys.Stdio } {
         let s = g.kit.watched[i].sheet
         if image.w != s.w || image.h != s.h { std.sys.Stdio.eprintln("$path: has another size now. Start the game again to see it"); continue }
         let whole = surface_whole(image)
-        g.painter.change_sheet(s, 0u32, 0u32, s.w, s.h, whole.dots.view_of())
+        if g.painter.sheets[s.n.to_u64()].packed != 0u32 { packed_change(mut g.painter, s, whole) } else { g.painter.change_sheet(s, 0u32, 0u32, s.w, s.h, whole.dots.view_of()) }
     }
 }

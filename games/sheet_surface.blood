@@ -19,7 +19,8 @@ struct SurfaceCard { sharp: bool = false, reads: Vec<(u32, u64)> = [] }
 /// A PNG or JPEG file as a surface. What is missing is shown in pink.
 pub fn Game.surface(mut g: Game, name: str, wrap: Wrap = Wrap {}) -> Sheet needs { Machine } {
     let (image, there) = surface_read(name)
-    let sheet = g.painter.add_surface(image, wrap)
+    let packed = packed_surface(image, pack_wish(g), wrap)
+    let sheet = if packed is .Some(x) { packed_add(mut g.painter, move x, wrap, false) } else { g.painter.add_surface(image, wrap) }
     if there { keep_note(mut g, name, sheet, true) }
     sheet
 }
@@ -99,22 +100,24 @@ priv fn surface_reads(mut p: Painter, wrap: Wrap) -> u64 needs { Card, std.Unsaf
     reads
 }
 
-/// Asks for the sharper look from the side, if the card has it. Comes before the card is opened.
-priv fn surface_wish(mut d: Desk, v: Vk, physical: u64, device: u64) -> bool needs { Card, std.Unsafe } {
+/// Asks for the sharper look from the side and for packed pictures, if the card has them. The second answer is how they are packed. Comes before the card is opened.
+priv fn surface_wish(mut d: Desk, v: Vk, physical: u64, device: u64) -> (bool, u32) needs { Card, std.Unsafe } {
     let can = d.block(224, 0u32)
     let _ = Card.c2(vk(v, c"vkGetPhysicalDeviceFeatures"), physical, can)
     let sharp = get(can + 76) == 1u32
     let wish = d.block(224, 0u32)
     if sharp { put(wish + 76, 1u32) }
+    let packs = if get(can + 88) == 1u32 { PACK_BC7 } else if get(can + 84) == 1u32 { PACK_ASTC } else { 0u32 }
+    if packs != 0u32 { put(wish + (if packs == PACK_BC7 { 88 } else { 84 }), 1u32) }
     put_long(device + 64, wish)
-    sharp
+    (sharp, packs)
 }
 
-priv fn surface_view(mut p: Painter, image: u64, steps: u32) -> u64 needs { Card, std.Unsafe } {
+priv fn surface_view(mut p: Painter, image: u64, steps: u32, format: u32) -> u64 needs { Card, std.Unsafe } {
     let order = p.desk.block(80, 15u32)
     put_long(order + 24, image)
     put(order + 32, 1u32)
-    put(order + 36, 37u32)
+    put(order + 36, format)
     put(order + 56, 1u32)
     put(order + 64, steps)
     put(order + 72, 1u32)

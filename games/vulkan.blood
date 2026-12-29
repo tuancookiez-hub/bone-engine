@@ -235,6 +235,8 @@ pub struct Painter {
     metal: MetalCard = MetalCard {}
     /// The widest and highest a sheet can be.
     pub most: u32
+    /// How it can keep pictures packed: `games/packed.blood`.
+    packs: u32 = 0
     /// How many times the card was told to draw for the last picture of the window.
     pub draws: u64 = 0
 }
@@ -357,7 +359,7 @@ priv fn card_open(window: u64, module: u64, waits: bool) -> Painter needs { Card
     let chain = d.long(c"VK_KHR_swapchain".as_ptr())
     put(device + 48, 1u32)
     put_long(device + 56, chain)
-    let sharp = surface_wish(mut d, v, physical, device)
+    let (sharp, packs) = surface_wish(mut d, v, physical, device)
     good(Card.c4(vk(v, c"vkCreateDevice"), physical, device, 0, out))
     v.device = get_long(out)
     let _ = Card.c4(vk(v, c"vkGetDeviceQueue"), v.device, family.to_u64(), 0, out)
@@ -400,7 +402,7 @@ priv fn card_open(window: u64, module: u64, waits: bool) -> Painter needs { Card
     d.used = 0
     let p = Painter {
         v, desk: d, physical, queue, family, surface, kinds, format, space, pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 0, smooth: 0, crisp: 0, pool: 0
-        turns: [], pages: Pages {}, waits, name, most, window, surfaces: SurfaceCard { sharp }
+        turns: [], pages: Pages {}, waits, name, most, window, surfaces: SurfaceCard { sharp }, packs
     }
     p.pass = p.make_pass(false)
     p.pass_over = p.make_pass(true)

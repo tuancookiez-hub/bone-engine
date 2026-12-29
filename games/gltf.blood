@@ -55,7 +55,7 @@ pub struct ModelPaint {
     priv shift: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 }
 
-pub struct ModelPicture { pub image: Image, pub wrap: Wrap = Wrap {} }
+pub struct ModelPicture { pub image: Image, pub wrap: Wrap = Wrap {}, pub packed: Option<Squares> = .None }
 
 /// A file that lies beside the model.
 pub struct ModelBeside { pub name: str, pub bytes: Vec<u8> }

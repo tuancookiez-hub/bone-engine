@@ -1,0 +1,252 @@
+/// Pictures that stay packed on the card and take a quarter of the memory: 4 MB in place of 16 for one of 2048 by 2048 dots.
+///
+///     g.pack = .Surfaces            // what lies on things in 3D, from `surface`, `load_model` and `Loading`. Phones begin with this
+///     g.pack = .All                 // pictures of the page too
+///     g.pack = .Never
+///
+/// It counts for what is loaded afterwards. The packing happens while a file is loaded, with `Loading` beside the game, so the files stay as they are. The card reads such pictures directly:
+/// BC7 on PCs and Macs, ASTC on phones. A card that knows neither gets the usual dots.
+///
+/// Photos, wood, stone and cloth look the same. Fine writing and thin coloured lines may show faint edges, so words of the engine, small pictures, hard dots for pixel art and the bumps of
+/// models are never packed.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum Packing { Never, Surfaces, All }
+
+const PACK_BC7: u32 = 1
+const PACK_ASTC: u32 = 2
+
+/// What a loader has to know: which way, 0 for none, the widest the card takes, and whether pictures of the page are meant too.
+@derive(Copy)
+struct PackWish { kind: u32 = 0, most: u32 = 8192, pictures: bool = false }
+/// Squares of four by four dots, each in four words. All steps of it, from the largest on.
+pub struct Squares { priv w: u32, priv h: u32, priv steps: u32, priv kind: u32, priv words: Vec<u32> }
+
+priv fn pack_wish(g: Game) -> PackWish { PackWish { kind: if g.pack == .Never { 0u32 } else { g.painter.packs }, most: g.painter.most, pictures: g.pack == .All } }
+
+/// Vulkan's number for it, then Metal's.
+priv fn packed_format(kind: u32) -> u32 { if kind == PACK_BC7 { 145u32 } else if kind == PACK_ASTC { 157u32 } else { 37u32 } }
+priv fn packed_metal(kind: u32) -> u64 { if kind == PACK_BC7 { 152 } else { 204 } }
+
+/// How many words step `n` has.
+priv fn packed_words(w: u32, h: u32, n: u32) -> u64 { ((std.num.max(w >> n, 1u32) + 3u32) / 4u32).to_u64() * ((std.num.max(h >> n, 1u32) + 3u32) / 4u32).to_u64() * 4 }
+
+/// With `steps` for things in 3D, which are also seen from far away.
+priv fn packed_make(image: Image, wish: PackWish, steps: bool) -> Squares {
+    if image.w > wish.most || image.h > wish.most { let half = surface_half(image); return packed_make(half, wish, steps) }
+    let count: u32 = 1
+    if steps { while (std.num.max(image.w, image.h) >> count) > 0u32 { count += 1u32 } }
+    let words: Vec<u32> = []
+    let all: u64 = 0
+    for n in 0u32..count { all += packed_words(image.w, image.h, n) }
+    words.reserve(all)
+    packed_step(image, wish.kind, mut words)
+    if count > 1u32 {
+        let now = surface_half(image)
+        for n in 1u32..count {
+            packed_step(now, wish.kind, mut words)
+            if n + 1u32 < count { now = surface_half(now) }
+        }
+    }
+    Squares { w: image.w, h: image.h, steps: count, kind: wish.kind, words }
+}
+priv fn packed_step(i: Image, kind: u32, mut out: Vec<u32>) {
+    let (across, down) = ((i.w + 3u32) / 4u32, (i.h + 3u32) / 4u32)
+    let wide = i.w.to_u64()
+    for by in 0u32..down { for bx in 0u32..across {
+        let dots: [u32; 16] = [0; 16]
+        for y in 0u32..4u32 {
+            let row = std.num.min(by * 4u32 + y, i.h - 1u32).to_u64() * wide
+            for x in 0u32..4u32 { dots[(y * 4u32 + x).to_u64()] = i.dots[row + std.num.min(bx * 4u32 + x, i.w - 1u32).to_u64()] }
+        }
+        let four = packed_square(dots, kind)
+        for k in 0u64..4 { out.push(four[k]) }
+    } }
+}
+
+/// The two ends of a line through the colours of a square.
+@derive(Copy)
+priv struct PackLine { a: [f32; 4], b: [f32; 4] }
+
+/// Bits from `at` on, the lowest first.
+priv fn packed_put(mut w: [u32; 4], at: u32, count: u32, v: u32) {
+    let (i, shift) = ((at / 32u32).to_u64(), at % 32u32)
+    w[i] = w[i] | (v << shift)
+    if shift + count > 32u32 { w[i + 1] = w[i + 1] | (v >> (32u32 - shift)) }
+}
+
+/// One square of 16 dots: a line through its colours, and for each dot how far along the line it lies.
+priv fn packed_square(dots: [u32; 16], kind: u32) -> [u32; 4] {
+    let c: [[f32; 4]; 16] = [[0.0; 4]; 16]
+    let middle: [f32; 4] = [0.0; 4]
+    let whole = true
+    for i in 0u64..16 {
+        let d = dots[i]
+        if d >> 24u32 != 255u32 { whole = false }
+        for k in 0u64..4 { let v = ((d >> (k.to_u32() * 8u32)) & 255u32).to_f32(); c[i][k] = v; middle[k] += v / 16.0f32 }
+    }
+    // Along which way they differ most.
+    let more: [[f32; 4]; 4] = [[0.0; 4]; 4]
+    for i in 0u64..16 { for j in 0u64..4 { for k in 0u64..4 { more[j][k] += (c[i][j] - middle[j]) * (c[i][k] - middle[k]) } } }
+    let first: u64 = 0
+    for k in 1u64..4 { if more[k][k] > more[first][first] { first = k } }
+    let way = more[first]
+    for _ in 0u64..4 {
+        let next: [f32; 4] = [0.0; 4]
+        let most: f32 = 0.0
+        for j in 0u64..4 { for k in 0u64..4 { next[j] += more[j][k] * way[k] }; if next[j].abs() > most { most = next[j].abs() } }
+        if most <= 0.0f32 { break }
+        for j in 0u64..4 { way[j] = next[j] / most }
+    }
+    let long = way[0] * way[0] + way[1] * way[1] + way[2] * way[2] + way[3] * way[3]
+    let (low, high): (f32, f32) = (0.0, 0.0)
+    if long > 0.0f32 { for i in 0u64..16 {
+        let t: f32 = 0.0
+        for k in 0u64..4 { t += (c[i][k] - middle[k]) * way[k] }
+        t = t / long
+        if t < low { low = t }
+        if t > high { high = t }
+    } }
+    let line = PackLine { a: middle, b: middle }
+    for k in 0u64..4 { line.a[k] = middle[k] + way[k] * low; line.b[k] = middle[k] + way[k] * high }
+    let last: f32 = if kind == PACK_BC7 { 15.0 } else if whole { 7.0 } else { 3.0 }
+    line = packed_round(line, kind, whole)
+    let at = packed_along(c, line, last)
+    // Once more: the ends that suit these places best.
+    let (aa, ab, bb): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    let (ca, cb): ([f32; 4], [f32; 4]) = ([0.0; 4], [0.0; 4])
+    for i in 0u64..16 {
+        let t = at[i].to_f32() / last
+        let s = 1.0f32 - t
+        aa += s * s
+        ab += s * t
+        bb += t * t
+        for k in 0u64..4 { ca[k] += c[i][k] * s; cb[k] += c[i][k] * t }
+    }
+    let all = aa * bb - ab * ab
+    if all > 0.001f32 {
+        let better = line
+        for k in 0u64..4 { better.a[k] = (ca[k] * bb - cb[k] * ab) / all; better.b[k] = (cb[k] * aa - ca[k] * ab) / all }
+        better = packed_round(better, kind, whole)
+        let then = packed_along(c, better, last)
+        if packed_off(c, better, then, last) < packed_off(c, line, at, last) { line = better; at = then }
+    }
+    if kind == PACK_BC7 { packed_bc7(line, at) } else { packed_astc(line, at, whole) }
+}
+
+/// The ends as the card can write them.
+priv fn packed_round(l: PackLine, kind: u32, whole: bool) -> PackLine {
+    let out = l
+    if kind == PACK_BC7 {
+        // Seven bits for each colour, and one lowest bit for all four together.
+        let (pa, pb): (f32, f32) = (if whole || l.a[3] >= 128.0f32 { 1.0 } else { 0.0 }, if whole || l.b[3] >= 128.0f32 { 1.0 } else { 0.0 })
+        for k in 0u64..4 {
+            out.a[k] = std.f32.clamp(std.f32.floor((l.a[k] - pa) / 2.0f32 + 0.5f32), 0.0, 127.0) * 2.0f32 + pa
+            out.b[k] = std.f32.clamp(std.f32.floor((l.b[k] - pb) / 2.0f32 + 0.5f32), 0.0, 127.0) * 2.0f32 + pb
+        }
+        return out
+    }
+    for k in 0u64..4 { out.a[k] = std.f32.floor(std.f32.clamp(l.a[k], 0.0, 255.0) + 0.5f32); out.b[k] = std.f32.floor(std.f32.clamp(l.b[k], 0.0, 255.0) + 0.5f32) }
+    if whole { out.a[3] = 255.0; out.b[3] = 255.0 }
+    // ASTC reads a line that gets darker in another way, so the lighter end comes second.
+    if out.b[0] + out.b[1] + out.b[2] < out.a[0] + out.a[1] + out.a[2] { return PackLine { a: out.b, b: out.a } }
+    out
+}
+/// Where each dot lies on the line, in whole steps from 0 to `last`.
+priv fn packed_along(c: [[f32; 4]; 16], l: PackLine, last: f32) -> [u32; 16] {
+    let out: [u32; 16] = [0; 16]
+    let way: [f32; 4] = [l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2], l.b[3] - l.a[3]]
+    let long = way[0] * way[0] + way[1] * way[1] + way[2] * way[2] + way[3] * way[3]
+    if long <= 0.0f32 { return out }
+    for i in 0u64..16 {
+        let t = (c[i][0] - l.a[0]) * way[0] + (c[i][1] - l.a[1]) * way[1] + (c[i][2] - l.a[2]) * way[2] + (c[i][3] - l.a[3]) * way[3]
+        out[i] = std.f32.clamp(t / long * last + 0.5f32, 0.0, last).to_u32()
+    }
+    out
+}
+priv fn packed_off(c: [[f32; 4]; 16], l: PackLine, at: [u32; 16], last: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0u64..16 { let t = at[i].to_f32() / last; for k in 0u64..4 { let d = l.a[k] + (l.b[k] - l.a[k]) * t - c[i][k]; sum += d * d } }
+    sum
+}
+
+/// Mode 6: one line, sixteen steps.
+priv fn packed_bc7(l: PackLine, at: [u32; 16]) -> [u32; 4] {
+    let w: [u32; 4] = [0; 4]
+    // The first dot has one bit less, so it has to lie in the first half.
+    let turned = at[0] > 7u32
+    let (a, b) = if turned { (l.b, l.a) } else { (l.a, l.b) }
+    packed_put(mut w, 0u32, 7u32, 64u32)
+    for k in 0u32..4u32 { packed_put(mut w, 7u32 + k * 14u32, 7u32, a[k.to_u64()].to_u32() >> 1u32); packed_put(mut w, 14u32 + k * 14u32, 7u32, b[k.to_u64()].to_u32() >> 1u32) }
+    packed_put(mut w, 63u32, 1u32, a[0].to_u32() & 1u32)
+    packed_put(mut w, 64u32, 1u32, b[0].to_u32() & 1u32)
+    for i in 0u32..16u32 {
+        let v = if turned { 15u32 - at[i.to_u64()] } else { at[i.to_u64()] }
+        if i == 0u32 { packed_put(mut w, 65u32, 3u32, v) } else { packed_put(mut w, 64u32 + i * 4u32, 4u32, v) }
+    }
+    w
+}
+/// Squares of 4 by 4: eight steps between two colours, or four steps when they can be seen through.
+priv fn packed_astc(l: PackLine, at: [u32; 16], whole: bool) -> [u32; 4] {
+    let w: [u32; 4] = [0; 4]
+    packed_put(mut w, 0u32, 11u32, if whole { 0x53u32 } else { 0x42u32 })
+    packed_put(mut w, 13u32, 4u32, if whole { 8u32 } else { 12u32 })
+    for k in 0u32..(if whole { 3u32 } else { 4u32 }) { packed_put(mut w, 17u32 + k * 16u32, 8u32, l.a[k.to_u64()].to_u32()); packed_put(mut w, 25u32 + k * 16u32, 8u32, l.b[k.to_u64()].to_u32()) }
+    // The steps come from the other end, back to front.
+    let bits = if whole { 3u32 } else { 2u32 }
+    for i in 0u32..16u32 { for b in 0u32..bits { packed_put(mut w, 127u32 - i * bits - b, 1u32, (at[i.to_u64()] >> b) & 1u32) } }
+    w
+}
+
+// ---- To the card
+
+/// Its dots go to the card with the next picture.
+priv fn packed_send(mut p: Painter, n: u32, move x: Squares) {
+    let from: u64 = 0
+    for step in 0u32..x.steps {
+        // The card wants each part to begin at a whole square.
+        while p.staged.len() % 4 != 0 { p.staged.push(0u32) }
+        let many = packed_words(x.w, x.h, step)
+        p.changes.push(Change { sheet: n, x: 0u32, y: 0u32, w: std.num.max(x.w >> step, 1u32), h: std.num.max(x.h >> step, 1u32), at: p.staged.len(), step })
+        p.staged.reserve(many)
+        for i in from..from + many { p.staged.push(x.words[i]) }
+        from += many
+    }
+}
+priv fn packed_add(mut p: Painter, move x: Squares, wrap: Wrap, page: bool) -> Sheet needs { Card, std.Unsafe } {
+    let reads = if page { p.smooth } else { surface_reads(mut p, wrap) }
+    let n = sheet_free(mut p)
+    let (w, h) = (x.w, x.h)
+    sheet_put(mut p, n, [], w, h, reads, x.steps, x.kind)
+    p.sheets[n.to_u64()].reads = reads
+    packed_send(mut p, n, move x)
+    Sheet { n, w, h }
+}
+/// Other dots for a packed sheet of the same size.
+priv fn packed_change(mut p: Painter, s: Sheet, image: Image) {
+    let c = p.sheets[s.n.to_u64()]
+    let x = packed_make(image, PackWish { kind: c.packed, most: p.most }, c.steps > 1u32)
+    packed_send(mut p, s.n, move x)
+}
+
+/// A picture for the page, packed when that is wanted and worth it.
+priv fn packed_page(image: Image, wish: PackWish, soft: bool) -> Option<Squares> {
+    if wish.kind == 0u32 || !wish.pictures || !soft || image.w * image.h < 16384u32 || image.w > wish.most || image.h > wish.most { return .None }
+    .Some(packed_make(image, wish, false))
+}
+priv fn packed_surface(image: Image, wish: PackWish, wrap: Wrap) -> Option<Squares> {
+    if wish.kind == 0u32 || !wrap.soft || image.w * image.h < 1024u32 { return .None }
+    .Some(packed_make(image, wish, true))
+}
+/// The pictures of a model, but not its bumps: they are ways and not colours.
+priv fn packed_model(mut m: ModelFile, wish: PackWish) {
+    if wish.kind == 0u32 { return }
+    for i in 0..m.pictures.len() {
+        let bumps = false
+        for p in m.paints { if p.bumps == .Some(i) { bumps = true } }
+        if bumps || m.pictures[i].packed is .Some(_) { continue }
+        let made = packed_surface(m.pictures[i].image, wish, m.pictures[i].wrap)
+        if made is .Some(x) { m.pictures[i].packed = .Some(move x); m.pictures[i].image = Image.empty(1u32, 1u32) }
+    }
+}

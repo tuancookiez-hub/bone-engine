@@ -81,6 +81,8 @@ pub struct Game {
     pub real_time: f64 = 0.0
     /// The most pictures a second, 0 for as many as the screen shows: `games/phone_feel.blood`.
     pub limit: u32 = 0
+    /// Which pictures stay packed on the card: `games/packed.blood`.
+    pub pack: Packing = .Never
     /// What the player can do, and with which keys: `games/actions.blood`.
     pub actions: Actions = Actions {}
     /// How far the mouse moved since the last picture while it is held: `games/window_game.blood`.
@@ -140,7 +142,7 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
     let painter = Painter.open(os.window, os.module, waits)
     let now = std.perf.now_ns()
     let g = Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter, os, began: now, last: now }
-    if on_phone() { g.looks(.Phone) }
+    if on_phone() { g.looks(.Phone); g.pack = .Surfaces }
     g
 }
 
