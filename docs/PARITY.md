@@ -31,7 +31,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [~] | **A18** | A limit for pictures a second and a battery saver for phones. **Now:** `g.limit`, `g.saves_power`. Built, not run | S | Godot |
 | [ ] | **A19** | Smaller programs: the coin game grew from 0.5 to 1.3 MB. Leave out parts that a game does not use | M | own |
 | [ ] | **A20** | 2D physics on all cores | M | own |
-| [ ] | **A21** | Very large worlds: places stay exact far from the middle | M | Godot |
+| [~] | **A21** | Very large worlds: places stay exact far from the middle | M | Godot |
 
 ## B. 3D looks
 
@@ -67,7 +67,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 
 | | | What | Size | Has it |
 |---|---|---|---|---|
-| [ ] | **D1** | ★ Change the rules of a game and see it at once, without a new build | L | Godot, Bevy |
+| [~] | **D1** | ★ Change the rules of a game and see it at once, without a new build | L | Godot, Bevy |
 | [~] | **D2** | ★ Pictures, models, sounds and scenes that change on disk change in the running game. **Now:** `g.watch`: pictures, surfaces, own programs. Built, not run. Missing: models, sounds, scenes | S | Godot, Bevy |
 | [~] | **D3** | ★ Animation editor: any value over time, with sounds and events. **Now:** `timeline`: values, curves, events, text files. Missing: the editor for it | L | Godot |
 | [ ] | **D4** | ★ Editor for menus and what is shown in play | L | Godot |

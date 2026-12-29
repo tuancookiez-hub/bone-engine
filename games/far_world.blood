@@ -1,0 +1,42 @@
+/// Worlds many kilometres wide. The numbers of 3D are exact to a millimetre only within a few kilometres of the middle; farther out, things begin to shake. So the middle moves along with the player.
+///
+///     let world = games.FarWorld.new()
+///     let home = games.far(12000500.0, 80.0, -3400000.0)               // a place, exact however far away it is
+///     while g.next() {
+///         if world.follow(hero.place) is .Some(by) {                   // now and then, when he is a kilometre away from the middle
+///             hero.place = hero.place.plus(by)                         // everything that is kept as V3 moves by the same
+///             hulls.shift(by)
+///         }
+///         g.solid(house, games.Solid { place: world.near(home) })      // where that is now
+///         let exact = world.whole(hero.place)                          // for a save file, or for others in the network
+///     }
+///
+/// Things of `games/still.blood` lie on the card and do not move: make them anew after such a step, a part of the world at a time.
+namespace games
+
+@derive(Copy)
+pub struct Far { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+pub fn far(x: f64, y: f64, z: f64) -> Far { Far { x, y, z } }
+pub fn Far.plus(a: Far, v: V3) -> Far { Far { x: a.x + v.x.to_f64(), y: a.y + v.y.to_f64(), z: a.z + v.z.to_f64() } }
+/// From `b` to `a`.
+pub fn Far.minus(a: Far, b: Far) -> V3 { v3((a.x - b.x).to_f32(), (a.y - b.y).to_f32(), (a.z - b.z).to_f32()) }
+
+pub struct FarWorld { pub middle: Far = Far {}, pub reach: f32 = 1000.0 }
+pub fn FarWorld.new() -> FarWorld { FarWorld {} }
+pub fn FarWorld.near(w: FarWorld, p: Far) -> V3 { p.minus(w.middle) }
+pub fn FarWorld.whole(w: FarWorld, p: V3) -> Far { w.middle.plus(p) }
+/// By how much everything has to move, or none. Always whole metres, so that nothing is lost.
+pub fn FarWorld.follow(mut w: FarWorld, player: V3) -> Option<V3> {
+    if player.x.abs() < w.reach && player.y.abs() < w.reach && player.z.abs() < w.reach { return .None }
+    let by = v3(-std.f32.round(player.x), -std.f32.round(player.y), -std.f32.round(player.z))
+    w.middle = w.middle.plus(by.times(-1.0))
+    .Some(by)
+}
+
+/// Moves all bodies, waters and joints that hold on to the world. Speeds stay.
+pub fn Hulls.shift(mut w: Hulls, by: V3) {
+    for i in 0..w.list.items.len() { w.list.items[i].place = w.list.items[i].place.plus(by) }
+    for i in 0..w.was.len() { w.was[i].place = w.was[i].place.plus(by) }
+    for i in 0..w.waters.len() { w.waters[i].place = w.waters[i].place.plus(by) }
+    for i in 0..w.joints.items.len() { if w.joints.items[i].to == NOBODY { w.joints.items[i].set.a = w.joints.items[i].set.a.plus(by) } }
+}

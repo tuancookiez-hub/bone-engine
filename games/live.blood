@@ -1,0 +1,42 @@
+/// Changing the rules while the game runs. Start it with the script instead of building it yourself:
+///
+///     powershell -File tools/live.ps1 example_hello.main examples/hello
+///
+/// Whenever a file of the code is saved, the new version is built beside the running game. When it is ready it takes the place of the old one, with what that one hands over:
+///
+///     let state = g.live_state() ?? games.Save.new()                   // at the start
+///     let score = state.get_whole("score") ?? 0
+///     while g.next() {
+///         if g.live_over() { let s = games.Save.new(); s.whole("score", score); g.live_hand(s); continue }
+///         ...
+///     }
+///
+/// A mistake in the code only shows its reason in the script's window, and the old version runs on. Without the script all three do nothing, so they can stay in the finished game.
+/// Pictures, surfaces and shaders change by themselves already: `g.watch()` in `games/keep.blood`.
+namespace games
+
+priv fn live_folder() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("BONE_LIVE") ?? "" }
+
+/// What the version before handed over. Once.
+pub fn Game.live_state(mut g: Game) -> Option<Save> needs { std.sys.Fs, std.sys.Env } {
+    let folder = live_folder()
+    if folder == "" { return .None }
+    let path = "$folder/state.save"
+    let s: Option<Save> = try Save.read(path)
+    std.sys.Fs.remove(path) catch { _ => {} }
+    s
+}
+/// Whether a new version waits. Looks four times a second.
+pub fn Game.live_over(mut g: Game) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if g.real_time < g.kit.live_next { return false }
+    g.kit.live_next = g.real_time + 0.25
+    let folder = live_folder()
+    folder != "" && (std.sys.Fs.exists("$folder/next.txt") ?? false)
+}
+/// Hands over and ends: `next` gives false then.
+pub fn Game.live_hand(mut g: Game, s: Save) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let folder = live_folder()
+    if folder == "" { return }
+    s.write("$folder/state.save") catch { _ => std.sys.Stdio.eprintln("the state could not be handed over") }
+    g.kit.done = true
+}

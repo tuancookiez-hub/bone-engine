@@ -109,6 +109,7 @@ priv struct SoundVoice {
     wall: f32 = 0.0
     dulled: f32 = 0.0
     dull: SoundDull = SoundDull {}
+    ears: SoundEars = SoundEars {}
 }
 
 /// When a sound last started, and in which voice.

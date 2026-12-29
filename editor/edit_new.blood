@@ -208,7 +208,7 @@ fn fresh_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine
 // ---- making one
 
 /// Where the engine's own files lie: above the program or above the folder it was started from.
-priv fn find_engine() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+fn find_engine() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let places: Vec<str> = ["."]
     if std.os.argv0_bytes() is .Some(own) { places.push(slashes(own.to_str() ?? "")) }
     for p in places {

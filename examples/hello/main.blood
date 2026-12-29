@@ -16,8 +16,11 @@ pub fn play() needs { games.Machine } {
     let ding = g.add_sound(games.Sound.make(988.0, 0.25, wave: .Square, volume: 0.2, end: 0.2))
     let (x, y): (f32, f32) = (640.0, 400.0)
     let (coin_x, coin_y): (f32, f32) = (900.0, 300.0)
-    let score: u64 = 0
+    // With tools/live.ps1 the code can be changed while this runs.
+    let state = g.live_state() ?? games.Save.new()
+    let score: u64 = (state.get_whole("coins") ?? 0).to_u64()
     while g.next() {
+        if g.live_over() { let s = games.Save.new(); s.whole("coins", score.to_i64()); g.live_hand(s); continue }
         // Only when it is a page in an app, see phone/in_app.
         for word in g.heard() { if word == "again" { score = 0; x = 640.0; y = 400.0; g.say("coins 0") } }
         let (dx, dy) = g.steer()

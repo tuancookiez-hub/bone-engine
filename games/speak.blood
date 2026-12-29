@@ -1,0 +1,60 @@
+/// The system's own voice reads something out: for players who cannot see well, and for trying out what people will say. Windows so far; elsewhere nothing is heard.
+///
+///     let voice = games.Voice.new()
+///     voice.say("Three coins")                                         // at once; what it was saying ends
+///     voice.say("Press Enter to go on", wait: true)                    // after what it is saying
+///     voice.pace = 2                                                   // from -10, slow, to 10
+///
+/// For menus: `if menu.now_on() is .Some(words) { voice.say(words) }` reads the chosen button whenever another one is chosen.
+namespace games
+
+pub struct Voice { pub pace: i32 = 0, pub volume: u32 = 100, priv it: u64 = 0, priv tried: bool = false }
+@derive(Copy)
+pub struct VoiceHow { pub wait: bool = false }
+
+pub fn Voice.new() -> Voice { Voice {} }
+/// False when there is no voice.
+pub fn Voice.say(mut v: Voice, words: str, how: VoiceHow = VoiceHow {}) -> bool needs { Os, std.Unsafe } { match std.os.target() { .Windows => windows_speak(mut v, words, how.wait), _ => false } }
+pub fn Voice.quiet(mut v: Voice) needs { Os, std.Unsafe } { if v.it != 0 { let _ = v.say("") } }
+
+priv fn windows_speak(mut v: Voice, words: str, wait: bool) -> bool needs { OsWindows, std.Unsafe } {
+    let at = OsWindows.desk(1, 9000)
+    if !v.tried {
+        v.tried = true
+        let l = OsWindows.pad_library(c"ole32.dll")
+        if l != 0 {
+            // It may have been begun already: that is no fault.
+            let _ = OsWindows.web(OsWindows.pad_find_in(l, c"CoInitializeEx"), 0, 2, 0, 0, 0, 0, 0)
+            // The numbers of the voice, and of what one can ask of it.
+            put(at, 0x96749377u32)
+            put(at + 4, 0x11D23391u32)
+            put(at + 8, 0xC000E39Eu32)
+            put(at + 12, 0x9673794Fu32)
+            put(at + 16, 0x6C44DF74u32)
+            put(at + 20, 0x499272B9u32)
+            put(at + 24, 0x99EFECA1u32)
+            put(at + 28, 0xD422046Eu32)
+            put_long(at + 32, 0)
+            let ok = OsWindows.web(OsWindows.pad_find_in(l, c"CoCreateInstance"), at, 0, 23, at + 16, at + 32, 0, 0) & 0xffffffff
+            if ok == 0 { v.it = get_long(at + 32) }
+        }
+    }
+    if v.it != 0 {
+        let table = get_long(v.it)
+        let _ = OsWindows.web(get_long(table + 28 * 8), v.it, (std.num.clamp(v.pace, -10i32, 10i32).to_i64() & 0xffffffff).to_u64(), 0, 0, 0, 0, 0)
+        let _ = OsWindows.web(get_long(table + 30 * 8), v.it, std.num.min(v.volume, 100u32).to_u64(), 0, 0, 0, 0, 0)
+        let short: str = if words.len() > 2000 { words[0..words.floor_char_boundary(2000)].clone() } else { words.clone() }
+        put_text(at + 64, short)
+        // 1: beside the game, 2: ends what is being said, 16: signs like < are only signs.
+        let _ = OsWindows.web(get_long(table + 20 * 8), v.it, at + 64, if wait { 17 } else { 19 }, 0, 0, 0, 0)
+    }
+    OsWindows.desk_free(at)
+    v.it != 0
+}
+
+/// The words of what is chosen in a menu, once each time another one is.
+pub fn Menu.now_on(mut m: Menu) -> Option<str> {
+    if m.on >= m.items.len() || m.items[m.on].words == m.read_out { return .None }
+    m.read_out = m.items[m.on].words.clone()
+    .Some(m.read_out.clone())
+}

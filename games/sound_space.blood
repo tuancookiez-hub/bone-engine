@@ -22,11 +22,15 @@ pub struct Hearer {
     pub metre: f32 = 1.0
     /// How much the pitch changes with speed. 1 is as in the world, 0 not at all.
     pub doppler: f32 = 0.0
+    /// For headphones: `games/sound_ears.blood`.
+    pub ears: bool = false
+    /// Straight up, for that.
+    pub up: V3 = V3 { y: 1.0 }
 }
 
 pub fn Hearer.eye(e: Eye) -> Hearer {
-    let (right, _, back) = e.ways()
-    Hearer { place: e.place.minus(back.times(e.behind)), right, ahead: back.times(-1.0) }
+    let (right, up, back) = e.ways()
+    Hearer { place: e.place.minus(back.times(e.behind)), right, ahead: back.times(-1.0), up }
 }
 /// Two metres in front of the page, so that what passes the middle does not jump from left to right.
 pub fn Hearer.page(c: Camera) -> Hearer {
@@ -48,7 +52,7 @@ priv struct SoundSpot {
 
 /// How loud, how far to the right, how dull, and how much faster a sound arrives.
 @derive(Copy)
-priv struct SoundHeard { loud: f32 = 1.0, side: f32 = 0.0, dull: f32 = 0.0, pitch: f32 = 1.0 }
+priv struct SoundHeard { loud: f32 = 1.0, side: f32 = 0.0, dull: f32 = 0.0, pitch: f32 = 1.0, up: f32 = 0.0 }
 
 /// Once for each piece of 256 samples.
 priv fn sound_hear(mut s: SoundSpot, ear: Hearer) -> SoundHeard {
@@ -84,7 +88,7 @@ priv fn sound_hear(mut s: SoundSpot, ear: Hearer) -> SoundHeard {
             pitch = 343.0f32 / (343.0f32 + sound_sane(speed, -170.0, 1000.0, 0.0))
         }
     }
-    SoundHeard { loud, side, dull, pitch }
+    SoundHeard { loud, side, dull, pitch, up: sound_sane(unit.dot(ear.up), -1.0, 1.0, 0.0) * close }
 }
 
 test "twice as far is half as loud, and the side follows the listener" {

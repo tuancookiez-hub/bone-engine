@@ -77,7 +77,7 @@ fn save(mut e: Edit) needs { games.Machine } {
     say(mut e, "Saved ${file_stem(e.file)}")
 }
 
-priv fn board(mut e: Edit, mut g: games.Game, w: f32, h: f32, words: str) -> games.Area {
+fn board(mut e: Edit, mut g: games.Game, w: f32, h: f32, words: str) -> games.Area {
     e.ui.fill(mut g, games.area(0.0, 0.0, g.wide, g.high), games.tint(0.0, 0.0, 0.0, 0.55))
     let a = games.area(std.f32.round((g.wide - w) / 2.0f32), std.f32.round((g.high - h) * 0.42f32), w, h)
     e.ui.fill(mut g, a.inside(-1.0), games.tint(0.26, 0.255, 0.27), 9.0)
@@ -131,6 +131,7 @@ fn question(mut e: Edit, mut g: games.Game) needs { games.Machine } {
         .Open => open_board(mut e, mut g, shut)
         .Fresh => fresh_board(mut e, mut g, shut)
         .Help => help_board(mut e, mut g, shut)
+        .Pages => pages_board(mut e, mut g, shut)
         .None => {}
     }
     e.ui.above_end()

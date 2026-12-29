@@ -1,0 +1,91 @@
+/// The pages about every part of the engine, and the lessons, inside the editor. They are the files of `docs`. And the way between two chosen things.
+namespace editor
+
+pub struct Pages { all: Vec<str> = [], now: str = "", lines: Vec<str> = [], find: str = "" }
+
+fn pages_open(mut e: Edit) needs { games.Machine } {
+    e.ask = .Pages
+    if e.pages.all.len() > 0 { return }
+    let docs = pages_folder()
+    if docs == "" { return }
+    e.pages.all.push("GUIDE")
+    let some: Vec<std.sys.DirEntry> = std.sys.Fs.list("$docs/parts") catch { _ => [] }
+    for d in some { if d.name.ends_with(".md") && d.name != "README.md" { e.pages.all.push("parts/${d.name[0..d.name.len() - 3]}") } }
+    e.pages.all.sort_unstable()
+    pages_read(mut e, "GUIDE")
+}
+priv fn pages_folder() -> str needs { std.sys.Fs, std.sys.Env } {
+    let engine = find_engine()
+    let .Some(games_) = engine else { return "" }
+    "$games_/../docs"
+}
+priv fn pages_read(mut e: Edit, name: str) needs { games.Machine } {
+    e.pages.now = name.clone()
+    e.pages.lines.clear()
+    let text = std.sys.Fs.read_text("${pages_folder()}/$name.md") catch { _ => "This page cannot be read." }
+    for l in text.lines() {
+        // Long lines are cut at a space.
+        let rest: str = l.clone()
+        while rest.len() > 108 {
+            let at = rest.floor_char_boundary(108)
+            let cut = at
+            while cut > 40 && rest.byte(cut) != 32u8 { cut -= 1 }
+            if cut <= 40 { cut = at }
+            e.pages.lines.push(rest[0..cut].clone())
+            let more: str = "    ${rest[cut..rest.len()].trim()}"
+            rest = more
+        }
+        e.pages.lines.push(rest)
+    }
+}
+
+fn pages_board(mut e: Edit, mut g: games.Game, shut: bool) needs { games.Machine } {
+    let a = board(mut e, mut g, std.f32.min(g.wide - 60.0f32, 1080.0), g.high - 90.0f32, "Help pages")
+    if e.ui.button(mut g, "Close", games.area(a.x + a.w - 112.0f32, a.y + 14.0f32, 90.0, 30.0), red: true, name: "Close it") || shut { e.ask = .None }
+    if e.pages.all.len() == 0 { e.ui.say(mut g, "The pages lie in the folder docs of the engine, which was not found from here.", games.area(a.x + 22.0f32, a.y + 60.0f32, a.w - 44.0f32, 24.0)); return }
+    let _ = e.ui.text(mut g, "pages find", games.area(a.x + 22.0f32, a.y + 54.0f32, 210.0, 26.0), mut e.pages.find, "Search")
+    let look = std.text.lower(e.pages.find)
+    let some: Vec<str> = []
+    for p in e.pages.all { if look == "" || p.contains(look) { some.push(p.clone()) } }
+    let list = games.area(a.x + 14.0f32, a.y + 88.0f32, 226.0, a.h - 102.0f32)
+    let top = e.ui.roll(mut g, "pages list", list, some.len().to_f32() * 24.0f32)
+    for i in 0..some.len() {
+        let y = top + i.to_f32() * 24.0f32
+        if y < list.y - 24.0f32 || y > list.y + list.h { continue }
+        let word = if some[i] == "GUIDE" { "Lessons" } else { some[i].replace("parts/", "").clone() }
+        if e.ui.row(mut g, "page ${some[i]}", games.area(list.x, y, list.w - 10.0f32, 24.0), some[i] == e.pages.now) { let p = some[i].clone(); pages_read(mut e, p) }
+        e.ui.say(mut g, word, games.area(list.x + 10.0f32, y, list.w - 26.0f32, 24.0))
+    }
+    e.ui.roll_end(mut g)
+    let page = games.area(a.x + 256.0f32, a.y + 54.0f32, a.w - 270.0f32, a.h - 68.0f32)
+    let first = e.ui.roll(mut g, "page ${e.pages.now}", page, e.pages.lines.len().to_f32() * 21.0f32 + 20.0f32)
+    let code = false
+    for i in 0..e.pages.lines.len() {
+        let l = e.pages.lines[i].clone()
+        if l.starts_with("```") { code = !code; continue }
+        let y = first + i.to_f32() * 21.0f32
+        if y < page.y - 21.0f32 || y > page.y + page.h { continue }
+        if code { e.ui.fill(mut g, games.area(page.x, y, page.w - 14.0f32, 21.0), games.tint(1.0, 1.0, 1.0, 0.04)) }
+        let head = !code && l.starts_with("#")
+        let words = if head { l.replace("#", "").trim().clone() } else { l }
+        e.ui.say(mut g, words, games.area(page.x + 8.0f32, y, page.w - 30.0f32, 21.0), strong: head)
+    }
+    e.ui.roll_end(mut g)
+}
+
+priv fn two(v: f32) -> f32 { std.f32.round(v * 100.0f32) / 100.0f32 }
+/// Two things are chosen: how far their middles are apart.
+fn measure(e: Edit, mut g: games.Game) {
+    if e.chosen.len() != 2 || e.flat { return }
+    let (a, b) = (e.level.find(e.doc.things[e.chosen[0]].name), e.level.find(e.doc.things[e.chosen[1]].name))
+    let .Some(i) = a else { return }
+    let .Some(k) = b else { return }
+    if i >= e.level.places.len() || k >= e.level.places.len() { return }
+    let (p, q) = (e.level.places[i].place, e.level.places[k].place)
+    let d = q.minus(p)
+    g.line3(p, q, games.tint(0.91, 0.89, 0.84), 1.5)
+    let words = "${two(d.long())} m apart    x ${two(d.x)}   y ${two(d.y)}   z ${two(d.z)}"
+    let w = 330.0f32
+    e.ui.fill(mut g, games.area(e.view.x + e.view.w / 2.0f32 - w / 2.0f32, e.view.y + 12.0f32, w, 28.0), games.tint(0.07, 0.07, 0.08, 0.9), 6.0)
+    e.ui.say(mut g, words, games.area(e.view.x + e.view.w / 2.0f32 - w / 2.0f32, e.view.y + 12.0f32, w, 28.0), side: .Middle)
+}

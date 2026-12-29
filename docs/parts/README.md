@@ -129,6 +129,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [sound](sound.md): Sounds and music, many at once
 - [sound_bus](sound_bus.md): Buses
 - [sound_desk](sound_desk.md): The game's side of sound
+- [sound_ears](sound_ears.md): Sound for headphones
 - [sound_game](sound_game.md): Sound in a game that begins with `Game.start`
 - [sound_make](sound_make.md): Simple effects, worked out instead of loaded
 - [sound_mix](sound_mix.md): The adding up of all voices, in pieces of 256 samples (5 ms)
@@ -208,16 +209,19 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 
 - [android_door](android_door.md): How a game begins on Android, and what Android's own thread tells it
 - [blocks](blocks.md): A world of blocks on a grid, to build in and to dig in
+- [far_world](far_world.md): Worlds many kilometres wide
 - [figure_made](figure_made.md): Figures with bones that are put together in code, without a file
 - [figure_person](figure_person.md): A simple person, made in code, to try a game with before there is a real one
 - [font](font.md): A font file (.ttf, .otf, .ttc), read by hand
 - [iphone](iphone.md): The iPhone's part of `os.blood`, as far as the game's own thread asks
 - [iphone_door](iphone_door.md): How a game begins on the iPhone, and what the iPhone's own thread tells it
 - [iphone_feel](iphone_feel.md): The iPhone's part of `phone_feel.blood`
+- [live](live.md): Changing the rules while the game runs
 - [os](os.md): Everything that the engine asks the system for goes through the few functions of this file
 - [puppet](puppet.md): Figures with bones in 2D, made of pieces
 - [shaders](shaders.md)
 - [shaders_metal](shaders_metal.md)
+- [speak](speak.md): The system's own voice reads something out
 - [still](still.md): Things that never move
 - [vulkan](vulkan.md): The graphics card, spoken to directly through Vulkan
 - [web](web.md): Fetching something from the web, beside the game

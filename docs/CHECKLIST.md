@@ -126,5 +126,6 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [x] Mac: one picture slot too few was handed over for mirrored things and blur. Only compiled
 - [~] Written, never tried: values that are the same for all players (`net_shared`)
 - [~] The browser: `web/build.ps1 GAME` makes a page (`web_door`, `web/page.js`). 2D, words, menus, sound, keys, fingers, pads. Compiled for four examples, never opened. Needs a browser with JSPI. Missing: 3D, saving, a game's own shaders
+- [~] Written, only compiled: sound for headphones (`sound_ears`), the system's voice (`speak`), very large worlds (`far_world`), changing the code while the game runs (`live`, `tools/live.ps1`), in the editor help pages, starting the game twice and measuring
 - [ ] Next in the core: 2D shapes with free corners, simpler models far away, reflections, decals, 2D lights
 - [ ] Then the kits, playing together first; then the editor (animations, menus, one button for the finished game), web

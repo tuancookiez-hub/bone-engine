@@ -85,6 +85,8 @@ pub struct Menu {
     priv carried_words: str = ""
     priv carried_cut: Option<Cut> = .None
     priv let_go: Option<u64> = .None
+    /// `games/speak.blood`.
+    priv read_out: str = ""
     priv from_x: f32 = 0.0
     priv from_y: f32 = 0.0
     priv mouse_x: f32 = 0.0

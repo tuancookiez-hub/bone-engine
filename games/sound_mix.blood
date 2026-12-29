@@ -33,9 +33,12 @@ priv fn Mixer.piece(mut m: Mixer, count: u64) {
         let go = SoundGo { loud: m.buses[g].look.volume * all * (1.0f32 - 0.5f32 * v.wall), side: v.side, paused: m.paused[g] }
         let quiet = go.paused && (v.fresh || (v.left == 0.0f32 && v.right == 0.0f32))
         let (step, dull) = (v.step, v.wall)
+        // For headphones: how far to the right it is, and how far above.
+        let (ears, aside, above) = (m.ear.ears && v.spot.there && !quiet, 0.0f32, 0.0f32)
         if v.spot.there && !quiet {
             let h = sound_hear(mut v.spot, m.ear)
             go.loud *= h.loud
+            if ears { aside = h.side; above = h.up; h.side *= 0.6f32 }
             go.side = sound_sane(v.side + h.side, -1.0, 1.0, 0.0)
             dull = 1.0f32 - (1.0f32 - dull) * (1.0f32 - h.dull)
             if h.pitch != 1.0f32 { v.step = (step.to_f64() * h.pitch.to_f64()).to_u64() }
@@ -43,10 +46,11 @@ priv fn Mixer.piece(mut m: Mixer, count: u64) {
         v.side_now = go.side
         v.dulled = if v.fresh { dull } else { v.dulled + (dull - v.dulled) * 0.2f32 }
         if dull == 0.0f32 && v.dulled < 0.001f32 { v.dulled = 0.0 }
-        if v.dulled > 0.0f32 || works[g] {
+        if v.dulled > 0.0f32 || works[g] || ears {
             for k in 0..count { m.own_left[k] = 0.0f32; m.own_right[k] = 0.0f32 }
             sound_run(mut v, m.sounds, mut m.reels, mut m.own_left, mut m.own_right, mut m.line, count, go, quiet)
             if v.dulled > 0.0f32 { sound_dull(mut v.dull, sound_dull_step(v.dulled), mut m.own_left.items.slice_mut(0, count), mut m.own_right.items.slice_mut(0, count)) }
+            if ears { ears_run(mut v.ears, aside, above, mut m.own_left, mut m.own_right, count) }
             if works[g] {
                 used[g] = true
                 for k in 0..count { m.buses[g].left[k] += m.own_left[k]; m.buses[g].right[k] += m.own_right[k] }

@@ -33,7 +33,7 @@ pub fn Game.play_any(mut g: Game, sounds: [u32], how: Play = Play {}, vary: f32 
 pub fn Game.play_at(mut g: Game, sound: u32, place: V3, how: Play = Play {}) -> Playing {
     let h = how
     h.place = .Some(place)
-    if !g.kit.heard { g.kit.ear = Hearer { metre: g.kit.ear.metre, doppler: g.kit.ear.doppler, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
+    if !g.kit.heard { g.kit.ear = Hearer { metre: g.kit.ear.metre, doppler: g.kit.ear.doppler, ears: g.kit.ear.ears, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
     g.play(sound, h)
 }
 /// Plays it at a place on the page, or in the world of the camera given to `listen_page`.
@@ -45,8 +45,8 @@ pub fn Game.play_there(mut g: Game, sound: u32, x: f32, y: f32, how: Play = Play
 }
 
 /// Who listens from now on: the camera in 3D, or in 2D. Once for each picture when it moves. Without it, `g.space.eye` or the middle of the page.
-pub fn Game.listen(mut g: Game, eye: Eye) { g.kit.ear = Hearer { metre: 1.0, doppler: g.kit.ear.doppler, ..Hearer.eye(eye) }; g.kit.heard = true; game_hear(mut g) }
-pub fn Game.listen_page(mut g: Game, c: Camera) { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ..Hearer.page(c) }; g.kit.heard = true; game_hear(mut g) }
+pub fn Game.listen(mut g: Game, eye: Eye) { g.kit.ear = Hearer { metre: 1.0, doppler: g.kit.ear.doppler, ears: g.kit.ear.ears, ..Hearer.eye(eye) }; g.kit.heard = true; game_hear(mut g) }
+pub fn Game.listen_page(mut g: Game, c: Camera) { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ears: g.kit.ear.ears, ..Hearer.page(c) }; g.kit.heard = true; game_hear(mut g) }
 /// How much the pitch changes while a sound comes nearer or goes away: 1 as in the world, 0 (the usual) not at all.
 pub fn Game.doppler(mut g: Game, much: f32) { g.kit.ear.doppler = sound_sane(much, 0.0, 10.0, 0.0); game_hear(mut g) }
 priv fn game_hear(mut g: Game) { if g.kit.speakers.len() > 0 { g.kit.speakers[0].listen(g.kit.ear) } }
@@ -54,7 +54,7 @@ priv fn game_hear(mut g: Game) { if g.kit.speakers.len() > 0 { g.kit.speakers[0]
 /// Before each picture: without `listen`, whoever looks also listens.
 priv fn game_sound_next(mut g: Game) needs { Os, Audio, std.Unsafe } {
     if g.kit.speakers.len() == 0 { return }
-    if !g.kit.heard { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
+    if !g.kit.heard { g.kit.ear = Hearer { doppler: g.kit.ear.doppler, ears: g.kit.ear.ears, ..Hearer.eye(g.space.eye) }; game_hear(mut g) }
     if system() == .Windows || g.posing() { g.kit.speakers[0].feed() } else if !g.os.away { os_sound(mut g.os.sound, mut g.kit.speakers[0].mixer) }
 }
 /// The game is over: the sound fades and its thread ends.

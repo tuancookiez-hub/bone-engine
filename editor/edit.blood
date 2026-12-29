@@ -10,7 +10,7 @@ pub enum Tool { Move, Turn, Size, Paint }
 struct Step { what: str, doc: games.Scene, chosen: Vec<u64> }
 
 @derive(Copy, Eq)
-pub enum Ask { None, Leave, Name, Open, Fresh, Help, Piece, Bin }
+pub enum Ask { None, Leave, Name, Open, Fresh, Help, Pages, Piece, Bin }
 /// What was asked for, while the question about unsaved work stands.
 @derive(Copy, Eq)
 pub enum Then { None, Close, Scene, NewScene, Project, Fresh }
@@ -88,6 +88,8 @@ pub struct Edit {
 
     /// What the panel below shows: files, an animation, a menu. `editor/edit_low.blood`.
     low: u64 = 0
+    /// `editor/edit_pages.blood`.
+    pages: Pages = Pages {}
     time: Timing
     menus: Menuing
     tree: Tree = Tree {}

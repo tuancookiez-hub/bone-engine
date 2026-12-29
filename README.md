@@ -122,6 +122,13 @@ if level.touching("Hero", "Goal") { ... }
 
 A broken file names its line, and what a newer engine wrote is kept.
 
+## In the browser, and while you work
+
+    powershell -File web/build.ps1 examples/hello              # makes out/web/hello/page, for any web server; web/build.sh on Mac and Linux
+    powershell -File tools/live.ps1 example_hello.main examples/hello    # builds anew whenever the code is saved, and the game goes on where it was
+
+The browser has 2D, words, menus and sound so far, and has not been tried yet. It needs one that knows JavaScript Promise Integration, such as a new Chrome or Edge.
+
 ## What there is
 
 To begin: [six short lessons](docs/GUIDE.md). Every part has a page in [docs/parts](docs/parts/README.md), and each file has a sample on top.

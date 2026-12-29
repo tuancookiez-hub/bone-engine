@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 67 partly, 44 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 75 partly, 36 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -91,7 +91,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | 3D physics fast enough for thousands of moving bodies | ✅ | ✅ | · | · | 6,000 awake bodies in about 10 ms on this PC; 10,000 are too many | A3 |
 |  | Picture limit and battery saver | 🟡 | ✅ | ✅ | · | Built, not run on a phone | A18 |
 |  | Smaller finished programs | 🟡 | ✅ | · | · | 1.6 MB for the coin game, up from 1.3. Kits are left out when not used, other unused parts are not | A19 |
-|  | Very large worlds stay exact | ❌ | ✅ | · | · |  | A21 |
+|  | Very large worlds stay exact | 🟡 | ✅ | · | · | The middle moves along; written, not tried | A21 |
 | ★ | Performance panel | 🟡 | ✅ | ✅ | · | Processor only, not the card | A2 |
 
 ## Models and animation
@@ -153,8 +153,8 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Random pitch and choice | 🟡 | ✅ | · | · | Built, not heard | H1 |
 |  | More effects: chorus, equaliser, compressor | 🟡 | ✅ | · | 🟡 | All three written, nobody has listened | H2 |
 |  | Surround, microphone, Opus | ❌ | 🟡 | · | · | Godot: surround and microphone | H3 |
-|  | Above and below can be heard (HRTF) | ❌ | · | · | ✅ |  | new |
-|  | MIDI keyboards; the system's voice reads text | ❌ | ✅ | · | · |  | new |
+|  | Above and below can be heard (HRTF) | 🟡 | · | · | ✅ | For headphones; written, nobody has listened | new |
+|  | MIDI keyboards; the system's voice reads text | 🟡 | ✅ | · | · | The voice on Windows, not tried; no MIDI | new |
 
 ## Text and languages
 
@@ -231,7 +231,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Pieces that stand in many places | ✅ | ✅ | ✅ | · |  |  |
 |  | Painting tile maps | ✅ | ✅ | · | ✅ |  |  |
 |  | New project in 2D or 3D that builds | ✅ | ✅ | · | · |  |  |
-| ★ | Change the rules and see it without a new build | ❌ | ✅ | ✅ | ✅ |  | D1 |
+| ★ | Change the rules and see it without a new build | 🟡 | ✅ | ✅ | ✅ | A new version takes over from the running one, with its state; not tried. Not swapped inside the running program | D1 |
 | ★ | Changed pictures, models, sounds and scenes appear at once | 🟡 | ✅ | ✅ | · | Pictures and own shaders; built, not run yet | D2 |
 | ★ | Editor for animations over time | 🟡 | ✅ | · | · | Works by script, not pressed by hand | D3 |
 | ★ | Editor for menus | 🟡 | ✅ | · | · | Works by script, not pressed by hand | D4 |
@@ -243,11 +243,11 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Extensions for the editor | ❌ | ✅ | · | · |  | D10 |
 |  | Editor on Mac and Linux | ❌ | ✅ | · | ✅ |  | D11 |
 |  | Write code and find faults in it inside the editor | ❌ | ✅ | · | · |  | new |
-|  | Several copies of the game at once, for multiplayer | ❌ | ✅ | · | · |  | new |
-|  | Measuring, snapping to corners | ❌ | ✅ | · | · |  | new |
+|  | Several copies of the game at once, for multiplayer | 🟡 | ✅ | · | · | Two, from the editor; not tried | new |
+|  | Measuring, snapping to corners | 🟡 | ✅ | · | · | The way between two things; no snapping to corners | new |
 |  | Record a film of the game | ✅ | ✅ | · | · | `mygame film out.avi 10`, without sound | new |
-|  | Help pages inside the editor; editor in other languages | ❌ | ✅ | · | · | Only a page of keys | new |
-|  | A shop or list of add-ons | ❌ | ✅ | · | · | Kits can be plugged in since today, and the list has one. Bevy has a list on its site, from memory | new |
+|  | Help pages inside the editor; editor in other languages | 🟡 | ✅ | · | · | Lessons and all parts, not looked at; English only | new |
+|  | A shop or list of add-ons | 🟡 | ✅ | · | · | A list in kits/README.md, with two kits so far; no shop | new |
 
 ## Playing together
 

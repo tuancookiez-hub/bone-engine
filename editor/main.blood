@@ -71,6 +71,7 @@ priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.P
         if e.grid { grid(mut g, e.middle, e.far) }
     }
     draw_marks(mut e, mut g)
+    measure(e, mut g)
     handles(mut e, mut g)
     paint_map(mut e, mut g)
     if e.near == 0u32 && !(e.tool == .Paint && e.flat) { pick(mut e, g) }

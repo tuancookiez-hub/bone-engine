@@ -25,6 +25,10 @@ pub struct Hearer {
     pub metre: f32 = 1.0
     /// How much the pitch changes with speed. 1 is as in the world, 0 not at all.
     pub doppler: f32 = 0.0
+    /// For headphones: `games/sound_ears.blood`.
+    pub ears: bool = false
+    /// Straight up, for that.
+    pub up: V3 = V3 { y: 1.0 }
 }
 ```
 

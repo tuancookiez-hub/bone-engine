@@ -27,6 +27,8 @@ pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, 
 
 /// Everything beyond the pictures, made when it is first asked for.
 pub struct Kit {
+    /// `games/live.blood`.
+    priv live_next: f64 = 0.0
     /// `games/film.blood`.
     priv film: GameFilm = GameFilm {}
     /// `games/crash.blood`.

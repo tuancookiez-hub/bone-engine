@@ -1,0 +1,38 @@
+/// Sound for headphones: one hears whether something is above, below, or behind, and not only left or right.
+///
+///     g.headphones(true)                                               // offer it in the menu: on loudspeakers it sounds odd
+///
+/// The ear that is turned away hears a sound up to two thirds of a millisecond later, and the shell of the ear throws a small echo behind each sound, whose delay tells the height. It is a model of a common
+/// head, not a measured one. Only sounds with a place get it.
+namespace games
+
+@derive(Copy)
+priv struct SoundEars { left: [f32; 64] = [0.0f32; 64], right: [f32; 64] = [0.0f32; 64], at: u64 = 0, late_left: f32 = 0.0, late_right: f32 = 0.0, shell: f32 = 6.0, fresh: bool = true }
+
+pub fn Game.headphones(mut g: Game, on: bool) { g.kit.ear.ears = on; game_hear(mut g) }
+
+@inline
+priv fn ears_read(past: [f32; 64], at: u64, back: f32) -> f32 {
+    let whole = std.f32.floor(back)
+    let (n, part) = (whole.to_u64(), back - whole)
+    past[(at + 64 - n) % 64] * (1.0f32 - part) + past[(at + 63 - n) % 64] * part
+}
+/// `side`: how far to the right it is, `up`: how far above, both from -1 to 1.
+priv fn ears_run(mut e: SoundEars, side: f32, up: f32, mut left: Vec<f32>, mut right: Vec<f32>, count: u64) {
+    let (to_left, to_right) = (if side > 0.0f32 { side * 31.0f32 } else { 0.0f32 }, if side < 0.0f32 { -side * 31.0f32 } else { 0.0f32 })
+    // From above the echo comes soonest.
+    let shell = 7.0f32 - 5.0f32 * up
+    if e.fresh { e.fresh = false; e.late_left = to_left; e.late_right = to_right; e.shell = shell }
+    let n = count.to_f32()
+    let (dl, dr, ds) = ((to_left - e.late_left) / n, (to_right - e.late_right) / n, (shell - e.shell) / n)
+    for i in 0..count {
+        e.left[e.at] = left[i]
+        e.right[e.at] = right[i]
+        e.late_left += dl
+        e.late_right += dr
+        e.shell += ds
+        left[i] = (ears_read(e.left, e.at, e.late_left) + ears_read(e.left, e.at, e.late_left + e.shell) * 0.45f32) * 0.8f32
+        right[i] = (ears_read(e.right, e.at, e.late_right) + ears_read(e.right, e.at, e.late_right + e.shell) * 0.45f32) * 0.8f32
+        e.at = (e.at + 1) % 64
+    }
+}
