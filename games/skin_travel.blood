@@ -1,0 +1,154 @@
+/// The way that lies in an animation itself, and animations of one figure on another.
+///
+///     let hips = g.bone(man, "Hips")
+///     m.hold(hips)                                                     // he no longer runs away from his place by himself
+///     m.step(g.step)
+///     let way = g.travel(man, m, hips, spin, size)                     // so far the animation went in this step
+///     place = place.plus(way)                                          // or hand it to a walking character as his speed: way.times(1.0 / g.step)
+///
+///     g.borrow_motions(knight, man)                                    // all animations of `man`, for the knight too
+///     let run = g.motion(knight, "Run")
+///
+/// Borrowing goes by the names of the bones: capitals, low lines and beginnings such as `mixamorig:` do not matter, and other names are given in pairs, `[("Hips", "pelvis")]`, first that of the one who lends.
+/// The bones of both must have their own axes the same way, as with figures from the same tool. How far the hips move is fitted to the size of the other one.
+namespace games
+
+/// From now on this bone, usually the hips, stays above its place, and only `travel` tells where it went. Up and down it still moves.
+pub fn Mover.hold(mut m: Mover, hook: Hook) { m.root = hook.bone }
+
+/// How far the held bone went in the last `step`, turned and stretched as the figure stands.
+pub fn Game.travel(g: Game, figure: Figure, m: Mover, hook: Hook, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }) -> V3 {
+    let way = V3 {}
+    if hook.bone == NO_BONE { return way }
+    for i in 0..m.count {
+        let r = m.rows[i]
+        let one = skin_way(g.space.figures[figure.n.to_u64()].file, hook.bone, r.motion, r.was, r.at, r)
+        if r.other != AT_REST && r.mix > 0.0f32 && r.motion.long > 0.0f32 {
+            let k = r.other.long / r.motion.long
+            one = one.times(1.0f32 - r.mix).plus(skin_way(g.space.figures[figure.n.to_u64()].file, hook.bone, r.other, r.was * k, r.at * k, r).times(r.mix))
+        }
+        let share = if i == 0 { 1.0f32 } else { mover_soft(r.share) }
+        way = way.times(1.0f32 - share).plus(one.times(share))
+    }
+    way.y = 0.0
+    SkinMatrix.of(V3 {}, spin, size).put(way)
+}
+
+/// How a knot stands at rest in the model.
+priv fn skin_stand(b: Bones, knot: u32) -> SkinMatrix {
+    let (m, k) = (SkinMatrix {}, knot)
+    while k != NO_BONE { m = b.knots[k.to_u64()].rest.after(m); k = b.knots[k.to_u64()].parent }
+    m
+}
+priv fn skin_way(b: Bones, knot: u32, motion: Motion, was: f32, at: f32, r: MoverRow) -> V3 {
+    if motion.n.to_u64() >= b.motions.len() || knot.to_u64() >= b.knots.len() { return V3 {} }
+    let m = b.motions[motion.n.to_u64()]
+    for i in m.first..m.first + m.count {
+        let t = b.tracks[i]
+        if t.knot != knot || t.what != 0u32 { continue }
+        let above = b.knots[knot.to_u64()].parent
+        let over = if above == NO_BONE { SkinMatrix {} } else { skin_stand(b, above) }
+        let (p, q) = (skin_track(b, t, m.from + was), skin_track(b, t, m.from + at))
+        let d = over.put(v3(q[0], q[1], q[2])).minus(over.put(v3(p[0], p[1], p[2])))
+        if r.round {
+            // Past the end and on from the beginning, or the other way round.
+            let (s, e) = (skin_track(b, t, m.from), skin_track(b, t, m.from + motion.long))
+            let whole = over.put(v3(e[0], e[1], e[2])).minus(over.put(v3(s[0], s[1], s[2])))
+            return if at < was { d.plus(whole) } else { d.minus(whole) }
+        }
+        return d
+    }
+    V3 {}
+}
+
+/// Brings the held knot back above where it stands at rest, and all others with it.
+priv fn skin_hold(b: Bones, root: u32, mut work: [SkinMatrix]) {
+    if root.to_u64() >= b.knots.len() { return }
+    let off = work[root.to_u64()].place().minus(skin_stand(b, root).place())
+    let back = SkinMatrix.of(v3(-off.x, 0.0, -off.z), Spin {}, v3(1.0, 1.0, 1.0))
+    for i in 0..b.knots.len() { if skin_below(b, i, root) { work[i] = back.after(work[i]) } }
+}
+priv fn skin_below(b: Bones, i: u64, root: u32) -> bool {
+    let k = i.to_u32()
+    while k != NO_BONE { if k == root { return true }; k = b.knots[k.to_u64()].parent }
+    false
+}
+
+/// A name without what tools put around it.
+priv fn skin_name(name: str) -> str {
+    let out: Vec<u8> = []
+    for c in std.bytes.of_str(name.lower()) {
+        // What stands before a colon or a line is the name of the figure.
+        if c == 58u8 || c == 124u8 { out.clear(); continue }
+        if c >= 48u8 && c <= 57u8 || c >= 97u8 && c <= 122u8 { out.push(c) }
+    }
+    let s = out.to_str() ?? ""
+    if s.starts_with("mixamorig") { s["mixamorig".len()..s.len()].clone() } else { s }
+}
+priv fn skin_twice(p: [f32; 4], q: [f32; 4]) -> [f32; 4] {
+    [p[3] * q[0] + p[0] * q[3] + p[1] * q[2] - p[2] * q[1], p[3] * q[1] - p[0] * q[2] + p[1] * q[3] + p[2] * q[0], p[3] * q[2] + p[0] * q[1] - p[1] * q[0] + p[2] * q[3], p[3] * q[3] - p[0] * q[0] - p[1] * q[1] - p[2] * q[2]]
+}
+
+/// Gives a figure all animations of another one. Gives back how many bones have a partner: 0 means that no name was the same.
+pub fn Game.borrow_motions(mut g: Game, to: Figure, from: Figure, names: [(str, str)] = []) -> u64 {
+    if to == from { return 0 }
+    skin_borrow(mut g.space.figures, to.n.to_u64(), from.n.to_u64(), names)
+}
+priv fn skin_borrow(mut all: Vec<Figured>, to: u64, from: u64, names: [(str, str)]) -> u64 {
+    let (partner, count): (Vec<u32>, u64) = ([], 0)
+    let own: Vec<str> = []
+    for n in all[to].file.names { own.push(skin_name(n)) }
+    for i in 0..all[from].file.knots.len() {
+        let raw = if i < all[from].file.names.len() { all[from].file.names[i].clone() } else { "" }
+        let want = skin_name(raw)
+        for (a, b) in names { if a == raw { want = skin_name(b) } }
+        let found = NO_BONE
+        if want != "" { for k in 0..own.len() { if own[k] == want { found = k.to_u32(); break } } }
+        if found != NO_BONE { count += 1 }
+        partner.push(found)
+    }
+    if count == 0 { return 0 }
+    let (tracks, times, values, motions): (Vec<BoneTrack>, Vec<f32>, Vec<f32>, Vec<BoneMotion>) = ([], [], [], [])
+    let (t0, v0, r0) = (all[to].file.times.len(), all[to].file.values.len(), all[to].file.tracks.len())
+    for m in all[from].file.motions {
+        let first = tracks.len()
+        for i in m.first..m.first + m.count {
+            let t = all[from].file.tracks[i]
+            let k = partner[t.knot.to_u64()]
+            if k == NO_BONE || t.what > 1u32 { continue }
+            let (a, b) = (all[from].file.knots[t.knot.to_u64()], all[to].file.knots[k.to_u64()])
+            // Places only for the hips: elsewhere they are the lengths of the bones, and each figure has its own.
+            if t.what == 0u32 {
+                let (up, top) = (a.parent, true)
+                while up != NO_BONE { if partner[up.to_u64()] != NO_BONE { top = false; break }; up = all[from].file.knots[up.to_u64()].parent }
+                if !top { continue }
+            }
+            let new = BoneTrack { knot: k, times: t0 + times.len(), values: v0 + values.len(), ..t }
+            for j in 0..t.count { times.push(all[from].file.times[t.times + j]) }
+            let each: u64 = if t.how == 2u32 { 3 } else { 1 }
+            if t.what == 1u32 {
+                let turn = skin_twice([b.spin.x, b.spin.y, b.spin.z, b.spin.w], [-a.spin.x, -a.spin.y, -a.spin.z, a.spin.w])
+                for j in 0..t.count * each { let q = skin_twice(turn, skin_value(all[from].file, t.values + j * 4, true)); for n in 0u64..4 { values.push(q[n]) } }
+            } else {
+                let (la, lb) = (a.place.long(), b.place.long())
+                let grow = if la > 0.000001f32 && lb > 0.000001f32 { lb / la } else { 1.0f32 }
+                for j in 0..t.count * each {
+                    let p = skin_value(all[from].file, t.values + j * 3, false)
+                    // Of a curve, only the middle one of three is a place; the others are ways.
+                    let whole = each == 1 || j % 3 == 1
+                    let v = if whole { b.place.plus(v3(p[0], p[1], p[2]).minus(a.place).times(grow)) } else { v3(p[0], p[1], p[2]).times(grow) }
+                    values.push(v.x)
+                    values.push(v.y)
+                    values.push(v.z)
+                }
+            }
+            tracks.push(new)
+        }
+        motions.push(BoneMotion { name: m.name.clone(), first: r0 + first, count: tracks.len() - first, from: m.from, long: m.long })
+    }
+    for t in tracks { all[to].file.knots[t.knot.to_u64()].moves = true; all[to].file.tracks.push(t) }
+    for x in times { all[to].file.times.push(x) }
+    for x in values { all[to].file.values.push(x) }
+    for m in motions { all[to].file.motions.push(BoneMotion { name: m.name.clone(), first: m.first, count: m.count, from: m.from, long: m.long }) }
+    count
+}

@@ -242,6 +242,7 @@ priv fn skin_pose(b: Bones, m: Mover, thing: Solid, mut work: [SkinMatrix]) {
         work[n + i] = own
         work[i] = if k.parent == NO_BONE { own } else { work[k.parent.to_u64()].after(own) }
     }
+    if m.root != NO_BONE { skin_hold(b, m.root, mut work) }
     if m.reach_count > 0 { skin_reaches(b, m, thing, mut work) }
     for i in 0..b.pulls.len() { let p = b.pulls[i]; work[n * 3 + i] = work[p.knot.to_u64()].after(p.back) }
 }

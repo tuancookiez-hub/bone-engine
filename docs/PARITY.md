@@ -60,7 +60,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [~] | **C2** | Glow and own shaders in 2D. **Now:** `effect` for pictures. Missing: glow in 2D | M | Godot, Bevy |
 | [~] | **C3** | Free polygons and lines with pictures on them. **Now:** `shape_free`, seen. Missing: lines with pictures on them | S | Godot, Bevy |
 | [ ] | **C4** | Backgrounds that move at different speeds (parallax) as a ready thing | S | Godot |
-| [ ] | **C5** | Reading files of Tiled, LDtk and Aseprite; tiles that choose their own edges | M | own |
+| [~] | **C5** | Reading files of Tiled, LDtk and Aseprite; tiles that choose their own edges | M | own |
 | [x] | **C6** | Curves to draw and follow, in 2D and 3D. **Now:** `curve`, seen | S | Godot, Bevy |
 
 ## D. Editor and making games
@@ -87,7 +87,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [~] | **E2** | ★ Menus by game pad and keyboard. **Now:** `menu`. Built, no key or pad tried | S | Godot, Bevy |
 | [x] | **E3** | Styles: one place for colours, corners and fonts of all buttons. **Now:** `MenuStyle`, seen | S | Godot, Bevy |
 | [ ] | **E4** | Help for screen readers | M | Godot, Bevy |
-| [ ] | **E5** | Moving words (shaking, waving, typed letter by letter) | S | Godot |
+| [~] | **E5** | Moving words (shaking, waving, typed letter by letter) | S | Godot |
 | [ ] | **E6** | Variable fonts, WOFF; the spelling rules of Khmer, Burmese and Tibetan | M | Godot |
 
 ## F. Input and window
@@ -110,14 +110,14 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **G3** | Collision shapes made from any model in the editor | M | Godot |
 | [ ] | **G4** | Animations wired up as a picture of boxes instead of code | L | Godot, Bevy |
 | [ ] | **G5** | Ways with jumps and ladders, and for walkers of different widths | M | Godot |
-| [ ] | **G6** | Models: lamps and cameras from the file, FBX and OBJ, Draco and meshopt, WebP and KTX2, more than four bones for a corner | M | Godot, Bevy |
+| [~] | **G6** | Models: lamps and cameras from the file, FBX and OBJ, Draco and meshopt, WebP and KTX2, more than four bones for a corner | M | Godot, Bevy |
 
 ## H. Sound
 
 | | | What | Size | Has it |
 |---|---|---|---|---|
 | [~] | **H1** | Random pitch and choice so that steps never sound the same. **Now:** `g.play_any`. Built, not heard | S | Godot |
-| [ ] | **H2** | More effects: chorus, distortion, equaliser, compressor | M | Godot |
+| [~] | **H2** | More effects: chorus, distortion, equaliser, compressor | M | Godot |
 | [ ] | **H3** | Surround sound, microphone, Opus | M | Godot |
 
 ## I. Systems and network

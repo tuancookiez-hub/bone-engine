@@ -1,0 +1,78 @@
+/// Words that move, and words with lines.
+///
+///     g.write_moving("Boss!", .Wave, 640.0, 200.0, size: 60.0, side: .Middle)
+///     g.write_moving("I am so cold", .Shake, 640.0, 300.0)
+///     g.write_lined("Old price", 40.0, 40.0, .Through)
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum LetterMove {
+    /// Up and down, one after the other.
+    Wave
+    /// Trembles.
+    Shake
+    /// Each swings to and fro around its middle.
+    Swing
+    /// Larger and smaller.
+    Breathe
+}
+
+/// Writes words whose letters move, about a tenth of their size. For more or less of it, or another pace, call `move_letters` yourself.
+pub fn Game.write_moving(mut g: Game, words: str, how: LetterMove, x: f32, y: f32, look: TextLook = TextLook {}) needs { Machine } {
+    let first = g.pictures.len()
+    let size = if look.size > 0.0f32 { look.size } else { 28.0f32 }
+    g.write(words, x, y, TextLook { still: false, ..look })
+    g.move_letters(first, how, size * 0.1f32)
+}
+
+/// Moves all pictures that were drawn since `first` was `g.pictures.len()`: letters, or a row of coins. `much` in units of the page, `pace` 1 for the usual.
+pub fn Game.move_letters(mut g: Game, first: u64, how: LetterMove, much: f32, pace: f32 = 1.0) {
+    let time = (g.time - std.f64.floor(g.time / 1000.0) * 1000.0).to_f32() * pace
+    for i in first..g.pictures.len() {
+        let p = g.pictures[i]
+        // By its place and not by its number: a letter and its shadow stay together.
+        let at = p.x / std.f32.max(much * 10.0f32, 0.001f32)
+        match how {
+            .Wave => p.y += std.f32.sin_cos(time * 6.0f32 - at * 0.9f32).0 * much
+            .Shake => {
+                let tick = std.f32.floor(time * 24.0f32)
+                let (a, b) = (std.f32.sin_cos(std.f32.floor(at * 2.0f32) * 12.9f32 + tick * 78.2f32).0 * 437.5f32, std.f32.sin_cos(std.f32.floor(at * 2.0f32) * 39.3f32 + tick * 11.1f32).0 * 437.5f32)
+                p.x += (a - std.f32.floor(a) - 0.5f32) * much
+                p.y += (b - std.f32.floor(b) - 0.5f32) * much
+            }
+            .Swing => p.turn += std.f32.sin_cos(time * 5.0f32 - at * 0.9f32).0 * 0.2f32
+            .Breathe => { let k = 1.0f32 + std.f32.sin_cos(time * 4.0f32 - at * 0.5f32).0 * 0.12f32; p.w *= k; p.h *= k }
+        }
+        g.pictures[i] = p
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextLine { Under, Through }
+
+/// Writes words with a line under or through each of their rows. They are not turned.
+pub fn Game.write_lined(mut g: Game, words: str, x: f32, y: f32, line: TextLine, look: TextLook = TextLook {}) needs { Machine } {
+    let found = game_style(mut g)
+    let .Some(style) = found else { return }
+    g.write_in(style, words, x, y, TextLook { turn: 0.0, ..look })
+    let rows = g.kit.texts[0].rows_of(style, words, look)
+    let size = if look.size > 0.0f32 { look.size } else { g.kit.texts[0].faces[style.n].size }
+    let thick = std.f32.max(size * 0.07f32, 1.0f32)
+    for r in rows {
+        if r.w <= 0.0f32 { continue }
+        g.box(x + r.x + r.w / 2.0f32, y + r.y + (if line == .Under { size * 0.13f32 } else { size * -0.27f32 }), r.w, thick, look.tint)
+    }
+}
+/// Where each row of a text stands, seen from the place it is written at: its left end, the foot of its letters, and how wide it is.
+priv fn Text.rows_of(mut t: Text, style: TextStyle, s: str, look: TextLook) -> Vec<Area> {
+    let (k, most) = text_scale(t, style.n, look)
+    let n = text_lay(mut t, s, [(s.len(), style.n)], most)
+    let out: Vec<Area> = []
+    let top = text_first(t.laid[n], look) - t.laid[n].rows[0].up
+    for i in 0..t.laid[n].rows.len() {
+        let r = t.laid[n].rows[i]
+        out.push(area(text_start(look.side, r.wide) * k, (top + r.up) * k, r.wide * k, r.high * k))
+        top += r.high * look.lines
+    }
+    out
+}

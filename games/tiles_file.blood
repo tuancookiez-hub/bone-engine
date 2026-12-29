@@ -1,0 +1,222 @@
+/// Maps made with the editors Tiled (`.tmj` or `.json`) and LDtk (`.ldtk`).
+///
+///     let map = g.load_map("maps/yard.tmj")
+///     let cuts = g.map_cuts(map)                                       // the pictures of all its tiles
+///     for t in map.things { if t.kind == "Coin" { put_coin(t.x, t.y) } }
+///     while g.next() {
+///         g.look(cam)
+///         for l in map.layers { if l.shown { g.draw_tiles(l.tiles, cuts.view_of()) } }
+///         g.show()
+///     }
+///
+/// Tiled: save with the tilesets embedded in the map and the layers as CSV or as Base64 without compression; endless maps are not read. LDtk: name the level, or the first one is taken; levels in files of their
+/// own are not read. Pictures are looked for beside the map.
+namespace games
+
+/// Something that was put on the map and is no tile: `kind` is its class, `notes` what was written to it.
+pub struct MapThing { pub id: str = "", pub kind: str = "", pub name: str = "", pub layer: str = "", pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0, pub turn: f32 = 0.0, pub notes: Vec<(str, str)> = [] }
+pub fn MapThing.note(t: MapThing, name: str) -> Option<str> { for (k, v) in t.notes { if k == name { return .Some(v.clone()) } }; .None }
+
+pub struct MapLayer { pub name: str, pub tiles: Tiles, pub shown: bool = true }
+/// A picture with tiles, whose first one has the number `first` on the map.
+pub struct MapSet { pub first: u32, pub count: u32, pub picture: str, pub wide: u32, pub high: u32, pub gap: u32 = 0, pub margin: u32 = 0 }
+
+pub struct MapFile {
+    /// From the back to the front.
+    pub layers: Vec<MapLayer> = []
+    pub things: Vec<MapThing> = []
+    pub sets: Vec<MapSet> = []
+    pub wide: f32 = 0.0
+    pub high: f32 = 0.0
+}
+pub fn MapFile.layer(m: MapFile, name: str) -> Option<u64> { m.layers.find_index({ l => l.name == name }) }
+
+/// A picture larger than that has no place on a map, and a wrong number must not eat all memory.
+const MAP_MOST: u64 = 16777216
+
+priv fn map_real(n: std.json.DocNode, key: str) -> f32 { if n.get(key) is .Some(v) { (v.as_f64() ?? 0.0).to_f32() } else { 0.0 } }
+priv fn map_text(n: std.json.DocNode, key: str) -> str { gltf_text(n, key) ?? "" }
+priv fn map_no(n: std.json.DocNode, key: str) -> bool { if n.get(key) is .Some(v) { !(v.as_bool() ?? true) } else { false } }
+/// A value as words, whatever it is.
+priv fn map_say(v: std.json.DocNode) -> str {
+    if v.as_str() is .Some(s) { return s.clone() }
+    if v.as_bool() is .Some(b) { return if b { "true" } else { "false" } }
+    if v.as_f64() is .Some(n) { return "$n" }
+    ""
+}
+
+/// Reads a map of Tiled.
+pub fn MapFile.tiled(b: [u8]) -> MapFile fails { BadFile } {
+    let doc = std.json.Doc.parse_bytes(b) catch { e => fail BadFile { why: "this cannot be read: $e" } }
+    let root = doc.root()
+    let m = MapFile {}
+    let (cols, rows) = (gltf_whole(root, "width", 0)?, gltf_whole(root, "height", 0)?)
+    let (tw, th) = (map_real(root, "tilewidth"), map_real(root, "tileheight"))
+    if root.get("layers") is .None || tw <= 0.0f32 || th <= 0.0f32 { fail BadFile { why: "this is no map of Tiled" } }
+    if map_text(root, "orientation") != "orthogonal" { fail BadFile { why: "only maps with straight squares are read" } }
+    m.wide = cols.to_f32() * tw
+    m.high = rows.to_f32() * th
+    if root.get("tilesets") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(s) {
+            if s.get("source") is .Some(_) { fail BadFile { why: "its tileset ${map_text(s, "source")} is a file of its own; embed it in the map" } }
+            let set = MapSet { first: gltf_whole(s, "firstgid", 1)?.to_u32(), count: gltf_whole(s, "tilecount", 0)?.to_u32(), picture: map_text(s, "image"), wide: gltf_whole(s, "tilewidth", 0)?.to_u32(), high: gltf_whole(s, "tileheight", 0)?.to_u32(), gap: gltf_whole(s, "spacing", 0)?.to_u32(), margin: gltf_whole(s, "margin", 0)?.to_u32() }
+            if set.wide == 0u32 || set.high == 0u32 || set.count.to_u64() > MAP_MOST { fail BadFile { why: "a tileset has no size" } }
+            m.sets.push(move set)
+        }
+    }
+    if root.get("layers") is .Some(list) { map_tiled_layers(mut m, list, tw, th, 0.0, 0.0, true, 0)? }
+    m
+}
+
+priv fn map_tiled_layers(mut m: MapFile, list: std.json.DocNode, tw: f32, th: f32, x: f32, y: f32, shown: bool, deep: u64) fails { BadFile } {
+    if deep > 32 { fail BadFile { why: "its groups lie too deep in each other" } }
+    let it = list.elems()
+    while it.next(list) is .Some(l) {
+        let (lx, ly, on, name) = (x + map_real(l, "offsetx"), y + map_real(l, "offsety"), shown && !map_no(l, "visible"), map_text(l, "name"))
+        let kind = map_text(l, "type")
+        if kind == "group" { if l.get("layers") is .Some(more) { map_tiled_layers(mut m, more, tw, th, lx, ly, on, deep + 1)? }; continue }
+        if kind == "objectgroup" {
+            if l.get("objects") is .Some(all) {
+                let ot = all.elems()
+                while ot.next(all) is .Some(o) {
+                    let t = MapThing { id: "${gltf_whole(o, "id", 0)?}", name: map_text(o, "name"), layer: name.clone(), kind: map_text(o, "type"), x: lx + map_real(o, "x"), y: ly + map_real(o, "y"), w: map_real(o, "width"), h: map_real(o, "height"), turn: map_real(o, "rotation") * std.f32.PI / 180.0f32 }
+                    if t.kind == "" { t.kind = map_text(o, "class") }
+                    if o.get("properties") is .Some(ps) { let pt = ps.elems(); while pt.next(ps) is .Some(p) { if p.get("value") is .Some(v) { t.notes.push((map_text(p, "name"), map_say(v))) } } }
+                    m.things.push(move t)
+                }
+            }
+            continue
+        }
+        if kind != "tilelayer" { continue }
+        if l.get("chunks") is .Some(_) { fail BadFile { why: "endless maps are not read; switch that off in the map's properties" } }
+        let (cols, rows) = (gltf_whole(l, "width", 0)?, gltf_whole(l, "height", 0)?)
+        if cols > 65536 || rows > 65536 || cols * rows > MAP_MOST { fail BadFile { why: "the layer $name is too large" } }
+        let tiles = Tiles { x: lx, y: ly, ..Tiles.new(cols, rows, tw, th) }
+        if l.get("data") is .Some(data) {
+            if data.as_str() is .Some(packed) {
+                if map_text(l, "compression") != "" { fail BadFile { why: "the layer $name is compressed; save the map as CSV" } }
+                let raw = std.enc.base64_decode_vec(std.bytes.of_str(packed.trim()), .Standard) catch { _ => fail BadFile { why: "the layer $name is not Base64" } }
+                if raw.len() != cols * rows * 4 { fail BadFile { why: "the layer $name has not as many tiles as it says" } }
+                for i in 0..cols * rows { tiles.cells[i] = save_u32(raw.view_of(), i * 4) }
+            } else {
+                if data.len() != cols * rows { fail BadFile { why: "the layer $name has not as many tiles as it says" } }
+                let dt = data.elems()
+                let i: u64 = 0
+                while dt.next(data) is .Some(v) { tiles.cells[i] = (v.as_u64() ?? 0).to_u32(); i += 1 }
+            }
+        }
+        m.layers.push(MapLayer { name, tiles, shown: on })
+    }
+}
+
+/// Reads one level of a file of LDtk, the first one for "".
+pub fn MapFile.ldtk(b: [u8], level: str = "") -> MapFile fails { BadFile } {
+    let doc = std.json.Doc.parse_bytes(b) catch { e => fail BadFile { why: "this cannot be read: $e" } }
+    let root = doc.root()
+    let m = MapFile {}
+    let ids: Vec<u64> = []
+    let next: u32 = 1
+    if root.get("defs") is .Some(defs) { if defs.get("tilesets") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(s) {
+            let (size, count) = (gltf_whole(s, "tileGridSize", 0)?.to_u32(), gltf_whole(s, "__cWid", 0)? * gltf_whole(s, "__cHei", 0)?)
+            // LDtk's own symbols have no file.
+            if map_text(s, "relPath") == "" || size == 0u32 { continue }
+            if count > MAP_MOST { fail BadFile { why: "a tileset is too large" } }
+            ids.push(gltf_whole(s, "uid", 0)?)
+            m.sets.push(MapSet { first: next, count: count.to_u32(), picture: map_text(s, "relPath"), wide: size, high: size, gap: gltf_whole(s, "spacing", 0)?.to_u32(), margin: gltf_whole(s, "padding", 0)?.to_u32() })
+            next += count.to_u32()
+        }
+    } }
+    let .Some(levels) = root.get("levels") else { fail BadFile { why: "this is no file of LDtk" } }
+    let it = levels.elems()
+    while it.next(levels) is .Some(v) {
+        if level != "" && map_text(v, "identifier") != level { continue }
+        m.wide = map_real(v, "pxWid")
+        m.high = map_real(v, "pxHei")
+        let .Some(list) = v.get("layerInstances") else { fail BadFile { why: "its levels lie in files of their own; switch that off in the project" } }
+        if list.len() == 0 && v.get("externalRelPath") is .Some(p) { if p.as_str() is .Some(_) { fail BadFile { why: "its levels lie in files of their own; switch that off in the project" } } }
+        // LDtk names the one in front first.
+        let found: Vec<MapLayer> = []
+        let lt = list.elems()
+        while lt.next(list) is .Some(l) { map_ldtk_layer(mut m, mut found, l, ids.view_of())? }
+        loop { let one: Option<MapLayer> = try found.pop(); let .Some(l) = one else { break }; m.layers.push(move l) }
+        return m
+    }
+    fail BadFile { why: "it has no level \"$level\"" }
+}
+
+priv fn map_ldtk_layer(mut m: MapFile, mut found: Vec<MapLayer>, l: std.json.DocNode, ids: [u64]) fails { BadFile } {
+    let (name, x, y, size) = (map_text(l, "__identifier"), map_real(l, "__pxTotalOffsetX"), map_real(l, "__pxTotalOffsetY"), map_real(l, "__gridSize"))
+    let (cols, rows, on) = (gltf_whole(l, "__cWid", 0)?, gltf_whole(l, "__cHei", 0)?, !map_no(l, "visible"))
+    if cols > 65536 || rows > 65536 || cols * rows > MAP_MOST || size <= 0.0f32 { fail BadFile { why: "the layer $name has no size that can be" } }
+    if l.get("entityInstances") is .Some(all) {
+        let ot = all.elems()
+        while ot.next(all) is .Some(o) {
+            let kind = map_text(o, "__identifier")
+            let t = MapThing { id: map_text(o, "iid"), name: kind.clone(), kind, layer: name.clone(), w: map_real(o, "width"), h: map_real(o, "height") }
+            if o.get("px") is .Some(p) { let (px, py) = map_two(p); t.x = x + px; t.y = y + py }
+            if o.get("fieldInstances") is .Some(ps) { let pt = ps.elems(); while pt.next(ps) is .Some(p) { if p.get("__value") is .Some(v) { t.notes.push((map_text(p, "__identifier"), map_say(v))) } } }
+            m.things.push(move t)
+        }
+    }
+    let first: u32 = 0
+    if l.get("__tilesetDefUid") is .Some(v) { if v.as_u64() is .Some(uid) { for i in 0..ids.len() { if ids[i] == uid { first = m.sets[i].first } } } }
+    // Where several tiles lie on one square, each further one goes into a layer in front.
+    let sheets: Vec<Tiles> = []
+    if first > 0u32 { for key in ["autoLayerTiles", "gridTiles"] { if l.get(key) is .Some(all) {
+        let tt = all.elems()
+        while tt.next(all) is .Some(t) {
+            let .Some(p) = t.get("px") else { continue }
+            let (px, py) = map_two(p)
+            if px < 0.0f32 || py < 0.0f32 { continue }
+            let (col, row, marks) = ((px / size).to_u64(), (py / size).to_u64(), gltf_whole(t, "f", 0)?)
+            if col >= cols || row >= rows { continue }
+            let cell = first + gltf_whole(t, "t", 0)?.to_u32() | (if marks & 1 != 0 { TILE_FLIP_X } else { 0u32 }) | (if marks & 2 != 0 { TILE_FLIP_Y } else { 0u32 })
+            let k: u64 = 0
+            while k < sheets.len() && sheets[k].get(col, row) != 0u32 { k += 1 }
+            if k >= 16 { continue }
+            if k == sheets.len() { sheets.push(Tiles { x, y, ..Tiles.new(cols, rows, size, size) }) }
+            sheets[k].set(col, row, cell)
+        }
+    } } }
+    loop { let one: Option<Tiles> = try sheets.pop(); let .Some(t) = one else { break }; found.push(MapLayer { name: name.clone(), tiles: move t, shown: on }) }
+    // Numbers painted by hand, for the rules of the game: a layer that is not shown.
+    if l.get("intGridCsv") is .Some(all) { if all.len() == cols * rows && all.len() > 0 {
+        let t = Tiles { x, y, ..Tiles.new(cols, rows, size, size) }
+        let at = all.elems()
+        let i: u64 = 0
+        while at.next(all) is .Some(v) { t.cells[i] = (v.as_u64() ?? 0).to_u32(); i += 1 }
+        found.push(MapLayer { name: "$name numbers", tiles: move t, shown: false })
+    } }
+}
+priv fn map_two(p: std.json.DocNode) -> (f32, f32) {
+    let it = p.elems()
+    let (x, y, n): (f32, f32, u64) = (0.0, 0.0, 0)
+    while it.next(p) is .Some(v) { let a = (v.as_f64() ?? 0.0).to_f32(); if n == 0 { x = a } else if n == 1 { y = a }; n += 1 }
+    (x, y)
+}
+
+/// Reads a map from the game's files. One that is missing or broken is empty, and the reason is written out. `level`: for LDtk.
+pub fn Game.load_map(g: Game, name: str, level: str = "") -> MapFile needs { Machine } {
+    let .Some(file) = start_file(name) else { std.sys.Stdio.eprintln("$name: not found, also not in assets"); return MapFile {} }
+    let read: Option<MapFile> = try { .Some(if name.ends_with(".ldtk") { MapFile.ldtk(file.view_of(), level)? } else { MapFile.tiled(file.view_of())? }) } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
+    let .Some(m) = read else { return MapFile {} }
+    // Pictures are named as seen from the map.
+    let (folder, at): (u64, u64) = (0, 0)
+    for b in std.bytes.of_str(name) { at += 1; if b == 47u8 || b == 92u8 { folder = at } }
+    for i in 0..m.sets.len() { m.sets[i].picture = "${name[0..folder]}${m.sets[i].picture}" }
+    m
+}
+/// Loads the pictures and cuts them, in the order in which the map counts them: for `draw_tiles`.
+pub fn Game.map_cuts(mut g: Game, m: MapFile, soft: bool = false) -> Vec<Cut> needs { Machine } {
+    let cuts: Vec<Cut> = []
+    for s in m.sets {
+        let sheet = g.image(s.picture, soft).sheet
+        // Numbers that no set has.
+        while cuts.len() + 1 < s.first.to_u64() && cuts.len() < MAP_MOST { cuts.push(sheet.cut(0u32, 0u32, 1u32, 1u32)) }
+        for i in 0u32..s.count { cuts.push(if sheet.w >= s.wide + s.margin && sheet.h >= s.high + s.margin { sheet.cell(i.to_u64(), s.wide, s.high, s.gap, s.margin) } else { sheet.whole() }) }
+    }
+    cuts
+}

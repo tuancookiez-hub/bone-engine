@@ -1,0 +1,175 @@
+/// Drawings straight from Aseprite (`.aseprite`, `.ase`), without saving them as a sheet first.
+///
+///     let hero = g.load_drawing("hero.aseprite")
+///     let run = hero.tag("run")                                        // the tags of the drawing
+///     while g.next() {
+///         g.draw(hero.at(run, g.time).at(x, y))                        // each picture as long as the drawing says
+///         g.show()
+///     }
+///
+/// Hidden layers are left out, and how solid layers are is kept. All ways of mixing layers count as the normal one, and layers of tiles are not read.
+namespace games
+
+pub struct DrawnTag { pub name: str, pub from: u64, pub to: u64, pub back: bool = false, pub there_and_back: bool = false }
+/// What stands in the file: all pictures in the same size, and how many seconds each one is shown.
+pub struct DrawnFile { pub w: u32, pub h: u32, pub frames: Vec<Image> = [], pub times: Vec<f32> = [], pub tags: Vec<DrawnTag> = [] }
+/// The same on the card.
+pub struct Drawing { pub cuts: Vec<Cut> = [], pub times: Vec<f32> = [], pub tags: Vec<DrawnTag> = [] }
+
+priv struct AseLayer { shown: bool, solid: u32, deep: u32 }
+priv struct AseCel { frame: u64, layer: u64, x: i64, y: i64, solid: u32, image: Image }
+
+priv fn ase_u16(b: [u8], at: u64) -> u64 fails { BadFile } { if at + 2 > b.len() { fail BadFile { why: "it is cut off" } }; b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+priv fn ase_u32(b: [u8], at: u64) -> u64 fails { BadFile } { ase_u16(b, at)? | (ase_u16(b, at + 2)? << 16) }
+priv fn ase_byte(b: [u8], at: u64) -> u32 fails { BadFile } { if at >= b.len() { fail BadFile { why: "it is cut off" } }; b[at].to_u32() }
+/// A place, which may lie outside to the left.
+priv fn ase_i16(b: [u8], at: u64) -> i64 fails { BadFile } { let v = ase_u16(b, at)?.to_i64(); if v >= 32768 { v - 65536 } else { v } }
+priv fn ase_text(b: [u8], at: u64) -> str fails { BadFile } {
+    let long = ase_u16(b, at)?
+    if at + 2 + long > b.len() { fail BadFile { why: "it is cut off" } }
+    let v: Vec<u8> = b[at + 2..at + 2 + long].to_vec()
+    v.to_str() ?? "?"
+}
+/// Colours multiplied by how solid they are, as sheets have them.
+@inline
+priv fn ase_dot(r: u32, g: u32, b: u32, a: u32) -> u32 { ((r * a + 127u32) / 255u32) | (((g * a + 127u32) / 255u32) << 8u32) | (((b * a + 127u32) / 255u32) << 16u32) | (a << 24u32) }
+/// One over the other, the upper one made less solid.
+@inline
+priv fn ase_over(under: u32, over: u32, solid: u32) -> u32 {
+    let (left, out): (u32, u32) = (255u32 - ((over >> 24u32) * solid + 127u32) / 255u32, 0)
+    for s in [0u32, 8u32, 16u32, 24u32] { let v = (((over >> s) & 255u32) * solid + ((under >> s) & 255u32) * left + 127u32) / 255u32; out |= (if v > 255u32 { 255u32 } else { v }) << s }
+    out
+}
+
+pub fn DrawnFile.aseprite(b: [u8]) -> DrawnFile fails { BadFile } {
+    if ase_u16(b, 4)? != 0xA5E0 { fail BadFile { why: "this is no file of Aseprite" } }
+    let (count, w, h, depth, clear) = (ase_u16(b, 6)?, ase_u16(b, 8)?, ase_u16(b, 10)?, ase_u16(b, 12)?, ase_byte(b, 28)?)
+    if w == 0 || h == 0 || depth != 8 && depth != 16 && depth != 32 || w * h * count > 268435456 { fail BadFile { why: "it has no size that can be" } }
+    let f = DrawnFile { w: w.to_u32(), h: h.to_u32() }
+    let (layers, cels, colours): (Vec<AseLayer>, Vec<AseCel>, Vec<u32>) = ([], [], Vec.filled(256, 0u32))
+    let at: u64 = 128
+    for n in 0..count {
+        let end = at + ase_u32(b, at)?
+        if ase_u16(b, at + 4)? != 0xF1FA || end > b.len() || end < at + 16 { fail BadFile { why: "picture $n is damaged" } }
+        f.times.push(std.f32.max(ase_u16(b, at + 8)?.to_f32() / 1000.0f32, 0.001f32))
+        let c = at + 16
+        while c + 6 <= end {
+            let size = ase_u32(b, c)?
+            if size < 6 || c + size > end { fail BadFile { why: "picture $n is damaged" } }
+            let d = c + 6
+            match ase_u16(b, c + 4)? {
+                0x2004 => layers.push(AseLayer { shown: ase_byte(b, d)? & 1u32 == 1u32, deep: ase_u16(b, d + 4)?.to_u32(), solid: if ase_u32(b, 14)? & 1 == 1 { ase_byte(b, d + 12)? } else { 255u32 } })
+                0x2005 => ase_cel(b, d, c + size, n, depth, clear, colours.view_of(), mut cels)?
+                0x2018 => {
+                    let t = d + 10
+                    for _ in 0..ase_u16(b, d)? {
+                        let way = ase_byte(b, t + 4)?
+                        let tag = DrawnTag { from: ase_u16(b, t)?, to: ase_u16(b, t + 2)?, name: ase_text(b, t + 17)?, back: way == 1u32 || way == 3u32, there_and_back: way >= 2u32 }
+                        t += 19 + ase_u16(b, t + 17)?
+                        if tag.from <= tag.to && tag.to < count { f.tags.push(move tag) }
+                    }
+                }
+                0x2019 => {
+                    let t = d + 20
+                    for i in ase_u32(b, d + 4)?..std.num.min(ase_u32(b, d + 8)? + 1, 256) {
+                        colours[i] = ase_dot(ase_byte(b, t + 2)?, ase_byte(b, t + 3)?, ase_byte(b, t + 4)?, ase_byte(b, t + 5)?)
+                        t += if ase_u16(b, t)? & 1 == 1 { 8 + ase_u16(b, t + 6)? } else { 6 }
+                    }
+                }
+                _ => {}
+            }
+            c += size
+        }
+        at = end
+    }
+    // What lies in a hidden group is hidden too.
+    let hidden: Option<u32> = .None
+    for i in 0..layers.len() {
+        if hidden is .Some(k) { if layers[i].deep > k { layers[i].shown = false; continue } else { hidden = .None } }
+        if !layers[i].shown { hidden = .Some(layers[i].deep) }
+    }
+    for n in 0..count { f.frames.push(Image.empty(f.w, f.h)) }
+    for l in 0..layers.len() {
+        if !layers[l].shown { continue }
+        for k in cels {
+            if k.layer != l { continue }
+            for y in 0u32..k.image.h { for x in 0u32..k.image.w {
+                let (px, py) = (k.x + x.to_i64(), k.y + y.to_i64())
+                if px < 0 || py < 0 || px >= w.to_i64() || py >= h.to_i64() { continue }
+                let to = f.frames[k.frame].at(px.to_u32(), py.to_u32())
+                f.frames[k.frame].set(px.to_u32(), py.to_u32(), ase_over(to, k.image.at(x, y), k.solid * layers[l].solid / 255u32))
+            } }
+        }
+    }
+    f
+}
+
+priv fn ase_cel(b: [u8], d: u64, end: u64, frame: u64, depth: u64, clear: u32, colours: [u32], mut cels: Vec<AseCel>) fails { BadFile } {
+    let (layer, x, y, solid, kind) = (ase_u16(b, d)?, ase_i16(b, d + 2)?, ase_i16(b, d + 4)?, ase_byte(b, d + 6)?, ase_u16(b, d + 7)?)
+    if kind == 1 {
+        // The same as in an earlier picture.
+        let from = ase_u16(b, d + 16)?
+        let same: Option<u64> = cels.find_index({ c => c.frame == from && c.layer == layer })
+        if same is .Some(i) { let again = Image { w: cels[i].image.w, h: cels[i].image.h, dots: cels[i].image.dots.clone() }; cels.push(AseCel { frame, layer, x, y, solid, image: again }) }
+        return
+    }
+    if kind > 2 { fail BadFile { why: "it has a layer of tiles, which is not read; turn it into a normal one" } }
+    let (w, h) = (ase_u16(b, d + 16)?, ase_u16(b, d + 18)?)
+    let need = w * h * depth / 8
+    if d + 20 > end || need > 268435456 { fail BadFile { why: "picture $frame is damaged" } }
+    let raw: Vec<u8> = []
+    if kind == 0 { raw = b[d + 20..end].to_vec() } else { raw = std.compress.deflate.inflate_zlib(b[d + 20..end], std.compress.deflate.Options { max_out: need, size_hint: need, max_blocks: 0xffffffff }) catch { _ => fail BadFile { why: "picture $frame is damaged" } } }
+    if raw.len() < need { fail BadFile { why: "picture $frame is damaged" } }
+    let image = Image.empty(w.to_u32(), h.to_u32())
+    for i in 0..w * h {
+        image.dots[i] = if depth == 32 { ase_dot(raw[i * 4].to_u32(), raw[i * 4 + 1].to_u32(), raw[i * 4 + 2].to_u32(), raw[i * 4 + 3].to_u32()) }
+            else if depth == 16 { let v = raw[i * 2].to_u32(); ase_dot(v, v, v, raw[i * 2 + 1].to_u32()) }
+            else if raw[i].to_u32() == clear { 0u32 } else { colours[raw[i].to_u64()] }
+    }
+    cels.push(AseCel { frame, layer, x, y, solid, image })
+}
+
+/// Loads a drawing. One that is missing or broken becomes a pink picture, and the reason is written out.
+pub fn Game.load_drawing(mut g: Game, name: str, soft: bool = false) -> Drawing needs { Machine } {
+    let read: Option<DrawnFile> = .None
+    if start_file(name) is .Some(b) { read = try { .Some(DrawnFile.aseprite(b.view_of())?) } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } } } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
+    let out = Drawing {}
+    if read is .Some(f) { if f.frames.len() > 0 {
+        // All of them on one sheet, about as wide as high.
+        let across: u32 = 1
+        while across * across * f.w < f.frames.len().to_u32() * f.h && (across + 1u32) * f.w <= 4096u32 { across += 1u32 }
+        let down = (f.frames.len().to_u32() + across - 1u32) / across
+        let all = Image.empty(across * f.w, down * f.h)
+        for i in 0..f.frames.len() {
+            let (left, top) = (i.to_u32() % across * f.w, i.to_u32() / across * f.h)
+            for y in 0u32..f.h { for x in 0u32..f.w { all.set(left + x, top + y, f.frames[i].at(x, y)) } }
+        }
+        let sheet = g.painter.add_image(all, soft)
+        for i in 0..f.frames.len() { out.cuts.push(sheet.cell(i, f.w, f.h)) }
+        out.times = f.times.clone()
+        for t in f.tags { out.tags.push(DrawnTag { name: t.name.clone(), from: t.from, to: t.to, back: t.back, there_and_back: t.there_and_back }) }
+        return out
+    } }
+    let pink = surface_pink()
+    out.cuts.push(g.painter.add_image(pink, false).whole())
+    out.times.push(1.0)
+    out
+}
+
+/// The tag of that name, or all pictures when there is none.
+pub fn Drawing.tag(d: Drawing, name: str) -> DrawnTag {
+    for t in d.tags { if t.name == name { return DrawnTag { name: t.name.clone(), from: t.from, to: t.to, back: t.back, there_and_back: t.there_and_back } } }
+    DrawnTag { name: "", from: 0, to: d.cuts.len() - 1 }
+}
+/// How long a tag takes until it begins anew.
+pub fn Drawing.long(d: Drawing, t: DrawnTag) -> f32 { let sum: f32 = 0.0; for k in 0..drawn_steps(t) { sum += d.times[drawn_step(t, k)] }; sum }
+priv fn drawn_steps(t: DrawnTag) -> u64 { let n = t.to - t.from + 1; if t.there_and_back && n > 2 { n * 2 - 2 } else { n } }
+priv fn drawn_step(t: DrawnTag, k: u64) -> u64 { let n = t.to - t.from + 1; let i = if k < n { k } else { n * 2 - 2 - k }; if t.back { t.to - i } else { t.from + i } }
+/// The picture of a tag after so many seconds, round and round. With `once` it stays at the last one.
+pub fn Drawing.at(d: Drawing, t: DrawnTag, seconds: f64, once: bool = false) -> Cut {
+    let long = d.long(t).to_f64()
+    let left = if once { std.num.min(seconds, long) } else { seconds - std.f64.floor(seconds / long) * long }
+    let steps = drawn_steps(t)
+    for k in 0..steps { let one = d.times[drawn_step(t, k)].to_f64(); if left < one { return d.cuts[drawn_step(t, k)] }; left -= one }
+    d.cuts[drawn_step(t, steps - 1)]
+}

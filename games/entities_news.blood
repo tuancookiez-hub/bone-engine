@@ -1,0 +1,34 @@
+/// Who got a part, lost it, or has another value in it than the last time somebody looked:
+///
+///     let news = games.PartsNews.new<Health>()
+///     news.look(w.healths)                                             // once for each picture, where it is needed
+///     for e in news.changed { redraw_bar(e) }
+///     for e in news.added { appear(e) }
+///     for e in news.removed { vanish(e) }
+///
+/// It keeps a copy and compares all of them, so nothing has to be told when something is changed, and only who looks pays for it.
+namespace games
+
+pub struct PartsNews<T: std.Copy + std.Eq> {
+    pub added: Vec<Entity>
+    pub removed: Vec<Entity>
+    pub changed: Vec<Entity>
+    priv before: Parts<T>
+}
+pub fn PartsNews.new<T: std.Copy + std.Eq>() -> PartsNews<T> { PartsNews { added: [], removed: [], changed: [], before: Parts.new<T>() } }
+
+pub fn PartsNews.look<T: std.Copy + std.Eq>(mut n: PartsNews<T>, now: Parts<T>) {
+    n.added.clear()
+    n.removed.clear()
+    n.changed.clear()
+    for e in n.before.owners { if !now.has(e) { n.removed.push(e) } }
+    for e in n.removed { let _ = n.before.take(e) }
+    for i in 0..now.items.len() {
+        let e = now.owners[i]
+        if n.before.find(e) is .Some(k) {
+            if n.before.items[k] == now.items[i] { continue }
+            n.changed.push(e)
+            n.before.items[k] = now.items[i]
+        } else { n.added.push(e); n.before.put(e, now.items[i]) }
+    }
+}

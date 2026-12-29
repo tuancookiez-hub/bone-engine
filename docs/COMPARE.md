@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **79 there, 34 partly, 92 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **80 there, 43 partly, 82 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -19,7 +19,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Camera that follows, zooms, turns, shakes | ✅ | ✅ | ✅ | · |  |  |
 |  | Tile maps: draw, mirror, only what is seen | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Large tile maps kept on the card in pieces | ❌ | · | ✅ | · |  | A17 |
-|  | Tiles that choose their own edges; Tiled, LDtk and Aseprite files | ❌ | · | · | · | Not on the rivals' own lists either | C5 |
+|  | Tiles that choose their own edges; Tiled, LDtk and Aseprite files | 🟡 | · | · | · | Edges, Tiled and Aseprite seen working; LDtk written, not tried | C5 |
 | ★ | Lights and shadows in 2D | ❌ | ✅ | · | · |  | C1 |
 |  | Glow and your own shaders in 2D | 🟡 | ✅ | ✅ | · | Own shaders yes, glow no | C2 |
 |  | Backgrounds at different speeds (parallax) | 🟡 | ✅ | · | · | By hand with several cameras, no ready part | C4 |
@@ -105,9 +105,9 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Looking and reaching (inverse kinematics) | ✅ | ✅ | · | · |  |  |
 |  | Things in a hand, footsteps on time | ✅ | ✅ | ✅ | · |  |  |
 |  | Animations wired up as a picture of boxes | ❌ | ✅ | · | ✅ | Bevy has the graph in code, no editor for it | G4 |
-|  | Movement taken from the animation (root motion) | ❌ | ✅ | · | ✅ |  | new |
-|  | One animation used on other figures (retargeting) | ❌ | ✅ | · | ✅ |  | new |
-|  | FBX, OBJ, Draco, WebP, KTX2, lamps in files, over four bones | ❌ | 🟡 | 🟡 | 🟡 | Each rival has some of these | G6 |
+|  | Movement taken from the animation (root motion) | 🟡 | ✅ | · | ✅ | Written, not tried | new |
+|  | One animation used on other figures (retargeting) | 🟡 | ✅ | · | ✅ | Written, not tried; both need bones with the same axes | new |
+|  | FBX, OBJ, Draco, WebP, KTX2, lamps in files, over four bones | 🟡 | 🟡 | 🟡 | 🟡 | OBJ works, the others are missing | G6 |
 |  | Save a scene as a glTF file | ❌ | ✅ | · | · |  | new |
 | ★ | Move any value over time, with sounds and events | 🟡 | ✅ | ✅ | · | In code and text files, no editor | D3 |
 
@@ -151,7 +151,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Groups with volume, echo, room, dull | ✅ | ✅ | · | ✅ |  |  |
 |  | Sounds made in code | ✅ | ✅ | ✅ | 🟡 |  |  |
 |  | Random pitch and choice | 🟡 | ✅ | · | · | Built, not heard | H1 |
-|  | More effects: chorus, equaliser, compressor | ❌ | ✅ | · | 🟡 |  | H2 |
+|  | More effects: chorus, equaliser, compressor | 🟡 | ✅ | · | 🟡 | All three written, nobody has listened | H2 |
 |  | Surround, microphone, Opus | ❌ | 🟡 | · | · | Godot: surround and microphone | H3 |
 |  | Above and below can be heard (HRTF) | ❌ | · | · | ✅ |  | new |
 |  | MIDI keyboards; the system's voice reads text | ❌ | ✅ | · | · |  | new |
@@ -163,12 +163,12 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Font files, borders, shadows, wrapping | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Arabic, Hindi, emoji, spare fonts | ✅ | ✅ | 🟡 | · |  |  |
 |  | Several colours and sizes in one text | ✅ | ✅ | ✅ | · |  |  |
-|  | Pictures in a line, underline, strike through | ❌ | 🟡 | ✅ | · |  | new |
-|  | Moving letters | ❌ | ✅ | · | · |  | E5 |
+|  | Pictures in a line, underline, strike through | 🟡 | 🟡 | ✅ | · | Both lines work, pictures in a line are missing | new |
+|  | Moving letters | ✅ | ✅ | · | · |  | E5 |
 |  | Variable fonts, WOFF; Khmer, Burmese, Tibetan | ❌ | ✅ | 🟡 | · |  | E6 |
 |  | Letters sharp at any size (distance fields) | ❌ | ✅ | · | · |  | new |
 |  | Game in several languages with plurals | ✅ | ✅ | · | · |  |  |
-|  | Translation files other tools know (CSV, gettext); menus mirrored for Arabic | ❌ | ✅ | · | · |  | new |
+|  | Translation files other tools know (CSV, gettext); menus mirrored for Arabic | 🟡 | ✅ | · | · | CSV works, gettext not tried; menus are not mirrored | new |
 
 ## Menus
 
@@ -213,10 +213,10 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | News between systems | ✅ | ✅ | ✅ | · |  |  |
 |  | Equal steps, timers, soft curves | ✅ | ✅ | ✅ | · |  |  |
 |  | Slow motion and pause for everything at once | ✅ | ✅ | ✅ | · |  | new |
-|  | Notice when a part was changed, added or removed | ❌ | · | ✅ | · |  | new |
+|  | Notice when a part was changed, added or removed | 🟡 | · | ✅ | · | Written, not tried | new |
 |  | Try all systems step by step | ❌ | · | ✅ | · |  | new |
 |  | Saved progress that survives a crash | ✅ | 🟡 | · | · | Godot reads and writes files, nothing crash-proof listed |  |
-|  | Locked or packed save files | ❌ | ✅ | · | · |  | new |
+|  | Locked or packed save files | 🟡 | ✅ | · | · | Written, not tried | new |
 |  | Random numbers, noise, shapes to sample | ✅ | · | ✅ | · |  | new |
 |  | Record a run, go back, play it again | ❌ | · | · | · | Rakt, another Blood engine, has it | new |
 |  | Steer a running game from the command line | 🟡 | · | ✅ | · | Scripted clicks work. Pulse, another Blood engine, goes further | new |

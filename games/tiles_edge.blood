@@ -1,0 +1,51 @@
+/// Tiles that choose their own edges: say only where there is ground, and the right borders and corners come by themselves.
+///
+///     let ground = games.Tiles.new(200, 100, 32.0, 32.0)              // 1 where there is grass, 0 where not
+///     let shown = games.Tiles.new(200, 100, 32.0, 32.0)
+///     shown.edges(ground, 1u32, 1u32)                                  // 16 tiles from the first of the cuts on
+///     ground.set(4, 7, 1u32)
+///     shown.edges_near(ground, 1u32, 1u32, 4, 7)                       // only around the one that changed
+///
+/// With 16 tiles, the number of a tile is the sum of the sides where the same ground goes on: 1 above, 2 right, 4 below, 8 left. So tile 0 stands alone and 15 lies in the middle.
+/// With `corners: true` there are 47, which also know inner corners. The sums are then 1 above, 2 above right, 4 right, 8 below right, 16 below, 32 below left, 64 left, 128 above left,
+/// where a corner only counts when both sides beside it do; the 47 sums that are possible stand on the sheet from the smallest to the largest.
+namespace games
+
+@derive(Copy)
+pub struct EdgeRule {
+    pub corners: bool = false
+    /// What lies outside of the map counts as the same ground.
+    pub outside: bool = true
+}
+
+/// Which of the 16 or 47 pictures fits there, from 0 on.
+pub fn Tiles.edge(ground: Tiles, kind: u32, col: u64, row: u64, rule: EdgeRule = EdgeRule {}) -> u32 {
+    let near: [bool; 8] = [false; 8]
+    let ways: [(i64, i64); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+    for i in 0u64..8 {
+        let (c, r) = (col.to_i64() + ways[i].0, row.to_i64() + ways[i].1)
+        near[i] = if c < 0 || r < 0 || c >= ground.cols.to_i64() || r >= ground.rows.to_i64() { rule.outside } else { ground.get(c.to_u64(), r.to_u64()) == kind }
+    }
+    if !rule.corners { return (if near[0] { 1u32 } else { 0u32 }) + (if near[2] { 2u32 } else { 0u32 }) + (if near[4] { 4u32 } else { 0u32 }) + (if near[6] { 8u32 } else { 0u32 }) }
+    let sum: u32 = 0
+    for i in 0u64..8 { if near[i] && (i % 2 == 0 || near[i - 1] && near[(i + 1) % 8]) { sum += 1u32 << i.to_u32() } }
+    let n: u32 = 0
+    for s in 0u32..sum { if edge_can(s) { n += 1u32 } }
+    n
+}
+/// Whether each corner in the sum has both of its sides.
+priv fn edge_can(sum: u32) -> bool {
+    for i in [1u32, 3u32, 5u32, 7u32] { if (sum >> i) & 1u32 == 1u32 && ((sum >> (i - 1u32)) & 1u32 == 0u32 || (sum >> ((i + 1u32) % 8u32)) & 1u32 == 0u32) { return false } }
+    true
+}
+
+/// Puts the right tile wherever `ground` has this kind, and leaves everything else as it is. `first`: the number of the first of the 16 or 47 tiles.
+pub fn Tiles.edges(mut t: Tiles, ground: Tiles, kind: u32, first: u32, rule: EdgeRule = EdgeRule {}) {
+    for row in 0..ground.rows { for col in 0..ground.cols { if ground.get(col, row) == kind { t.set(col, row, first + ground.edge(kind, col, row, rule)) } } }
+}
+/// The same for one place and the eight around it, after `ground` was changed there. What is no longer this ground becomes empty.
+pub fn Tiles.edges_near(mut t: Tiles, ground: Tiles, kind: u32, first: u32, col: u64, row: u64, rule: EdgeRule = EdgeRule {}) {
+    for r in (if row > 0 { row - 1 } else { 0u64 })..row + 2 { for c in (if col > 0 { col - 1 } else { 0u64 })..col + 2 {
+        if ground.get(c, r) == kind { t.set(c, r, first + ground.edge(kind, c, r, rule)) } else if c == col && r == row { t.set(c, r, 0u32) }
+    } }
+}

@@ -1,0 +1,80 @@
+/// Further effects of a group of sounds (`games/sound_bus.blood`): three tone controls, a chorus, and one that keeps loud things from sticking out.
+///
+///     g.bus(games.MUSIC, low: 1.4, high: 0.7)                          // more bass, less hiss: 1 is as it was
+///     g.bus(games.EFFECTS, squeeze: 0.6)                               // explosions no longer drown the steps
+///     g.bus(2, chorus: 0.5)                                            // one voice sounds like several
+namespace games
+
+/// Half a tenth of a second.
+const SHAPE_LONG: u64 = 2400
+
+priv struct SoundShape {
+    low: f32 = 1.0
+    middle: f32 = 1.0
+    high: f32 = 1.0
+    chorus: f32 = 0.0
+    squeeze: f32 = 0.0
+    /// The low and the not high part of each side.
+    a: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    past: Vec<f32> = []
+    at: u64 = 0
+    swing: f32 = 0.0
+    loud: f32 = 0.0
+}
+priv fn sound_shape_works(s: SoundShape, b: Bus) -> bool {
+    b.low != 1.0f32 || b.middle != 1.0f32 || b.high != 1.0f32 || b.chorus > 0.0f32 || b.squeeze > 0.0f32 || (s.low - 1.0f32).abs() > 0.001f32 || (s.middle - 1.0f32).abs() > 0.001f32 || (s.high - 1.0f32).abs() > 0.001f32 || s.chorus > 0.001f32 || s.squeeze > 0.001f32
+}
+
+@overflow(wrap)
+priv fn sound_shape_run(mut s: SoundShape, b: Bus, count: u64, mut left: Vec<f32>, mut right: Vec<f32>) {
+    let k: f32 = 0.2
+    s.low += (b.low - s.low) * k
+    s.middle += (b.middle - s.middle) * k
+    s.high += (b.high - s.high) * k
+    s.squeeze += (b.squeeze - s.squeeze) * k
+    let chorus = s.chorus
+    s.chorus += (b.chorus - s.chorus) * k
+    // Below 250 waves a second is low, above 4000 is high.
+    let (slow, quick): (f32, f32) = (0.0322, 0.4076)
+    for i in 0..count {
+        s.a[0] += (left[i] - s.a[0]) * slow
+        s.a[1] += (left[i] - s.a[1]) * quick
+        s.a[2] += (right[i] - s.a[2]) * slow
+        s.a[3] += (right[i] - s.a[3]) * quick
+        left[i] = s.a[0] * s.low + (s.a[1] - s.a[0]) * s.middle + (left[i] - s.a[1]) * s.high
+        right[i] = s.a[2] * s.low + (s.a[3] - s.a[2]) * s.middle + (right[i] - s.a[3]) * s.high
+    }
+    if s.a[0].abs() + s.a[1].abs() + s.a[2].abs() + s.a[3].abs() < 0.0001f32 { s.a = [0.0, 0.0, 0.0, 0.0] }
+    if chorus > 0.001f32 || s.chorus > 0.001f32 {
+        if s.past.len() == 0 { s.past = Vec.filled<f32>(SHAPE_LONG * 2, 0.0f32) }
+        for i in 0..count {
+            s.past[s.at] = left[i]
+            s.past[SHAPE_LONG + s.at] = right[i]
+            // A second voice, a fiftieth of a second later and never quite in time, on each side at another moment.
+            s.swing += 0.8f32 / 48000.0f32
+            if s.swing >= 1.0f32 { s.swing -= 1.0f32 }
+            let wave = if s.swing < 0.5f32 { s.swing * 4.0f32 - 1.0f32 } else { 3.0f32 - s.swing * 4.0f32 }
+            left[i] += sound_shape_past(s, 0, 960.0f32 + wave * 190.0f32) * s.chorus * 0.7f32
+            right[i] += sound_shape_past(s, SHAPE_LONG, 960.0f32 - wave * 190.0f32) * s.chorus * 0.7f32
+            s.at = (s.at + 1) % SHAPE_LONG
+        }
+    }
+    if s.squeeze > 0.001f32 {
+        // Above this it grows only a quarter as much. What is lost is given back to all.
+        let edge = 1.0f32 - s.squeeze * 0.85f32
+        let more = 1.0f32 + s.squeeze * 0.8f32
+        for i in 0..count {
+            let now = if left[i].abs() > right[i].abs() { left[i].abs() } else { right[i].abs() }
+            s.loud += (now - s.loud) * (if now > s.loud { 0.008f32 } else { 0.00014f32 })
+            let by = if s.loud > edge { (edge + (s.loud - edge) * 0.25f32) / s.loud * more } else { more }
+            left[i] *= by
+            right[i] *= by
+        }
+    }
+}
+@inline
+priv fn sound_shape_past(s: SoundShape, base: u64, back: f32) -> f32 {
+    let whole = back.to_u64()
+    let part = back - whole.to_f32()
+    s.past[base + (s.at + SHAPE_LONG - whole) % SHAPE_LONG] * (1.0f32 - part) + s.past[base + (s.at + SHAPE_LONG - whole - 1) % SHAPE_LONG] * part
+}

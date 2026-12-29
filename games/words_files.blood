@@ -1,0 +1,103 @@
+/// Translations in the two forms that other tools know.
+///
+///     w.add_table(text)              // CSV: `keys,en,de` in the first line, then one line for each name. What Excel, Google Sheets and Godot write
+///     w.add_po("de", text)           // gettext, as Poedit, Weblate and Crowdin write it. The name of a text is its `msgid`
+///
+/// From the game's own files: `g.words_table("words/all.csv")`, and `w.add_po("de", ...)` with `g.file`. Plurals of gettext become `name.one`, `name.few` and so on, for `w.count(name, n)`.
+namespace games
+
+/// The fields of a table, line by line. Fields in quotes may hold commas, lines and doubled quotes.
+pub fn read_table(text: str) -> Vec<Vec<str>> {
+    let (all, line, field, quoted, fresh): (Vec<Vec<str>>, Vec<str>, Vec<u8>, bool, bool) = ([], [], [], false, true)
+    let b = std.bytes.of_str(text)
+    let i: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    while i < b.len() {
+        let c = b[i]
+        i += 1
+        if quoted {
+            if c != 34u8 { field.push(c) } else if i < b.len() && b[i] == 34u8 { field.push(34u8); i += 1 } else { quoted = false }
+        } else if c == 34u8 && field.len() == 0 { quoted = true; fresh = false } else if c == 44u8 { line.push(field.to_str() ?? ""); field.clear(); fresh = false } else if c == 10u8 {
+            if !fresh || field.len() > 0 { line.push(field.to_str() ?? ""); all.push(std.mem.take(mut line)) }
+            field.clear()
+            fresh = true
+        } else if c != 13u8 { field.push(c); fresh = false }
+    }
+    if !fresh || field.len() > 0 { line.push(field.to_str() ?? ""); all.push(line) }
+    all
+}
+
+/// Adds all languages of a table. Empty fields count as not translated. Gives back how many languages there were.
+pub fn Words.add_table(mut w: Words, text: str) -> u64 {
+    let rows = read_table(text)
+    if rows.len() == 0 { return 0 }
+    let count: u64 = 0
+    for c in 1..rows[0].len() {
+        let name = rows[0][c].trim().lower().replace("_", "-")
+        // Columns for notes begin with a low line, as in Godot.
+        if name == "" || rows[0][c].starts_with("_") { continue }
+        let book = WordBook { name, names: [], words: Map.new() }
+        for r in 1..rows.len() { if c < rows[r].len() && rows[r][c] != "" && rows[r][0] != "" { words_put(mut book, rows[r][0], rows[r][c].replace("\\n", "\n")) } }
+        words_book(mut w, move book)
+        count += 1
+    }
+    count
+}
+priv fn words_put(mut b: WordBook, name: str, text: str) { if words_get(b, name) is .None { b.names.push(name.clone()) }; let _ = b.words.put(name.clone(), text.clone()) }
+priv fn words_book(mut w: Words, move b: WordBook) { w.books.push(b); if w.books.len() == 1 { w.now = w.books[0].name.clone() } }
+
+/// In which order gettext counts the plurals of a language.
+priv fn words_forms(l: str) -> Vec<str> {
+    match l {
+        "ja" | "zh" | "ko" | "vi" | "th" | "id" | "ms" | "lo" | "my" => ["other"]
+        "ru" | "uk" | "be" | "pl" => ["one", "few", "many"]
+        "sr" | "hr" | "bs" | "cs" | "sk" | "lt" | "ro" => ["one", "few", "other"]
+        "lv" => ["one", "other", "zero"]
+        "sl" => ["one", "two", "few", "other"]
+        "he" => ["one", "two", "other"]
+        "ar" => ["zero", "one", "two", "few", "many", "other"]
+        _ => ["one", "other"]
+    }
+}
+
+/// Adds a language from a `.po` file. Texts marked as uncertain (`fuzzy`) are left out, as gettext does.
+pub fn Words.add_po(mut w: Words, name: str, text: str) {
+    let book = WordBook { name: name.lower().replace("_", "-"), names: [], words: Map.new() }
+    let forms = words_forms(words_short(book.name))
+    // 0 nothing, 1 the name, 2 its plural, 3 and more the translations.
+    let (id, says, part, fuzzy): (str, Vec<str>, u64, bool) = ("", [], 0, false)
+    let many = false
+    for raw in "$text\nmsgid \"\"".lines() {
+        let l = raw.trim()
+        if l.starts_with("#") { if l.starts_with("#,") && l.contains("fuzzy") { if part >= 3 { words_po_end(mut book, id, says, many, fuzzy, forms); id = ""; says = []; part = 0 }; fuzzy = true }; continue }
+        if l.starts_with("msgid_plural") { many = true; part = 2 } else if l.starts_with("msgid") || l.starts_with("msgctxt") {
+            if part >= 3 { words_po_end(mut book, id, says, many, fuzzy, forms); fuzzy = false }
+            if part >= 3 || l.starts_with("msgid") { id = ""; says = []; many = false }
+            part = if l.starts_with("msgid") { 1 } else { 0 }
+        } else if l.starts_with("msgstr") { says.push(""); part = 2 + says.len() }
+        let (from, to) = (words_at(l, "\""), l.len())
+        let .Some(at) = from else { continue }
+        if to < at + 2 { continue }
+        let inner: str = l[at + 1..to - 1].clone()
+        let piece = inner.replace("\\n", "\n").replace("\\t", "\t").replace("\\\"", "\"").replace("\\\\", "\\")
+        if part == 1 { id.push(piece) } else if part >= 3 { says[part - 3].push(piece) }
+    }
+    words_book(mut w, move book)
+}
+priv fn words_po_end(mut b: WordBook, id: str, says: Vec<str>, many: bool, fuzzy: bool, forms: Vec<str>) {
+    // The one without a name tells about the file.
+    if id == "" || fuzzy { return }
+    for i in 0..says.len() {
+        if says[i] == "" { continue }
+        if many { if i < forms.len() { words_put(mut b, "$id.${forms[i]}", says[i]) } } else if i == 0 { words_put(mut b, id, says[i]) }
+    }
+}
+
+/// All languages of a table among the game's files.
+pub fn Game.words_table(g: Game, name: str) -> Words needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
+    let w = Words {}
+    let text: Option<str> = .None
+    if g.file(name) is .Some(b) { text = try b.to_str() }
+    if text is .Some(t) { let _ = w.add_table(t) } else { std.sys.Stdio.eprintln("$name: not found, or no text in UTF-8") }
+    w.choose(os_language())
+    w
+}

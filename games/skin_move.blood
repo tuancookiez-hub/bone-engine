@@ -65,6 +65,8 @@ pub struct Mover {
     priv reach_count: u64 = 0
     priv melts: [MoverMelt; 6] = [MoverMelt {}; 6]
     priv melt_count: u64 = 0
+    /// The bone that stays above its place: `games/skin_travel.blood`.
+    priv root: u32 = 0xffffffff
 }
 
 pub fn Mover.new() -> Mover { Mover {} }

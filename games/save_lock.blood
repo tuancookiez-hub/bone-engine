@@ -1,0 +1,57 @@
+/// Save files that are smaller, or that nobody can read or change without the key.
+///
+///     s.write_locked(path, "a long text that only this game has")?
+///     let s = games.Save.read_locked(path, "a long text that only this game has") catch { ... }
+///     s.write_small(path)?                                             // only packed; `read_locked(path, "")` reads it
+///
+/// The key lies in the game, so somebody who takes the game apart can find it. It keeps players from changing their coins with a text editor, and no more than that. Never keep passwords here.
+/// `read_locked` also reads files of `write`, so a game can change over later. A wrong key counts as `Broken`.
+namespace games
+
+const LOCK_HEAD: u64 = 28
+
+pub fn Save.pack_locked(s: Save, key: str) -> Vec<u8> {
+    let plain = s.pack()
+    let small = std.compress.deflate.deflate_zlib(plain.view_of())
+    let b: Vec<u8> = []
+    b.push_str("BONELOCK")
+    b.push_u32_le(if key == "" { 0u32 } else { 1u32 })
+    b.push_u32_le(plain.len().to_u32())
+    if key == "" { for _ in 0..12 { b.push(0u8) }; for x in small { b.push(x) }; return b }
+    let secret = std.crypto.hkdf_sha256_extract(std.bytes.of_str("Bone Engine save"), std.bytes.of_str(key))
+    // The number that may never come twice with other contents is made of the contents.
+    let once = std.crypto.hkdf_sha256_extract(secret[0..32], small.view_of())
+    for i in 0u64..12 { b.push(once[i]) }
+    let out = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_seal(secret[0..32], once[0..12], b.view_of()[0..16], small.view_of(), mut out) catch { _ => return [] }
+    for x in out.view_of() { b.push(x) }
+    b
+}
+pub fn Save.unpack_locked(b: [u8], key: str) -> Save fails { SaveFault } {
+    if b.len() < LOCK_HEAD { fail .Broken }
+    let start = std.bytes.of_str("BONELOCK")
+    for i in 0u64..8 { if b[i] != start[i] { return Save.unpack(b)? } }
+    let (kind, size) = (save_u32(b, 8), save_u32(b, 12).to_u64())
+    if kind > 1u32 { fail .Newer }
+    if size > SAVE_MOST { fail .Broken }
+    let small = std.bytes.Bytes.new()
+    if kind == 1u32 {
+        let secret = std.crypto.hkdf_sha256_extract(std.bytes.of_str("Bone Engine save"), std.bytes.of_str(key))
+        std.crypto.aes_gcm_open(secret[0..32], b[16..28], b[0..16], b[28..b.len()], mut small) catch { _ => fail SaveFault.Broken }
+    } else { for x in b[28..b.len()] { small.push_byte(x) } }
+    let plain = std.compress.deflate.inflate_zlib(small.view_of(), std.compress.deflate.Options { max_out: size, size_hint: size, max_blocks: 0xffffffff }) catch { _ => fail SaveFault.Broken }
+    Save.unpack(plain.view_of())?
+}
+
+pub fn Save.write_locked(s: Save, path: str, key: str) needs { std.sys.Fs } fails { SaveFault } {
+    let b = s.pack_locked(key)
+    if b.len() == 0 || b.len() > SAVE_MOST || s.pack().len() > SAVE_MOST { fail .Refused }
+    std.sys.Fs.write_durable(path, b.view_of(), .Stable) catch { _ => fail SaveFault.Refused }
+}
+pub fn Save.write_small(s: Save, path: str) needs { std.sys.Fs } fails { SaveFault } { s.write_locked(path, "")? }
+pub fn Save.read_locked(path: str, key: str) -> Save needs { std.sys.Fs } fails { SaveFault } {
+    let there = std.sys.Fs.exists(path) catch { _ => fail SaveFault.Refused }
+    if !there { fail .Missing }
+    let b = std.sys.Fs.read_regular_bounded(path, SAVE_MOST) catch { _ => fail SaveFault.Refused }
+    Save.unpack_locked(b.view_of(), key)?
+}

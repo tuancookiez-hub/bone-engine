@@ -20,6 +20,14 @@ pub struct Bus {
     /// The sound of a room, from 0 to 1, and how large it is.
     pub room: f32 = 0.0
     pub room_size: f32 = 0.5
+    /// How loud the low, middle and high tones are, 1 as they were: `games/sound_shape.blood`.
+    pub low: f32 = 1.0
+    pub middle: f32 = 1.0
+    pub high: f32 = 1.0
+    /// One voice as if it were several, from 0 to 1.
+    pub chorus: f32 = 0.0
+    /// Loud things stick out less and quiet ones are heard better, from 0 to 1.
+    pub squeeze: f32 = 0.0
 }
 
 /// Two seconds for the echo at most.
@@ -38,6 +46,7 @@ priv struct SoundBus {
     left: Vec<f32> = []
     right: Vec<f32> = []
     dull: SoundDull = SoundDull {}
+    shape: SoundShape = SoundShape {}
     dulled: f32 = 0.0
     /// The past, for the echo, and how loud it is now.
     past_left: Vec<f32> = []
@@ -54,12 +63,13 @@ priv struct SoundBus {
     rest: u64 = 0
 }
 
-priv fn bus_works(b: SoundBus) -> bool { b.look.dull > 0.001f32 || b.look.echo > 0.001f32 || b.look.room > 0.001f32 || b.dulled > 0.001f32 || b.echo > 0.001f32 || b.room > 0.001f32 }
+priv fn bus_works(b: SoundBus) -> bool { b.look.dull > 0.001f32 || b.look.echo > 0.001f32 || b.look.room > 0.001f32 || b.dulled > 0.001f32 || b.echo > 0.001f32 || b.room > 0.001f32 || sound_shape_works(b.shape, b.look) }
 
 priv fn bus_sane(b: Bus) -> Bus {
     Bus {
         volume: sound_sane(b.volume, 0.0, 8.0, 0.0), dull: sound_sane(b.dull, 0.0, 1.0, 0.0), echo: sound_sane(b.echo, 0.0, 1.0, 0.0), echo_time: sound_sane(b.echo_time, 0.01, 1.9, 0.35)
         echo_again: sound_sane(b.echo_again, 0.0, 0.95, 0.0), room: sound_sane(b.room, 0.0, 1.0, 0.0), room_size: sound_sane(b.room_size, 0.0, 1.0, 0.5)
+        low: sound_sane(b.low, 0.0, 4.0, 1.0), middle: sound_sane(b.middle, 0.0, 4.0, 1.0), high: sound_sane(b.high, 0.0, 4.0, 1.0), chorus: sound_sane(b.chorus, 0.0, 1.0, 0.0), squeeze: sound_sane(b.squeeze, 0.0, 1.0, 0.0)
     }
 }
 
@@ -90,6 +100,7 @@ priv fn bus_run(mut b: SoundBus, count: u64, heard: bool, mut left: Vec<f32>, mu
     if b.dulled < 0.001f32 { b.dulled = 0.0 }
     if b.rest == 0 { b.echo = b.look.echo; b.room = b.look.room; return }
     if b.dulled > 0.0f32 { sound_dull(mut b.dull, sound_dull_step(b.dulled), mut b.left.items.slice_mut(0, count), mut b.right.items.slice_mut(0, count)) }
+    if sound_shape_works(b.shape, b.look) { let look = b.look; sound_shape_run(mut b.shape, look, count, mut b.left, mut b.right) }
     let (echo, room) = (b.echo, b.room)
     b.echo += (b.look.echo - b.echo) * 0.2f32
     b.room += (b.look.room - b.room) * 0.2f32

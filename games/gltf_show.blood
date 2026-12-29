@@ -84,6 +84,14 @@ priv fn figure_read(name: str) -> ModelFile needs { Os, std.sys.Fs, std.sys.Env,
             let at: u64 = 0
             for b in std.bytes.of_str(name) { at += 1; if b == 47u8 || b == 92u8 { folder = at } }
             let beside: Vec<ModelBeside> = []
+            if name.lower().ends_with(".obj") {
+                for want in ModelFile.obj_wants(file.view_of()) {
+                    let .Some(bytes) = start_file("${name[0..folder]}$want") else { continue }
+                    for p in ModelFile.mtl_wants(bytes.to_str() ?? "") { if start_file("${name[0..folder]}$p") is .Some(more) { beside.push(ModelBeside { name: p.clone(), bytes: more }) } }
+                    beside.push(ModelBeside { name: want.clone(), bytes })
+                }
+                return ModelFile.obj(file.view_of(), beside)?
+            }
             for want in ModelFile.wants(file.view_of())? { if start_file("${name[0..folder]}$want") is .Some(bytes) { beside.push(ModelBeside { name: want.clone(), bytes }) } }
             .Some(ModelFile.read(file.view_of(), beside)?)
         } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
