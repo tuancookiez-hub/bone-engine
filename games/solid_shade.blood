@@ -135,8 +135,8 @@ priv fn shade_cells(mut h: SolidShade, eye: Eye, kx: f32, ky: f32, dots: u32, to
             let off = if far < from { from - far } else if far > until { far - until } else { 0.0f32 }
             if off >= l.reach { continue }
             let wide = std.f32.sqrt(l.reach * l.reach - off * off)
-            let (x0, x1) = shade_span(x, wide, from, until, kx, 16.0)
-            let (y0, y1) = shade_span(-y, wide, from, until, ky, 9.0)
+            let (x0, x1) = shade_span(x, wide, from, until, kx, 16.0, eye.aside)
+            let (y0, y1) = shade_span(-y, wide, from, until, ky, 9.0, eye.below)
             for cy in y0..y1 { for cx in x0..x1 {
                 if h.hits.len() == LAMP_NEAR { break }
                 let cell = (z * 9 + cy) * 16 + cx
@@ -164,11 +164,11 @@ priv fn shade_slice(far: f32, k: f32, plus: f32) -> u64 {
     if n >= 23.0f32 { 23 } else if n > 0.0f32 { n.to_u64() } else { 0 }
 }
 /// From which to which of `count` columns (or rows) something reaches that is `wide` to each side of `x`, somewhere between two distances.
-priv fn shade_span(x: f32, wide: f32, from: f32, until: f32, side: f32, count: f32) -> (u64, u64) {
+priv fn shade_span(x: f32, wide: f32, from: f32, until: f32, side: f32, count: f32, aslant: f32) -> (u64, u64) {
     let (a, b) = (x - wide, x + wide)
     let left = a / (if a < 0.0f32 { from } else { until }) / side
     let right = b / (if b > 0.0f32 { from } else { until }) / side
-    let (p, q) = ((left * 0.5f32 + 0.5f32) * count, (right * 0.5f32 + 0.5f32) * count)
+    let (p, q) = (((left + aslant) * 0.5f32 + 0.5f32) * count, ((right + aslant) * 0.5f32 + 0.5f32) * count)
     if q <= 0.0f32 || p >= count { return (0, 0) }
     (if p > 0.0f32 { p.to_u64() } else { 0 }, if q >= count { count.to_u64() } else { q.to_u64() + 1 })
 }

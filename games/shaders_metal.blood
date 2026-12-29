@@ -2315,7 +2315,7 @@ fragment shader_out shader(constant How& _192 [[buffer(30)]], constant Scene& sc
         float f = fast::max(r2 - vv, 0.0) / r2;
         sum += ((((f * f) * f) * fast::max((dot(o, n) - (0.00200000009499490261077880859375 * fast::max(far, 0.0))) - (0.00999999977648258209228515625 * _192.reach), 0.0)) / (vv + (0.00999999977648258209228515625 * r2)));
     }
-    out.open = float2(fast::clamp(1.0 - ((((sum * 5.0) * _192.reach) * _192.power) / 14.0), 0.0, 1.0), p.z);
+    out.open = float2(0.25 + (0.75 * exp(((((-sum) * 6.666699886322021484375) * _192.reach) * _192.power) / 14.0)), p.z);
     return out;
 }
 "#
@@ -3010,7 +3010,8 @@ float3 hash3(thread float3& p)
 fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(4)]], texture2d<float> sheet [[texture(0)]], sampler sheetSmplr [[sampler(0)]])
 {
     shader_out out = {};
-    float3 d = fast::normalize(((scene.right.xyz * ((in.at.x * 2.0) - 1.0)) - (scene.up.xyz * ((in.at.y * 2.0) - 1.0))) - scene.back.xyz);
+    float2 mid = (scene.see * float4(-scene.back.xyz, 0.0)).xy;
+    float3 d = fast::normalize(((scene.right.xyz * (((in.at.x * 2.0) - 1.0) - mid.x)) - (scene.up.xyz * (((in.at.y * 2.0) - 1.0) - mid.y))) - scene.back.xyz);
     if (scene.day_tint.w > 0.0)
     {
         float3 param = d;
@@ -3020,22 +3021,22 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[bu
     float3 param_1 = d;
     float3 c = sky_light(param_1, scene);
     float clear = 1.0;
-    bool _903 = scene.cloud.x > 0.0;
-    bool _909;
-    if (_903)
+    bool _923 = scene.cloud.x > 0.0;
+    bool _929;
+    if (_923)
     {
-        _909 = d.y > 0.0;
+        _929 = d.y > 0.0;
     }
     else
     {
-        _909 = _903;
+        _929 = _923;
     }
-    if (_909)
+    if (_929)
     {
         float2 p = ((d.xz / float2(d.y + 0.119999997317790985107421875)) * 1.7000000476837158203125) + scene.cloud.zw;
         float2 param_2 = p;
-        float _927 = cloud_at(param_2);
-        clear = 1.0 - (smoothstep(0.0, 0.2199999988079071044921875, (_927 - ((1.0 - scene.cloud.x) * 0.62000000476837158203125)) - 0.119999997317790985107421875) * smoothstep(0.0199999995529651641845703125, 0.2199999988079071044921875, d.y));
+        float _947 = cloud_at(param_2);
+        clear = 1.0 - (smoothstep(0.0, 0.2199999988079071044921875, (_947 - ((1.0 - scene.cloud.x) * 0.62000000476837158203125)) - 0.119999997317790985107421875) * smoothstep(0.0199999995529651641845703125, 0.2199999988079071044921875, d.y));
     }
     if (d.y > (-0.00999999977648258209228515625))
     {
@@ -3047,17 +3048,17 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[bu
         }
         float3 m = scene.night.xyz;
         float r = length(cross(d, m));
-        bool _994 = dot(d, m) > 0.0;
-        bool _1000;
-        if (_994)
+        bool _1014 = dot(d, m) > 0.0;
+        bool _1020;
+        if (_1014)
         {
-            _1000 = scene.night.w > 0.0;
+            _1020 = scene.night.w > 0.0;
         }
         else
         {
-            _1000 = _994;
+            _1020 = _1014;
         }
-        if (_1000 && (r < 0.0240000002086162567138671875))
+        if (_1020 && (r < 0.0240000002086162567138671875))
         {
             float3 side = fast::normalize(cross(m, float3(0.0, 1.0, 0.00999999977648258209228515625)));
             float3 top = cross(side, m);
@@ -3069,24 +3070,24 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[bu
         }
         else
         {
-            bool _1067 = scene.cloud.y > 0.0;
-            bool _1073;
-            if (_1067)
+            bool _1087 = scene.cloud.y > 0.0;
+            bool _1093;
+            if (_1087)
             {
-                _1073 = scene.night.w > 0.0;
+                _1093 = scene.night.w > 0.0;
             }
             else
             {
-                _1073 = _1067;
+                _1093 = _1087;
             }
-            if (_1073)
+            if (_1093)
             {
                 float grid = 90.0;
                 float3 p_1 = d * grid;
                 float3 cell = floor(p_1);
                 float3 param_5 = cell;
-                float3 _1088 = hash3(param_5);
-                float3 h = _1088;
+                float3 _1108 = hash3(param_5);
+                float3 h = _1108;
                 float3 there = fast::normalize((cell + float3(0.25)) + (h * 0.5));
                 float size = (2.599999904632568359375 * length(scene.up.xyz)) / scene.up.w;
                 float near = length(d - there);

@@ -25,12 +25,15 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     let (w, h) = (p.solids.w.to_f32(), p.solids.h.to_f32())
     let (right, up, behind) = s.eye.ways()
     let ky = std.f32.tan(s.eye.wide / 2.0f32)
-    let kx = ky * w / h
+    let shape = screen_shape(p)
+    let kx = ky * shape
+    // One that looks out aslant sees more to one side. For what is looked for, both count as that wide.
+    let (all_x, all_y) = (kx * (1.0f32 + s.eye.aside.abs()), ky * (1.0f32 + s.eye.below.abs()))
     let now = sky_now(s)
-    let camera = solid_cone(s.eye.place, right.times(kx), up.times(ky), behind.times(-1.0), 0.0)
+    let camera = solid_cone(s.eye.place, right.times(all_x), up.times(all_y), behind.times(-1.0), 0.0)
     p.solids.seen.views.clear()
     p.solids.seen.views.push(camera)
-    shade_suns(mut p.solids.light_plan, mut p.solids.seen.views, s, now.way, kx, ky)
+    shade_suns(mut p.solids.light_plan, mut p.solids.seen.views, s, now.way, all_x, all_y)
     shade_lamps(mut p.solids.light_plan, mut p.solids.seen.views, s, camera)
     let count = solid_look(mut p.solids.seen, p.solids.models.view_of(), s.things.view_of())
 
@@ -46,7 +49,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
 
     // `Scene` in solid.glsl.
     let to = t.scene.at
-    let see = s.eye.matrix(w / h)
+    let see = s.eye.matrix(shape)
     for i in 0u64..16 { put_float(to + i * 4, see[i]) }
     let steps = p.solids.light_plan.suns.len()
     for n in 0..steps { for i in 0u64..16 { put_float(to + 64 + n * 64 + i * 4, p.solids.light_plan.suns[n][i]) } }
@@ -59,7 +62,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     put_v3(to + 336, right, kx, w)
     put_v3(to + 352, up, ky, h)
     put_v3(to + 368, behind, 1.0, s.eye.near)
-    put_v3(to + 384, now.way, 1.0, w / p.pages.w.to_f32())
+    put_v3(to + 384, now.way, 1.0, w / screen_size(p).0.to_f32())
     put_v3(to + 400, now.colour, 1.0, steps.to_f32())
     let d = p.solids.light_plan.sun_dots
     put_four(to + 416, d[0], d[1], d[2], d[3])
@@ -124,7 +127,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
     let set = p.solids.turns[p.turn].set
     let (w, h) = (p.solids.w, p.solids.h)
     let used = p.desk.used
-    let see = s.eye.matrix(w.to_f32() / h.to_f32())
+    let see = s.eye.matrix(screen_shape(p))
     sky_orders(mut p, s, orders)
 
     // Shadows: four steps of the sun in the upper part of the image, sixteen tiles for lamps below.
@@ -190,7 +193,9 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
 
     p.desk.used = used
     glow_orders(mut p, s.finish, orders)
-    solid_pass_begin(mut p, orders, p.solids.finish_pass, p.solids.frames[page], p.pages.w, p.pages.h, 0, 0u32)
+    let (all_w, all_h) = screen_size(p)
+    let (pass, frame) = if p.solids.aim == 0 { (p.solids.finish_pass, p.solids.frames[page]) } else { (p.solids.screen_pass, p.solids.screens[p.solids.aim - 1].frame) }
+    solid_pass_begin(mut p, orders, pass, frame, all_w, all_h, 0, 0u32)
     glow_finish(mut p, s.finish, orders)
     if s.lines.len() > 0 {
         card_use(mut p, orders, p.solids.line)

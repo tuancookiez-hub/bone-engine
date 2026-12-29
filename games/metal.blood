@@ -259,7 +259,7 @@ priv fn metal_size(mut p: Painter, w: u32, h: u32) needs { Card } {
 }
 
 /// The same as `card_show`. With `keep` it is drawn on paper instead of the screen, and comes back as dots.
-priv fn metal_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
+priv fn metal_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], mut space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
     if p.metal.layer == 0 || p.pages.w == 0u32 { return .None }
     let pool = Card.metal_pool()
     let n = p.turn
@@ -272,8 +272,9 @@ priv fn metal_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [Vie
     t.changes = card_room(mut p, t.changes, p.staged.len() * 4, 0u32)
     p.metal.turns[n] = t
     if bytes > 0 { let _ = Card.copy_pictures(t.pictures.at, pictures, bytes) }
-    let solid = p.solids.ready
-    if solid { solid_ready(mut p, space, back) }
+    let solid = p.solids.ready && !space.rests
+    let more = p.solids.ready && (space.looks.len() > 0 || p.solids.screens.any { c => c.fresh })
+    if solid && !more { solid_ready(mut p, space, back) }
 
     // Waits for the screen when the game is too quick. Nothing comes back while the app is hidden.
     let page: u64 = if keep { 0 } else { Card.metal_drawable(Apple { raw: p.metal.layer }) }
@@ -283,6 +284,10 @@ priv fn metal_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [Vie
     let screen = if keep { Apple { raw: p.metal.paper } } else { Card.metal_page(Apple { raw: page }) }
     metal_changes(mut p, orders, t.changes)
     p.desk.used = 0
+    if more {
+        screen_orders(mut p, mut space, orders.raw, back)
+        if solid { solid_ready(mut p, space, back) }
+    }
     if solid {
         p.metal.frames[p.solids.frames[0] - 1].images[0] = screen.raw
         solid_orders(mut p, space, orders.raw, 0, back)

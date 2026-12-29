@@ -113,5 +113,7 @@ Each part: written, tested, one small example of its own, and the horde race aga
 ### After that
 - [x] Files of other tools: maps of Tiled (`tiles_file`), drawings of Aseprite (`image_ase`), `.obj` models (`obj`), translations as CSV (`words_files`); ground that chooses its own edges (`tiles_edge`), words that move or have a line (`text_move`). Seen in `examples/files`
 - [~] Written, compiled, never tried: LDtk maps, gettext, locked and packed saves (`save_lock`), who got, lost or changed a part (`entities_news`), equaliser, chorus and squeeze (`sound_shape`), movement taken from the animation and animations borrowed from another figure (`skin_travel`)
-- [ ] Next in the core: several cameras, 2D shapes with free corners, simpler models far away, reflections, decals, 2D lights
+- [x] Several cameras (`screens`): split screen for up to four, mirrors, still water, screens in the world and maps in the corner. Seen in `examples/cameras`; for Mac and phones only compiled. Missing: small screens still cost as much as large ones
+- [x] Shade in corners no longer goes to black close to the camera
+- [ ] Next in the core: 2D shapes with free corners, simpler models far away, reflections, decals, 2D lights
 - [ ] Then the kits, playing together first; then the editor (animations, menus, one button for the finished game), web

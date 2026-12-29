@@ -19,7 +19,9 @@ void main() {
     vec3 d = vec3(cos(a) * sin(b), cos(b), sin(a) * sin(b));
     dot_ = vec4(scene.day_tint.w > 0.0 ? picture(d) : sky_light(d), 1.0);
 #else
-    vec3 d = normalize(scene.right.xyz * (at.x * 2.0 - 1.0) - scene.up.xyz * (at.y * 2.0 - 1.0) - scene.back.xyz);
+    // A camera may look out aslant, as that of a mirror does: straight ahead lies elsewhere then.
+    vec2 mid = (scene.see * vec4(-scene.back.xyz, 0.0)).xy;
+    vec3 d = normalize(scene.right.xyz * (at.x * 2.0 - 1.0 - mid.x) - scene.up.xyz * (at.y * 2.0 - 1.0 - mid.y) - scene.back.xyz);
     if (scene.day_tint.w > 0.0) { dot_ = vec4(picture(d), 1.0); return; }
     vec3 c = sky_light(d);
     float clear = 1.0;

@@ -3,10 +3,10 @@ namespace games
 
 /// Draws all pictures, one go for each run, and shows them. They are placed on a page of `wide` by `high`, fitted into the window. With `keep` the
 /// finished image also comes back as dots, for checking. None when there was nothing to draw on.
-pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
-    match std.os.target() { .MacOs => metal_show(mut p, pictures, runs, views, space, wide, high, back, keep), _ => card_show(mut p, pictures, runs, views, space, wide, high, back, keep) }
+pub fn Painter.show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], mut space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
+    match std.os.target() { .MacOs => metal_show(mut p, pictures, runs, views, mut space, wide, high, back, keep), _ => card_show(mut p, pictures, runs, views, mut space, wide, high, back, keep) }
 }
-priv fn card_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
+priv fn card_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], mut space: Space, wide: f32, high: f32, back: (f32, f32, f32), keep: bool) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
     // A phone took the window away.
     if p.surface == 0 { return .None }
     if card_other_size(p) { let _ = card_make_pages(mut p) }
@@ -23,8 +23,9 @@ priv fn card_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View
     t.pictures = card_room(mut p, t.pictures, bytes, 0x80u32)
     t.changes = card_room(mut p, t.changes, p.staged.len() * 4, 1u32)
     p.turns[p.turn] = t
-    let solid = p.solids.ready
-    if solid { solid_ready(mut p, space, back) }
+    let solid = p.solids.ready && !space.rests
+    let more = p.solids.ready && (space.looks.len() > 0 || p.solids.screens.any { c => c.fresh })
+    if solid && !more { solid_ready(mut p, space, back) }
     if bytes > 0 { let _ = Card.copy_pictures(t.pictures.at, pictures, bytes) }
 
     p.desk.used = 0
@@ -41,6 +42,10 @@ priv fn card_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View
     put(start + 16, 1u32)
     good(Card.c2(v.begin, t.orders, start))
     sheet_orders(mut p, t.orders, t.changes)
+    if more {
+        screen_orders(mut p, mut space, t.orders, back)
+        if solid { solid_ready(mut p, space, back) }
+    }
     if solid { solid_orders(mut p, space, t.orders, page, back) }
     let clear = p.desk.block(16, 0u32)
     put_float(clear, back.0)

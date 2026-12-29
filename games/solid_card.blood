@@ -84,6 +84,10 @@ struct SpaceCard {
     /// Figures with bones: `games/skin_card.blood`.
     skins: SkinCard = SkinCard {}
     bind_order: u64 = 0, draw: u64 = 0
+    /// `games/screens.blood`. `aim`: which of them is drawn now, counted from 1, or 0 for the window.
+    screens: Vec<ScreenCard> = []
+    screen_pass: u64 = 0, screen_clear: u64 = 0
+    aim: u64 = 0
 }
 
 priv fn solid_sheet(p: Painter, s: Option<Sheet>) -> u32 { let n = p.solids.plain.n; if s is .Some(x) { n = x.n }; n }
@@ -192,8 +196,14 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     p.solids.sky_sharp_frame = solid_frame(mut p, p.solids.paint_pass, [p.solids.sky_sharp.view], 512u32, 256u32)
     p.solids.sky_soft_frame = solid_frame(mut p, p.solids.paint_pass, [p.solids.sky_soft.view], 128u32, 384u32)
 
-    let pool = solid_pool(mut p, 2u32, 7u32, [6u32, 2u32, 7u32, 2u32])
-    for _ in 0..2 {
+    solid_turns(mut p, 2)
+    p.solids.ready = true
+}
+
+/// Makes so many more of what belongs to one picture.
+priv fn solid_turns(mut p: Painter, count: u64) needs { Card, std.Unsafe } {
+    let pool = solid_pool(mut p, count.to_u32(), 7u32, [6u32, count.to_u32(), 7u32, count.to_u32()])
+    for _ in 0..count {
         let scene = card_room(mut p, Room {}, SCENE_BYTES, 0x10u32)
         let lamps = card_room(mut p, Room {}, LAMP_BYTES, 0x20u32)
         p.desk.used = 0
@@ -206,9 +216,9 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
         }
         solid_name_image(mut p, set, 3u32, p.solids.globe_reads, p.solids.sky_sharp.view)
         solid_name_image(mut p, set, 4u32, p.solids.globe_reads, p.solids.sky_soft.view)
+        if p.solids.shade_dots != 0u32 { solid_name_image(mut p, set, 1u32, p.solids.near_reads, p.solids.shades.view) }
         p.solids.turns.push(SpaceTurn { scene, lamps, set })
     }
-    p.solids.ready = true
 }
 
 priv fn solid_passes(mut p: Painter) needs { Card, std.Unsafe } {
@@ -318,7 +328,7 @@ priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
         p.desk.used = 0
         p.solids.shade_frame = solid_frame(mut p, p.solids.shade_pass, [p.solids.shades.view], dots * 2u32, dots * 5u32 / 2u32)
         p.solids.shade_dots = dots
-        for i in 0u64..2 { solid_name_image(mut p, p.solids.turns[i].set, 1u32, p.solids.near_reads, p.solids.shades.view) }
+        for i in 0..p.solids.turns.len() { solid_name_image(mut p, p.solids.turns[i].set, 1u32, p.solids.near_reads, p.solids.shades.view) }
     }
     if p.solids.frames.len() > 0 { return }
     p.solids.colours = solid_image(mut p, LIGHT_FORMAT, 0x50u32, 4u32, 1u32, w, h)
@@ -353,7 +363,7 @@ priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
         p.solids.glow_frames.push(frame)
         p.solids.glow_sets.push(set)
     }
-    for i in 0u64..2 {
+    for i in 0..p.solids.turns.len() {
         let set = p.solids.turns[i].set
         solid_name_image(mut p, set, 5u32, p.crisp, p.solids.corners.view)
         solid_name_image(mut p, set, 6u32, p.crisp, p.solids.metre.view)

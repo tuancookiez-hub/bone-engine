@@ -187,13 +187,20 @@ priv fn skin_begin(mut p: Painter) needs { Card, std.Unsafe } {
     p.solids.skins.programs[5] = solid_program(mut p, .SkinCorners, .SolidCutDots, SKIN_ROWS, SKIN_FIELDS, light)
     p.solids.skins.programs[6] = solid_program(mut p, .SkinCorners, .SolidDots, SKIN_ROWS, SKIN_FIELDS, glass)
 
-    let pool = solid_pool(mut p, 2u32, 0u32, [7u32, 2u32])
+    skin_turns(mut p)
+    p.solids.skins.ready = true
+}
+/// As many as 3D has.
+priv fn skin_turns(mut p: Painter) needs { Card, std.Unsafe } {
+    let count = p.solids.turns.len() - p.solids.skins.turns.len()
+    if count == 0 { return }
+    let pool = solid_pool(mut p, count.to_u32(), 0u32, [7u32, count.to_u32()])
     let bones_layout = p.solids.skins.bones_layout
-    for _ in 0..2 {
+    for _ in 0..count {
+        p.desk.used = 0
         let set = solid_set(mut p, pool, bones_layout)
         p.solids.skins.turns.push(SkinTurn { set })
     }
-    p.solids.skins.ready = true
 }
 
 /// Finds out which figures the camera, the sun and the lamps see. Comes after `solid_look`, which knows who looks.

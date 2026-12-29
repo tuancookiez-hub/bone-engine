@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **80 there, 43 partly, 82 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **81 there, 43 partly, 81 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -61,7 +61,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Steadier edges: TAA or FXAA | ❌ | ✅ | ✅ | ✅ |  | B6 |
 |  | More surfaces: car paint, skin, brushed metal, cartoon, deep bumps | ❌ | ✅ | ✅ | 🟡 |  | B10 |
 | ★ | Camera without perspective | ✅ | ✅ | ✅ | · |  | B11 |
-| ★ | Several cameras, split screen, mirrors, a screen inside the game | ❌ | ✅ | ✅ | ✅ | Godot from our older list | B12 |
+| ★ | Several cameras, split screen, mirrors, a screen inside the game | ✅ | ✅ | ✅ | ✅ | Up to six further ones; each costs about one more picture | B12 |
 |  | Words, pictures and trails standing in the 3D world | ✅ | ✅ | ✅ | · |  | B13 |
 |  | Particles in 3D: fire, smoke, rain, soft edges | ✅ | ✅ | · | ✅ |  |  |
 |  | Particles that touch the world; glass sorted among particles | 🟡 | ✅ | · | · | Only a flat floor | B14 |

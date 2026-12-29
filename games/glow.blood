@@ -79,6 +79,13 @@ priv fn glow_finish(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Un
     let (layout, second) = (p.solids.glow_layout, if f.glow > 0.0f32 { p.solids.glow_sets[0] } else { p.solids.light_set })
     card_set(mut p, orders, layout, 1, second)
     let how = p.desk.block(48, 0u32)
+    // A screen inside the world gives plain light, as the last step comes over it once more.
+    if p.solids.aim > 0 && p.solids.screens[p.solids.aim - 1].inside {
+        for n in 0u64..12 { put_float(how + n * 4, if n == 0 || n == 4 || n == 5 || n >= 7 { 1.0 } else { 0.0 }) }
+        card_numbers(mut p, orders, p.solids.glow_layout, true, 0, 48, how)
+        card_draw(p, orders, 3, 1, 0)
+        return
+    }
     put_float(how, f.brightness)
     put_float(how + 4, if f.glow > 0.0f32 { f.glow } else { 0.0 })
     put_float(how + 8, if f.film { 1.0 } else { 0.0 })
@@ -86,7 +93,7 @@ priv fn glow_finish(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Un
     put_float(how + 16, f.contrast)
     put_float(how + 20, f.colour)
     put_float(how + 24, f.warmth)
-    put_float(how + 28, if p.solids.w < p.pages.w { 1.0 } else { 0.0 })
+    put_float(how + 28, if p.solids.w < p.pages.w || p.solids.aim > 0 { 1.0 } else { 0.0 })
     put_v3(how + 32, f.tint, 1.0, 1.0)
     card_numbers(mut p, orders, p.solids.glow_layout, true, 0, 48, how)
     card_draw(p, orders, 3, 1, 0)

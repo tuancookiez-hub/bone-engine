@@ -122,6 +122,10 @@ pub struct Space {
     priv lines: Vec<Line3> = []
     /// From `particles3`.
     priv flecks: Vec<Fleck> = []
+    /// Further cameras of this picture, the screens that `split` uses, and whether `eye` itself rests: `games/screens.blood`.
+    priv looks: Vec<ScreenLook> = []
+    priv parts: Vec<Screen> = []
+    priv rests: bool = false
 }
 
 /// Makes 3D ready without a model of its own, for games that only draw lines.
@@ -146,6 +150,8 @@ priv fn space_clear(mut s: Space, time: f64) {
     s.time = time.to_f32()
     for i in 0..s.things.len() { s.things[i].clear() }
     s.lines.clear()
+    s.looks.clear()
+    s.rests = false
     figure_clear(mut s)
     s.flecks.clear()
 }

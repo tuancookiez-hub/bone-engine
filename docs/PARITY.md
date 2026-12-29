@@ -48,7 +48,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **B9** | Softer shadows farther from their thing, small contact shadows, lamps with a size or a flat shape | M | Godot, Bevy |
 | [ ] | **B10** | More surfaces: car paint, skin and wax, brushed metal, cartoon, deep bumps | M | Godot, Bevy |
 | [x] | **B11** | ★ A camera without perspective, for strategy and building games. **Now:** `Eye.flat`, seen | S | Godot, Bevy |
-| [ ] | **B12** | ★ Several cameras: split screen, a small map, mirrors, a picture of the game on a screen in the game | M | Godot, Bevy |
+| [x] | **B12** | ★ Several cameras: split screen, a small map, mirrors, a picture of the game on a screen in the game | M | Godot, Bevy |
 | [x] | **B13** | Words standing in the 3D world; ribbons and trails behind things. **Now:** `board`, seen | S | Godot |
 | [ ] | **B14** | Particles that touch the world; glass sorted among particles | M | Godot |
 

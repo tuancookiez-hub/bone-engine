@@ -1,0 +1,177 @@
+/// Several cameras: split screen, mirrors, and screens inside the game.
+///
+///     // Two to four players, each with a view of his own. Before anything else is drawn on the page.
+///     let parts = g.split([games.Eye.at(...), games.Eye.at(...)])
+///     g.write("Player 2", parts[1].x + 20.0f32, parts[1].y + 20.0f32)
+///
+///     // A picture of the world from elsewhere: a map in the corner, or what a security camera sees.
+///     let map = g.screen(320u32, 320u32)
+///     g.see(map, games.Eye.flat(games.v3(0.0, 50.0, 0.0), games.v3(0.0, 0.0, 0.0), 40.0))            // in each picture in which it should be fresh
+///     g.draw(map.cut().at(1100.0, 180.0))
+///
+///     // The same on a thing in the world: `inside` keeps its colours right there.
+///     let tv = g.screen(512u32, 288u32, inside: true)
+///     let set = g.model_in(plate, games.Paint { sheet: .Some(tv.sheet), lit: false })
+///
+///     let glass = g.mirror_make(2.0, 1.5)
+///     g.mirror(glass, games.v3(0.0, 1.5, -4.0), games.v3(0.0, 0.0, 1.0))                              // its middle, and the way it looks
+///
+/// Whatever is shown with `g.solid` and the like is seen by all cameras of this picture. Each further one costs about as much as the picture of the window, because the world is drawn once more, however
+/// small the screen is. Up to six in one picture; what is not asked for costs nothing and keeps its last picture. In a mirror, other mirrors show what they had in the picture before.
+namespace games
+
+/// How many further cameras one picture can have.
+pub const SCREENS_MOST: u64 = 6
+
+/// A picture that the card draws by itself. `sheet` can be used wherever a sheet can.
+@derive(Copy)
+pub struct Screen { pub sheet: Sheet, n: u32 }
+pub fn Screen.cut(s: Screen) -> Cut { s.sheet.whole() }
+
+/// The card's side. `view` tells whether the sheet is still the one that was made here.
+@derive(Copy)
+priv struct ScreenCard { sheet: u32, view: u64, frame: u64, w: u32, h: u32, inside: bool, fresh: bool = true }
+@derive(Copy)
+priv struct ScreenLook { n: u32, eye: Eye }
+
+@derive(Copy)
+pub struct ScreenHow { pub inside: bool = false }
+
+/// Makes one, in dots.
+pub fn Game.screen(mut g: Game, w: u32, h: u32, how: ScreenHow = ScreenHow {}) -> Screen needs { Card, std.Unsafe } {
+    g.solid_open()
+    screen_make(mut g.painter, std.num.clamp(w, 1u32, g.painter.most), std.num.clamp(h, 1u32, g.painter.most), how.inside)
+}
+/// Gives its memory back. Better between two levels, because it waits for the card.
+pub fn Game.screen_end(mut g: Game, s: Screen) needs { Card, std.Unsafe } {
+    let c = g.painter.solids.screens[s.n.to_u64()]
+    if c.frame == 0 { return }
+    g.painter.rest()
+    solid_frame_free(mut g.painter, c.frame)
+    g.painter.drop_sheet(s.sheet)
+    g.painter.solids.screens[s.n.to_u64()] = ScreenCard { frame: 0, view: 0, ..c }
+}
+
+/// In this picture, the screen shows the world from there.
+pub fn Game.see(mut g: Game, s: Screen, eye: Eye) {
+    if g.space.looks.len() < SCREENS_MOST { g.space.looks.push(ScreenLook { n: s.n, eye }) }
+}
+
+priv fn screen_make(mut p: Painter, w: u32, h: u32, inside: bool) -> Screen needs { Card, std.Unsafe } {
+    if p.solids.screen_pass == 0 {
+        // Each camera has numbers and rooms of its own, so that none waits for another.
+        p.rest()
+        solid_forget(mut p)
+        let format = p.format
+        p.solids.screen_pass = solid_paint_pass(mut p, format, 2u32, false)
+        p.solids.screen_clear = solid_paint_pass(mut p, format, 1u32, false)
+        solid_turns(mut p, SCREENS_MOST * 2)
+        if p.solids.skins.ready { skin_turns(mut p) }
+    }
+    let format = p.format
+    let image = solid_image(mut p, format, 0x14u32, 1u32, 1u32, w, h)
+    p.desk.used = 0
+    let frame = solid_frame(mut p, p.solids.screen_pass, [image.view], w, h)
+    let n = sheet_free(mut p)
+    if std.os.target() is .MacOs { p.sheets[n.to_u64()] = OnCard { image: image.image, view: image.view, set: p.smooth, w, h, fresh: false } } else {
+        let pool = solid_pool(mut p, 1u32, 1u32, [])
+        let set = solid_set(mut p, pool, p.set_layout)
+        solid_name_image(mut p, set, 0u32, p.smooth, image.view)
+        p.sheets[n.to_u64()] = OnCard { image: image.image, memory: image.memory, view: image.view, pool, set, w, h, fresh: false }
+    }
+    p.solids.screens.push(ScreenCard { sheet: n, view: image.view, frame, w, h, inside })
+    Screen { sheet: Sheet { n, w, h }, n: (p.solids.screens.len() - 1).to_u32() }
+}
+
+/// Draws what the further cameras see, before the picture of the window. `s.eye` is as before afterwards.
+priv fn screen_orders(mut p: Painter, mut s: Space, orders: u64, back: (f32, f32, f32)) needs { Card, std.Unsafe, std.tasks.Tasks } {
+    for i in 0..p.solids.screens.len() {
+        let c = p.solids.screens[i]
+        if !c.fresh || c.frame == 0 { continue }
+        // Somebody may look at one that never saw anything.
+        let used = p.desk.used
+        let clear = p.desk.block(16, 0u32)
+        put_float(clear + 12, 1.0)
+        solid_pass_begin(mut p, orders, p.solids.screen_clear, c.frame, c.w, c.h, clear, 1u32)
+        card_pass_end(mut p, orders)
+        p.desk.used = used
+        p.solids.screens[i].fresh = false
+    }
+    let (eye, turn) = (s.eye, p.turn)
+    for i in 0..s.looks.len() {
+        let look = s.looks[i]
+        let c = p.solids.screens[look.n.to_u64()]
+        if c.frame == 0 { continue }
+        s.eye = look.eye
+        p.turn = 2 + i * 2 + turn
+        p.solids.aim = look.n.to_u64() + 1
+        solid_ready(mut p, s, back)
+        solid_orders(mut p, s, orders, 0, back)
+    }
+    s.eye = eye
+    p.turn = turn
+    p.solids.aim = 0
+}
+/// Width and height of what the 3D of now ends on, in dots.
+priv fn screen_size(p: Painter) -> (u32, u32) { if p.solids.aim == 0 { (p.pages.w, p.pages.h) } else { let c = p.solids.screens[p.solids.aim - 1]; (c.w, c.h) } }
+priv fn screen_shape(p: Painter) -> f32 { let (w, h) = screen_size(p); w.to_f32() / std.num.max(h, 1u32).to_f32() }
+
+/// Divides the page among one to four cameras: two beside each other, or one above the other when the page is higher than wide; three and four in quarters. The camera `g.space.eye` rests in this picture.
+/// Gives back where each part lies on the page. `gap` is the line between them, in units of the page; there `g.back` is seen.
+pub fn Game.split(mut g: Game, eyes: [Eye], gap: f32 = 4.0) -> Vec<Area> needs { Card, std.Unsafe } {
+    g.solid_open()
+    let n = std.num.min(eyes.len(), 4)
+    let parts: Vec<Area> = []
+    if n == 0 { return parts }
+    let (across, down): (u64, u64) = if n == 1 { (1, 1) } else if n > 2 { (2, 2) } else if g.wide >= g.high { (2, 1) } else { (1, 2) }
+    let (pw, ph) = ((g.wide - gap * (across - 1).to_f32()) / across.to_f32(), (g.high - gap * (down - 1).to_f32()) / down.to_f32())
+    let k = page_zoom(g.fit, g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32(), g.wide, g.high) * std.f32.clamp(g.space.sharp, 0.25, 1.0)
+    let (w, h) = (std.num.clamp((pw * k).round().to_u32(), 1u32, g.painter.most), std.num.clamp((ph * k).round().to_u32(), 1u32, g.painter.most))
+    for i in 0..n {
+        if i < g.space.parts.len() && (g.space.parts[i].sheet.w != w || g.space.parts[i].sheet.h != h) { let old = g.space.parts[i]; g.screen_end(old); g.space.parts[i] = g.screen(w, h) }
+        if i == g.space.parts.len() { let new = g.screen(w, h); g.space.parts.push(new) }
+        let a = area((i % across).to_f32() * (pw + gap), (i / across).to_f32() * (ph + gap), pw, ph)
+        let s = g.space.parts[i]
+        g.see(s, eyes[i])
+        g.draw(Sprite { cut: s.cut(), x: a.x + pw / 2.0f32, y: a.y + ph / 2.0f32, w: pw, h: ph })
+        parts.push(a)
+    }
+    g.space.rests = true
+    parts
+}
+
+/// A flat mirror, or still water.
+@derive(Copy)
+pub struct Mirror { pub screen: Screen, pub w: f32, pub h: f32, glass: Model }
+
+/// A mirror of so many metres. `dots`: how fine it is, along its longer side.
+pub fn Game.mirror_make(mut g: Game, w: f32, h: f32, dots: u32 = 1024) -> Mirror needs { Card, std.Unsafe } {
+    let long = std.f32.max(std.f32.max(w, h), 0.001f32)
+    let screen = g.screen((w / long * dots.to_f32()).to_u32(), (h / long * dots.to_f32()).to_u32(), inside: true)
+    let m = Mesh {}
+    m.piece(V3 {}, v3(0.5, 0.0, 0.0), v3(0.0, 0.5, 0.0))
+    // Left and right are exchanged, as mirrors do.
+    for i in 0..m.corners.len() { m.corners[i].u = 1.0f32 - m.corners[i].u }
+    let glass = g.model_in(m, Paint { sheet: .Some(screen.sheet), lit: false, throws_shadows: false })
+    Mirror { screen, w, h, glass }
+}
+
+/// Shows it, with its middle at `place`, looking along `way`. It stands upright; one that looks straight up or down has its width along x. Say it after `g.space.eye`. A frame around it is up to the game.
+/// `tint`: what it makes darker, or colours.
+pub fn Game.mirror(mut g: Game, m: Mirror, place: V3, way: V3, tint: u32 = WHITE) {
+    let n = way.unit()
+    let far = g.space.eye.place.minus(place).dot(n)
+    // From behind, or from its very edge, there is nothing to be seen.
+    if far < 0.02f32 { return }
+    // An eye behind the glass looks out through it as through a window. What lies between the two is nearer than it can see.
+    let behind = g.space.eye.place.minus(n.times(far * 2.0f32))
+    let eye = Eye { near: far, wide: 2.0f32 * std.f32.atan2(m.h / 2.0f32, far), ..Eye.at(behind, behind.plus(n)) }
+    let (r, u, _) = eye.ways()
+    let to = place.minus(behind)
+    eye.aside = -to.dot(r) / (m.w / 2.0f32)
+    eye.below = to.dot(u) / (m.h / 2.0f32)
+    let x = r.times(-1.0)
+    let spin = SkinMatrix { a: [x.x, u.x, n.x, 0.0], b: [x.y, u.y, n.y, 0.0], c: [x.z, u.z, n.z, 0.0] }.spin()
+    g.see(m.screen, eye)
+    g.solid(m.glass, Solid { place, spin, size: v3(m.w, m.h, 1.0), tint })
+}

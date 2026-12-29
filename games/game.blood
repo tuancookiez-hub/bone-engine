@@ -189,13 +189,13 @@ pub fn Game.show(mut g: Game) needs { Machine } {
     start_before_show(mut g)
     if start_pose(mut g) { return }
     g.painter.fit = g.fit
-    if g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, false) is .None { os_pause(5u32) }
+    if g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), mut g.space, g.wide, g.high, g.back, false) is .None { os_pause(5u32) }
 }
 
 /// Shows it and gives the image back, for checking.
 pub fn Game.shot(mut g: Game) -> Option<Shot> needs { Card, std.Unsafe, std.tasks.Tasks } {
     g.painter.fit = g.fit
-    g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), g.space, g.wide, g.high, g.back, true)
+    g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), mut g.space, g.wide, g.high, g.back, true)
 }
 
 pub fn Game.close(g: Game) needs { Os, Card } {

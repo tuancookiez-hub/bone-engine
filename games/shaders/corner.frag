@@ -34,5 +34,6 @@ void main() {
         float vv = dot(o, o), f = max(r2 - vv, 0.0) / r2;
         sum += f * f * f * max(dot(o, n) - 0.002 * max(far, 0.0) - 0.01 * reach, 0.0) / (vv + 0.01 * r2);
     }
-    open = vec2(clamp(1.0 - sum * 5.0 * reach * power / float(COUNT), 0.0, 1.0), p.z);
+    // Dark, but never black: some light finds its way into every corner.
+    open = vec2(0.25 + 0.75 * exp(-sum * 6.6667 * reach * power / float(COUNT)), p.z);
 }
