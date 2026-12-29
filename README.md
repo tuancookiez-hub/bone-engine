@@ -1,6 +1,6 @@
 # Bone Engine
 
-**A 2D and 3D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to the system and to the graphics
+**A 2D and 3D engine for making phone games, in pure [Blood](https://blood-lang.org).** You build on Windows today; Mac and Linux may follow. Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to the system and to the graphics
 card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
 > **Early preview.** Good for small 2D and 3D games on Windows, and for trying things out. It will still change, and so will Blood. Mac, Linux, an Android emulator and an iPhone simulator ran an
@@ -9,7 +9,7 @@ card. Only the shaders are GLSL, and they are already inside, so a game is Blood
 
 ![Nine examples: coins, 3D, models, physics, a lake at night, 2D physics, people, finding ways, playing together](docs/pictures/examples.jpg)
 
-Games for phones are the main aim now: see [phone/README.md](phone/README.md). A game can also be a view inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) app.
+How a game gets onto a phone: [phone/README.md](phone/README.md). A game can also be a view inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) app.
 
 ## A whole game
 
