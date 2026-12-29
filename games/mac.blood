@@ -15,6 +15,12 @@ pub shareable extern service OsMac {
     @objc("initWithContentRect:styleMask:backing:defer:") priv fn window(o: Apple, move inside: AppleFour, style: u64, backing: u64, later: bool) -> Apple;
     @objc("setReleasedWhenClosed:") priv fn set_gone(o: Apple, on: bool);
     @objc("setTitle:") priv fn set_title(o: Apple, s: Apple);
+    @objc("toggleFullScreen:") priv fn full(o: Apple, by: u64);
+    @objc("hide") priv fn pointer_hide(class: Apple);
+    @objc("unhide") priv fn pointer_show(class: Apple);
+    priv fn pointer_tied(on: bool) -> i32 = "CGAssociateMouseAndMouseCursorPosition";
+    @objc("deltaX") priv fn went_x(event: Apple) -> f64;
+    @objc("deltaY") priv fn went_y(event: Apple) -> f64;
     @objc("setAcceptsMouseMovedEvents:") priv fn set_moves(o: Apple, on: bool);
     @objc("setTabbingMode:") priv fn set_tabs(o: Apple, how: i64);
     @objc("center") priv fn centre(o: Apple);
@@ -105,6 +111,7 @@ priv fn mac_news(mut g: Game) -> bool needs { OsMac, OsIphone, Card, std.Unsafe 
     let listens = OsMac.listens(window)
     if g.os.listens && !listens { g.keys.let_go(); fingers_let_go(mut g) }
     g.os.listens = listens
+    mac_hold(mut g)
     mac_size(mut g.os)
     let (w, h) = (g.os.w.to_u32(), g.os.h.to_u32())
     if w > 0u32 && h > 0u32 { metal_size(mut g.painter, w, h) }
@@ -150,6 +157,7 @@ priv fn mac_mouse(mut g: Game, kind: u64, e: Apple) needs { OsMac } {
     let down = kind == 1 || kind == 3 || kind == 25
     let up = kind == 2 || kind == 4 || kind == 26
     if !down && !up && kind != 5 && kind != 6 && kind != 7 && kind != 27 { return }
+    if g.os.held == .Held && (kind == 5 || kind == 6 || kind == 7 || kind == 27) { g.mouse_dx += OsMac.went_x(e).to_f32(); g.mouse_dy += OsMac.went_y(e).to_f32() }
     let (at, size) = (OsMac.place(e), OsMac.bounds(OsMac.inside(Apple { raw: g.os.module })))
     let (x, y) = (at.x.to_f32(), (size.d - at.y).to_f32())
     // The title is not the game's.

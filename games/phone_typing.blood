@@ -1,0 +1,143 @@
+/// The keyboard on the screen, and the clipboard of phones. A `TextField` and the fields of `Ui` bring the keyboard by themselves. For something of your own:
+///
+///     g.keyboard()                                  // in each picture in which it should be there. It goes when nobody asks any more
+///     for t in g.keys.typed { ... }                 // letters and keys, as from any other keyboard
+///
+/// It covers the lower half of the screen, so a field to type into belongs into the upper one.
+/// iPhone: every keyboard that gives finished letters. Android: letters, digits and signs of keyboards for Latin letters. Chinese, Japanese and Korean, which are put together
+/// before they are finished, do not come through yet on either.
+namespace games
+
+pub fn Game.keyboard(mut g: Game) { g.os.typing_want = true }
+
+/// Before each picture: whether somebody asked for it in the last one.
+priv fn phone_typing_next(mut g: Game) needs { Os, std.Unsafe } {
+    let want = g.os.typing_want
+    g.os.typing_want = false
+    if !PHONE_APP || want == g.os.typing_there || g.os.away { return }
+    g.os.typing_there = want
+    match std.os.target() { .Linux => android_keyboard(g.os.box, want), .MacOs => iphone_wish(g.os.window, if want { "k1" } else { "k0" }), _ => {} }
+}
+
+/// A letter from the phone's thread, or a key that is for typing.
+priv fn phone_typed(mut g: Game, letter: u32, key: u32) {
+    if g.keys.typed.len() >= 1000 { return }
+    if letter >= 32u32 && letter != 127u32 { g.keys.typed.push(Typed { letter }) } else if key != 0u32 { g.keys.typed.push(Typed { key, shift: g.keys.held(KEY_SHIFT), control: g.keys.held(KEY_CONTROL) }) }
+}
+
+priv fn phone_clip_read() -> str needs { Os, std.Unsafe } { match std.os.target() { .Linux => android_clip_read(phone_box()), .MacOs => iphone_clip_read(), _ => "" } }
+priv fn phone_clip_write(words: str) needs { Os, std.Unsafe } { match std.os.target() { .Linux => android_clip_write(phone_box(), words), .MacOs => iphone_clip_write(words), _ => {} } }
+
+// ---- Android
+
+priv fn android_keyboard(box: u64, on: bool) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let keys = android_service(j, activity, "input_method")
+    let window = j.object(activity, c"getWindow", c"()Landroid/view/Window;")
+    let view = j.object(window, c"getCurrentFocus", c"()Landroid/view/View;")
+    if view == 0 { view = j.object(window, c"getDecorView", c"()Landroid/view/View;") }
+    if on { android_yes(j, keys, c"showSoftInput", c"(Landroid/view/View;I)Z", [view, 0]) } else {
+        let token = j.object(view, c"getWindowToken", c"()Landroid/os/IBinder;")
+        android_yes(j, keys, c"hideSoftInputFromWindow", c"(Landroid/os/IBinder;I)Z", [token, 0])
+    }
+    android_java_end(j, vm)
+}
+priv fn android_yes(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) needs { Os, std.Unsafe } {
+    let m = j.method(o, name, types)
+    if m == 0 { return }
+    let _ = OsAndroid.java_call(j.f(39), j.env, o, m, with)
+    let _ = j.calm()
+}
+
+/// The letter that a key means, with Shift and the like. On the phone's own thread, which knows Java already.
+priv fn android_letter(activity: u64, event: u64) -> u32 needs { Os, std.Unsafe } {
+    let j = AndroidJava { env: get_long(activity + 16) }
+    j.begin()
+    let made = android_new(j, android_class(j, c"android/view/KeyEvent"), c"(II)V", [0, OsAndroid.key_code(event).to_u64()])
+    let m = j.method(made, c"getUnicodeChar", c"(I)I")
+    let c = if m == 0 { 0u32 } else { (OsAndroid.java_call(j.f(51), j.env, made, m, [OsAndroid.key_with(event).to_u64()]) & 0xffffffff).to_u32() }
+    let fine = j.calm()
+    j.end()
+    // The highest bit is for accents that wait for the next letter.
+    if fine && c & 0x80000000u32 == 0u32 { c } else { 0u32 }
+}
+
+/// Words from Java, which writes what lies beyond the first 65,536 letters as two halves.
+priv fn android_read(j: AndroidJava, words: u64) -> str needs { Os, std.Unsafe } {
+    let out = ""
+    if words == 0 { return out }
+    let at = OsAndroid.java_letters(j.f(169), j.env, words, 0)
+    if at == 0 { let _ = j.calm(); return out }
+    let from = std.ffi.Ptr.from_raw<u8>(at)
+    let (i, half): (u64, u32) = (0, 0)
+    while i < 1000000 {
+        let a = from.read_at(i).to_u32()
+        if a == 0u32 { break }
+        let c = a
+        if a < 0x80u32 { i += 1 } else if a < 0xE0u32 { c = ((a & 31u32) << 6u32) | (from.read_at(i + 1).to_u32() & 63u32); i += 2 } else {
+            c = ((a & 15u32) << 12u32) | ((from.read_at(i + 1).to_u32() & 63u32) << 6u32) | (from.read_at(i + 2).to_u32() & 63u32)
+            i += 3
+        }
+        if c >= 0xD800u32 && c < 0xDC00u32 { half = c; continue }
+        if c >= 0xDC00u32 && c < 0xE000u32 { if half != 0u32 { out.push_scalar(0x10000u32 + ((half - 0xD800u32) << 10u32) + c - 0xDC00u32) } } else { out.push_scalar(c) }
+        half = 0u32
+    }
+    let _ = OsAndroid.java_letters(j.f(170), j.env, words, at)
+    out
+}
+priv fn android_clip_read(box: u64) -> str needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return "" }
+    let all = j.object(android_service(j, activity, "clipboard"), c"getPrimaryClip", c"()Landroid/content/ClipData;")
+    let first = android_object(j, all, c"getItemAt", c"(I)Landroid/content/ClipData$$Item;", [0])
+    let words = android_read(j, j.object(j.object(first, c"getText", c"()Ljava/lang/CharSequence;"), c"toString", c"()Ljava/lang/String;"))
+    android_java_end(j, vm)
+    words
+}
+priv fn android_clip_write(box: u64, words: str) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let (name, text) = (android_words(j, "game"), android_words(j, words))
+    let clip = android_static(j, android_class(j, c"android/content/ClipData"), c"newPlainText", c"(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;", [name, text])
+    if clip != 0 { j.none(android_service(j, activity, "clipboard"), c"setPrimaryClip", c"(Landroid/content/ClipData;)V", [clip]) }
+    android_java_end(j, vm)
+}
+
+// ---- iPhone: the view of the game takes letters itself, as `UIKeyInput` asks for.
+
+priv fn iphone_typing_begin(view: Apple) needs { OsIphone } {
+    iphone_method(view, c"canBecomeFirstResponder", OsIphone.on_yes().raw(), c"B@:")
+    iphone_method(view, c"hasText", OsIphone.on_yes().raw(), c"B@:")
+    iphone_method(view, c"insertText:", OsIphone.on_letters().raw(), c"v@:@")
+    iphone_method(view, c"deleteBackward", OsIphone.on_erase().raw(), c"v@:")
+    let p = OsIphone.protocol(c"UIKeyInput")
+    if p != 0 { let _ = OsIphone.add_protocol(view, p) }
+}
+@c_fn("games_iphone_letters") @target(os = "macos")
+pub fn iphone_on_letters(this: u64, word: u64, words: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let box = OsIphone.note(Apple { raw: this }).to_u64()
+        if box == 0 { return }
+        let all = iphone_words(words)
+        for c in all.chars() { let code: u32 = c; phone_tell(box, if code == 10u32 { PhoneNews { what: PHONE_TYPED, id: 0u32, x: KEY_ENTER.to_f32() } } else { PhoneNews { what: PHONE_TYPED, id: code } }) }
+    } }
+}
+@c_fn("games_iphone_erase") @target(os = "macos")
+pub fn iphone_on_erase(this: u64, word: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let box = OsIphone.note(Apple { raw: this }).to_u64()
+        if box != 0 { phone_tell(box, PhoneNews { what: PHONE_TYPED, id: 0u32, x: KEY_BACKSPACE.to_f32() }) }
+    } }
+}
+priv fn iphone_clip_read() -> str needs { Os, std.Unsafe } {
+    let pool = OsIphone.pool()
+    let words = iphone_words(OsIphone.clip_words(OsIphone.clip(OsIphone.class(c"UIPasteboard"))))
+    OsIphone.pool_end(pool)
+    words
+}
+priv fn iphone_clip_write(words: str) needs { Os, std.Unsafe } {
+    let pool = OsIphone.pool()
+    OsIphone.clip_put(OsIphone.clip(OsIphone.class(c"UIPasteboard")), iphone_text(words))
+    OsIphone.pool_end(pool)
+}

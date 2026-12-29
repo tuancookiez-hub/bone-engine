@@ -1,0 +1,90 @@
+/// Free shapes in 2D: triangles, polygons with any corners, pieces of a cake, arcs, and lines through many places.
+///
+///     g.polygon([(100.0, 100.0), (220.0, 140.0), (160.0, 260.0)], games.tint(0.9, 0.3, 0.3))
+///     g.pie(400.0, 300.0, 60.0, 0.0, 1.5, games.WHITE)          // from the right, turning to the right, in radians
+///     g.arc(400.0, 300.0, 80.0, 0.0, 4.0, 8.0, games.WHITE)     // 8 wide: a ring that fills up
+///     g.path([(0.0, 0.0), (50.0, 80.0), (120.0, 40.0)], 4.0, games.WHITE)
+///
+/// Edges are soft for solid tints. See-through ones have hard edges, as a soft rim would show twice.
+namespace games
+
+/// Told apart from other shapes by a turn that no shape has. The third corner lies in the two numbers for the look, 32 bits for each direction.
+const SHAPE_CORNER: f32 = 100000.0
+
+priv fn shape_three(a: (f32, f32), b: (f32, f32), c: (f32, f32), tint: u32) -> Picture {
+    let (dx, dy) = (c.0 - a.0, c.1 - a.1)
+    let reach = std.f32.max(std.f32.max(dx.abs(), dy.abs()), 1.0)
+    // Within one step of a power of two, so that the size can be given exactly.
+    let size: f32 = 1.0
+    while size < reach { size *= 2.0f32 }
+    Picture { x: a.0, y: a.1, w: b.0, h: b.1, turn: SHAPE_CORNER + size, tint, from: shape_long(dx / size), to: shape_long(dy / size) }
+}
+/// From -1 to 1 as two halves, the coarse one first.
+priv fn shape_long(v: f32) -> u32 {
+    let k = std.f64.clamp((v.to_f64() * 0.5 + 0.5) * 65535.0, 0.0, 65535.0)
+    let low = std.f64.floor(k)
+    low.to_u32() | (((k - low) * 65535.0).to_u32() << 16u32)
+}
+
+priv fn shape_put(mut g: Game, p: Picture) {
+    let (sheet, view) = (run_sheet(g), run_view(g))
+    run_change(mut g.runs, g.pictures.len(), SHAPE_SHEET, view)
+    g.pictures.push(p)
+    run_change(mut g.runs, g.pictures.len(), sheet, view)
+}
+
+pub fn Game.triangle(mut g: Game, a: (f32, f32), b: (f32, f32), c: (f32, f32), tint: u32) { g.polygon([a, b, c], tint) }
+
+/// Filled, with corners in order around it. It may have bays, but its edges must not cross.
+pub fn Game.polygon(mut g: Game, corners: [(f32, f32)], tint: u32) {
+    let n = corners.len()
+    if n < 3 { return }
+    let area: f32 = 0.0
+    for i in 0..n { let (p, q) = (corners[i], corners[(i + 1) % n]); area += p.0 * q.1 - q.0 * p.1 }
+    let left: Vec<u64> = []
+    for i in 0..n { left.push(if area > 0.0f32 { i } else { n - 1 - i }) }
+    // Cuts off one ear after the other.
+    let (i, tried): (u64, u64) = (0, 0)
+    while left.len() > 2 {
+        let m = left.len()
+        let (a, b, c) = (corners[left[(i + m - 1) % m]], corners[left[i % m]], corners[left[(i + 1) % m]])
+        let ear = shape_side(a, b, c) > 0.0f32
+        if ear { for k in left { let p = corners[k]; if p == a || p == b || p == c { continue }; if shape_side(a, b, p) >= 0.0f32 && shape_side(b, c, p) >= 0.0f32 && shape_side(c, a, p) >= 0.0f32 { ear = false; break } } }
+        // No ear left, as when edges cross: it is taken all the same, or this would never end.
+        if ear || tried > m { shape_put(mut g, shape_three(a, b, c, tint)); for k in i % m..m - 1 { left[k] = left[k + 1] }; left.truncate(m - 1); tried = 0; if left.len() > 0 { i = i % left.len() } } else { i = (i + 1) % m; tried += 1 }
+    }
+    if tint >> 24u32 == 255u32 { let thin = shape_dot(g); for i in 0..n { let (p, q) = (corners[i], corners[(i + 1) % n]); g.line(p.0, p.1, q.0, q.1, thin, tint) } }
+}
+priv fn shape_side(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 { (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) }
+/// How large a dot of the screen is here.
+priv fn shape_dot(g: Game) -> f32 { let (w, _) = run_screen(g); if w > 0.0f32 { std.f32.max((g.seen.right - g.seen.left) / w, 0.0001) } else { 1.0 } }
+
+/// A piece of a cake: from one direction to another, by the hands of the clock.
+pub fn Game.pie(mut g: Game, x: f32, y: f32, r: f32, from: f32, to: f32, tint: u32) {
+    let wide = std.f32.clamp(to - from, -std.f32.TAU, std.f32.TAU)
+    let n = std.num.max((wide.abs() * 10.0f32).to_u64(), 2u64)
+    let middle = (x, y)
+    let last = (x + std.f32.cos(from) * r, y + std.f32.sin(from) * r)
+    let thin = shape_dot(g)
+    for i in 1..n + 1 {
+        let a = from + wide * i.to_f32() / n.to_f32()
+        let next = (x + std.f32.cos(a) * r, y + std.f32.sin(a) * r)
+        shape_put(mut g, shape_three(middle, last, next, tint))
+        if tint >> 24u32 == 255u32 { g.line(last.0, last.1, next.0, next.1, thin, tint) }
+        last = next
+    }
+}
+/// A part of a ring, `thick` wide, with round ends.
+pub fn Game.arc(mut g: Game, x: f32, y: f32, r: f32, from: f32, to: f32, thick: f32, tint: u32) {
+    let wide = std.f32.clamp(to - from, -std.f32.TAU, std.f32.TAU)
+    let n = std.num.max((wide.abs() * 12.0f32).to_u64(), 2u64)
+    let last = (x + std.f32.cos(from) * r, y + std.f32.sin(from) * r)
+    for i in 1..n + 1 {
+        let a = from + wide * i.to_f32() / n.to_f32()
+        let next = (x + std.f32.cos(a) * r, y + std.f32.sin(a) * r)
+        g.line(last.0, last.1, next.0, next.1, thick, tint)
+        last = next
+    }
+}
+/// A line through many places.
+pub fn Game.path(mut g: Game, points: [(f32, f32)], thick: f32, tint: u32) { for i in 1..points.len() { g.line(points[i - 1].0, points[i - 1].1, points[i].0, points[i].1, thick, tint) } }

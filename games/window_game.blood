@@ -1,0 +1,262 @@
+/// The window, the mouse and what a game pad can shake.
+///
+///     g.hold_mouse(.Held)                          // for looking around: `g.mouse_dx` and `g.mouse_dy` go on without an end. `.Free` gives it back
+///     g.full_screen(!g.is_full())
+///     g.title("Level 3")
+///     g.window_icon(games.Image.png(file)?)
+///     g.pointer(.Hand)
+///     g.shake_pad(0, 0.6, 0.2)                     // pad 0, how strongly, how many seconds
+///     for f in g.dropped { open(f) }               // files that were let go over the window
+///
+/// The mouse is let go by itself while another window has the keyboard, and held again afterwards. Phones have none of this, and there it does nothing.
+/// Mac and Linux: holding the mouse, full screen and the title.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum MouseHold {
+    Free
+    /// Cannot be seen, for games that draw a pointer of their own.
+    Hidden
+    /// Stays inside of the window, for games where the edge moves the view.
+    Inside
+    /// Cannot be seen and never comes to an edge. Only how it moves counts.
+    Held
+}
+
+@derive(Copy, Eq, Show)
+pub enum Pointer { Arrow, Hand, Text, Cross, Wait, Move, Across, Down, No }
+
+/// What becomes of the mouse from now on.
+pub fn Game.hold_mouse(mut g: Game, how: MouseHold) { g.os.hold = how }
+pub fn Game.mouse_hold(g: Game) -> MouseHold { g.os.hold }
+
+/// All of the screen without a border, or a window again.
+pub fn Game.full_screen(mut g: Game, on: bool) needs { Os, std.Unsafe } {
+    if PHONE_APP || g.os.full == on || g.posing() { return }
+    g.os.full = on
+    match std.os.target() { .Windows => windows_full(mut g.os, on), .MacOs => mac_full(g.os), _ => linux_full(g.os, on) }
+}
+pub fn Game.is_full(g: Game) -> bool { g.os.full }
+
+/// The words at the top of the window.
+pub fn Game.title(mut g: Game, words: str) needs { Os, std.Unsafe } {
+    if PHONE_APP { return }
+    match std.os.target() { .Windows => { put_text(g.os.note + 2048, words[0..words.floor_char_boundary(std.num.min(words.len(), 900u64))]); let _ = OsWindows.name(g.os.window, g.os.note + 2048) }, .MacOs => mac_title(g.os, words), _ => linux_title(g.os, words) }
+}
+
+/// How large the inside of the window is, in dots of the screen.
+pub fn Game.window_size(mut g: Game, w: u32, h: u32) needs { Os, std.Unsafe } {
+    if PHONE_APP || g.os.full || w == 0u32 || h == 0u32 { return }
+    if std.os.target() is .Windows {
+        let (style, r) = (windows_style(g.os), g.os.note + 4400)
+        put(r, 0u32); put(r + 4, 0u32); put(r + 8, w); put(r + 12, h)
+        let _ = OsWindows.around(r, style, 0i32, 0u32)
+        let _ = OsWindows.place(g.os.window, 0, 0i32, 0i32, get_int(r + 8) - get_int(r), get_int(r + 12) - get_int(r + 4), 0x16u32)
+    }
+}
+
+/// With a frame and a title, or without. Windows only.
+pub fn Game.border(mut g: Game, on: bool) needs { Os, std.Unsafe } {
+    if PHONE_APP || g.os.full { return }
+    if std.os.target() is .Windows {
+        let _ = OsWindows.set_long(g.os.window, -16i32, if on { 0x10CF0000 } else { 0x90000000 })
+        let _ = OsWindows.place(g.os.window, 0, 0i32, 0i32, 0i32, 0i32, 0x37u32)
+    }
+}
+/// Stays before all other windows. Windows only.
+pub fn Game.on_top(mut g: Game, on: bool) needs { Os } {
+    if PHONE_APP { return }
+    if std.os.target() is .Windows { let _ = OsWindows.place(g.os.window, if on { 0xffffffffffffffff } else { 0xfffffffffffffffe }, 0i32, 0i32, 0i32, 0i32, 0x13u32) }
+}
+
+/// The picture of the window in its corner and in the task bar. A square of 256 by 256 dots suits all sizes. Windows only.
+pub fn Game.window_icon(mut g: Game, image: Image) needs { Os } {
+    if PHONE_APP { return }
+    if std.os.target() is .Windows {
+        let bits = image.to_png()
+        let icon = OsWindows.icon(bits.view_of(), bits.len().to_u32(), 1i32, 0x30000u32, 0i32, 0i32, 0u32)
+        if icon != 0 { let _ = OsWindows.tell(g.os.window, 0x80u32, 0, icon); let _ = OsWindows.tell(g.os.window, 0x80u32, 1, icon) }
+    }
+}
+
+/// The shape of the mouse pointer. For one of the game's own: `g.hold_mouse(.Hidden)`, and draw it last at `g.touch`. Windows only.
+pub fn Game.pointer(mut g: Game, shape: Pointer) needs { Os } {
+    if PHONE_APP || g.os.shape == shape { return }
+    g.os.shape = shape
+    if std.os.target() is .Windows {
+        let n: u64 = match shape { .Arrow => 32512, .Hand => 32649, .Text => 32513, .Cross => 32515, .Wait => 32514, .Move => 32646, .Across => 32644, .Down => 32645, .No => 32648 }
+        let pointer = OsWindows.pointer_load(0, n)
+        let _ = OsWindows.set_class(g.os.window, -12i32, pointer)
+        if g.os.hold == .Free { let _ = OsWindows.pointer_now(pointer) }
+    }
+}
+
+/// Shakes a pad, 1 is as strongly as it can, for so many seconds. `fine`: the small quick motor in place of the heavy one. Windows only.
+pub fn Game.shake_pad(mut g: Game, pad: u64, power: f32, secs: f32, fine: bool = false) {
+    if pad >= 4 { return }
+    let p = std.f32.clamp(power, 0.0, 1.0)
+    g.os.shakes[pad] = PadShake { heavy: if fine { 0.0 } else { p }, fine: if fine { p } else { 0.0 }, until: g.real_time + secs.to_f64(), told: false }
+}
+
+@derive(Copy)
+struct PadShake { heavy: f32 = 0.0, fine: f32 = 0.0, until: f64 = 0.0, told: bool = true }
+
+// ---- Windows
+
+priv fn windows_style(o: OsState) -> u32 needs { OsWindows } { (OsWindows.get_long_of(o.window, -16i32) & 0xffffffff).to_u32() }
+
+priv fn windows_full(mut o: OsState, on: bool) needs { OsWindows, std.Unsafe } {
+    let r = o.note + 4400
+    if on {
+        let _ = OsWindows.outside(o.window, r)
+        o.frame = [get_int(r), get_int(r + 4), get_int(r + 8), get_int(r + 12)]
+        o.style = windows_style(o)
+        put(r, 40u32)
+        let _ = OsWindows.screen_facts(OsWindows.screen_of(o.window, 2u32), r)
+        let (x, y, right, bottom) = (get_int(r + 4), get_int(r + 8), get_int(r + 12), get_int(r + 16))
+        let _ = OsWindows.set_long(o.window, -16i32, 0x90000000)
+        let _ = OsWindows.place(o.window, 0, x, y, right - x, bottom - y, 0x24u32)
+        return
+    }
+    let _ = OsWindows.set_long(o.window, -16i32, o.style.to_u64())
+    let _ = OsWindows.place(o.window, 0, o.frame[0], o.frame[1], o.frame[2] - o.frame[0], o.frame[3] - o.frame[1], 0x24u32)
+}
+
+/// Does with the mouse what the game wants, once for each picture: the window may have been moved, and whoever has no keyboard holds nothing.
+priv fn windows_hold(mut g: Game) needs { OsWindows, std.Unsafe } {
+    let want = if g.os.listens && !g.posing() { g.os.hold } else { MouseHold.Free }
+    let (was, window, r) = (g.os.held, g.os.window, g.os.note + 4400)
+    if want == .Free && was == .Free { return }
+    let (hide, hid) = (want == .Hidden || want == .Held, was == .Hidden || was == .Held)
+    if hide && !hid { let _ = OsWindows.pointer_seen(0i32) }
+    if !hide && hid { let _ = OsWindows.pointer_seen(1i32) }
+    if want == .Held && !g.os.raw {
+        // The mouse itself tells how it moves, without the speed-up of the pointer.
+        put(r, 0x20001u32); put(r + 4, 0u32); put_long(r + 8, window)
+        g.os.raw = OsWindows.raw_wish(r, 1u32, 16u32) != 0i32
+    }
+    if want == .Inside || want == .Held {
+        let _ = OsWindows.inside(window, r)
+        let _ = OsWindows.to_screen(window, r)
+        let _ = OsWindows.to_screen(window, r + 8)
+        let _ = OsWindows.fence(r)
+        if want == .Held { let _ = OsWindows.pointer_put((get_int(r) + get_int(r + 8)) / 2i32, (get_int(r + 4) + get_int(r + 12)) / 2i32) }
+    } else if was == .Inside || was == .Held { let _ = OsWindows.fence(0) }
+    g.os.held = want
+}
+
+/// A message with what the mouse did by itself.
+priv fn windows_raw(mut g: Game, handle: u64) needs { OsWindows, std.Unsafe } {
+    let (size, at) = (g.os.note + 4480, g.os.note + 4496)
+    put(size, 64u32)
+    if OsWindows.raw_get(handle, 0x10000003u32, at, size, 24u32) == 0xffffffffu32 || get(at) != 0u32 { return }
+    // Bit 0: places and not ways, as through a remote desktop.
+    if g.os.held != .Held || get(at + 24) & 1u32 != 0u32 { return }
+    g.mouse_dx += get_int(at + 36).to_f32()
+    g.mouse_dy += get_int(at + 40).to_f32()
+}
+
+priv fn windows_dropped(mut g: Game, handle: u64) needs { OsWindows, std.Unsafe } {
+    let at = OsWindows.desk(1, 65536)
+    for i in 0u32..OsWindows.drop_name(handle, 0xffffffffu32, 0, 0u32) {
+        if OsWindows.drop_name(handle, i, at, 32000u32) == 0u32 { continue }
+        g.dropped.push(windows_words(at))
+    }
+    OsWindows.drop_end(handle)
+    OsWindows.desk_free(at)
+}
+/// Words that Windows wrote.
+priv fn windows_words(at: u64) -> str needs { std.Unsafe } {
+    let (s, half): (str, u32) = ("", 0)
+    for i in 0u64..32000 {
+        let c = std.ffi.Ptr.from_raw<u16>(at + i * 2).read().to_u32()
+        if c == 0u32 { break }
+        if c >= 0xd800u32 && c < 0xdc00u32 { half = c; continue }
+        if c >= 0xdc00u32 && c < 0xe000u32 { if half != 0u32 { s.push_scalar(0x10000u32 + ((half - 0xd800u32) << 10u32) + c - 0xdc00u32) } } else { s.push_scalar(c) }
+        half = 0u32
+    }
+    s
+}
+
+priv fn windows_shake(mut g: Game) needs { OsWindows, std.Unsafe } {
+    if g.os.pads_shake == 0 { return }
+    for n in 0u64..4 {
+        let s = g.os.shakes[n]
+        let over = g.real_time >= s.until || !g.os.listens
+        if s.told && !over || s.told && s.heavy == 0.0f32 && s.fine == 0.0f32 { continue }
+        if over { s = PadShake { told: true } } else { s.told = true }
+        put(g.os.note + 4640, (s.heavy * 65535.0f32).to_u32() | ((s.fine * 65535.0f32).to_u32() << 16u32))
+        if g.pads[n].there { let _ = OsWindows.pad(g.os.pads_shake, n.to_u32(), g.os.note + 4640) }
+        g.os.shakes[n] = s
+    }
+}
+
+// ---- Mac
+
+priv fn mac_full(o: OsState) needs { OsMac } { OsMac.full(Apple { raw: o.module }, 0) }
+priv fn mac_title(o: OsState, words: str) needs { OsMac, OsIphone } { OsMac.set_title(Apple { raw: o.module }, iphone_text(words)) }
+priv fn mac_hold(mut g: Game) needs { OsMac, OsIphone, std.Unsafe } {
+    let want = if g.os.listens && !g.posing() { g.os.hold } else { MouseHold.Free }
+    if want == g.os.held { return }
+    let (hide, hid) = (want == .Hidden || want == .Held, g.os.held == .Hidden || g.os.held == .Held)
+    let pointer = OsIphone.class(c"NSCursor")
+    if hide && !hid { OsMac.pointer_hide(pointer) }
+    if !hide && hid { OsMac.pointer_show(pointer) }
+    // Mouse and pointer go their own ways.
+    let _ = OsMac.pointer_tied(want != .Held)
+    g.os.held = want
+}
+
+// ---- Linux
+
+priv fn linux_title(o: OsState, words: str) needs { OsLinux, std.Unsafe } {
+    let name = phone_text(words)
+    let _ = OsLinux.x8(linux_x(c"XChangeProperty"), o.module, o.window, linux_atom(o.module, c"_NET_WM_NAME"), linux_atom(o.module, c"UTF8_STRING"), 8, 0, linux_address(name.view_of()), name.len() - 1)
+    let _ = OsLinux.x1(linux_x(c"XFlush"), o.module)
+}
+priv fn linux_address(b: [u8]) -> u64 needs { OsLinux, std.Unsafe } {
+    // Kept for as long as the program runs: a title is short and rare.
+    let at = OsLinux.room(1, b.len() + 1)
+    let to = std.ffi.MutPtr.from_raw<u8>(at)
+    for i in 0..b.len() { to.write_at(i, b[i]) }
+    at
+}
+priv fn linux_full(o: OsState, on: bool) needs { OsLinux, std.Unsafe } {
+    let (display, e) = (o.module, OsLinux.room(1, 256))
+    put(e, 33u32)
+    put_long(e + 24, display)
+    put_long(e + 32, o.window)
+    put_long(e + 40, linux_atom(display, c"_NET_WM_STATE"))
+    put(e + 48, 32u32)
+    put_long(e + 56, if on { 1 } else { 0 })
+    put_long(e + 64, linux_atom(display, c"_NET_WM_STATE_FULLSCREEN"))
+    put_long(e + 80, 1)
+    let _ = OsLinux.x5(linux_x(c"XSendEvent"), display, OsLinux.x1(linux_x(c"XDefaultRootWindow"), display), 0, 0x180000, e)
+    let _ = OsLinux.x1(linux_x(c"XFlush"), display)
+    OsLinux.give_back(e)
+}
+priv fn linux_hold(mut g: Game) needs { OsLinux, std.Unsafe } {
+    let want = if g.os.listens && !g.posing() { g.os.hold } else { MouseHold.Free }
+    let (display, window, was) = (g.os.module, g.os.window, g.os.held)
+    if want != was {
+        let (hide, hid) = (want == .Hidden || want == .Held, was == .Hidden || was == .Held)
+        if hide && !hid {
+            // A pointer without a single dot.
+            let none = OsLinux.room(1, 64)
+            let map = OsLinux.x5(linux_x(c"XCreateBitmapFromData"), display, window, none, 8, 8)
+            let pointer = OsLinux.x7(linux_x(c"XCreatePixmapCursor"), display, map, map, none + 16, none + 16, 0, 0)
+            let _ = OsLinux.x3(linux_x(c"XDefineCursor"), display, window, pointer)
+            OsLinux.give_back(none)
+        }
+        if !hide && hid { let _ = OsLinux.x2(linux_x(c"XUndefineCursor"), display, window) }
+        if want == .Inside || want == .Held { let _ = OsLinux.x9(linux_x(c"XGrabPointer"), display, window, 1, 0x4c, 1, 1, window, 0, 0) } else { let _ = OsLinux.x2(linux_x(c"XUngrabPointer"), display, 0) }
+        g.os.held = want
+    }
+    if want == .Held { let _ = OsLinux.x9(linux_x(c"XWarpPointer"), display, 0, window, 0, 0, 0, 0, (g.os.w / 2.0f32).to_u64(), (g.os.h / 2.0f32).to_u64()) }
+}
+/// How far the mouse went from the middle, where it is put back to in each picture.
+priv fn linux_moved(mut g: Game, x: f32, y: f32) {
+    if g.os.held != .Held { return }
+    g.mouse_dx += x - std.f32.floor(g.os.w / 2.0f32)
+    g.mouse_dy += y - std.f32.floor(g.os.h / 2.0f32)
+}

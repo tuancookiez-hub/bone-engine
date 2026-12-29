@@ -88,6 +88,8 @@ pub fn iphone_view(box: u64) -> u64 needs { OsIphone } {
         iphone_method(view, c"touchesMoved:withEvent:", OsIphone.on_move().raw(), c"v@:@@")
         iphone_method(view, c"touchesEnded:withEvent:", OsIphone.on_up().raw(), c"v@:@@")
         iphone_method(view, c"touchesCancelled:withEvent:", OsIphone.on_lost().raw(), c"v@:@@")
+        iphone_typing_begin(view)
+        iphone_method(view, c"boneWish:", OsIphone.on_wish().raw(), c"v@:@")
         OsIphone.end_class(view)
     }
     let view = OsIphone.make(OsIphone.class(c"BoneGameView"))

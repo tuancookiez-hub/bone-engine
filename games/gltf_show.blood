@@ -75,7 +75,8 @@ priv fn figure_reach(m: ModelFile) -> f32 {
 }
 
 /// A `.glb` file, or a `.gltf` file with what lies beside it. One that is missing or broken becomes a pink box, and the reason is written out.
-pub fn Game.load_model(mut g: Game, name: str) -> Figure needs { Machine } {
+pub fn Game.load_model(mut g: Game, name: str) -> Figure needs { Machine } { let m = figure_read(name); g.add_model(m, name) }
+priv fn figure_read(name: str) -> ModelFile needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
     let read: Option<ModelFile> = .None
     if start_file(name) is .Some(file) {
         read = try {
@@ -87,14 +88,14 @@ pub fn Game.load_model(mut g: Game, name: str) -> Figure needs { Machine } {
             .Some(ModelFile.read(file.view_of(), beside)?)
         } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
     } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
-    if read is .Some(m) { return g.add_model(m, name) }
+    if read is .Some(m) { return m }
     let box = ModelFile { low: v3(-0.5, 0.0, -0.5), high: v3(0.5, 1.0, 0.5) }
     box.pictures.push(ModelPicture { image: surface_pink() })
     box.paints.push(ModelPaint { rough: 0.8, metal: 0.0, picture: .Some(0) })
     let mesh = Mesh.box(1.0, 1.0, 1.0)
     for i in 0..mesh.corners.len() { mesh.corners[i].y += 0.5f32 }
     box.parts.push(ModelPart { mesh })
-    g.add_model(box, name)
+    box
 }
 
 /// The same for a model that is in memory already, read or made up.

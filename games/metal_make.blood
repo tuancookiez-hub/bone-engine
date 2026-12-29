@@ -62,7 +62,7 @@ priv fn metal_solid_program(mut p: Painter, corners: Shader, dots: Shader, rows:
     Card.metal_set_corners(d, v)
     metal_free(v.raw)
     if dots is .Nothing {} else {
-        let f = metal_shader(device, shader_metal(dots))
+        let f = if how.own != 0u32 { metal_shader(device, p.effects[(how.own - 1u32).to_u64()].text) } else { metal_shader(device, shader_metal(dots)) }
         Card.metal_set_dots(d, f)
         metal_free(f.raw)
     }

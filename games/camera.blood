@@ -22,7 +22,7 @@ pub fn Sight.near(s: Sight, x: f32, y: f32, reach: f32) -> bool { x + reach > s.
 
 /// From places in the world to places on the page: x goes `ax` to the right and `ay` down, y goes `bx` and `by`, and all of it moves by `x`, `y`.
 @derive(Copy)
-pub struct View { pub ax: f32 = 1.0, pub ay: f32 = 0.0, pub bx: f32 = 0.0, pub by: f32 = 1.0, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+pub struct View { pub ax: f32 = 1.0, pub ay: f32 = 0.0, pub bx: f32 = 0.0, pub by: f32 = 1.0, pub x: f32 = 0.0, pub y: f32 = 0.0, priv effect: u32 = 0, priv mine: [f32; 4] = [0.0, 0.0, 0.0, 0.0], priv clock: f32 = 0.0 }
 
 pub fn View.place(v: View, x: f32, y: f32) -> (f32, f32) { (v.ax * x + v.bx * y + v.x, v.ay * x + v.by * y + v.y) }
 /// The other way round.

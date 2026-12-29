@@ -4,9 +4,13 @@ What Godot and Bevy have and we do not, with an order to build it in: [PARITY.md
 
 `[ ]` not started, `[~]` partly (what is missing), `[x]` seen working after its last edit, `[-]` dropped (why).
 
+What belongs in the core and what becomes a kit: [CORE-AND-KITS.md](CORE-AND-KITS.md).
+
 ## Decided
+- Close the whole gap; core and kits by what real games use (owner, 29 December). Build first, test when the owner says so.
+- **For now the main aim is mobile games (owner, 29 December).** What a phone game needs comes before the rest of the list.
 - All in Blood, straight to the graphics card. Natively on the PC first, phones later, no simulators for now (owner).
-- **The engine is the product: "dont make game .. make bevy lol bone native bevy edition" (owner, 28 December).** Games here are only examples and measurements.
+- **The engine is the product (owner, 28 December).** Games here are only examples and measurements.
 - 2D and 3D (owner, 28 December). On top of Bone Native, which never needs it. No more races and no test rounds: build features (owner, 28 December).
 - Rivals: Bevy and Godot. No Unity (owner).
 - The measure for speed: a survivors game "with infinite scaling that doesnt lag when crazy things happen on screen" (owner).
@@ -82,3 +86,27 @@ Each part: written, tested, one small example of its own, and the horde race aga
 - [~] Network (`net*`): two programs on one computer. Missing: two computers, encryption
 - [~] After joining on 28 December only Windows was run again; the phones were compiled
 - [-] Upgrades, menus and sounds for the survivors game, match three as a finished game: the engine comes first (owner)
+
+## Closing the gap (from 29 December)
+- [x] Research: 58 Godot games, 40 Bevy projects, 180 Steam pages (`CORE-AND-KITS.md`; raw counts in `out/research`)
+- [x] Seen in pictures of `examples/basics`: flat camera, words, bars and trails in 3D, free shapes, curves, noise, menus that place themselves, a 2D runner on tiles, collision shapes, own shaders
+- [~] Built, only compiled: holding the mouse, full screen, changing keys, menus by keys and pad, rumble, dropped files, giving models back, watching files, sound variety, icon, pointer
+- [x] Found on the way: on Mac and iPhone every model lost its paint (`solid_repaint`). Put right, not run there
+
+### First: mobile games
+- [~] `g.buzz`, `g.tilt`, `g.share`, `g.open_link`, `g.saves_power` (`phone_feel`, `android_feel`, `iphone_feel`): compiled for both phones, not run
+- [~] Gestures: tap, double tap, long press, wipe, two fingers (`gestures`): compiled, not tried
+- [~] Fewer dots for 3D (`g.space.sharp`): seen on Windows at 0.6. Phones begin with 0.8. `g.steady` and `g.limit`: compiled, not run
+- [~] Own shaders on iPhone and Mac (`own.py` writes a `.metal` beside the `.spv`): the text was not yet read by Apple's compiler
+- [~] Loading in the background with a loading screen (`loading`): built, not run
+- [ ] Packed pictures, so that memory lasts (A10)
+- [~] Keyboard on the screen and the clipboard (`phone_typing`): built, not run. Missing: Chinese, Japanese, Korean; moving a field away from under the keyboard
+- [~] One command for a finished app for both stores (`phone/store.sh`): the iPhone part follows Bone Native's TestFlight script; not run
+- [ ] Android: a few Java classes in the app (Bone Native writes them in Blood already). Buying, adverts and reminders cannot work without them
+- [ ] Kits: buying in the app and adverts, scores and achievements of Game Center and Play Games, reminders
+- [ ] Older Android phones without good Vulkan (I2)
+- [ ] When the owner says test: a real iPhone and a real Android phone (J3)
+
+### After that
+- [ ] Next in the core: several cameras, 2D shapes with free corners, loading in the background, simpler models far away, packed pictures, reflections, decals, 2D lights
+- [ ] Then the kits, playing together first; then the editor (animations, menus, one button for the finished game), web

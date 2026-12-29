@@ -1,0 +1,364 @@
+/// Menus that place themselves, for the mouse, fingers, the keyboard and game pads. Say in each picture what is there, and hear at once what was pressed:
+///
+///     let menu = games.Menu.new()
+///     while g.next() {
+///         if paused {
+///             menu.begin(mut g)
+///             menu.title("Paused")
+///             if menu.button("Go on") || menu.back { paused = false }
+///             let _ = menu.slider("Music", mut loud)                  // 0 to 1
+///             let _ = menu.tick("Full screen", mut full)
+///             let _ = menu.choice("Language", ["English", "Deutsch"], mut language)
+///             menu.row()                                              // side by side until `done`. `menu.grid(3)`: three in each row
+///             if menu.button("Save") { ... }
+///             if menu.button("Quit") { ... }
+///             menu.done()
+///             menu.end(mut g)
+///         }
+///         g.show()
+///     }
+///
+/// Nothing needs a place: columns, rows and grids share the room, and the whole stands in the middle, or where `begin(mut g, x: 0.0, y: 1.0)` says: 0 is left or above, 1 right or
+/// below. What is higher than the window rolls. Arrows, the cross and the left stick go to the nearest thing in that direction; Enter, Space or A press it; Escape or B is `menu.back`.
+/// All looks are in one place: `menu.style = games.MenuStyle { ... }`. While the game stands still (`g.pace = 0.0`), menus go on.
+namespace games
+
+@derive(Copy)
+pub struct MenuStyle {
+    /// Of the board behind it. A tint of 0 leaves it out.
+    pub board: u32 = 0xf01c1816
+    pub board_round: f32 = 16.0
+    pub button: u32 = 0xff38302c
+    pub over: u32 = 0xff50463f
+    pub down: u32 = 0xff282220
+    /// What is filled in a slider or ticked, and the rim of what the keys are on.
+    pub accent: u32 = 0xff4d48e5
+    pub text: u32 = 0xfff2f0ee
+    pub quiet: u32 = 0xffa8a09a
+    pub round: f32 = 10.0
+    pub high: f32 = 52.0
+    /// Between two things, and around all of them.
+    pub gap: f32 = 10.0
+    pub inside: f32 = 24.0
+    pub size: f32 = 22.0
+    pub title: f32 = 40.0
+    /// The font, from `g.font`. None: the first of the game.
+    pub font: Option<TextStyle> = .None
+    /// For players who need them larger, 1.5 for half as large again.
+    pub zoom: f32 = 1.0
+}
+
+/// Where a menu stands and how wide it is.
+@derive(Copy)
+pub struct MenuPlace { pub x: f32 = 0.5, pub y: f32 = 0.5, pub wide: f32 = 420.0, pub margin: f32 = 32.0 }
+
+priv enum MenuKind { Title, Words, Button, Slider, Tick, Choice, Gap, Picture, Column, Row, Grid, Done }
+priv struct MenuItem { kind: MenuKind, words: str = "", more: str = "", value: f32 = 0.0, count: u64 = 0, off: bool = false, high: f32 = 0.0, cut: Option<Cut> = .None }
+/// One that is open while things are placed.
+@derive(Copy)
+priv struct MenuBox { x: f32, y: f32, w: f32, kind: u32, across: u64, n: u64 = 0, row_high: f32 = 0.0 }
+
+pub struct Menu {
+    pub style: MenuStyle = MenuStyle {}
+    /// Escape or B was pressed.
+    pub back: bool = false
+    /// Which thing the keys are on, counted from 0 among all things. Set it to begin somewhere else.
+    pub on: u64 = 0
+    priv place: MenuPlace = MenuPlace {}
+    priv items: Vec<MenuItem> = []
+    /// Where things were in the last picture: that is what a finger touches.
+    priv areas: Vec<Area> = []
+    priv can: Vec<bool> = []
+    priv open: Vec<u64> = []
+    priv t: Touch = Touch {}
+    priv held: Option<u64> = .None
+    priv press: bool = false
+    priv step_x: i32 = 0
+    /// The keys were used last, and not the mouse: then their place is shown.
+    priv by_keys: bool = false
+    priv wait: f32 = 0.0
+    priv seen: f64 = -1.0
+    priv rolled: f32 = 0.0
+    priv view: Area = Area {}
+    priv mouse_x: f32 = 0.0
+    priv mouse_y: f32 = 0.0
+}
+
+pub fn Menu.new() -> Menu { Menu {} }
+
+/// Before its things. `begin(mut g, x: 1.0, y: 0.0, wide: 300.0)` puts it into the right upper corner.
+pub fn Menu.begin(mut m: Menu, mut g: Game, place: MenuPlace = MenuPlace {}) {
+    // It was not there in the last picture: it begins anew.
+    let fresh = m.seen < 0.0 || g.real_time - m.seen > 0.2
+    m.seen = g.real_time
+    m.place = place
+    m.items.clear()
+    m.open.clear()
+    m.t = g.touch
+    m.back = false
+    m.press = false
+    m.step_x = 0
+    if fresh { m.areas.clear(); m.can.clear(); m.on = 0; m.held = .None; m.rolled = 0.0; m.wait = 0.25; m.by_keys = g.pads[0].there; m.mouse_x = g.touch.x; m.mouse_y = g.touch.y; return }
+    if g.touch.x != m.mouse_x || g.touch.y != m.mouse_y || g.touch.began { m.by_keys = false; m.mouse_x = g.touch.x; m.mouse_y = g.touch.y }
+    m.back = g.pressed(KEY_ESCAPE) || g.pads[0].pressed(PAD_B)
+    m.press = g.pressed(KEY_ENTER) || g.pressed(KEY_SPACE) || g.pads[0].pressed(PAD_A)
+    if m.press && !m.by_keys { m.by_keys = true }
+    menu_steps(mut m, g)
+    if m.view.holds(m.t.x, m.t.y) { m.rolled -= g.wheel * 60.0f32 }
+    if m.t.began { m.held = menu_under(m) }
+    if !m.by_keys { if menu_under(m) is .Some(i) { m.on = i } }
+}
+
+/// Goes on with the arrows, the cross or the stick, and repeats while they are held.
+priv fn menu_steps(mut m: Menu, g: Game) {
+    let p = g.pads[0]
+    let x = (if g.held(KEY_RIGHT) || p.held(PAD_RIGHT) || p.x > 0.6f32 { 1i32 } else { 0i32 }) - (if g.held(KEY_LEFT) || p.held(PAD_LEFT) || p.x < -0.6f32 { 1i32 } else { 0i32 })
+    let y = (if g.held(KEY_DOWN) || p.held(PAD_DOWN) || p.y > 0.6f32 { 1i32 } else { 0i32 }) - (if g.held(KEY_UP) || p.held(PAD_UP) || p.y < -0.6f32 { 1i32 } else { 0i32 })
+    if g.pressed(KEY_TAB) { menu_next(mut m, !g.held(KEY_SHIFT)); m.by_keys = true; return }
+    if x == 0i32 && y == 0i32 { m.wait = 0.0; return }
+    m.wait -= g.real_step
+    // -1: the first repeat still has to come, which takes longer.
+    if m.wait > 0.0f32 { return }
+    let first = g.pressed(KEY_RIGHT) || g.pressed(KEY_LEFT) || g.pressed(KEY_UP) || g.pressed(KEY_DOWN) || m.wait == -g.real_step
+    m.wait = if first { 0.4 } else { 0.1 }
+    if !m.by_keys { m.by_keys = true; if m.on < m.can.len() && m.can[m.on] && y != 0i32 { return } }
+    if x != 0i32 { m.step_x = x }
+    menu_go(mut m, x.to_f32(), y.to_f32())
+}
+priv fn menu_next(mut m: Menu, ahead: bool) {
+    let n = m.can.len()
+    for k in 1..n + 1 { let i = if ahead { (m.on + k) % n } else { (m.on + n - k % n) % n }; if m.can[i] { m.on = i; return } }
+}
+/// The nearest thing in a direction. What lies beside counts as farther.
+priv fn menu_go(mut m: Menu, x: f32, y: f32) {
+    if m.on >= m.areas.len() || !m.can[m.on] { menu_next(mut m, true); return }
+    let a = m.areas[m.on]
+    let best: f32 = 1.0e30
+    let to = m.on
+    for i in 0..m.areas.len() {
+        if i == m.on || !m.can[i] { continue }
+        let b = m.areas[i]
+        let (dx, dy) = (b.x + b.w / 2.0f32 - a.x - a.w / 2.0f32, b.y + b.h / 2.0f32 - a.y - a.h / 2.0f32)
+        let along = if y != 0.0f32 { dy * y } else { dx * x }
+        if along < 1.0f32 { continue }
+        let beside = if y != 0.0f32 { std.f32.max(std.f32.max(b.x - a.x - a.w, a.x - b.x - b.w), 0.0) + dx.abs() * 0.05f32 } else { std.f32.max(std.f32.max(b.y - a.y - a.h, a.y - b.y - b.h), 0.0) * 20.0f32 + dy.abs() }
+        let far = along + beside * 2.0f32
+        if far < best { best = far; to = i }
+    }
+    // Below the last comes the first again, as players expect of a list.
+    if to == m.on && y != 0.0f32 { menu_next(mut m, y > 0.0f32) } else { m.on = to }
+}
+priv fn menu_under(m: Menu) -> Option<u64> {
+    if !m.view.holds(m.t.x, m.t.y) { return .None }
+    for i in 0..m.areas.len() { if m.can[i] && m.areas[i].holds(m.t.x, m.t.y) { return .Some(i) } }
+    .None
+}
+
+priv fn menu_add(mut m: Menu, move item: MenuItem) -> u64 {
+    if m.open.len() > 0 { let o = m.open[m.open.len() - 1]; m.items[o].count += 1 }
+    m.items.push(move item)
+    m.items.len() - 1
+}
+/// Whether thing `i` was pressed: let go where it was taken, or by a key.
+priv fn menu_pressed(m: Menu, i: u64, off: bool) -> bool {
+    if off || i >= m.areas.len() { return false }
+    m.press && m.on == i || m.t.ended && m.held == .Some(i) && m.areas[i].holds(m.t.x, m.t.y) && m.view.holds(m.t.x, m.t.y)
+}
+
+pub fn Menu.title(mut m: Menu, words: str) { let _ = menu_add(mut m, MenuItem { kind: .Title, words: words.clone() }) }
+/// Words that break into lines by themselves.
+pub fn Menu.words(mut m: Menu, words: str) { let _ = menu_add(mut m, MenuItem { kind: .Words, words: words.clone() }) }
+/// Room, 0 for as much as between two groups.
+pub fn Menu.gap(mut m: Menu, high: f32 = 0.0) { let _ = menu_add(mut m, MenuItem { kind: .Gap, high }) }
+/// A picture, `high` units high and as wide as it is then.
+pub fn Menu.picture(mut m: Menu, cut: Cut, high: f32) { let _ = menu_add(mut m, MenuItem { kind: .Picture, high, cut: .Some(cut) }) }
+
+/// True when it was pressed. `off` shows it paler, and nothing can press it.
+pub fn Menu.button(mut m: Menu, words: str, off: bool = false) -> bool {
+    let i = menu_add(mut m, MenuItem { kind: .Button, words: words.clone(), off })
+    menu_pressed(m, i, off)
+}
+/// True when the value was changed.
+pub fn Menu.tick(mut m: Menu, words: str, mut on: bool) -> bool {
+    let i = menu_add(mut m, MenuItem { kind: .Tick, words: words.clone() })
+    let turned = menu_pressed(m, i, false)
+    if turned { on = !on }
+    m.items[i].value = if on { 1.0 } else { 0.0 }
+    turned
+}
+/// Pull it, or press left and right. True while it changes.
+pub fn Menu.slider(mut m: Menu, words: str, mut value: f32, low: f32 = 0.0, high: f32 = 1.0) -> bool {
+    let i = menu_add(mut m, MenuItem { kind: .Slider, words: words.clone() })
+    let (was, wide) = (value, if high > low { high - low } else { 1.0f32 })
+    if i < m.areas.len() {
+        let a = m.areas[i]
+        let edge = menu_slider_edge(m)
+        if m.held == .Some(i) && m.t.down { value = low + wide * std.f32.clamp((m.t.x - a.x - edge) / std.f32.max(a.w - edge * 2.0f32, 1.0), 0.0, 1.0) }
+        if m.on == i && m.step_x != 0i32 { value = std.f32.clamp(value + wide * 0.05f32 * m.step_x.to_f32(), low, high) }
+    }
+    m.items[i].value = std.f32.clamp((value - low) / wide, 0.0, 1.0)
+    value != was
+}
+priv fn menu_slider_edge(m: Menu) -> f32 { 16.0f32 * m.style.zoom }
+/// One of several, the next with each press. True when it was changed.
+pub fn Menu.choice(mut m: Menu, words: str, all: [str], mut now: u64) -> bool {
+    let i = menu_add(mut m, MenuItem { kind: .Choice, words: words.clone() })
+    let (was, n) = (now, all.len())
+    if n > 0 {
+        if menu_pressed(m, i, false) { now = (now + 1) % n }
+        if m.on == i && m.step_x > 0i32 { now = (now + 1) % n }
+        if m.on == i && m.step_x < 0i32 { now = (now + n - 1) % n }
+        if now >= n { now = 0 }
+        m.items[i].more = all[now].clone()
+    }
+    now != was
+}
+
+/// What comes until `done` stands side by side, below each other, or `across` of them in each row.
+pub fn Menu.row(mut m: Menu) { let i = menu_add(mut m, MenuItem { kind: .Row }); m.open.push(i) }
+pub fn Menu.column(mut m: Menu) { let i = menu_add(mut m, MenuItem { kind: .Column }); m.open.push(i) }
+pub fn Menu.grid(mut m: Menu, across: u64) { let i = menu_add(mut m, MenuItem { kind: .Grid, value: std.num.max(across, 1u64).to_f32() }); m.open.push(i) }
+pub fn Menu.done(mut m: Menu) { if m.open.len() > 0 { m.open.truncate(m.open.len() - 1); m.items.push(MenuItem { kind: .Done }) } }
+
+/// Whether the finger or mouse belongs to the menu, and not to the game behind.
+pub fn Menu.busy(m: Menu, g: Game) -> bool { m.seen >= 0.0 && g.real_time - m.seen < 0.2 && (m.held is .Some(_) || m.view.holds(g.touch.x, g.touch.y)) }
+
+/// How high a thing is at a width.
+priv fn menu_high(m: Menu, mut g: Game, i: u64, w: f32) -> f32 needs { Machine } {
+    let (z, s) = (m.style.zoom, m.style.size * m.style.zoom)
+    match m.items[i].kind {
+        .Title => menu_measure(m, mut g, m.items[i].words, m.style.title * z, w) + 6.0f32 * z
+        .Words => menu_measure(m, mut g, m.items[i].words, s * 0.9f32, w)
+        .Gap => if m.items[i].high > 0.0f32 { m.items[i].high * z } else { 14.0f32 * z }
+        .Picture => m.items[i].high * z
+        .Slider => m.style.high * z * 1.25f32
+        _ => m.style.high * z
+    }
+}
+priv fn menu_font(m: Menu, mut g: Game) -> Option<TextStyle> needs { Machine } { if m.style.font is .Some(f) { .Some(f) } else { game_style(mut g) } }
+priv fn menu_measure(m: Menu, mut g: Game, words: str, size: f32, wrap: f32) -> f32 needs { Machine } {
+    let font = menu_font(m, mut g)
+    if font is .Some(f) { g.kit.texts[0].measure(f, words, TextLook { size, wrap }).h } else { size }
+}
+
+/// After its things: places all of them and draws them.
+pub fn Menu.end(mut m: Menu, mut g: Game) needs { Machine } {
+    while m.open.len() > 0 { m.done() }
+    let (z, gap, inside) = (m.style.zoom, m.style.gap * m.style.zoom, m.style.inside * m.style.zoom)
+    let room = g.safe
+    let margin = m.place.margin
+    let wide = std.f32.min(m.place.wide * z, room.right - room.left - margin * 2.0f32)
+    let (areas, can): (Vec<Area>, Vec<bool>) = ([], [])
+    let boxes: Vec<MenuBox> = [MenuBox { x: 0.0, y: 0.0, w: wide - inside * 2.0f32, kind: 0u32, across: 1 }]
+    for i in 0..m.items.len() {
+        let kind = m.items[i].kind
+        let b = boxes[boxes.len() - 1]
+        if kind is .Done {
+            let high = if b.kind == 0u32 { b.y } else { b.y + b.row_high }
+            boxes.truncate(boxes.len() - 1)
+            menu_placed(mut boxes, high - areas[menu_opened(m, i)].y, gap)
+            areas.push(Area {})
+            can.push(false)
+            continue
+        }
+        // The next free place in this box.
+        let cell = (b.w - gap * (b.across - 1).to_f32()) / b.across.to_f32()
+        if b.n > 0 && b.n % b.across == 0 && b.kind != 0u32 { boxes[boxes.len() - 1].y += b.row_high + gap; boxes[boxes.len() - 1].row_high = 0.0 }
+        if b.kind == 0u32 && b.n > 0 { boxes[boxes.len() - 1].y += gap }
+        let y = boxes[boxes.len() - 1].y
+        let x = b.x + (cell + gap) * (b.n % b.across).to_f32()
+        let across: u64 = match kind { .Row => std.num.max(m.items[i].count, 1u64), .Grid => m.items[i].value.to_u64(), .Column => 1, _ => 0 }
+        if across > 0 {
+            areas.push(area(x, y, cell, 0.0))
+            can.push(false)
+            boxes.push(MenuBox { x, y, w: cell, kind: if kind is .Column { 0u32 } else { 1u32 }, across })
+            continue
+        }
+        let high = menu_high(m, mut g, i, cell)
+        areas.push(area(x, y, cell, high))
+        can.push(match kind { .Button | .Slider | .Tick | .Choice => !m.items[i].off, _ => false })
+        menu_placed(mut boxes, high, gap)
+    }
+    let all = boxes[0].y
+    let view_high = std.f32.min(all, room.bottom - room.top - (margin + inside) * 2.0f32)
+    let board = area(room.left + margin + (room.right - room.left - margin * 2.0f32 - wide) * m.place.x, room.top + margin + (room.bottom - room.top - margin * 2.0f32 - view_high - inside * 2.0f32) * m.place.y, wide, view_high + inside * 2.0f32)
+    // Rolls so far that what the keys are on can be seen.
+    if m.by_keys && m.on < areas.len() {
+        let a = areas[m.on]
+        if a.y - m.rolled < 0.0f32 { m.rolled = a.y }
+        if a.y + a.h - m.rolled > view_high { m.rolled = a.y + a.h - view_high }
+    }
+    m.rolled = std.f32.clamp(m.rolled, 0.0, std.f32.max(all - view_high, 0.0))
+    for i in 0..areas.len() { let a = areas[i]; areas[i] = area(std.f32.round(a.x + board.x + inside), std.f32.round(a.y + board.y + inside - m.rolled), a.w, a.h) }
+    m.areas = areas
+    m.can = can
+    m.view = area(board.x, board.y + inside - 4.0f32, board.w, view_high + 8.0f32)
+    if m.on >= m.can.len() || !m.can[m.on] { menu_next(mut m, true) }
+    if !m.t.down { m.held = .None }
+    if m.style.board != 0u32 { menu_fill(mut g, board, m.style.board, m.style.board_round * z) }
+    let first = g.pictures.len()
+    for i in 0..m.items.len() { if m.areas[i].h > 0.0f32 { menu_draw(m, mut g, i) } }
+    if all > view_high { let v = m.view; g.cut_since(first, v) }
+}
+/// The thing that a `Done` belongs to.
+priv fn menu_opened(m: Menu, done: u64) -> u64 {
+    let (deep, i): (u64, u64) = (0, done)
+    while i > 0 {
+        i -= 1
+        match m.items[i].kind { .Done => { deep += 1 }, .Row | .Column | .Grid => { if deep == 0 { return i }; deep -= 1 }, _ => {} }
+    }
+    0
+}
+priv fn menu_placed(mut boxes: Vec<MenuBox>, high: f32, gap: f32) {
+    let k = boxes.len() - 1
+    boxes[k].n += 1
+    if boxes[k].kind == 0u32 { boxes[k].y += high } else if high > boxes[k].row_high { boxes[k].row_high = high }
+}
+
+priv fn menu_fill(mut g: Game, a: Area, tint: u32, round: f32) { g.box(a.x + a.w / 2.0f32, a.y + a.h / 2.0f32, a.w, a.h, tint, round: round) }
+priv fn menu_say(m: Menu, mut g: Game, words: str, x: f32, y: f32, look: TextLook) needs { Machine } { let font = menu_font(m, mut g); if font is .Some(f) { g.write_in(f, words, x, y, look) } }
+
+priv fn menu_draw(m: Menu, mut g: Game, i: u64) needs { Machine } {
+    let (a, s, z) = (m.areas[i], m.style, m.style.zoom)
+    let (middle, size, edge) = (a.y + a.h / 2.0f32, s.size * z, 16.0f32 * z)
+    let off = m.items[i].off
+    let ink = if off { button_pale(s.text, true) } else { s.text }
+    let on = m.on == i && m.can[i]
+    let sunk = m.held == .Some(i) && m.t.down
+    match m.items[i].kind {
+        .Title => { menu_say(m, mut g, m.items[i].words, a.x + a.w / 2.0f32, a.y, TextLook { tint: s.text, size: s.title * z, side: .Middle, wrap: a.w }); return }
+        .Words => { menu_say(m, mut g, m.items[i].words, a.x, a.y, TextLook { tint: s.quiet, size: size * 0.9f32, wrap: a.w }); return }
+        .Picture => {
+            if m.items[i].cut is .Some(c) { let k = std.f32.min(a.h / c.h, a.w / c.w); g.draw(Sprite { cut: c, x: a.x + a.w / 2.0f32, y: middle, w: c.w * k, h: c.h * k }) }
+            return
+        }
+        .Gap | .Row | .Column | .Grid | .Done => { return }
+        _ => {}
+    }
+    if on && m.by_keys { menu_fill(mut g, a.inside(-3.0f32 * z), s.accent, (s.round + 3.0f32) * z) }
+    menu_fill(mut g, a, if off { button_pale(s.button, true) } else if sunk { s.down } else if on { s.over } else { s.button }, s.round * z)
+    match m.items[i].kind {
+        .Button => menu_say(m, mut g, m.items[i].words, a.x + a.w / 2.0f32, middle, TextLook { tint: ink, size, side: .Middle, stand: .Middle })
+        .Tick => {
+            menu_say(m, mut g, m.items[i].words, a.x + edge, middle, TextLook { tint: ink, size, stand: .Middle })
+            let full = m.items[i].value > 0.5f32
+            let k = area(a.x + a.w - edge - 46.0f32 * z, middle - 13.0f32 * z, 46.0f32 * z, 26.0f32 * z)
+            menu_fill(mut g, k, if full { s.accent } else { s.down }, 13.0f32 * z)
+            g.circle(if full { k.x + k.w - 13.0f32 * z } else { k.x + 13.0f32 * z }, middle, 9.0f32 * z, s.text)
+        }
+        .Choice => {
+            menu_say(m, mut g, m.items[i].words, a.x + edge, middle, TextLook { tint: ink, size, stand: .Middle })
+            menu_say(m, mut g, m.items[i].more, a.x + a.w - edge, middle, TextLook { tint: s.quiet, size, side: .Right, stand: .Middle })
+        }
+        .Slider => {
+            let (line, share) = (a.y + a.h * 0.74f32, m.items[i].value)
+            menu_say(m, mut g, m.items[i].words, a.x + edge, a.y + a.h * 0.36f32, TextLook { tint: ink, size, stand: .Middle })
+            menu_say(m, mut g, "${(share * 100.0f32).round().to_u32()} %", a.x + a.w - edge, a.y + a.h * 0.36f32, TextLook { tint: s.quiet, size: size * 0.85f32, side: .Right, stand: .Middle })
+            let long = a.w - edge * 2.0f32
+            g.box(a.x + a.w / 2.0f32, line, long, 6.0f32 * z, s.down, round: 3.0f32 * z)
+            if share > 0.0f32 { g.box(a.x + edge + long * share / 2.0f32, line, long * share, 6.0f32 * z, s.accent, round: 3.0f32 * z) }
+            g.circle(a.x + edge + long * share, line, 9.0f32 * z, s.text)
+        }
+        _ => {}
+    }
+}

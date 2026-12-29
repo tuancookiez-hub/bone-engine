@@ -1,0 +1,58 @@
+/// Shows what the physics feels, over what the game looks like: green moves, grey stands still, blue sleeps, yellow only tells who is inside.
+///
+///     if g.held(games.KEY_F1) { g.show_bodies(bodies); g.show_hulls(hulls) }
+namespace games
+
+priv fn show_tint(fixed: bool, asleep: bool, hollow: bool) -> u32 {
+    if hollow { tint(1.0, 0.82, 0.25) } else if fixed { tint(0.62, 0.62, 0.66) } else if asleep { tint(0.4, 0.55, 1.0) } else { tint(0.35, 0.9, 0.45) }
+}
+
+/// Bodies in 2D and what they touch.
+pub fn Game.show_bodies(mut g: Game, w: Bodies) {
+    let thin = shape_dot(g) * 2.0f32
+    for b in w.list.items {
+        let t = show_tint(b.weight == 0.0f32, b.asleep, b.hollow)
+        if b.round {
+            g.circle(b.x, b.y, b.w / 2.0f32, t, rim: thin)
+            g.line(b.x, b.y, b.x + std.f32.cos(b.turn) * b.w / 2.0f32, b.y + std.f32.sin(b.turn) * b.w / 2.0f32, thin, t)
+        } else { g.box(b.x, b.y, b.w, b.h, t, turn: b.turn, rim: thin) }
+    }
+    for t in w.touches { g.circle(t.x, t.y, thin * 2.0f32, tint(1.0, 0.3, 0.3)) }
+}
+
+/// Bodies in 3D. Of ground from a mesh, only what lies within `near` metres of the camera.
+pub fn Game.show_hulls(mut g: Game, w: Hulls, near: f32 = 25.0) needs { Card, std.Unsafe } {
+    g.solid_open()
+    for h in w.list.items { show_hull(mut g, w, h, show_tint(h.weight == 0.0f32, h.asleep, h.hollow), near) }
+    for t in w.touches { g.box3(t.place, v3(0.06, 0.06, 0.06), Spin {}, tint(1.0, 0.3, 0.3)) }
+}
+priv fn show_hull(mut g: Game, w: Hulls, h: Hull, tint: u32, near: f32) {
+    let r = h.size.x / 2.0f32
+    match h.form {
+        .Box => g.box3(h.place, h.size, h.spin, tint, 1.5)
+        .Ball => for up in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)] { g.ring3(h.place, h.spin.turn(up), r, tint, 1.5) }
+        .Pill => {
+            let up = h.spin.turn(v3(0.0, std.f32.max(h.size.y / 2.0f32 - r, 0.0), 0.0))
+            for end in [h.place.plus(up), h.place.minus(up)] { for way in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)] { g.ring3(end, h.spin.turn(way), r, tint, 1.5) } }
+            for side in [v3(r, 0.0, 0.0), v3(-r, 0.0, 0.0), v3(0.0, 0.0, r), v3(0.0, 0.0, -r)] { let s = h.spin.turn(side); g.line3(h.place.plus(up).plus(s), h.place.minus(up).plus(s), tint, 1.5) }
+        }
+        .Points => {
+            let s = w.shapes[h.shape.to_u64()]
+            for side in s.sides { for i in 0u32..side.count {
+                let (a, b) = (s.points[s.rim[(side.from + i).to_u64()].to_u64()], s.points[s.rim[(side.from + (i + 1u32) % side.count).to_u64()].to_u64()])
+                g.line3(h.place.plus(h.spin.turn(a.plus(s.middle))), h.place.plus(h.spin.turn(b.plus(s.middle))), tint, 1.5)
+            } }
+        }
+        .Group => for p in w.pieces(h.shape) { show_hull(mut g, w, Hull { place: h.place.plus(h.spin.turn(p.place)), spin: p.spin.then(h.spin), ..p }, tint, near) }
+        .Ground => {
+            let eye = g.space.eye.place
+            for t in w.shapes[h.shape.to_u64()].threes {
+                let (a, b, c) = (h.place.plus(h.spin.turn(t.a)), h.place.plus(h.spin.turn(t.b)), h.place.plus(h.spin.turn(t.c)))
+                if a.minus(eye).long() > near { continue }
+                g.line3(a, b, tint, 1.0)
+                g.line3(b, c, tint, 1.0)
+                g.line3(c, a, tint, 1.0)
+            }
+        }
+    }
+}

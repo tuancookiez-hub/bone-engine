@@ -30,11 +30,12 @@ def one_row(file):
     file.write_bytes(struct.pack(f"<{len(code)}I", *code))
 
 
-def metal(name, file, on, folder):
+def metal(name, file, on, folder, source=None, glslc="glslc"):
+    """`source` is a file from somewhere else, for programs of games (own.py), and `on` may hold any words for glslc then."""
     stage = "vert" if file.endswith(".vert") else "frag"
     code = folder / (name + ".spv")
     # Not made smaller here, so that the names stay. Metal does that by itself when the game starts.
-    run("glslc", "-O0", "--target-env=vulkan1.0", *("-D" + w for w in on), here / file, "-o", code)
+    run(glslc, "-O0", "--target-env=vulkan1.0", *(on if source else ["-D" + w for w in on]), source or here / file, "-o", code)
     one_row(code)
     words = ["spirv-cross", code, "--msl", "--msl-ios", "--msl-version", "20300", "--msl-decoration-binding", "--rename-entry-point", "main", "shader", stage]
     # Metal has y the other way round.
@@ -54,16 +55,21 @@ def metal(name, file, on, folder):
     return re.sub(r"\n{2,}", "\n", text).strip()
 
 
-# The list as it stands in build.py: name, file, and words that switch parts of it on.
-text = (here / "build.py").read_text("utf-8")
-listed = [ast.literal_eval(x) for x in re.findall(r'\("[A-Z][A-Z0-9_]*", "[\w.]+\.(?:vert|frag)"(?:, "\w+")*\)', text)]
-assert len(listed) == text.count('.vert")') + text.count('.frag"'), "a line of the list was not understood"
-camel = lambda n: "".join(w.capitalize() for w in n.split("_"))
-out = ["// Written by shaders/build_metal.py from shaders/*.vert and *.frag: the same programs as in shaders.blood, as Apple's Metal wants them.", "namespace games", ""]
-with tempfile.TemporaryDirectory() as folder:
-    for name, file, *on in listed:
-        out += [f'pub const {name}_METAL: str = r#"{metal(name, file, on, pathlib.Path(folder))}', '"#', ""]
-out += ["priv fn shader_metal(s: Shader) -> str {", "    match s {", '        .Nothing => ""']
-out += [f"        .{camel(name)} => {name}_METAL" for name, *_ in listed] + ["    }", "}", ""]
-(here.parent / "shaders_metal.blood").write_bytes("\n".join(out).encode())
-print(len(listed), "shaders in shaders_metal.blood")
+def main():
+    # The list as it stands in build.py: name, file, and words that switch parts of it on.
+    text = (here / "build.py").read_text("utf-8")
+    listed = [ast.literal_eval(x) for x in re.findall(r'\("[A-Z][A-Z0-9_]*", "[\w.]+\.(?:vert|frag)"(?:, "\w+")*\)', text)]
+    assert len(listed) == text.count('.vert")') + text.count('.frag"'), "a line of the list was not understood"
+    camel = lambda n: "".join(w.capitalize() for w in n.split("_"))
+    out = ["// Written by shaders/build_metal.py from shaders/*.vert and *.frag: the same programs as in shaders.blood, as Apple's Metal wants them.", "namespace games", ""]
+    with tempfile.TemporaryDirectory() as folder:
+        for name, file, *on in listed:
+            out += [f'pub const {name}_METAL: str = r#"{metal(name, file, on, pathlib.Path(folder))}', '"#', ""]
+    out += ["priv fn shader_metal(s: Shader) -> str {", "    match s {", '        .Nothing => ""']
+    out += [f"        .{camel(name)} => {name}_METAL" for name, *_ in listed] + ["    }", "}", ""]
+    (here.parent / "shaders_metal.blood").write_bytes("\n".join(out).encode())
+    print(len(listed), "shaders in shaders_metal.blood")
+
+
+if __name__ == "__main__":
+    main()

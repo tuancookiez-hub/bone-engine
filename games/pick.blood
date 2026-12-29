@@ -1,0 +1,76 @@
+/// What lies under the mouse or finger, in 2D and 3D. Name things while you draw them, and ask afterwards:
+///
+///     let pick = games.Pick.new()
+///     while g.next() {
+///         pick.begin(g)
+///         for i in 0..trees.len() { g.solid(tree, trees[i]); pick.solid(g, i, tree, trees[i]) }
+///         pick.figure(g, 900, fox, place, spin, size)
+///         pick.sprite(1000, card)                                  // what is named later lies on top; 2D lies before 3D
+///         if pick.over is .Some(n) { ... }                         // show that it can be clicked
+///         if pick.pressed(g) is .Some(n) { ... }                   // clicked: down and up on the same thing
+///         g.show()
+///     }
+///
+/// 3D things are met by the box around them, turned with them.
+namespace games
+
+pub struct Pick {
+    /// The nearest thing under the mouse, and how far it is in metres.
+    pub over: Option<u64> = .None
+    pub far: f32 = 1.0e30
+    /// The one that the finger went down on, until it is let go.
+    pub held: Option<u64> = .None
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    priv ray: Ray3 = Ray3 { from: V3 {}, way: V3 {} }
+    priv flat: bool = false
+}
+pub fn Pick.new() -> Pick { Pick {} }
+
+/// Before the first thing of a picture. After `g.look`, places in 2D are those of the world.
+pub fn Pick.begin(mut p: Pick, g: Game) {
+    p.over = .None
+    p.far = 1.0e30
+    p.flat = false
+    let (x, y) = pick_place(g)
+    p.x = x
+    p.y = y
+    p.ray = g.ray(g.touch.x, g.touch.y)
+}
+/// The mouse as seen through the 2D camera that is used now.
+priv fn pick_place(g: Game) -> (f32, f32) {
+    let v = g.views[run_view(g).to_u64()]
+    let d = v.ax * v.by - v.bx * v.ay
+    if d == 0.0f32 { return (g.touch.x, g.touch.y) }
+    let (x, y) = (g.touch.x - v.x, g.touch.y - v.y)
+    ((x * v.by - y * v.bx) / d, (y * v.ax - x * v.ay) / d)
+}
+/// After another `g.look`, when things of both are asked for.
+pub fn Pick.again(mut p: Pick, g: Game) { let (x, y) = pick_place(g); p.x = x; p.y = y }
+
+/// Something of your own: how far away it was met, or nothing.
+pub fn Pick.met(mut p: Pick, name: u64, far: Option<f32>) { if far is .Some(f) { if !p.flat && f < p.far { p.far = f; p.over = .Some(name) } } }
+pub fn Pick.solid(mut p: Pick, g: Game, name: u64, model: Model, thing: Solid) {
+    let m = g.painter.solids.models[model.n.to_u64()]
+    p.met(name, pick_box(p.ray, m.middle, m.half, thing.place, thing.spin, thing.size))
+}
+pub fn Pick.figure(mut p: Pick, g: Game, name: u64, figure: Figure, place: V3, spin: Spin = Spin {}, size: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }) {
+    let (low, high) = g.model_box(figure)
+    p.met(name, pick_box(p.ray, low.plus(high).times(0.5), high.minus(low).times(0.5), place, spin, size))
+}
+priv fn pick_box(r: Ray3, middle: V3, half: V3, place: V3, spin: Spin, size: V3) -> Option<f32> {
+    let at = place.plus(spin.turn(v3(middle.x * size.x, middle.y * size.y, middle.z * size.z)))
+    r.box(at, v3(half.x * size.x.abs() * 2.0f32, half.y * size.y.abs() * 2.0f32, half.z * size.z.abs() * 2.0f32), spin)
+}
+priv fn pick_flat(mut p: Pick, name: u64, hit: bool) { if hit { p.flat = true; p.far = 0.0; p.over = .Some(name) } }
+pub fn Pick.sprite(mut p: Pick, name: u64, s: Sprite) { let q = s.picture(); let hit = Shape.box(q.x, q.y, q.w.abs(), q.h.abs(), q.turn).holds(p.x, p.y); pick_flat(mut p, name, hit) }
+/// A circle, a box, or any other `games.Shape`.
+pub fn Pick.shape(mut p: Pick, name: u64, s: Shape) { let hit = s.holds(p.x, p.y); pick_flat(mut p, name, hit) }
+
+/// The thing that was clicked, in the picture in which the mouse is let go. Once, after the last thing.
+pub fn Pick.pressed(mut p: Pick, g: Game) -> Option<u64> {
+    if g.touch.began { p.held = p.over }
+    let out: Option<u64> = if g.touch.ended && p.held == p.over { p.held } else { .None }
+    if !g.touch.down { p.held = .None }
+    out
+}

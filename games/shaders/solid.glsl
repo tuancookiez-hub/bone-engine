@@ -12,12 +12,12 @@ layout(set = 1, binding = 0) uniform Scene {
     vec4 right;      // to the right edge of what is seen one metre ahead, width of the window
     vec4 up;         // to the upper edge, height of the window
     vec4 back;       // against the direction of view, nearest distance
-    vec4 sun;        // the way to the light, how strongly the air around it shines
+    vec4 sun;        // the way to the light, how many dots 3D has for one of the screen, in each direction
     vec4 sun_tint;   // colour times strength, how many steps of shadows
     vec4 sun_dots;   // size of a dot of each step in metres
     vec4 shade;      // width and height of the shadow image, width of a step, width of a lamp's tile
     vec4 above;      // light from above, 1 with a sky
-    vec4 below;
+    vec4 below;      // and from below, how many metres the camera stands farther back than it says
     vec4 fog;        // colour, how thick for each metre
     vec4 haze;       // from which height it gets thinner, by how much for each metre, seconds, brightness of the last step (less than 0 without film)
     vec4 cells;      // how the picture is divided for the lamps: across, down, and two numbers for the depth

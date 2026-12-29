@@ -183,6 +183,7 @@ pub fn Ui.end(mut u: Ui, mut g: Game) needs { Os, std.Unsafe } {
     if !u.down { u.held = 0 }
     // A field that is gone, as with the board it stood on, does not keep the keys.
     if !u.edit.seen { u.focus = 0; u.edit.leave = false }
+    if u.focus != 0 { g.keyboard() }
     u.edit.seen = false
     scene_ui_clip_out(mut u, g)
 }

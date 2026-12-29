@@ -1,0 +1,120 @@
+/// Moves any values over time, with events in between: a door, a cut scene, a title that flies in. It is also a small text file, so it can be changed without a new build.
+///
+///     let door = games.Timeline.new()
+///     door.key("height", 0.0, 0.0)
+///     door.key("height", 0.8, 2.4, .Back)              // at 0.8 seconds it is 2.4, and gets there by this curve
+///     door.event(0.0, "creak")
+///     let play = games.Playhead {}
+///     while g.next() {
+///         play.step(door, g.step)
+///         gate.place.y = play.value(door, "height")
+///         for e in play.heard(door) { if e == "creak" { let _ = g.play(creak) } }
+///     }
+///
+/// One timeline can have any number of play heads: a hundred doors, each at its own time. `Timeline.read(text)` takes lines such as `height 0.8 2.4 Back End` and `at 0.0 creak`.
+namespace games
+
+@derive(Copy)
+priv struct TimeKey { at: f32, value: f32, curve: Curve, soft: Soft }
+priv struct TimeTrack { name: str, keys: Vec<TimeKey> = [] }
+priv struct TimeEvent { at: f32, name: str }
+
+pub struct Timeline {
+    /// From the end it begins again.
+    pub again: bool = false
+    priv tracks: Vec<TimeTrack> = []
+    priv events: Vec<TimeEvent> = []
+}
+pub fn Timeline.new(again: bool = false) -> Timeline { Timeline { again } }
+
+/// At this second the value is this. The curve is the one that leads there. Keys may come in any order.
+pub fn Timeline.key(mut t: Timeline, name: str, at: f32, value: f32, curve: Curve = .Sine, soft: Soft = .Both) {
+    let found: Option<u64> = t.tracks.find_index({ x => x.name == name })
+    let i = t.tracks.len()
+    if found is .Some(n) { i = n } else { t.tracks.push(TimeTrack { name: name.clone() }) }
+    let k = t.tracks[i].keys.len()
+    t.tracks[i].keys.push(TimeKey { at, value, curve, soft })
+    while k > 0 && t.tracks[i].keys[k - 1].at > at { t.tracks[i].keys[k] = t.tracks[i].keys[k - 1]; k -= 1; t.tracks[i].keys[k] = TimeKey { at, value, curve, soft } }
+}
+pub fn Timeline.event(mut t: Timeline, at: f32, name: str) { t.events.push(TimeEvent { at, name: name.clone() }) }
+
+/// Until the last key or event, in seconds.
+pub fn Timeline.long(t: Timeline) -> f32 {
+    let most: f32 = 0.0
+    for x in t.tracks { if x.keys.len() > 0 { most = std.f32.max(most, x.keys[x.keys.len() - 1].at) } }
+    for e in t.events { most = std.f32.max(most, e.at) }
+    most
+}
+/// A value at a time. 0 when there is none of that name.
+pub fn Timeline.value(t: Timeline, name: str, at: f32) -> f32 {
+    let found: Option<u64> = t.tracks.find_index({ x => x.name == name })
+    let .Some(i) = found else { return 0.0 }
+    let n = t.tracks[i].keys.len()
+    let last = t.tracks[i].keys[0]
+    if at <= last.at { return last.value }
+    for k in 1..n {
+        let next = t.tracks[i].keys[k]
+        if at < next.at { return last.value + (next.value - last.value) * ease(next.curve, (at - last.at) / std.f32.max(next.at - last.at, 0.000001), next.soft) }
+        last = next
+    }
+    last.value
+}
+
+/// Where somebody is in a timeline.
+@derive(Copy)
+pub struct Playhead { pub at: f32 = 0.0, pub pace: f32 = 1.0, pub still: bool = false, pub done: bool = false, priv from: f32 = -1.0, priv turned: bool = false }
+pub fn Playhead.new() -> Playhead { Playhead {} }
+
+pub fn Playhead.step(mut p: Playhead, t: Timeline, step: f32) {
+    p.turned = false
+    p.done = false
+    if p.still { p.from = p.at; return }
+    let long = t.long()
+    // The very first step also hears what lies at 0.
+    p.from = if p.at == 0.0f32 && p.from < 0.0f32 { -1.0f32 } else { p.at }
+    p.at += step * p.pace
+    if p.at < long { return }
+    p.done = p.from < long
+    if t.again && long > 0.0f32 { p.at = std.f32.rem_euclid(p.at, long); p.turned = true } else { p.at = long }
+}
+pub fn Playhead.restart(mut p: Playhead) { p.at = 0.0; p.from = -1.0; p.done = false; p.turned = false }
+pub fn Playhead.value(p: Playhead, t: Timeline, name: str) -> f32 { t.value(name, p.at) }
+/// The events that were passed in the last step.
+pub fn Playhead.heard(p: Playhead, t: Timeline) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in t.events { if p.turned { if e.at > p.from || e.at <= p.at { out.push(e.name.clone()) } } else if e.at > p.from && e.at <= p.at { out.push(e.name.clone()) } }
+    out
+}
+
+const TIME_CURVES: [(str, Curve); 11] = [("Line", .Line), ("Square", .Square), ("Cube", .Cube), ("Fourth", .Fourth), ("Fifth", .Fifth), ("Sine", .Sine), ("Circle", .Circle), ("Power", .Power), ("Back", .Back), ("Spring", .Spring), ("Bounce", .Bounce)]
+
+/// Lines of `name seconds value [curve] [Start, End or Both]`, `at seconds event`, and `again`. What it does not understand is left out. Names have no spaces.
+pub fn Timeline.read(text: str) -> Timeline {
+    let t = Timeline {}
+    for whole in text.lines() {
+        let words: Vec<str> = []
+        for w in whole.split(" ") { let k = w.trim(); if k != "" { words.push(k.clone()) } }
+        if words.len() == 1 && words[0] == "again" { t.again = true }
+        if words.len() < 3 { continue }
+        let at: Option<f32> = try std.num.parse_f32(words[1])
+        let .Some(at) = at else { continue }
+        if words[0] == "at" { t.event(at, words[2]); continue }
+        let value: Option<f32> = try std.num.parse_f32(words[2])
+        let .Some(value) = value else { continue }
+        let (curve, soft) = (Curve.Sine, Soft.Both)
+        if words.len() > 3 { for c in TIME_CURVES { if c.0 == words[3] { curve = c.1 } } }
+        if words.len() > 4 { soft = if words[4] == "Start" { .Start } else if words[4] == "End" { .End } else { .Both } }
+        t.key(words[0], at, value, curve, soft)
+    }
+    t
+}
+pub fn Timeline.text(t: Timeline) -> str {
+    let out = if t.again { "again\n" } else { "" }
+    for x in t.tracks { for k in x.keys {
+        let name = ""
+        for c in TIME_CURVES { if c.1 == k.curve { name = c.0.clone() } }
+        out.push("${x.name} ${k.at} ${k.value} $name ${match k.soft { .Start => "Start", .End => "End", .Both => "Both" }}\n")
+    } }
+    for e in t.events { out.push("at ${e.at} ${e.name}\n") }
+    out
+}

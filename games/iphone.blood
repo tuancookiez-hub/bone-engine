@@ -10,6 +10,8 @@ namespace games
 
 @repr(C) @derive(Copy)
 struct AppleTwo { x: f64, y: f64 }
+@repr(C) @derive(Copy)
+struct AppleThree { x: f64, y: f64, z: f64 }
 /// A rectangle, or the edges of a view: top, left, bottom, right.
 @repr(C) @derive(Copy)
 struct AppleFour { a: f64, b: f64, c: f64, d: f64 }
@@ -68,6 +70,7 @@ pub shareable extern service OsIphone {
     @indirect priv fn play(f: u64, box: u64) -> u64;
     @indirect priv fn why(f: u64) -> u64;
     priv fn print(letters: u64) -> i32 = "puts";
+    @c_symbol("games_iphone_load") priv fn on_load() -> std.ffi.CFn<fn(u64) -> u64>;
     @c_symbol("games_iphone_body") priv fn on_body() -> std.ffi.CFn<fn(u64) -> u64>;
     @indirect priv fn tell_app(f: u64, with: u64);
     // The page.
@@ -93,6 +96,41 @@ pub shareable extern service OsIphone {
     @objc("objectAtIndex:") priv fn item(o: Apple, i: u64) -> Apple;
     @objc("locationInView:") priv fn place(o: Apple, view: Apple) -> AppleTwo;
 
+    // What can be felt, shared and tilted: `iphone_feel.blood`.
+    @objc("delegate") priv fn layer_view(o: Apple) -> u64;
+    @objc("performSelectorOnMainThread:withObject:waitUntilDone:") priv fn later(o: Apple, word: AppleWord, with: Apple, waits: bool);
+    @objc("alloc") priv fn raw_one(class: Apple) -> Apple;
+    @objc("initWithStyle:") priv fn knock_kind(o: Apple, style: i64) -> Apple;
+    @objc("impactOccurred") priv fn knock(o: Apple);
+    @objc("selectionChanged") priv fn tick(o: Apple);
+    @objc("notificationOccurred:") priv fn news(o: Apple, kind: i64);
+    @objc("URLWithString:") priv fn link(class: Apple, words: Apple) -> u64;
+    @objc("dictionary") priv fn no_facts(class: Apple) -> Apple;
+    @objc("openURL:options:completionHandler:") priv fn open(o: Apple, link: Apple, facts: Apple, after: u64);
+    @objc("arrayWithObject:") priv fn one_thing(class: Apple, o: Apple) -> Apple;
+    @objc("initWithActivityItems:applicationActivities:") priv fn share_page(o: Apple, things: Apple, more: u64) -> Apple;
+    @objc("popoverPresentationController") priv fn bubble(o: Apple) -> u64;
+    @objc("setSourceView:") priv fn bubble_from(o: Apple, view: Apple);
+    @objc("rootViewController") priv fn root(o: Apple) -> u64;
+    @objc("presentViewController:animated:completion:") priv fn show_page(o: Apple, page: Apple, moves: bool, after: u64);
+    @objc("windowScene") priv fn scene_of(o: Apple) -> u64;
+    @objc("interfaceOrientation") priv fn turned(o: Apple) -> i64;
+    @objc("processInfo") priv fn process(class: Apple) -> Apple;
+    @objc("isLowPowerModeEnabled") priv fn saves(o: Apple) -> bool;
+    @objc("setAccelerometerUpdateInterval:") priv fn tilt_pace(o: Apple, secs: f64);
+    @objc("startAccelerometerUpdates") priv fn tilt_on(o: Apple);
+    @objc("stopAccelerometerUpdates") priv fn tilt_off(o: Apple);
+    @objc("isAccelerometerAvailable") priv fn tilt_there(o: Apple) -> bool;
+    @objc("accelerometerData") priv fn tilt_now(o: Apple) -> u64;
+    @objc("acceleration") priv fn tilt_ways(o: Apple) -> AppleThree;
+    @objc("becomeFirstResponder") priv fn typing_on(o: Apple) -> bool;
+    @objc("resignFirstResponder") priv fn typing_off(o: Apple) -> bool;
+    @objc("generalPasteboard") priv fn clip(class: Apple) -> Apple;
+    @objc("string") priv fn clip_words(o: Apple) -> u64;
+    @objc("setString:") priv fn clip_put(o: Apple, words: Apple);
+    @c_symbol("games_iphone_letters") priv fn on_letters() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("games_iphone_erase") priv fn on_erase() -> std.ffi.CFn<fn(u64, u64) -> ()>;
+    @c_symbol("games_iphone_wish") priv fn on_wish() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
     @c_symbol("games_iphone_scene") priv fn on_scene() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64) -> ()>;
     @c_symbol("games_iphone_front") priv fn on_front() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
     @c_symbol("games_iphone_back") priv fn on_back() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;

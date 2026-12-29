@@ -43,6 +43,7 @@ pub fn run(argc: i32, argv: u64) -> i32 { provide { std.Unsafe } { provide { gam
 MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="{build}" android:versionName="{version}">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400000" android:required="true"/>
   <application android:label="{name}" android:hasCode="false" android:extractNativeLibs="false" android:appCategory="game" android:theme="@style/Game" android:enableOnBackInvokedCallback="false">
     <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="{turn}"
@@ -75,6 +76,8 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UIRequiredDeviceCapabilities</key><array><string>metal</string></array>
 <key>UILaunchScreen</key><dict/>
+<key>ITSAppUsesNonExemptEncryption</key><false/>
+<key>LSApplicationCategoryType</key><string>public.app-category.games</string>
 <key>UIUserInterfaceStyle</key><string>Dark</string>
 <key>UIStatusBarHidden</key><true/>
 <key>UIRequiresFullScreen</key><true/>
@@ -86,6 +89,18 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <key>UISceneDelegateClassName</key><string>BoneGameScene</string>
 </dict></array></dict></dict>
 </dict></plist>
+"""
+# Apple asks why an app looks at the clock of the phone and at the dates of files: for the game's own time, and for its own files. Nothing is collected or sent.
+PRIVACY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSPrivacyTracking</key><false/>
+<key>NSPrivacyTrackingDomains</key><array/>
+<key>NSPrivacyCollectedDataTypes</key><array/>
+<key>NSPrivacyAccessedAPITypes</key><array>
+<dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategorySystemBootTime</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>35F9.1</string></array></dict>
+<dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string></array></dict>
+</array></dict></plist>
 """
 
 
@@ -164,6 +179,7 @@ def ready(kind, game):
         turns = {"landscape": ["LandscapeLeft", "LandscapeRight"], "portrait": ["Portrait", "PortraitUpsideDown"]}
         turns["any"] = turns["portrait"] + turns["landscape"]
         write(to / "Info.plist", PLIST.format(turns="".join(f"<string>UIInterfaceOrientation{t}</string>" for t in turns[about["turn"]]), **facts))
+        write(to / "PrivacyInfo.xcprivacy", PRIVACY)
     return to
 
 

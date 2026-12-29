@@ -16,7 +16,8 @@ vec3 place(ivec2 c) {
 void main() {
     ivec2 c = ivec2(gl_FragCoord.xy) * 2;
     vec3 p = place(c);
-    if (p.z > 1000.0) { open = vec2(1.0, p.z); return; }
+    float far = p.z - scene.below.w;
+    if (far > 1000.0) { open = vec2(1.0, p.z); return; }
     vec3 l = p - place(c - ivec2(1, 0)), r = place(c + ivec2(1, 0)) - p, u = p - place(c - ivec2(0, 1)), d = place(c + ivec2(0, 1)) - p;
     vec3 n = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(u.z) < abs(d.z) ? u : d));
     if (dot(n, p) > 0.0) n = -n;
@@ -31,7 +32,7 @@ void main() {
         float k = (float(i) + 0.5 + turn * 0.5) / float(COUNT), a = (float(i) * 0.381966 + turn) * 6.2831853;
         vec3 o = place(c + ivec2(vec2(cos(a), sin(a)) * k * dots)) - p;
         float vv = dot(o, o), f = max(r2 - vv, 0.0) / r2;
-        sum += f * f * f * max(dot(o, n) - 0.002 * p.z - 0.01 * reach, 0.0) / (vv + 0.01 * r2);
+        sum += f * f * f * max(dot(o, n) - 0.002 * max(far, 0.0) - 0.01 * reach, 0.0) / (vv + 0.01 * r2);
     }
     open = vec2(clamp(1.0 - sum * 5.0 * reach * power / float(COUNT), 0.0, 1.0), p.z);
 }

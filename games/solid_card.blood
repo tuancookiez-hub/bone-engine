@@ -17,8 +17,8 @@ struct Dress { set: u64 = 0, sheets: [u32; 4] = [0, 0, 0, 0], views: [u64; 4] = 
 struct ModelRoom {
     corners: Room, order: Room, count: u32, dress: Dress
     /// A ball around it, for what is seen.
-    middle: V3, radius: f32
-    cut: bool, through: bool, both_sides: bool, shades: bool
+    middle: V3, radius: f32, half: V3
+    cut: bool, through: bool, both_sides: bool, shades: bool, own: u32 = 0
     /// Eight numbers for the programs: `Paint` in solid.frag.
     paint: [f32; 8]
 }
@@ -39,6 +39,8 @@ struct SpaceCard {
     scene_names: u64 = 0, dress_names: u64 = 0
     layout: u64 = 0, glow_layout: u64 = 0
     dress_pool: u64 = 0, dress_left: u32 = 0, page_pool: u64 = 0
+    /// Names of models that are gone, for new ones.
+    dress_free: Vec<Dress> = []
     /// How images are read.
     near_reads: u64 = 0, globe_reads: u64 = 0, dress_reads: u64 = 0
     /// Distances for the sun and lamps; distances for the camera; light, with and without distances from before; one image; one image over what is there; the window's.
@@ -66,6 +68,7 @@ struct SpaceCard {
     shade_dots: u32 = 0
 
     /// In the size of the window: light and distances with four samples for each dot, then the light of each dot, its distance in metres, and the shade in corners.
+    w: u32 = 0, h: u32 = 0
     colours: CardImage = CardImage {}, depths: CardImage = CardImage {}
     light: CardImage = CardImage {}, metre: CardImage = CardImage {}, corner_raw: CardImage = CardImage {}, corners: CardImage = CardImage {}
     glows: Vec<CardImage> = []
@@ -87,6 +90,13 @@ priv fn solid_sheet(p: Painter, s: Option<Sheet>) -> u32 { let n = p.solids.plai
 
 /// A name for four sheets.
 priv fn solid_dress(mut p: Painter, sheets: [u32; 4]) -> Dress needs { Card, std.Unsafe } {
+    if p.solids.dress_free.len() > 0 {
+        let old = p.solids.dress_free[p.solids.dress_free.len() - 1]
+        p.solids.dress_free.truncate(p.solids.dress_free.len() - 1)
+        p.desk.used = 0
+        // Its views are written anew, as another image may have the number of an old one.
+        return solid_dress_again(mut p, Dress { set: old.set, sheets })
+    }
     if p.solids.dress_left == 0u32 { p.solids.dress_pool = solid_pool(mut p, 64u32, 4u32, []); p.solids.dress_left = 64 }
     p.solids.dress_left -= 1u32
     p.desk.used = 0
@@ -116,13 +126,12 @@ priv fn solid_model(mut p: Painter, mesh: Mesh, paint: Paint) needs { Card, std.
     let _ = Card.copy_corners(corners.at, mesh.corners.view_of(), mesh.corners.len() * CORNER_SIZE)
     let _ = Card.copy_dots(order.at, mesh.order.view_of(), mesh.order.len() * 4)
     let dress = solid_dress(mut p, [solid_sheet(p, paint.sheet), solid_sheet(p, paint.bumps), solid_sheet(p, paint.parts), solid_sheet(p, paint.glows)])
-    let (middle, radius) = solid_ball(mesh)
-    p.solids.models.push(ModelRoom { corners, order, count: mesh.order.len().to_u32(), dress, middle, radius, cut: false, through: false, both_sides: false, shades: true, paint: [0.0; 8] })
+    let (middle, radius, half) = solid_ball(mesh)
+    p.solids.models.push(ModelRoom { corners, order, count: mesh.order.len().to_u32(), dress, middle, radius, half, cut: false, through: false, both_sides: false, shades: true, paint: [0.0; 8] })
     solid_repaint(mut p, p.solids.models.len() - 1, paint)
 }
 /// Other numbers and covers for a model that is there already. Its sheets stay.
 priv fn solid_repaint(mut p: Painter, n: u64, paint: Paint) {
-    if std.os.target() is .MacOs { return }
     let has: u32 = 0
     if paint.bumps is .Some(_) { has |= 1u32 }
     if paint.parts is .Some(_) { has |= 2u32 }
@@ -133,11 +142,12 @@ priv fn solid_repaint(mut p: Painter, n: u64, paint: Paint) {
     p.solids.models[n].through = through
     p.solids.models[n].both_sides = paint.both_sides
     p.solids.models[n].shades = paint.throws_shadows
-    p.solids.models[n].paint = [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, paint.deep, 0.0, 0.0]
+    p.solids.models[n].paint = [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, paint.deep, paint.own_a, paint.own_b]
+    p.solids.models[n].own = paint.own.n
     if paint.deep > 0.0f32 { p.solids.deep = true }
 }
 /// A ball around all corners.
-priv fn solid_ball(mesh: Mesh) -> (V3, f32) {
+priv fn solid_ball(mesh: Mesh) -> (V3, f32, V3) {
     let c = mesh.corners[0]
     let (low, high) = (v3(c.x, c.y, c.z), v3(c.x, c.y, c.z))
     for c in mesh.corners {
@@ -147,7 +157,7 @@ priv fn solid_ball(mesh: Mesh) -> (V3, f32) {
     let middle = low.plus(high).times(0.5)
     let most: f32 = 0.0
     for c in mesh.corners { let d = v3(c.x, c.y, c.z).minus(middle); most = std.num.max(most, d.dot(d)) }
-    (middle, std.f32.sqrt(most))
+    (middle, std.f32.sqrt(most), high.minus(low).times(0.5))
 }
 
 priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
@@ -295,7 +305,11 @@ priv fn solid_paper(mut p: Painter, format: u32, pass: u64, w: u32, h: u32) -> (
 
 /// Makes what the window's size and the settings ask for, when it is not there yet.
 priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
-    let (w, h) = (p.pages.w, p.pages.h)
+    let k = std.f32.clamp(s.sharp, 0.25, 1.0)
+    let (w, h) = (std.num.max((p.pages.w.to_f32() * k).round().to_u32(), 1u32), std.num.max((p.pages.h.to_f32() * k).round().to_u32(), 1u32))
+    if (w != p.solids.w || h != p.solids.h) && p.solids.frames.len() > 0 { p.rest(); solid_forget(mut p) }
+    p.solids.w = w
+    p.solids.h = h
     let dots = std.num.clamp(s.shadow_dots / 8u32 * 8u32, 256u32, 4096u32)
     if p.solids.shade_dots != dots {
         p.rest()
@@ -324,7 +338,8 @@ priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
     p.solids.far_frame = solid_frame(mut p, p.solids.far_pass, [p.solids.depths.view], w, h)
     for i in 0..p.pages.views.len() {
         p.desk.used = 0
-        let frame = solid_frame(mut p, p.solids.finish_pass, [p.pages.views[i]], w, h)
+        let (all_w, all_h) = (p.pages.w, p.pages.h)
+        let frame = solid_frame(mut p, p.solids.finish_pass, [p.pages.views[i]], all_w, all_h)
         p.solids.frames.push(frame)
     }
     p.solids.page_pool = solid_pool(mut p, 8u32, 1u32, [])

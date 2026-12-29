@@ -18,11 +18,17 @@ struct SurfaceCard { sharp: bool = false, reads: Vec<(u32, u64)> = [] }
 
 /// A PNG or JPEG file as a surface. What is missing is shown in pink.
 pub fn Game.surface(mut g: Game, name: str, wrap: Wrap = Wrap {}) -> Sheet needs { Machine } {
+    let (image, there) = surface_read(name)
+    let sheet = g.painter.add_surface(image, wrap)
+    if there { keep_note(mut g, name, sheet, true) }
+    sheet
+}
+priv fn surface_read(name: str) -> (Image, bool) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
     let read: Option<Image> = .None
     if start_file(name) is .Some(file) {
         read = try { .Some(surface_whole(Image.any(file.view_of())?)) } catch { BadFile { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
     } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
-    g.painter.add_surface(if read is .Some(i) { i } else { surface_pink() }, wrap)
+    if read is .Some(i) { (i, true) } else { (surface_pink(), false) }
 }
 
 /// Colours multiplied by how solid they are, as sheets have them.

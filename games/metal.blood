@@ -100,9 +100,22 @@ priv fn metal_fields(fields: [(u64, u64, u64)], rows: [(u64, u64, u64)]) -> Appl
 }
 
 /// Two programs for pictures or shapes.
-priv fn metal_pipeline(device: u64, corners: Shader, dots: Shader, fields: Apple) -> u64 needs { Card, std.Unsafe } {
+/// A program of the game's own, for pictures.
+priv fn metal_effect(p: Painter, text: str) -> u64 needs { Card, std.Unsafe } {
+    let pool = Card.metal_pool()
+    let fields = metal_picture_fields()
+    let made = metal_pipeline(p.metal.device, .PictureCorners, .PictureDots, fields, text)
+    metal_free(fields.raw)
+    Card.metal_pool_end(pool)
+    made
+}
+/// `Picture`, 32 bytes: box as 4 floats, turn as 1, tint as 4 bytes, part as 4 shorts.
+priv fn metal_picture_fields() -> Apple needs { Card } {
+    metal_fields([(31, 0, METAL_FIRST), (28, 16, METAL_FIRST), (9, 20, METAL_FIRST), (21, 24, METAL_FIRST)], [(METAL_FIRST, 32, 2)])
+}
+priv fn metal_pipeline(device: u64, corners: Shader, dots: Shader, fields: Apple, own: str = "") -> u64 needs { Card, std.Unsafe } {
     let d = Card.metal_new(Card.metal_class(c"MTLRenderPipelineDescriptor"))
-    let (v, f) = (metal_shader(device, shader_metal(corners)), metal_shader(device, shader_metal(dots)))
+    let (v, f) = (metal_shader(device, shader_metal(corners)), if own == "" { metal_shader(device, shader_metal(dots)) } else { metal_shader(device, own) })
     Card.metal_set_corners(d, v)
     Card.metal_set_dots(d, f)
     metal_free(v.raw)
@@ -155,8 +168,7 @@ priv fn metal_open(layer: u64) -> Painter needs { Card, std.Unsafe } {
     let m = MetalCard { device, queue: Card.metal_queue(Apple { raw: device }), push: Card.room(1, 128) }
     // 1001: the first of Apple's own. The simulator says so too, but has no images without memory.
     m.tiles = Card.metal_family(Apple { raw: device }, 1001) && Card.metal_setting(c"SIMULATOR_UDID") == 0
-    // `Picture`, 32 bytes: box as 4 floats, turn as 1, tint as 4 bytes, part as 4 shorts.
-    let fields = metal_fields([(31, 0, METAL_FIRST), (28, 16, METAL_FIRST), (9, 20, METAL_FIRST), (21, 24, METAL_FIRST)], [(METAL_FIRST, 32, 2)])
+    let fields = metal_picture_fields()
     m.pictures = metal_pipeline(device, .PictureCorners, .PictureDots, fields)
     m.shapes = metal_pipeline(device, .ShapeCorners, .ShapeDots, fields)
     metal_free(fields.raw)
@@ -198,6 +210,8 @@ priv fn metal_end(mut p: Painter) needs { Card } {
     p.sheets.clear()
     for t in p.metal.turns { for o in [t.sent, t.pictures.buffer, t.changes.buffer] { metal_free(o) } }
     metal_solid_end(mut p)
+    for e in p.effects { metal_free(e.flat) }
+    p.effects.clear()
     for o in [p.metal.pictures, p.metal.shapes, p.smooth, p.crisp, p.metal.paper, p.metal.queue, p.metal.device] { metal_free(o) }
     p.metal = MetalCard {}
 }
@@ -309,7 +323,7 @@ priv fn metal_runs(mut p: Painter, t: MetalTurn, draw: Apple, count: u64, runs: 
     let (w, h) = (p.pages.w.to_f32(), p.pages.h.to_f32())
     let k = page_zoom(p.fit, w, h, wide, high)
     p.desk.used = 0
-    let place = p.desk.block(32, 0u32)
+    let place = p.desk.block(56, 0u32)
     Card.metal_vertices(draw, Apple { raw: t.pictures.buffer }, 0, METAL_FIRST)
     let (pipeline, sheet, view): (u64, u32, u32) = (0, SHAPE_SHEET, 0xffffffffu32)
     p.draws = 0
@@ -319,11 +333,17 @@ priv fn metal_runs(mut p: Painter, t: MetalTurn, draw: Apple, count: u64, runs: 
         if run.first >= end { continue }
         let shapes = run.sheet == SHAPE_SHEET
         if !shapes && (run.sheet.to_u64() >= p.sheets.len() || p.sheets[run.sheet.to_u64()].image == 0) { continue }
-        let wanted = if shapes { p.metal.shapes } else { p.metal.pictures }
+        let look = views[run.view.to_u64()]
+        let wanted = if shapes { p.metal.shapes } else if look.effect != 0u32 { effect_flat(mut p, look.effect) } else { p.metal.pictures }
         if wanted != pipeline { Card.metal_use(draw, Apple { raw: wanted }); pipeline = wanted }
         if run.view != view {
             show_view(place, views[run.view.to_u64()], k, w, h, wide, high)
             Card.metal_numbers(draw, place, 32, METAL_PAGE)
+            if look.effect != 0u32 {
+                for n in 0u64..4 { put_float(place + 32 + n * 4, look.mine[n]) }
+                put_float(place + 48, look.clock)
+                Card.metal_numbers_dots(draw, place, 56, METAL_PUSH)
+            }
             view = run.view
         }
         if !shapes && run.sheet != sheet {

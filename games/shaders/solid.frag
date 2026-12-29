@@ -27,11 +27,31 @@ float open_here(float far) {
     for (int i = 0; i < 4; i++) {
         ivec2 c = ivec2(i & 1, i >> 1);
         vec2 s = texelFetch(corners, clamp(low + c, ivec2(0), end), 0).rg;
-        float w = (c.x == 0 ? 1.0 - f.x : f.x) * (c.y == 0 ? 1.0 - f.y : f.y) / (0.02 + abs(s.g - far) / far) + 0.0001;
+        float w = (c.x == 0 ? 1.0 - f.x : f.x) * (c.y == 0 ? 1.0 - f.y : f.y) / (0.02 + abs(s.g - far) / max(far - scene.below.w, 0.1)) + 0.0001;
         sum += s.r * w; all += w;
     }
     return sum / all;
 }
+
+#ifdef OWN
+struct Surface {
+    vec3 colour;    // light without an upper end, usually 0 to 1
+    float solid;    // 1 hides all behind it
+    float rough;
+    float metal;
+    vec3 glow;      // light of its own
+    vec3 normal;    // which way it looks, in the world
+    vec2 at;        // its place on the picture
+    vec3 place;     // its place in the world
+    vec3 eye;       // where the camera is
+};
+#define seconds scene.haze.z
+#define a more.z
+#define b more.w
+#include "own_surface.glsl"
+#undef a
+#undef b
+#endif
 
 void main() {
     vec2 uv = at * more.x;
@@ -77,6 +97,12 @@ void main() {
     }
     float rough = made.x, metal = made.y;
     if ((has & 2) != 0) { vec4 p = texture(parts, uv); rough *= p.g; metal *= p.b; }
+    vec3 made_glow = vec3(0.0);
+#ifdef OWN
+    Surface s = Surface(base, solid, rough, metal, vec3(0.0), n, uv, world, scene.eye.xyz);
+    surface(s);
+    base = s.colour; solid = s.solid; rough = s.rough; metal = s.metal; n = normalize(s.normal); made_glow = s.glow;
+#endif
     // Where a surface bends within one dot, its shine would flicker.
     vec3 bend_x = dFdx(n), bend_y = dFdy(n);
     rough = clamp(sqrt(sqrt(pow(max(rough, 0.05), 4.0) + min(dot(bend_x, bend_x) + dot(bend_y, bend_y), 0.18))), 0.05, 1.0);
@@ -108,7 +134,7 @@ void main() {
     // A surface cannot mirror what lies behind its own flat side.
     over += mirrored * (mix(vec3(0.04), base, metal) * ab.x + ab.y * clamp(1.2 - rough, 0.15, 1.0)) * clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0) * clamp(1.0 + dot(r, flat_), 0.0, 1.0);
 
-    vec3 own = base * made.z * 4.0;
+    vec3 own = base * made.z * 4.0 + made_glow;
     if ((has & 4) != 0) own += pow(texture(glows, uv).rgb, vec3(2.2)) * paint.w;
     if (more.y > 0.0 && scene.extra.y > 0.0) {
         float deep = max(texelFetch(fars, ivec2(gl_FragCoord.xy), 0).r - far, 0.0);

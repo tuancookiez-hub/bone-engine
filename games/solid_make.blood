@@ -94,6 +94,9 @@ struct SolidPlan {
     keep_far: bool = false
     /// A little farther off, so that nothing shades itself.
     off: bool = false
+    /// A program of the game in place of `dots`, already on the card.
+    module: u64 = 0
+    own: u32 = 0
 }
 
 priv fn solid_shader(mut p: Painter, code: [u32]) -> u64 needs { Card, std.Unsafe } {
@@ -125,7 +128,7 @@ priv fn solid_program(mut p: Painter, corners: Shader, dots: Shader, rows: [u32]
     if two {
         put(stages + 48, 18u32)
         put(stages + 68, 16u32)
-        put_long(stages + 72, shader_vulkan(mut p, dots))
+        put_long(stages + 72, if how.module != 0 { how.module } else { shader_vulkan(mut p, dots) })
         put_long(stages + 80, c"main".as_ptr())
     }
     let input = p.desk.block(48, 19u32)

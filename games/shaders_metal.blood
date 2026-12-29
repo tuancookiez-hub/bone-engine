@@ -59,7 +59,8 @@ fragment shader_out shader(shader_in in [[stage_in]], texture2d<float> sheet [[t
 }
 "#
 
-pub const SHAPE_CORNERS_METAL: str = r#"#include <metal_stdlib>
+pub const SHAPE_CORNERS_METAL: str = r#"#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#include <metal_stdlib>
 #include <simd/simd.h>
 using namespace metal;
 struct Page
@@ -83,9 +84,45 @@ struct shader_in
     float4 tint [[attribute(2)]];
     float4 kind [[attribute(3)]];
 };
+static inline __attribute__((always_inline))
+float long_(thread const float2& v)
+{
+    return ((v.x + (v.y / 65535.0)) * 2.0) - 1.0;
+}
 vertex shader_out shader(shader_in in [[stage_in]], constant Page& page [[buffer(30)]], uint gl_VertexIndex [[vertex_id]])
 {
     shader_out out = {};
+    if (in.turn > 99999.0)
+    {
+        float2 _45;
+        if (int(gl_VertexIndex) == 0)
+        {
+            _45 = in.box.xy;
+        }
+        else
+        {
+            float2 _57;
+            if (int(gl_VertexIndex) == 1)
+            {
+                _57 = in.box.zw;
+            }
+            else
+            {
+                float2 param = in.kind.xy;
+                float2 param_1 = in.kind.zw;
+                _57 = in.box.xy + (float2(long_(param), long_(param_1)) * (in.turn - 100000.0));
+            }
+            _45 = _57;
+        }
+        float2 p = _45;
+        out.gl_Position = float4(((page.ways.xy * p.x) + (page.ways.zw * p.y)) + page.shift, 0.0, 1.0);
+        out.at = float2(0.0);
+        out.half_ = float2(4.0);
+        out.sizes = float4(0.0, 0.0, 1.0, 0.0);
+        out.colour = in.tint;
+        out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
+        return out;
+    }
     out.half_ = abs(in.box.zw) * 0.5;
     float small = fast::min(out.half_.x, out.half_.y);
     float edge = fast::max(page.dot_size, (in.kind.z * small) * 2.0);
@@ -298,7 +335,8 @@ float3 sky_row(thread const float3& d, thread const float& row, texture2d<float>
 static inline __attribute__((always_inline))
 float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sky_softSmplr, constant Scene& scene)
 {
-    float3 way = world - scene.eye.xyz;
+    float3 eye = scene.eye.xyz - (scene.back.xyz * scene.below.w);
+    float3 way = world - eye;
     float far = length(way);
     if (scene.fog.w <= 0.0)
     {
@@ -307,32 +345,32 @@ float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sk
     float thick = scene.fog.w * far;
     if (scene.haze.y > 0.0)
     {
-        float low = fast::clamp((scene.eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
+        float low = fast::clamp((eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
         float rise = fast::clamp(way.y * scene.haze.y, -60.0, 60.0);
-        float _275;
+        float _286;
         if (abs(rise) > 0.001000000047497451305389404296875)
         {
-            _275 = (1.0 - exp(-rise)) / rise;
+            _286 = (1.0 - exp(-rise)) / rise;
         }
         else
         {
-            _275 = 1.0;
+            _286 = 1.0;
         }
-        thick *= (exp(-low) * _275);
+        thick *= (exp(-low) * _286);
     }
     float3 d = way / float3(fast::max(far, 9.9999997473787516355514526367188e-05));
-    float3 _301;
+    float3 _312;
     if (scene.above.w > 0.0)
     {
         float3 param = fast::normalize(float3(d.x, fast::max(d.y, 0.0) + 0.02999999932944774627685546875, d.z));
         float param_1 = 1.0;
-        _301 = sky_row(param, param_1, sky_soft, sky_softSmplr);
+        _312 = sky_row(param, param_1, sky_soft, sky_softSmplr);
     }
     else
     {
-        _301 = scene.fog.xyz;
+        _312 = scene.fog.xyz;
     }
-    float3 colour = _301;
+    float3 colour = _312;
     return float4(colour, exp(-fast::min(thick, 60.0)));
 }
 static inline __attribute__((always_inline))
@@ -369,86 +407,86 @@ float shade_look(thread const float2& uv, thread const float& far, thread const 
     float2 o2 = (s / w2) + float2(2.0);
     base -= float2(0.5);
     float sum = 0.0;
-    float _515;
-    float _524;
-    float _536;
-    float _544;
-    float _558;
-    float _566;
-    float _576;
-    float _584;
+    float _526;
+    float _535;
+    float _547;
+    float _555;
+    float _569;
+    float _577;
+    float _587;
+    float _595;
     for (int y = 0; y < 3; y++)
     {
         for (int x = 0; x < 3; x++)
         {
             if (x == 0)
             {
-                _515 = o0.x;
+                _526 = o0.x;
             }
             else
             {
                 if (x == 1)
                 {
-                    _524 = o1.x;
+                    _535 = o1.x;
                 }
                 else
                 {
-                    _524 = o2.x;
+                    _535 = o2.x;
                 }
-                _515 = _524;
+                _526 = _535;
             }
             if (y == 0)
             {
-                _536 = o0.y;
+                _547 = o0.y;
             }
             else
             {
                 if (y == 1)
                 {
-                    _544 = o1.y;
+                    _555 = o1.y;
                 }
                 else
                 {
-                    _544 = o2.y;
+                    _555 = o2.y;
                 }
-                _536 = _544;
+                _547 = _555;
             }
-            float2 o = float2(_515, _536);
+            float2 o = float2(_526, _547);
             if (x == 0)
             {
-                _558 = w0.x;
+                _569 = w0.x;
             }
             else
             {
                 if (x == 1)
                 {
-                    _566 = 7.0;
+                    _577 = 7.0;
                 }
                 else
                 {
-                    _566 = w2.x;
+                    _577 = w2.x;
                 }
-                _558 = _566;
+                _569 = _577;
             }
             if (y == 0)
             {
-                _576 = w0.y;
+                _587 = w0.y;
             }
             else
             {
                 if (y == 1)
                 {
-                    _584 = 7.0;
+                    _595 = 7.0;
                 }
                 else
                 {
-                    _584 = w2.y;
+                    _595 = w2.y;
                 }
-                _576 = _584;
+                _587 = _595;
             }
-            float w = _558 * _576;
-            float3 _617 = float3((from + fast::clamp(base + o, float2(1.0), float2(wide - 1.0))) / scene.shade.xy, far);
-            sum += (w * shade.sample_compare(shadeSmplr, _617.xy, _617.z, level(0.0)));
+            float w = _569 * _587;
+            float3 _628 = float3((from + fast::clamp(base + o, float2(1.0), float2(wide - 1.0))) / scene.shade.xy, far);
+            sum += (w * shade.sample_compare(shadeSmplr, _628.xy, _628.z, level(0.0)));
         }
     }
     return sum / 144.0;
@@ -479,7 +517,7 @@ float sunlight(thread const float3& world, thread const float3& n, thread const 
     float c = dot(n, scene.sun.xyz);
     float slope = sqrt(fast::max(1.0 - (c * c), 0.0));
     float param_4;
-    float _779;
+    float _790;
     float param_9;
     for (int i = 0; i < steps; i++)
     {
@@ -492,9 +530,9 @@ float sunlight(thread const float3& world, thread const float3& n, thread const 
         float3 param_1 = world;
         float3 param_2 = n;
         float param_3 = slope;
-        float _763 = sun_step(param, param_1, param_2, param_3, param_4, scene, shade, shadeSmplr);
+        float _774 = sun_step(param, param_1, param_2, param_3, param_4, scene, shade, shadeSmplr);
         float rim = param_4;
-        float here = _763;
+        float here = _774;
         float mixed = fast::clamp((rim - 0.02999999932944774627685546875) * 8.0, 0.0, 1.0);
         if (mixed < 1.0)
         {
@@ -504,15 +542,15 @@ float sunlight(thread const float3& world, thread const float3& n, thread const 
                 float3 param_6 = world;
                 float3 param_7 = n;
                 float param_8 = slope;
-                float _793 = sun_step(param_5, param_6, param_7, param_8, param_9, scene, shade, shadeSmplr);
+                float _804 = sun_step(param_5, param_6, param_7, param_8, param_9, scene, shade, shadeSmplr);
                 float r = param_9;
-                _779 = _793;
+                _790 = _804;
             }
             else
             {
-                _779 = 1.0;
+                _790 = 1.0;
             }
-            here = mix(_779, here, mixed);
+            here = mix(_790, here, mixed);
         }
         return here;
     }
@@ -534,35 +572,35 @@ float lamp_shade(thread const Lamp& l, thread const float3& world, thread const 
     {
         float3 d = at - l.place.xyz;
         float3 a = abs(d);
-        bool _840 = a.x >= a.y;
-        bool _848;
-        if (_840)
+        bool _851 = a.x >= a.y;
+        bool _859;
+        if (_851)
         {
-            _848 = a.x >= a.z;
+            _859 = a.x >= a.z;
         }
         else
         {
-            _848 = _840;
+            _859 = _851;
         }
-        int _849;
-        if (_848)
+        int _860;
+        if (_859)
         {
-            _849 = (d.x > 0.0) ? 0 : 1;
+            _860 = (d.x > 0.0) ? 0 : 1;
         }
         else
         {
-            int _862;
+            int _873;
             if (a.y >= a.z)
             {
-                _862 = (d.y > 0.0) ? 2 : 3;
+                _873 = (d.y > 0.0) ? 2 : 3;
             }
             else
             {
-                _862 = (d.z > 0.0) ? 4 : 5;
+                _873 = (d.z > 0.0) ? 4 : 5;
             }
-            _849 = _862;
+            _860 = _873;
         }
-        tile += _849;
+        tile += _860;
     }
     float4 p = lamps.see[tile] * float4(at, 1.0);
     if (p.w <= 0.0)
@@ -619,9 +657,9 @@ void lamps_at(thread const float3& world, thread const float3& n, thread const f
         float3 param_3 = n;
         float3 param_4 = v;
         float3 param_5 = way;
-        float3 _1139 = lit(param_1, param_2, param_3, param_4, param_5, param_6);
+        float3 _1149 = lit(param_1, param_2, param_3, param_4, param_5, param_6);
         float3 shine = param_6;
-        float3 matt = _1139;
+        float3 matt = _1149;
         if (all(matt == float3(0.0)) && all(shine == float3(0.0)))
         {
             continue;
@@ -652,29 +690,29 @@ float open_here(thread const float& far, constant Scene& scene, thread float4& g
     int2 end = int2(corners.get_width(), corners.get_height()) - int2(1);
     float sum = 0.0;
     float _all = 0.0;
-    float _1250;
-    float _1263;
+    float _1260;
+    float _1273;
     for (int i = 0; i < 4; i++)
     {
         int2 c = int2(i & 1, i >> 1);
         float2 s = corners.read(uint2(clamp(low + c, int2(0), end)), 0).xy;
         if (c.x == 0)
         {
-            _1250 = 1.0 - f.x;
+            _1260 = 1.0 - f.x;
         }
         else
         {
-            _1250 = f.x;
+            _1260 = f.x;
         }
         if (c.y == 0)
         {
-            _1263 = 1.0 - f.y;
+            _1273 = 1.0 - f.y;
         }
         else
         {
-            _1263 = f.y;
+            _1273 = f.y;
         }
-        float w = ((_1250 * _1263) / (0.0199999995529651641845703125 + (abs(s.y - far) / far))) + 9.9999997473787516355514526367188e-05;
+        float w = ((_1260 * _1273) / (0.0199999995529651641845703125 + (abs(s.y - far) / fast::max(far - scene.below.w, 0.100000001490116119384765625)))) + 9.9999997473787516355514526367188e-05;
         sum += (s.x * w);
         _all += w;
     }
@@ -698,23 +736,23 @@ float3 sky_mirrored(thread const float3& d, thread const float& rough, texture2d
     float param_6 = low + 1.0;
     return mix(sky_row(param_3, param_4, sky_soft, sky_softSmplr), sky_row(param_5, param_6, sky_soft, sky_softSmplr), float3(x - low));
 }
-fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1307 [[buffer(30)]], constant Scene& scene [[buffer(4)]], const device Lamps& lamps [[buffer(6)]], texture2d<float> sheet [[texture(0)]], texture2d<float> bumps [[texture(1)]], texture2d<float> parts [[texture(2)]], texture2d<float> glows [[texture(3)]], depth2d<float> shade [[texture(5)]], texture2d<float> sky_sharp [[texture(7)]], texture2d<float> sky_soft [[texture(8)]], texture2d<float> corners [[texture(9)]], texture2d<float> fars [[texture(10)]], sampler sheetSmplr [[sampler(0)]], sampler bumpsSmplr [[sampler(1)]], sampler partsSmplr [[sampler(2)]], sampler glowsSmplr [[sampler(3)]], sampler shadeSmplr [[sampler(5)]], sampler sky_sharpSmplr [[sampler(7)]], sampler sky_softSmplr [[sampler(8)]], sampler cornersSmplr [[sampler(9)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]], bool gl_FrontFacing [[front_facing]])
+fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1322 [[buffer(30)]], constant Scene& scene [[buffer(4)]], const device Lamps& lamps [[buffer(6)]], texture2d<float> sheet [[texture(0)]], texture2d<float> bumps [[texture(1)]], texture2d<float> parts [[texture(2)]], texture2d<float> glows [[texture(3)]], depth2d<float> shade [[texture(5)]], texture2d<float> sky_sharp [[texture(7)]], texture2d<float> sky_soft [[texture(8)]], texture2d<float> corners [[texture(9)]], texture2d<float> fars [[texture(10)]], sampler sheetSmplr [[sampler(0)]], sampler bumpsSmplr [[sampler(1)]], sampler partsSmplr [[sampler(2)]], sampler glowsSmplr [[sampler(3)]], sampler shadeSmplr [[sampler(5)]], sampler sky_sharpSmplr [[sampler(7)]], sampler sky_softSmplr [[sampler(8)]], sampler cornersSmplr [[sampler(9)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]], bool gl_FrontFacing [[front_facing]])
 {
     shader_out out = {};
-    float2 uv = in.at * _1307.more.x;
-    int has = int(_1307.paint.y);
+    float2 uv = in.at * _1322.more.x;
+    int has = int(_1322.paint.y);
     float4 cover = sheet.sample(sheetSmplr, uv) * in.colour;
     float3 base = powr(cover.xyz / float3(fast::max(cover.w, 0.0040000001899898052215576171875)), float3(2.2000000476837158203125));
-    float _1340;
+    float _1355;
     if ((has & 16) != 0)
     {
-        _1340 = cover.w;
+        _1355 = cover.w;
     }
     else
     {
-        _1340 = 1.0;
+        _1355 = 1.0;
     }
-    float solid = _1340;
+    float solid = _1355;
     float3 param = in.world;
     float4 air = haze_to(param, sky_soft, sky_softSmplr, scene);
     if ((has & 8) != 0)
@@ -735,17 +773,17 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1307 [[bu
             }
         }
         own /= float3(abs(scene.haze.w));
-        bool _1434 = (has & 16) == 0;
-        bool _1440;
-        if (_1434)
+        bool _1449 = (has & 16) == 0;
+        bool _1455;
+        if (_1449)
         {
-            _1440 = in.made.z == 0.0;
+            _1455 = in.made.z == 0.0;
         }
         else
         {
-            _1440 = _1434;
+            _1455 = _1449;
         }
-        out.dot_ = float4(((own * air.w) + (air.xyz * (1.0 - air.w))) * solid, _1440 ? 0.0 : solid);
+        out.dot_ = float4(((own * air.w) + (air.xyz * (1.0 - air.w))) * solid, _1455 ? 0.0 : solid);
         return out;
     }
     float3 n = fast::normalize(in.normal);
@@ -769,10 +807,10 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1307 [[bu
         if (k > 0.0)
         {
             float3 m = (bumps.sample(bumpsSmplr, uv).xyz * 2.0) - float3(1.0);
-            float3 _1537 = m;
-            float2 _1539 = _1537.xy * _1307.paint.z;
-            m.x = _1539.x;
-            m.y = _1539.y;
+            float3 _1552 = m;
+            float2 _1554 = _1552.xy * _1322.paint.z;
+            m.x = _1554.x;
+            m.y = _1554.y;
             n = fast::normalize(((((t * m.x) - (s * m.y)) * rsqrt(k)) * ((dot(cross(dx, dy), n) < 0.0) ? (-1.0) : 1.0)) + (n * fast::max(m.z, 0.0500000007450580596923828125)));
         }
     }
@@ -784,6 +822,7 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1307 [[bu
         rough *= p.y;
         metal *= p.z;
     }
+    float3 made_glow = float3(0.0);
     float3 bend_x = dfdx(n);
     float3 bend_y = dfdy(n);
     rough = fast::clamp(sqrt(sqrt(powr(fast::max(rough, 0.0500000007450580596923828125), 4.0) + fast::min(dot(bend_x, bend_x) + dot(bend_y, bend_y), 0.180000007152557373046875))), 0.0500000007450580596923828125, 1.0);
@@ -794,9 +833,9 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1307 [[bu
     float3 param_4 = v;
     float3 param_5 = scene.sun.xyz;
     float3 param_6;
-    float3 _1648 = lit(param_1, param_2, param_3, param_4, param_5, param_6);
+    float3 _1664 = lit(param_1, param_2, param_3, param_4, param_5, param_6);
     float3 shine = param_6;
-    float3 matt = _1648;
+    float3 matt = _1664;
     float3 param_7 = in.world;
     float3 param_8 = flat_;
     float param_9 = far;
@@ -842,25 +881,25 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1307 [[bu
     float2 ab = (float2(-1.03999996185302734375, 1.03999996185302734375) * w) + q.zw;
     under += ((around * matt_base) * open);
     over += (((mirrored * ((mix(float3(0.039999999105930328369140625), base, float3(metal)) * ab.x) + float3(ab.y * fast::clamp(1.2000000476837158203125 - rough, 0.1500000059604644775390625, 1.0)))) * fast::clamp((powr(nv + open, exp2(((-16.0) * rough) - 1.0)) - 1.0) + open, 0.0, 1.0)) * fast::clamp(1.0 + dot(r, flat_), 0.0, 1.0));
-    float3 own_1 = (base * in.made.z) * 4.0;
+    float3 own_1 = ((base * in.made.z) * 4.0) + made_glow;
     if ((has & 4) != 0)
     {
-        own_1 += (powr(glows.sample(glowsSmplr, uv).xyz, float3(2.2000000476837158203125)) * _1307.paint.w);
+        own_1 += (powr(glows.sample(glowsSmplr, uv).xyz, float3(2.2000000476837158203125)) * _1322.paint.w);
     }
-    bool _1870 = _1307.more.y > 0.0;
-    bool _1876;
-    if (_1870)
+    bool _1886 = _1322.more.y > 0.0;
+    bool _1892;
+    if (_1886)
     {
-        _1876 = scene.extra.y > 0.0;
+        _1892 = scene.extra.y > 0.0;
     }
     else
     {
-        _1876 = _1870;
+        _1892 = _1886;
     }
-    if (_1876)
+    if (_1892)
     {
         float deep = fast::max(fars.read(uint2(int2(gl_FragCoord.xy)), 0).x - far, 0.0);
-        solid *= (1.0 - exp(((-3.0) * deep) / _1307.more.y));
+        solid *= (1.0 - exp(((-3.0) * deep) / _1322.more.y));
         over *= fast::clamp(deep * 12.0, 0.0, 1.0);
     }
     float3 light = ((under + own_1) * solid) + over;
@@ -1005,7 +1044,8 @@ float3 sky_row(thread const float3& d, thread const float& row, texture2d<float>
 static inline __attribute__((always_inline))
 float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sky_softSmplr, constant Scene& scene)
 {
-    float3 way = world - scene.eye.xyz;
+    float3 eye = scene.eye.xyz - (scene.back.xyz * scene.below.w);
+    float3 way = world - eye;
     float far = length(way);
     if (scene.fog.w <= 0.0)
     {
@@ -1014,32 +1054,32 @@ float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sk
     float thick = scene.fog.w * far;
     if (scene.haze.y > 0.0)
     {
-        float low = fast::clamp((scene.eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
+        float low = fast::clamp((eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
         float rise = fast::clamp(way.y * scene.haze.y, -60.0, 60.0);
-        float _307;
+        float _317;
         if (abs(rise) > 0.001000000047497451305389404296875)
         {
-            _307 = (1.0 - exp(-rise)) / rise;
+            _317 = (1.0 - exp(-rise)) / rise;
         }
         else
         {
-            _307 = 1.0;
+            _317 = 1.0;
         }
-        thick *= (exp(-low) * _307);
+        thick *= (exp(-low) * _317);
     }
     float3 d = way / float3(fast::max(far, 9.9999997473787516355514526367188e-05));
-    float3 _332;
+    float3 _342;
     if (scene.above.w > 0.0)
     {
         float3 param = fast::normalize(float3(d.x, fast::max(d.y, 0.0) + 0.02999999932944774627685546875, d.z));
         float param_1 = 1.0;
-        _332 = sky_row(param, param_1, sky_soft, sky_softSmplr);
+        _342 = sky_row(param, param_1, sky_soft, sky_softSmplr);
     }
     else
     {
-        _332 = scene.fog.xyz;
+        _342 = scene.fog.xyz;
     }
-    float3 colour = _332;
+    float3 colour = _342;
     return float4(colour, exp(-fast::min(thick, 60.0)));
 }
 static inline __attribute__((always_inline))
@@ -1076,86 +1116,86 @@ float shade_look(thread const float2& uv, thread const float& far, thread const 
     float2 o2 = (s / w2) + float2(2.0);
     base -= float2(0.5);
     float sum = 0.0;
-    float _545;
-    float _553;
-    float _565;
-    float _573;
-    float _587;
-    float _595;
+    float _555;
+    float _563;
+    float _575;
+    float _583;
+    float _597;
     float _605;
-    float _613;
+    float _615;
+    float _623;
     for (int y = 0; y < 3; y++)
     {
         for (int x = 0; x < 3; x++)
         {
             if (x == 0)
             {
-                _545 = o0.x;
+                _555 = o0.x;
             }
             else
             {
                 if (x == 1)
                 {
-                    _553 = o1.x;
+                    _563 = o1.x;
                 }
                 else
                 {
-                    _553 = o2.x;
+                    _563 = o2.x;
                 }
-                _545 = _553;
+                _555 = _563;
             }
             if (y == 0)
             {
-                _565 = o0.y;
+                _575 = o0.y;
             }
             else
             {
                 if (y == 1)
                 {
-                    _573 = o1.y;
+                    _583 = o1.y;
                 }
                 else
                 {
-                    _573 = o2.y;
+                    _583 = o2.y;
                 }
-                _565 = _573;
+                _575 = _583;
             }
-            float2 o = float2(_545, _565);
+            float2 o = float2(_555, _575);
             if (x == 0)
             {
-                _587 = w0.x;
+                _597 = w0.x;
             }
             else
             {
                 if (x == 1)
                 {
-                    _595 = 7.0;
+                    _605 = 7.0;
                 }
                 else
                 {
-                    _595 = w2.x;
+                    _605 = w2.x;
                 }
-                _587 = _595;
+                _597 = _605;
             }
             if (y == 0)
             {
-                _605 = w0.y;
+                _615 = w0.y;
             }
             else
             {
                 if (y == 1)
                 {
-                    _613 = 7.0;
+                    _623 = 7.0;
                 }
                 else
                 {
-                    _613 = w2.y;
+                    _623 = w2.y;
                 }
-                _605 = _613;
+                _615 = _623;
             }
-            float w = _587 * _605;
-            float3 _645 = float3((from + fast::clamp(base + o, float2(1.0), float2(wide - 1.0))) / scene.shade.xy, far);
-            sum += (w * shade.sample_compare(shadeSmplr, _645.xy, _645.z, level(0.0)));
+            float w = _597 * _615;
+            float3 _655 = float3((from + fast::clamp(base + o, float2(1.0), float2(wide - 1.0))) / scene.shade.xy, far);
+            sum += (w * shade.sample_compare(shadeSmplr, _655.xy, _655.z, level(0.0)));
         }
     }
     return sum / 144.0;
@@ -1186,7 +1226,7 @@ float sunlight(thread const float3& world, thread const float3& n, thread const 
     float c = dot(n, scene.sun.xyz);
     float slope = sqrt(fast::max(1.0 - (c * c), 0.0));
     float param_4;
-    float _807;
+    float _817;
     float param_9;
     for (int i = 0; i < steps; i++)
     {
@@ -1199,9 +1239,9 @@ float sunlight(thread const float3& world, thread const float3& n, thread const 
         float3 param_1 = world;
         float3 param_2 = n;
         float param_3 = slope;
-        float _791 = sun_step(param, param_1, param_2, param_3, param_4, scene, shade, shadeSmplr);
+        float _801 = sun_step(param, param_1, param_2, param_3, param_4, scene, shade, shadeSmplr);
         float rim = param_4;
-        float here = _791;
+        float here = _801;
         float mixed = fast::clamp((rim - 0.02999999932944774627685546875) * 8.0, 0.0, 1.0);
         if (mixed < 1.0)
         {
@@ -1211,15 +1251,15 @@ float sunlight(thread const float3& world, thread const float3& n, thread const 
                 float3 param_6 = world;
                 float3 param_7 = n;
                 float param_8 = slope;
-                float _821 = sun_step(param_5, param_6, param_7, param_8, param_9, scene, shade, shadeSmplr);
+                float _831 = sun_step(param_5, param_6, param_7, param_8, param_9, scene, shade, shadeSmplr);
                 float r = param_9;
-                _807 = _821;
+                _817 = _831;
             }
             else
             {
-                _807 = 1.0;
+                _817 = 1.0;
             }
-            here = mix(_807, here, mixed);
+            here = mix(_817, here, mixed);
         }
         return here;
     }
@@ -1241,35 +1281,35 @@ float lamp_shade(thread const Lamp& l, thread const float3& world, thread const 
     {
         float3 d = at - l.place.xyz;
         float3 a = abs(d);
-        bool _868 = a.x >= a.y;
-        bool _876;
-        if (_868)
+        bool _878 = a.x >= a.y;
+        bool _886;
+        if (_878)
         {
-            _876 = a.x >= a.z;
+            _886 = a.x >= a.z;
         }
         else
         {
-            _876 = _868;
+            _886 = _878;
         }
-        int _877;
-        if (_876)
+        int _887;
+        if (_886)
         {
-            _877 = (d.x > 0.0) ? 0 : 1;
+            _887 = (d.x > 0.0) ? 0 : 1;
         }
         else
         {
-            int _890;
+            int _900;
             if (a.y >= a.z)
             {
-                _890 = (d.y > 0.0) ? 2 : 3;
+                _900 = (d.y > 0.0) ? 2 : 3;
             }
             else
             {
-                _890 = (d.z > 0.0) ? 4 : 5;
+                _900 = (d.z > 0.0) ? 4 : 5;
             }
-            _877 = _890;
+            _887 = _900;
         }
-        tile += _877;
+        tile += _887;
     }
     float4 p = lamps.see[tile] * float4(at, 1.0);
     if (p.w <= 0.0)
@@ -1326,9 +1366,9 @@ void lamps_at(thread const float3& world, thread const float3& n, thread const f
         float3 param_3 = n;
         float3 param_4 = v;
         float3 param_5 = way;
-        float3 _1167 = lit(param_1, param_2, param_3, param_4, param_5, param_6);
+        float3 _1176 = lit(param_1, param_2, param_3, param_4, param_5, param_6);
         float3 shine = param_6;
-        float3 matt = _1167;
+        float3 matt = _1176;
         if (all(matt == float3(0.0)) && all(shine == float3(0.0)))
         {
             continue;
@@ -1359,29 +1399,29 @@ float open_here(thread const float& far, constant Scene& scene, thread float4& g
     int2 end = int2(corners.get_width(), corners.get_height()) - int2(1);
     float sum = 0.0;
     float _all = 0.0;
-    float _1278;
-    float _1291;
+    float _1287;
+    float _1300;
     for (int i = 0; i < 4; i++)
     {
         int2 c = int2(i & 1, i >> 1);
         float2 s = corners.read(uint2(clamp(low + c, int2(0), end)), 0).xy;
         if (c.x == 0)
         {
-            _1278 = 1.0 - f.x;
+            _1287 = 1.0 - f.x;
         }
         else
         {
-            _1278 = f.x;
+            _1287 = f.x;
         }
         if (c.y == 0)
         {
-            _1291 = 1.0 - f.y;
+            _1300 = 1.0 - f.y;
         }
         else
         {
-            _1291 = f.y;
+            _1300 = f.y;
         }
-        float w = ((_1278 * _1291) / (0.0199999995529651641845703125 + (abs(s.y - far) / far))) + 9.9999997473787516355514526367188e-05;
+        float w = ((_1287 * _1300) / (0.0199999995529651641845703125 + (abs(s.y - far) / fast::max(far - scene.below.w, 0.100000001490116119384765625)))) + 9.9999997473787516355514526367188e-05;
         sum += (s.x * w);
         _all += w;
     }
@@ -1405,28 +1445,28 @@ float3 sky_mirrored(thread const float3& d, thread const float& rough, texture2d
     float param_6 = low + 1.0;
     return mix(sky_row(param_3, param_4, sky_soft, sky_softSmplr), sky_row(param_5, param_6, sky_soft, sky_softSmplr), float3(x - low));
 }
-fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1335 [[buffer(30)]], constant Scene& scene [[buffer(4)]], const device Lamps& lamps [[buffer(6)]], texture2d<float> sheet [[texture(0)]], texture2d<float> bumps [[texture(1)]], texture2d<float> parts [[texture(2)]], texture2d<float> glows [[texture(3)]], depth2d<float> shade [[texture(5)]], texture2d<float> sky_sharp [[texture(7)]], texture2d<float> sky_soft [[texture(8)]], texture2d<float> corners [[texture(9)]], texture2d<float> fars [[texture(10)]], sampler sheetSmplr [[sampler(0)]], sampler bumpsSmplr [[sampler(1)]], sampler partsSmplr [[sampler(2)]], sampler glowsSmplr [[sampler(3)]], sampler shadeSmplr [[sampler(5)]], sampler sky_sharpSmplr [[sampler(7)]], sampler sky_softSmplr [[sampler(8)]], sampler cornersSmplr [[sampler(9)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]], bool gl_FrontFacing [[front_facing]])
+fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1349 [[buffer(30)]], constant Scene& scene [[buffer(4)]], const device Lamps& lamps [[buffer(6)]], texture2d<float> sheet [[texture(0)]], texture2d<float> bumps [[texture(1)]], texture2d<float> parts [[texture(2)]], texture2d<float> glows [[texture(3)]], depth2d<float> shade [[texture(5)]], texture2d<float> sky_sharp [[texture(7)]], texture2d<float> sky_soft [[texture(8)]], texture2d<float> corners [[texture(9)]], texture2d<float> fars [[texture(10)]], sampler sheetSmplr [[sampler(0)]], sampler bumpsSmplr [[sampler(1)]], sampler partsSmplr [[sampler(2)]], sampler glowsSmplr [[sampler(3)]], sampler shadeSmplr [[sampler(5)]], sampler sky_sharpSmplr [[sampler(7)]], sampler sky_softSmplr [[sampler(8)]], sampler cornersSmplr [[sampler(9)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]], bool gl_FrontFacing [[front_facing]])
 {
     shader_out out = {};
-    float2 uv = in.at * _1335.more.x;
-    int has = int(_1335.paint.y);
+    float2 uv = in.at * _1349.more.x;
+    int has = int(_1349.paint.y);
     float4 cover = sheet.sample(sheetSmplr, uv) * in.colour;
     float param = cover.w;
-    float param_1 = _1335.paint.x;
+    float param_1 = _1349.paint.x;
     float param_2 = fwidth(cover.w);
     out.gl_SampleMask = cut_samples(param, param_1, param_2);
     cover.w = fast::max(cover.w, 0.00999999977648258209228515625);
     float3 base = powr(cover.xyz / float3(fast::max(cover.w, 0.0040000001899898052215576171875)), float3(2.2000000476837158203125));
-    float _1388;
+    float _1402;
     if ((has & 16) != 0)
     {
-        _1388 = cover.w;
+        _1402 = cover.w;
     }
     else
     {
-        _1388 = 1.0;
+        _1402 = 1.0;
     }
-    float solid = _1388;
+    float solid = _1402;
     float3 param_3 = in.world;
     float4 air = haze_to(param_3, sky_soft, sky_softSmplr, scene);
     if ((has & 8) != 0)
@@ -1447,17 +1487,17 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1335 [[bu
             }
         }
         own /= float3(abs(scene.haze.w));
-        bool _1482 = (has & 16) == 0;
-        bool _1488;
-        if (_1482)
+        bool _1496 = (has & 16) == 0;
+        bool _1502;
+        if (_1496)
         {
-            _1488 = in.made.z == 0.0;
+            _1502 = in.made.z == 0.0;
         }
         else
         {
-            _1488 = _1482;
+            _1502 = _1496;
         }
-        out.dot_ = float4(((own * air.w) + (air.xyz * (1.0 - air.w))) * solid, _1488 ? 0.0 : solid);
+        out.dot_ = float4(((own * air.w) + (air.xyz * (1.0 - air.w))) * solid, _1502 ? 0.0 : solid);
         return out;
     }
     float3 n = fast::normalize(in.normal);
@@ -1481,10 +1521,10 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1335 [[bu
         if (k > 0.0)
         {
             float3 m = (bumps.sample(bumpsSmplr, uv).xyz * 2.0) - float3(1.0);
-            float3 _1585 = m;
-            float2 _1587 = _1585.xy * _1335.paint.z;
-            m.x = _1587.x;
-            m.y = _1587.y;
+            float3 _1599 = m;
+            float2 _1601 = _1599.xy * _1349.paint.z;
+            m.x = _1601.x;
+            m.y = _1601.y;
             n = fast::normalize(((((t * m.x) - (s * m.y)) * rsqrt(k)) * ((dot(cross(dx, dy), n) < 0.0) ? (-1.0) : 1.0)) + (n * fast::max(m.z, 0.0500000007450580596923828125)));
         }
     }
@@ -1496,6 +1536,7 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1335 [[bu
         rough *= p.y;
         metal *= p.z;
     }
+    float3 made_glow = float3(0.0);
     float3 bend_x = dfdx(n);
     float3 bend_y = dfdy(n);
     rough = fast::clamp(sqrt(sqrt(powr(fast::max(rough, 0.0500000007450580596923828125), 4.0) + fast::min(dot(bend_x, bend_x) + dot(bend_y, bend_y), 0.180000007152557373046875))), 0.0500000007450580596923828125, 1.0);
@@ -1506,9 +1547,9 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1335 [[bu
     float3 param_7 = v;
     float3 param_8 = scene.sun.xyz;
     float3 param_9;
-    float3 _1696 = lit(param_4, param_5, param_6, param_7, param_8, param_9);
+    float3 _1711 = lit(param_4, param_5, param_6, param_7, param_8, param_9);
     float3 shine = param_9;
-    float3 matt = _1696;
+    float3 matt = _1711;
     float3 param_10 = in.world;
     float3 param_11 = flat_;
     float param_12 = far;
@@ -1554,25 +1595,25 @@ fragment shader_out shader(shader_in in [[stage_in]], constant Paint& _1335 [[bu
     float2 ab = (float2(-1.03999996185302734375, 1.03999996185302734375) * w) + q.zw;
     under += ((around * matt_base) * open);
     over += (((mirrored * ((mix(float3(0.039999999105930328369140625), base, float3(metal)) * ab.x) + float3(ab.y * fast::clamp(1.2000000476837158203125 - rough, 0.1500000059604644775390625, 1.0)))) * fast::clamp((powr(nv + open, exp2(((-16.0) * rough) - 1.0)) - 1.0) + open, 0.0, 1.0)) * fast::clamp(1.0 + dot(r, flat_), 0.0, 1.0));
-    float3 own_1 = (base * in.made.z) * 4.0;
+    float3 own_1 = ((base * in.made.z) * 4.0) + made_glow;
     if ((has & 4) != 0)
     {
-        own_1 += (powr(glows.sample(glowsSmplr, uv).xyz, float3(2.2000000476837158203125)) * _1335.paint.w);
+        own_1 += (powr(glows.sample(glowsSmplr, uv).xyz, float3(2.2000000476837158203125)) * _1349.paint.w);
     }
-    bool _1917 = _1335.more.y > 0.0;
-    bool _1923;
-    if (_1917)
+    bool _1933 = _1349.more.y > 0.0;
+    bool _1939;
+    if (_1933)
     {
-        _1923 = scene.extra.y > 0.0;
+        _1939 = scene.extra.y > 0.0;
     }
     else
     {
-        _1923 = _1917;
+        _1939 = _1933;
     }
-    if (_1923)
+    if (_1939)
     {
         float deep = fast::max(fars.read(uint2(int2(gl_FragCoord.xy)), 0).x - far, 0.0);
-        solid *= (1.0 - exp(((-3.0) * deep) / _1335.more.y));
+        solid *= (1.0 - exp(((-3.0) * deep) / _1349.more.y));
         over *= fast::clamp(deep * 12.0, 0.0, 1.0);
     }
     float3 light = ((under + own_1) * solid) + over;
@@ -2000,21 +2041,21 @@ struct shader_in
 vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(4)]], uint gl_VertexIndex [[vertex_id]])
 {
     shader_out out = {};
-    float2 size = float2(scene.right.w, scene.up.w);
+    float2 size = float2(scene.right.w, scene.up.w) / float2(scene.sun.w);
     float4 a = scene.see * float4(in.from, 1.0);
     float4 b = scene.see * float4(in.to, 1.0);
     float near = fast::max(a.z, 9.9999997473787516355514526367188e-05);
-    bool _65 = a.w < near;
-    bool _72;
-    if (_65)
+    bool _70 = a.w < near;
+    bool _77;
+    if (_70)
     {
-        _72 = b.w < near;
+        _77 = b.w < near;
     }
     else
     {
-        _72 = _65;
+        _77 = _70;
     }
-    if (_72)
+    if (_77)
     {
         out.gl_Position = float4(2.0, 2.0, 2.0, 1.0);
         out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
@@ -2029,25 +2070,25 @@ vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buff
         b = mix(b, a, float4((near - b.w) / (a.w - b.w)));
     }
     float2 way = ((b.xy / float2(b.w)) - (a.xy / float2(a.w))) * size;
-    float2 _144;
+    float2 _149;
     if (length(way) > 9.9999997473787516355514526367188e-05)
     {
-        _144 = fast::normalize(way);
+        _149 = fast::normalize(way);
     }
     else
     {
-        _144 = float2(1.0, 0.0);
+        _149 = float2(1.0, 0.0);
     }
-    way = _144;
+    way = _149;
     float4 p = select(b, a, bool4((int(gl_VertexIndex) & 1) == 0));
     out.side = ((int(gl_VertexIndex) >> 1) == 0) ? (-1.0) : 1.0;
     out.half_ = fast::max(in.width, 1.0) * 0.5;
     float out_ = out.half_ + 1.0;
-    float _197 = p.w;
-    float4 _199 = p;
-    float2 _201 = _199.xy + (((((float2(-way.y, way.x) * out.side) * out_) * 2.0) / size) * _197);
-    p.x = _201.x;
-    p.y = _201.y;
+    float _202 = p.w;
+    float4 _204 = p;
+    float2 _206 = _204.xy + (((((float2(-way.y, way.x) * out.side) * out_) * 2.0) / size) * _202);
+    p.x = _206.x;
+    p.y = _206.y;
     out.side *= out_;
     out.gl_Position = p;
     out.colour = in.tint;
@@ -2095,11 +2136,11 @@ struct shader_in
     float half_ [[user(locn2), flat]];
     float far [[user(locn3)]];
 };
-fragment shader_out shader(shader_in in [[stage_in]], texture2d<float> fars [[texture(10)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]])
+fragment shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(4)]], texture2d<float> fars [[texture(10)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]])
 {
     shader_out out = {};
-    float before = fars.read(uint2(int2(gl_FragCoord.xy)), 0).x;
-    out.dot_ = (in.colour * fast::clamp((in.half_ + 0.5) - abs(in.side), 0.0, 1.0)) * ((in.far > ((before * 1.00199997425079345703125) + 0.00999999977648258209228515625)) ? 0.2199999988079071044921875 : 1.0);
+    float before = fars.read(uint2(min(int2(gl_FragCoord.xy * scene.sun.w), (int2(fars.get_width(), fars.get_height()) - int2(1)))), 0).x;
+    out.dot_ = (in.colour * fast::clamp((in.half_ + 0.5) - abs(in.side), 0.0, 1.0)) * ((in.far > ((before + (fast::max(before - scene.below.w, 0.0) * 0.00200000009499490261077880859375)) + 0.00999999977648258209228515625)) ? 0.2199999988079071044921875 : 1.0);
     return out;
 }
 "#
@@ -2222,36 +2263,37 @@ float3 place(thread int2& c, constant Scene& scene, texture2d<float> fars, sampl
     float w = fars.read(uint2(c), 0).x;
     return float3((((((float2(c) + float2(0.5)) / float2(size)) * 2.0) - float2(1.0)) * half_(scene)) * w, w);
 }
-fragment shader_out shader(constant How& _184 [[buffer(30)]], constant Scene& scene [[buffer(4)]], texture2d<float> fars [[texture(10)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]])
+fragment shader_out shader(constant How& _192 [[buffer(30)]], constant Scene& scene [[buffer(4)]], texture2d<float> fars [[texture(10)]], sampler farsSmplr [[sampler(10)]], float4 gl_FragCoord [[position]])
 {
     shader_out out = {};
     int2 c = int2(gl_FragCoord.xy) * int2(2);
     int2 param = c;
     float3 _101 = place(param, scene, fars, farsSmplr);
     float3 p = _101;
-    if (p.z > 1000.0)
+    float far = p.z - scene.below.w;
+    if (far > 1000.0)
     {
         out.open = float2(1.0, p.z);
         return out;
     }
     int2 param_1 = c - int2(1, 0);
-    float3 _122 = place(param_1, scene, fars, farsSmplr);
-    float3 l = p - _122;
+    float3 _130 = place(param_1, scene, fars, farsSmplr);
+    float3 l = p - _130;
     int2 param_2 = c + int2(1, 0);
-    float3 _128 = place(param_2, scene, fars, farsSmplr);
-    float3 r = _128 - p;
+    float3 _136 = place(param_2, scene, fars, farsSmplr);
+    float3 r = _136 - p;
     int2 param_3 = c - int2(0, 1);
-    float3 _137 = place(param_3, scene, fars, farsSmplr);
-    float3 u = p - _137;
+    float3 _145 = place(param_3, scene, fars, farsSmplr);
+    float3 u = p - _145;
     int2 param_4 = c + int2(0, 1);
-    float3 _143 = place(param_4, scene, fars, farsSmplr);
-    float3 d = _143 - p;
+    float3 _151 = place(param_4, scene, fars, farsSmplr);
+    float3 d = _151 - p;
     float3 n = fast::normalize(cross(select(r, l, bool3(abs(l.z) < abs(r.z))), select(d, u, bool3(abs(u.z) < abs(d.z)))));
     if (dot(n, p) > 0.0)
     {
         n = -n;
     }
-    float dots = (((_184.reach / p.z) / half_(scene).y) * float(int2(fars.get_width(), fars.get_height()).y)) * 0.5;
+    float dots = (((_192.reach / p.z) / half_(scene).y) * float(int2(fars.get_width(), fars.get_height()).y)) * 0.5;
     if (dots < 1.5)
     {
         out.open = float2(1.0, p.z);
@@ -2261,19 +2303,19 @@ fragment shader_out shader(constant How& _184 [[buffer(30)]], constant Scene& sc
     int2 q = int2(gl_FragCoord.xy) & int2(3);
     float turn = float((((q.x * 5) + (q.y * 7)) + ((q.x ^ q.y) * 3)) & 15) / 16.0;
     float sum = 0.0;
-    float r2 = _184.reach * _184.reach;
+    float r2 = _192.reach * _192.reach;
     for (int i = 0; i < 14; i++)
     {
         float k = ((float(i) + 0.5) + (turn * 0.5)) / 14.0;
         float a = ((float(i) * 0.38196599483489990234375) + turn) * 6.283185482025146484375;
         int2 param_5 = c + int2((float2(cos(a), sin(a)) * k) * dots);
-        float3 _291 = place(param_5, scene, fars, farsSmplr);
-        float3 o = _291 - p;
+        float3 _299 = place(param_5, scene, fars, farsSmplr);
+        float3 o = _299 - p;
         float vv = dot(o, o);
         float f = fast::max(r2 - vv, 0.0) / r2;
-        sum += ((((f * f) * f) * fast::max((dot(o, n) - (0.00200000009499490261077880859375 * p.z)) - (0.00999999977648258209228515625 * _184.reach), 0.0)) / (vv + (0.00999999977648258209228515625 * r2)));
+        sum += ((((f * f) * f) * fast::max((dot(o, n) - (0.00200000009499490261077880859375 * fast::max(far, 0.0))) - (0.00999999977648258209228515625 * _192.reach), 0.0)) / (vv + (0.00999999977648258209228515625 * r2)));
     }
-    out.open = float2(fast::clamp(1.0 - ((((sum * 5.0) * _184.reach) * _184.power) / 14.0), 0.0, 1.0), p.z);
+    out.open = float2(fast::clamp(1.0 - ((((sum * 5.0) * _192.reach) * _192.power) / 14.0), 0.0, 1.0), p.z);
     return out;
 }
 "#
@@ -2281,11 +2323,35 @@ fragment shader_out shader(constant How& _184 [[buffer(30)]], constant Scene& sc
 pub const CORNER_SOFT_DOTS_METAL: str = r#"#include <metal_stdlib>
 #include <simd/simd.h>
 using namespace metal;
+struct Scene
+{
+    float4x4 see;
+    float4x4 sun_see[4];
+    float4 eye;
+    float4 right;
+    float4 up;
+    float4 back;
+    float4 sun;
+    float4 sun_tint;
+    float4 sun_dots;
+    float4 shade;
+    float4 above;
+    float4 below;
+    float4 fog;
+    float4 haze;
+    float4 cells;
+    float4 day;
+    float4 day_tint;
+    float4 air;
+    float4 cloud;
+    float4 night;
+    float4 extra;
+};
 struct shader_out
 {
     float2 open [[color(0)]];
 };
-fragment shader_out shader(texture2d<float> raw [[texture(12)]], sampler rawSmplr [[sampler(12)]], float4 gl_FragCoord [[position]])
+fragment shader_out shader(constant Scene& scene [[buffer(4)]], texture2d<float> raw [[texture(12)]], sampler rawSmplr [[sampler(12)]], float4 gl_FragCoord [[position]])
 {
     shader_out out = {};
     int2 c = int2(gl_FragCoord.xy);
@@ -2298,7 +2364,7 @@ fragment shader_out shader(texture2d<float> raw [[texture(12)]], sampler rawSmpl
         for (int x = -2; x < 2; x++)
         {
             float2 s = raw.read(uint2(clamp(c + int2(x, y), int2(0), end)), 0).xy;
-            float w = fast::max(1.0 - ((abs(s.y - far) / far) * 12.0), 0.0) + 9.9999997473787516355514526367188e-05;
+            float w = fast::max(1.0 - ((abs(s.y - far) / fast::max(far - scene.below.w, 0.100000001490116119384765625)) * 12.0), 0.0) + 9.9999997473787516355514526367188e-05;
             sum += (s.x * w);
             _all += w;
         }
@@ -2408,6 +2474,16 @@ fragment shader_out shader(shader_in in [[stage_in]], constant How& _30 [[buffer
 {
     shader_out out = {};
     float3 c = light.read(uint2(int2(gl_FragCoord.xy)), 0).xyz;
+    if (_30.b.w > 0.0)
+    {
+        float2 one = float2(1.0) / float2(int2(light.get_width(), light.get_height()));
+        c = light.sample(lightSmplr, in.at, level(0.0)).xyz;
+        float3 l = light.sample(lightSmplr, (in.at - float2(one.x, 0.0)), level(0.0)).xyz;
+        float3 r = light.sample(lightSmplr, (in.at + float2(one.x, 0.0)), level(0.0)).xyz;
+        float3 u = light.sample(lightSmplr, (in.at - float2(0.0, one.y)), level(0.0)).xyz;
+        float3 d = light.sample(lightSmplr, (in.at + float2(0.0, one.y)), level(0.0)).xyz;
+        c = fast::clamp(c + ((((((c * 4.0) - l) - r) - u) - d) * 0.20000000298023223876953125), fast::min(c, fast::min(fast::min(l, r), fast::min(u, d))), fast::max(c, fast::max(fast::max(l, r), fast::max(u, d))));
+    }
     if (_30.a.y > 0.0)
     {
         c += (glow.sample(glowSmplr, in.at, level(0.0)).xyz * _30.a.y);
@@ -2499,7 +2575,8 @@ float3 sky_row(thread const float3& d, thread const float& row, texture2d<float>
 static inline __attribute__((always_inline))
 float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sky_softSmplr, constant Scene& scene)
 {
-    float3 way = world - scene.eye.xyz;
+    float3 eye = scene.eye.xyz - (scene.back.xyz * scene.below.w);
+    float3 way = world - eye;
     float far = length(way);
     if (scene.fog.w <= 0.0)
     {
@@ -2508,39 +2585,48 @@ float4 haze_to(thread const float3& world, texture2d<float> sky_soft, sampler sk
     float thick = scene.fog.w * far;
     if (scene.haze.y > 0.0)
     {
-        float low = fast::clamp((scene.eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
+        float low = fast::clamp((eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0);
         float rise = fast::clamp(way.y * scene.haze.y, -60.0, 60.0);
-        float _159;
+        float _170;
         if (abs(rise) > 0.001000000047497451305389404296875)
         {
-            _159 = (1.0 - exp(-rise)) / rise;
+            _170 = (1.0 - exp(-rise)) / rise;
         }
         else
         {
-            _159 = 1.0;
+            _170 = 1.0;
         }
-        thick *= (exp(-low) * _159);
+        thick *= (exp(-low) * _170);
     }
     float3 d = way / float3(fast::max(far, 9.9999997473787516355514526367188e-05));
-    float3 _185;
+    float3 _196;
     if (scene.above.w > 0.0)
     {
         float3 param = fast::normalize(float3(d.x, fast::max(d.y, 0.0) + 0.02999999932944774627685546875, d.z));
         float param_1 = 1.0;
-        _185 = sky_row(param, param_1, sky_soft, sky_softSmplr);
+        _196 = sky_row(param, param_1, sky_soft, sky_softSmplr);
     }
     else
     {
-        _185 = scene.fog.xyz;
+        _196 = scene.fog.xyz;
     }
-    float3 colour = _185;
+    float3 colour = _196;
     return float4(colour, exp(-fast::min(thick, 60.0)));
 }
 vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buffer(4)]], texture2d<float> sky_soft [[texture(8)]], sampler sky_softSmplr [[sampler(8)]], uint gl_VertexIndex [[vertex_id]])
 {
     shader_out out = {};
     float2 c = float2(float(int(gl_VertexIndex) & 1), float(int(gl_VertexIndex) >> 1));
-    float2 d = (c - float2(0.5)) * in.place.w;
+    float _254;
+    if (in.how.z < 0.0)
+    {
+        _254 = -in.how.z;
+    }
+    else
+    {
+        _254 = 1.0;
+    }
+    float2 d = ((c - float2(0.5)) * in.place.w) * float2(1.0, _254);
     float3 x = fast::normalize(scene.right.xyz);
     float3 y = fast::normalize(scene.up.xyz);
     float s = sin(in.way.w);
@@ -2552,16 +2638,16 @@ vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buff
     {
         float3 along = in.way.xyz / float3(len);
         float3 across = cross(along, scene.eye.xyz - in.place.xyz);
-        float3 _320;
+        float3 _345;
         if (length(across) > 9.9999997473787516355514526367188e-05)
         {
-            _320 = fast::normalize(across);
+            _345 = fast::normalize(across);
         }
         else
         {
-            _320 = x;
+            _345 = x;
         }
-        across = _320;
+        across = _345;
         out.world = (in.place.xyz + (across * d.x)) + ((along * (c.y - 0.5)) * (len + in.place.w));
     }
     out.at = mix(in.part.xy, in.part.zw, float2(c.x, 1.0 - c.y));
@@ -2569,20 +2655,20 @@ vertex shader_out shader(shader_in in [[stage_in]], constant Scene& scene [[buff
     out.kind = in.how;
     float3 param = in.place.xyz;
     out.air = haze_to(param, sky_soft, sky_softSmplr, scene);
-    float3 _389;
+    float3 _413;
     if (scene.above.w > 0.0)
     {
         float3 param_1 = float3(0.0, 1.0, 0.0);
         float param_2 = 5.0;
         float3 param_3 = float3(0.0, -1.0, 0.0);
         float param_4 = 5.0;
-        _389 = (sky_row(param_1, param_2, sky_soft, sky_softSmplr) * 0.699999988079071044921875) + (sky_row(param_3, param_4, sky_soft, sky_softSmplr) * 0.300000011920928955078125);
+        _413 = (sky_row(param_1, param_2, sky_soft, sky_softSmplr) * 0.699999988079071044921875) + (sky_row(param_3, param_4, sky_soft, sky_softSmplr) * 0.300000011920928955078125);
     }
     else
     {
-        _389 = (scene.above.xyz + scene.below.xyz) * 0.5;
+        _413 = (scene.above.xyz + scene.below.xyz) * 0.5;
     }
-    out.around = _389 + (scene.sun_tint.xyz * 0.1599999964237213134765625);
+    out.around = _413 + (scene.sun_tint.xyz * 0.1599999964237213134765625);
     out.gl_Position = scene.see * float4(out.world, 1.0);
     out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
     return out;

@@ -94,6 +94,7 @@ priv fn linux_news(mut g: Game) -> bool needs { OsLinux, std.Unsafe } {
         let eaten = OsLinux.x2(filter, e, 0) & 0xffffffff != 0
         if kind == 2u32 || kind == 3u32 { linux_key(mut g, e, kind == 2u32, eaten); continue }
         if kind == 4u32 || kind == 5u32 { linux_button(mut g, e, kind == 4u32) }
+        if kind == 6u32 { linux_moved(mut g, get_int(e + 64).to_f32(), get_int(e + 68).to_f32()) }
         if kind == 6u32 { system_mouse(mut g, FINGER_MOVE, get_int(e + 64).to_f32(), get_int(e + 68).to_f32(), g.os.w, g.os.h) }
         if kind == 22u32 { g.os.w = get(e + 56).to_f32(); g.os.h = get(e + 60).to_f32() }
         if kind == 9u32 { g.os.listens = true }
@@ -101,6 +102,7 @@ priv fn linux_news(mut g: Game) -> bool needs { OsLinux, std.Unsafe } {
         if kind == 30u32 { linux_clip_give(display, e) }
         if kind == 17u32 || (kind == 33u32 && get_long(e + 56) == get_long(g.os.note)) { linux_sound_end(mut g.os.sound); return false }
     }
+    linux_hold(mut g)
     true
 }
 

@@ -2,11 +2,19 @@
 // The last step: glow, brightness, the way of film with bright light, and the grading. After that colours are ready for the screen.
 layout(set = 0, binding = 0) uniform sampler2D light;
 layout(set = 1, binding = 0) uniform sampler2D glow;
-layout(push_constant) uniform How { vec4 a; vec4 b; vec4 tint; };   // brightness, glow, film, dark rim; contrast, colour, warmth
+layout(push_constant) uniform How { vec4 a; vec4 b; vec4 tint; };   // brightness, glow, film, dark rim; contrast, colour, warmth, 1 when the light has fewer dots than the screen
 layout(location = 0) in vec2 at;
 layout(location = 0) out vec4 dot_;
 void main() {
     vec3 c = texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb;
+    if (b.w > 0.0) {
+        // Enlarged, and its edges made clearer again, but never beyond what lies around.
+        vec2 one = 1.0 / vec2(textureSize(light, 0));
+        c = textureLod(light, at, 0.0).rgb;
+        vec3 l = textureLod(light, at - vec2(one.x, 0.0), 0.0).rgb, r = textureLod(light, at + vec2(one.x, 0.0), 0.0).rgb;
+        vec3 u = textureLod(light, at - vec2(0.0, one.y), 0.0).rgb, d = textureLod(light, at + vec2(0.0, one.y), 0.0).rgb;
+        c = clamp(c + (c * 4.0 - l - r - u - d) * 0.2, min(c, min(min(l, r), min(u, d))), max(c, max(max(l, r), max(u, d))));
+    }
     if (a.y > 0.0) c += textureLod(glow, at, 0.0).rgb * a.y;
     c *= a.x * tint.rgb * vec3(1.0 + b.z * 0.25, 1.0, 1.0 - b.z * 0.25);
     vec2 m = at * 2.0 - 1.0;

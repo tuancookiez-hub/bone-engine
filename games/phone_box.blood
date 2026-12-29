@@ -20,6 +20,8 @@ pub const PHONE_KEY: u32 = 4
 pub const PHONE_PAD: u32 = 5
 /// `id` 0 is the left stick, 1 the right one, 2 both triggers.
 pub const PHONE_STICK: u32 = 6
+/// A letter in `id`, or 0 and a key in `x` that is only for typing, such as erasing.
+pub const PHONE_TYPED: u32 = 7
 
 /// Taken as a whole by one thread at a time, never for longer than it takes to read or write it.
 pub struct PhoneBox {
@@ -44,6 +46,8 @@ pub struct PhoneBox {
     pub files: u64 = 0
     /// Android: the page of the whole app, to close it when the game ends by itself.
     pub page: u64 = 0
+    /// How the picture is turned: 0 upright, 1 to the left, 2 on its head, 3 to the right.
+    pub turn: u32 = 0
     /// The function of C that runs the game.
     pub play: u64 = 0
     /// A game in a view of an app: whom to call when there are words for the app, and what with. `heard` is the memory of the last words given out.
@@ -219,6 +223,9 @@ priv fn phone_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
             g.keys.let_go()
             fingers_let_go(mut g)
             os_sound_end(mut g.os.sound)
+            phone_feel_rest(mut g.os.feel)
+            // The phone takes the keyboard away by itself.
+            g.os.typing_there = false
             g.leaving = true
             return true
         }
@@ -247,9 +254,11 @@ priv fn phone_one(mut g: Game, n: PhoneNews) {
         finger_news(mut g, n.id, n.what, x, y)
         // The first finger is the left mouse button too.
         if n.id == g.touch_id && n.what != PHONE_MOVE && !finger_taken(g, n.id) { g.keys.turn(MOUSE_LEFT, n.what == PHONE_DOWN) }
+    } else if n.what == PHONE_TYPED {
+        phone_typed(mut g, n.id, n.x.to_u32())
     } else if n.what == PHONE_KEY {
         g.keys.turn(n.id, n.x > 0.0f32)
-        if n.x > 0.0f32 { g.key = n.id }
+        if n.x > 0.0f32 { g.key = n.id; phone_typed(mut g, 0u32, n.id) }
     } else if n.what == PHONE_PAD {
         g.pad_in_hand = true
         pad_turn(mut g.pads[0], n.id, n.x > 0.0f32)

@@ -58,8 +58,21 @@ pub struct Eye {
     /// Moves the middle of the picture to the right and down, 1 for half the window: for a view beside panels.
     pub aside: f32 = 0.0
     pub below: f32 = 0.0
+    /// Metres that the camera stands farther back than it says, from `Eye.flat`. Haze, shadows and sounds do not count them.
+    pub behind: f32 = 0.0
 }
 pub fn Eye.at(place: V3, to: V3) -> Eye { Eye { place, to } }
+
+/// A camera without perspective, for strategy, building and board games: far things are as large as near ones. `tall` is how many metres are seen from top to bottom.
+///
+///     g.space.eye = games.Eye.flat(games.v3(20.0, 20.0, 20.0), games.v3(0.0, 0.0, 0.0), 18.0)
+///
+/// It looks through a very long lens from far away, so that everything else in the engine works as with any other camera. The sky is one colour then, as only a tiny part of it is seen.
+pub fn Eye.flat(place: V3, to: V3, tall: f32) -> Eye {
+    let high = if tall > 0.001f32 { tall } else { 0.001f32 }
+    let behind = high * 100.0f32
+    Eye { place: place.plus(place.minus(to).unit().times(behind)), to, wide: 2.0f32 * std.f32.atan2(high * 0.5f32, behind), near: behind, behind }
+}
 
 /// Right, up and back as the camera has them.
 pub fn Eye.ways(e: Eye) -> (V3, V3, V3) { space_ways(e.place.minus(e.to).unit()) }

@@ -38,6 +38,31 @@ pub shareable extern service OsWindows {
     priv fn tongue_name(id: u32, out: u64, room: i32, how: u32) -> i32 = "LCIDToLocaleName";
     priv fn block_free(block: u64) -> u64 = "GlobalFree";
     priv fn myself() -> u64 = "GetCurrentProcess";
+    priv fn desk_free(at: u64) = "free";
+    priv fn helper(safety: u64, stack: u64, f: std.ffi.CFn<fn(u64) -> u32>, with: u64, how: u32, id: u64) -> u64 = "CreateThread";
+    priv fn helper_rank(thread: u64, how: i32) -> i32 = "SetThreadPriority";
+    priv fn helper_let(thread: u64) -> i32 = "CloseHandle";
+    @c_symbol("games_load") priv fn on_load() -> std.ffi.CFn<fn(u64) -> u32>;
+    priv fn name(h: u64, words: u64) -> i32 = "SetWindowTextW";
+    priv fn place(h: u64, after: u64, x: i32, y: i32, w: i32, high: i32, how: u32) -> i32 = "SetWindowPos";
+    priv fn get_long_of(h: u64, which: i32) -> u64 = "GetWindowLongPtrW";
+    priv fn set_long(h: u64, which: i32, to: u64) -> u64 = "SetWindowLongPtrW";
+    priv fn set_class(h: u64, which: i32, to: u64) -> u64 = "SetClassLongPtrW";
+    priv fn outside(h: u64, out: u64) -> i32 = "GetWindowRect";
+    priv fn screen_of(h: u64, how: u32) -> u64 = "MonitorFromWindow";
+    priv fn screen_facts(screen: u64, out: u64) -> i32 = "GetMonitorInfoW";
+    priv fn to_screen(h: u64, place: u64) -> i32 = "ClientToScreen";
+    priv fn fence(box: u64) -> i32 = "ClipCursor";
+    priv fn pointer_put(x: i32, y: i32) -> i32 = "SetCursorPos";
+    priv fn pointer_seen(on: i32) -> i32 = "ShowCursor";
+    priv fn pointer_now(pointer: u64) -> u64 = "SetCursor";
+    priv fn raw_wish(list: u64, count: u32, size: u32) -> i32 = "RegisterRawInputDevices";
+    priv fn raw_get(handle: u64, what: u32, out: u64, size: u64, head: u32) -> u32 = "GetRawInputData";
+    priv fn icon(@ptr bits: [u8], size: u32, icon: i32, version: u32, w: i32, h: i32, how: u32) -> u64 = "CreateIconFromResourceEx";
+    priv fn tell(h: u64, what: u32, w: u64, l: u64) -> i64 = "SendMessageW";
+    priv fn drops(h: u64, on: i32) = "DragAcceptFiles";
+    priv fn drop_name(handle: u64, n: u32, out: u64, room: u32) -> u32 = "DragQueryFileW";
+    priv fn drop_end(handle: u64) = "DragFinish";
     priv fn rank(process: u64, how: u32) -> i32 = "SetPriorityClass";
     @c_symbol("games_window") priv fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
 }
@@ -92,7 +117,8 @@ priv fn windows_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs {
     let window = OsWindows.window(0u32, note + 1024, note + 2048, 0xCF0000u32, 80i32, 60i32, ww, hh, 0, 0, module, 0)
     assert window != 0
     let _ = OsWindows.reveal(window, if waits { 1i32 } else { 4i32 })
-    OsState { window, module, note, pads_ask: windows_pads_find() }
+    OsWindows.drops(window, 1i32)
+    OsState { window, module, note, pads_ask: windows_pads_find(c"XInputGetState"), pads_shake: windows_pads_find(c"XInputSetState") }
 }
 
 /// Everything that happened since the last picture. False once the window is closed.
@@ -111,6 +137,8 @@ priv fn windows_news(mut g: Game) -> bool needs { OsWindows, std.Unsafe } {
             let (px, py) = page_place(g, x, y, get(m + 520).to_f32(), get(m + 524).to_f32())
             finger_news(mut g, 0u32, if what == 0x201u32 { FINGER_DOWN } else if what == 0x202u32 { FINGER_UP } else { FINGER_MOVE }, px, py)
         }
+        if what == 0xFFu32 { windows_raw(mut g, get_long(m + 24)) }
+        if what == 0x233u32 { windows_dropped(mut g, w) }
         if what == 0x100u32 { g.key = w.to_u32() }
         // Alt alone would open the window's menu, and everything would stand still. With F4 it closes the window.
         if (what == 0x104u32 || what == 0x105u32) && w != 0x73 { continue }
@@ -124,6 +152,8 @@ priv fn windows_news(mut g: Game) -> bool needs { OsWindows, std.Unsafe } {
         fingers_let_go(mut g)
     }
     g.os.listens = listens
+    windows_hold(mut g)
+    windows_shake(mut g)
     // Before other programs while it is played. Otherwise one core that somebody else holds keeps the whole picture waiting: on a PC with 94 % load
     // that was 256 instead of 136 pictures a second, and none too slow (bench/hitches.py).
     let first = g.eager || listens
@@ -154,16 +184,16 @@ priv fn keys_message(mut k: Keys, what: u32, w: u64) -> bool {
 }
 
 /// The address of XInput's question, or 0.
-priv fn windows_pads_find() -> u64 needs { OsWindows } {
+priv fn windows_pads_find(what: std.ffi.CStr) -> u64 needs { OsWindows } {
     let library = OsWindows.pad_library(c"xinput1_4.dll")
     if library == 0 { library = OsWindows.pad_library(c"xinput9_1_0.dll") }
     if library == 0 { return 0 }
-    OsWindows.pad_find_in(library, c"XInputGetState")
+    OsWindows.pad_find_in(library, what)
 }
 
 /// Asks all pads. Asking for one that is not there takes long, so that happens only once a second, and for one of them.
 priv fn windows_pads(mut g: Game) needs { OsWindows, std.Unsafe } {
-    let (ask, note, time) = (g.os.pads_ask, g.os.note + 768, g.time)
+    let (ask, note, time) = (g.os.pads_ask, g.os.note + 768, g.real_time)
     // Pads speak to every program at once: only the one that is played listens.
     if !g.os.listens {
         for n in 0u64..4 { g.pads[n] = pad_silent(g.pads[n]) }

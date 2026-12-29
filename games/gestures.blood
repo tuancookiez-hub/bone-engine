@@ -1,0 +1,107 @@
+/// What fingers mean: tap, double tap, long press, wipe, and two fingers that pull, turn or enlarge.
+///
+///     let hands = games.Gestures.new()
+///     while g.next() {
+///         hands.next(g)
+///         if hands.tap is .Some(at) { select(at.0, at.1) }
+///         if hands.held is .Some(at) { open_menu(at.0, at.1) }           // stays in one place for half a second
+///         if hands.wipe is .Some(way) { if way.0 > 0.5f32 { next_page() } }  // a quick stroke: its direction, of length 1
+///         camera.x -= hands.pull_x / camera.zoom                          // one finger or two
+///         camera.zoom *= hands.zoom                                       // 1 while nobody spreads two fingers
+///         turn += hands.turn                                              // in radians
+///     }
+///
+/// Fingers on the stick and buttons of `g.thumbs` do not count. On the PC the mouse is the only finger, and its wheel gives `zoom`.
+namespace games
+
+pub struct Gestures {
+    pub tap: Option<(f32, f32)> = .None
+    /// The second of two quick taps in one place. It was told as a `tap` too.
+    pub twice: Option<(f32, f32)> = .None
+    pub held: Option<(f32, f32)> = .None
+    pub wipe: Option<(f32, f32)> = .None
+    /// How far it went since the last picture, and where the middle of the fingers is.
+    pub pull_x: f32 = 0.0
+    pub pull_y: f32 = 0.0
+    pub zoom: f32 = 1.0
+    pub turn: f32 = 0.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// How many fingers are down.
+    pub count: u64 = 0
+    /// Dots that a finger may shake and still stay in its place, and seconds for a long press.
+    pub shake: f32 = 18.0
+    pub long: f32 = 0.5
+    priv since: f64 = 0.0
+    /// The touch was more than one finger, or went away from its place, or was told as held.
+    priv many: bool = false
+    priv far: bool = false
+    priv told: bool = false
+    priv last: f64 = -10.0
+    priv last_x: f32 = 0.0
+    priv last_y: f32 = 0.0
+    priv spread: f32 = 0.0
+    priv angle: f32 = 0.0
+}
+pub fn Gestures.new() -> Gestures { Gestures {} }
+
+pub fn Gestures.next(mut h: Gestures, g: Game) {
+    h.tap = .None
+    h.twice = .None
+    h.held = .None
+    h.wipe = .None
+    h.pull_x = 0.0
+    h.pull_y = 0.0
+    h.turn = 0.0
+    h.zoom = if g.wheel != 0.0f32 { std.f32.pow(1.15, g.wheel) } else { 1.0f32 }
+    let (n, x, y): (u64, f32, f32) = (0, 0.0, 0.0)
+    let two: [(f32, f32); 2] = [(0.0, 0.0), (0.0, 0.0)]
+    let gone: Option<Finger> = .None
+    for f in g.fingers {
+        if f.taken { continue }
+        if f.began && h.count == 0 && n == 0 { h.since = g.real_time; h.many = false; h.far = false; h.told = false }
+        // The phone took it away for itself: it means nothing.
+        if f.ended && f.x > -100000.0f32 { gone = .Some(f) }
+        if f.ended && f.x <= -100000.0f32 { h.told = true }
+        if !f.down { continue }
+        if n < 2 { two[n] = (f.x, f.y) }
+        n += 1
+        x += f.x
+        y += f.y
+        let (dx, dy) = (f.x - f.from_x, f.y - f.from_y)
+        if dx * dx + dy * dy > h.shake * h.shake { h.far = true }
+    }
+    if n > 1 { h.many = true }
+    if n > 0 {
+        x = x / n.to_f32()
+        y = y / n.to_f32()
+        let (dx, dy) = (two[1].0 - two[0].0, two[1].1 - two[0].1)
+        let (spread, angle) = (std.f32.sqrt(dx * dx + dy * dy), std.f32.atan2(dy, dx))
+        // Only against the same fingers: another one makes everything jump.
+        if n == h.count {
+            h.pull_x = x - h.x
+            h.pull_y = y - h.y
+            if n > 1 && spread > 1.0f32 && h.spread > 1.0f32 {
+                h.zoom *= spread / h.spread
+                h.turn = std.f32.rem_euclid(angle - h.angle + std.f32.PI, std.f32.TAU) - std.f32.PI
+            }
+        }
+        h.x = x
+        h.y = y
+        h.spread = spread
+        h.angle = angle
+        if n == 1 && !h.many && !h.far && !h.told && g.real_time - h.since >= h.long.to_f64() { h.told = true; h.held = .Some((x, y)) }
+    }
+    h.count = n
+    if n > 0 || h.many || h.told { return }
+    let .Some(f) = gone else { return }
+    let (dx, dy, secs) = (f.x - f.from_x, f.y - f.from_y, (g.real_time - h.since).to_f32())
+    let far = std.f32.sqrt(dx * dx + dy * dy)
+    if far <= h.shake {
+        h.tap = .Some((f.x, f.y))
+        let (lx, ly) = (f.x - h.last_x, f.y - h.last_y)
+        if g.real_time - h.last < 0.35 && lx * lx + ly * ly < h.shake * h.shake * 9.0f32 { h.twice = .Some((f.x, f.y)); h.last = -10.0 } else { h.last = g.real_time }
+        h.last_x = f.x
+        h.last_y = f.y
+    } else if secs < 0.45f32 && far > h.shake * 3.0f32 { h.wipe = .Some((dx / far, dy / far)) }
+}

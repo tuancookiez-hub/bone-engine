@@ -75,6 +75,19 @@ pub struct Game {
     /// Seconds since the last picture, and since the start.
     pub step: f32 = 0.0
     pub time: f64 = 0.0
+    /// How fast everything goes that counts with `step`: 0.3 is slow motion, 0 stands still. Menus use `real_step`, which goes on.
+    pub pace: f32 = 1.0
+    pub real_step: f32 = 0.0
+    pub real_time: f64 = 0.0
+    /// The most pictures a second, 0 for as many as the screen shows: `games/phone_feel.blood`.
+    pub limit: u32 = 0
+    /// What the player can do, and with which keys: `games/actions.blood`.
+    pub actions: Actions = Actions {}
+    /// How far the mouse moved since the last picture while it is held: `games/window_game.blood`.
+    pub mouse_dx: f32 = 0.0
+    pub mouse_dy: f32 = 0.0
+    /// Files that were let go over the window since the last picture.
+    pub dropped: Vec<str> = []
     pub touch: Touch = Touch {}
     /// Everything that touches the screen, and on the PC the pressed mouse: `games/fingers.blood`.
     pub fingers: Vec<Finger> = []
@@ -115,6 +128,8 @@ pub struct Game {
     pub eager: bool = false
     /// What belongs to the system: `games/os.blood`.
     priv os: OsState
+    /// Seconds that the game lost to a slower pace.
+    priv behind: f64 = 0.0
     priv began: u64
     priv last: u64
 }
@@ -132,22 +147,35 @@ pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs {
 /// Reads what happened, and starts the next picture. False once the window is closed.
 pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe } {
     if g.kit.done { game_sound_end(mut g); return false }
+    limit_wait(g)
+    phone_typing_next(mut g)
     g.key = 0u32
     g.wheel = 0.0
+    g.mouse_dx = 0.0
+    g.mouse_dy = 0.0
+    g.dropped.clear()
     g.leaving = false
     g.came_back = false
     g.keys.next()
     fingers_next(mut g)
     if !os_news(mut g) { game_sound_end(mut g); return false }
     let now = std.perf.now_ns()
-    g.step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
-    g.time = (now - g.began).to_f64() / 1000000000.0
+    let step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
+    g.real_time = (now - g.began).to_f64() / 1000000000.0
     g.last = now
     // For a picture of itself, the game runs the same each time.
-    if g.posing() { g.step = 1.0f32 / 60.0f32; g.kit.posed += 1; g.time = g.kit.posed.to_f64() / 60.0 }
+    if g.posing() { step = 1.0f32 / 60.0f32; g.kit.posed += 1; g.real_time = g.kit.posed.to_f64() / 60.0 }
+    g.real_step = step
+    g.step = if g.pace > 0.0f32 { step * g.pace } else { 0.0f32 }
+    // At the usual pace both clocks are the same one, to the last digit.
+    g.behind += (step - g.step).to_f64()
+    g.time = g.real_time - g.behind
     os_pads(mut g)
     g.clear()
+    speed_next(mut g)
+    steady_next(mut g)
     thumbs_next(mut g)
+    actions_next(mut g.actions, g.keys, g.pads)
     space_clear(mut g.space, g.time)
     true
 }
@@ -155,6 +183,7 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe } {
 /// Shows everything that was drawn since `next`.
 pub fn Game.show(mut g: Game) needs { Machine } {
     thumbs_draw(mut g)
+    speed_shown(mut g)
     start_before_show(mut g)
     if start_pose(mut g) { return }
     g.painter.fit = g.fit

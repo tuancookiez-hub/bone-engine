@@ -16,12 +16,13 @@ priv fn solid_wants_far(p: Painter, s: Space) -> bool { p.solids.deep || s.finis
 /// Brings the scene and all things that are seen to the card. Comes before any order of this picture is written, because it uses the desk from the front.
 priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Card, std.Unsafe, std.tasks.Tasks } {
     solid_sizes(mut p, s)
+    effect_ready(mut p)
     p.desk.used = 0
     if s.air.picture is .Some(sheet) { p.solids.sky_dress.sheets[0] = sheet.n }
     p.solids.sky_dress = solid_dress_again(mut p, p.solids.sky_dress)
     for i in 0..p.solids.models.len() { let m = p.solids.models[i]; m.dress = solid_dress_again(mut p, m.dress); p.solids.models[i] = m }
 
-    let (w, h) = (p.pages.w.to_f32(), p.pages.h.to_f32())
+    let (w, h) = (p.solids.w.to_f32(), p.solids.h.to_f32())
     let (right, up, behind) = s.eye.ways()
     let ky = std.f32.tan(s.eye.wide / 2.0f32)
     let kx = ky * w / h
@@ -58,13 +59,13 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     put_v3(to + 336, right, kx, w)
     put_v3(to + 352, up, ky, h)
     put_v3(to + 368, behind, 1.0, s.eye.near)
-    put_v3(to + 384, now.way, 1.0, 0.0)
+    put_v3(to + 384, now.way, 1.0, w / p.pages.w.to_f32())
     put_v3(to + 400, now.colour, 1.0, steps.to_f32())
     let d = p.solids.light_plan.sun_dots
     put_four(to + 416, d[0], d[1], d[2], d[3])
     put_four(to + 432, dots * 2.0f32, dots * 2.5f32, dots, dots / 4.0f32)
     put_v3(to + 448, s.sky, 1.0, if plain { 0.0 } else { 1.0 })
-    put_v3(to + 464, s.ground, 1.0, 0.0)
+    put_v3(to + 464, s.ground, 1.0, s.eye.behind)
     put_v3(to + 480, solid_back(back, s.finish), 1.0, s.fog)
     put_four(to + 496, s.fog_from, if s.fog_high > 0.0f32 { 1.0f32 / s.fog_high } else { 0.0 }, s.time, if s.finish.film { bright } else { -bright })
     put_four(to + 512, 16.0, 9.0, k, plus)
@@ -99,6 +100,7 @@ priv fn solid_things(mut p: Painter, orders: u64, view: u64, kind: u32) needs { 
         let side: u64 = if m.both_sides { 1 } else { 0 }
         let wanted = if kind == 0u32 { if m.cut { p.solids.shade_cut } else { p.solids.shade } }
             else if kind == 1u32 { if m.cut { p.solids.fars_cut } else { p.solids.fars[side] } }
+            else if m.own != 0u32 && !m.cut { p.effects[(m.own - 1u32).to_u64()].solid[(if kind == 3u32 { 2 } else { 0 }) + side] }
             else if kind == 2u32 { if m.cut { p.solids.solid_cut } else { p.solids.solid[side] } }
             else { p.solids.solid[2 + side] }
         if wanted != program { card_use(mut p, orders, wanted); program = wanted }
@@ -120,7 +122,7 @@ priv fn solid_wear(mut p: Painter, orders: u64, dress: Dress, paint: [f32; 8], t
 /// Writes the orders of all passes. `page` is the image of the window. Afterwards it holds the finished 3D picture, ready for the 2D pass.
 priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f32, f32, f32)) needs { Card, std.Unsafe } {
     let set = p.solids.turns[p.turn].set
-    let (w, h) = (p.pages.w, p.pages.h)
+    let (w, h) = (p.solids.w, p.solids.h)
     let used = p.desk.used
     let see = s.eye.matrix(w.to_f32() / h.to_f32())
     sky_orders(mut p, s, orders)
@@ -188,7 +190,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
 
     p.desk.used = used
     glow_orders(mut p, s.finish, orders)
-    solid_pass_begin(mut p, orders, p.solids.finish_pass, p.solids.frames[page], w, h, 0, 0u32)
+    solid_pass_begin(mut p, orders, p.solids.finish_pass, p.solids.frames[page], p.pages.w, p.pages.h, 0, 0u32)
     glow_finish(mut p, s.finish, orders)
     if s.lines.len() > 0 {
         card_use(mut p, orders, p.solids.line)

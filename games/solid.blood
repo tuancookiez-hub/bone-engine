@@ -76,6 +76,10 @@ pub struct Paint {
     pub times: f32 = 1.0
     /// For water with `.Through`: it is clear at the shore and has all of its colour where it is so many metres to the ground. 0: the same everywhere.
     pub deep: f32 = 0.0
+    /// A program of the game's own, and two numbers for it: `games/effect.blood`.
+    pub own: Effect = NO_EFFECT
+    pub own_a: f32 = 0.0
+    pub own_b: f32 = 0.0
 }
 
 /// The camera, the light and everything that stands in the world.
@@ -91,6 +95,8 @@ pub struct Space {
     /// In how many steps, each wider and coarser, from 1 to 4, and how many dots each has across. Slow cards: 2 and 1024.
     pub shadow_steps: u32 = 4
     pub shadow_dots: u32 = 2048
+    /// With how many of the screen's dots 3D is drawn, in each direction: 0.7 is about half of all, enlarged again. From 0.25 to 1. Words and pictures of the page stay sharp.
+    pub sharp: f32 = 1.0
     /// What is above. It also lights things from all around, and metals mirror it.
     pub air: Air = Air {}
     /// Without a sky (`air.kind = .Plain`): the light that comes from above and below.

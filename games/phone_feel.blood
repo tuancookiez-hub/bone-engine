@@ -1,0 +1,105 @@
+/// What only a phone has: it can be felt, tilted and shared from, and its battery is small.
+///
+///     g.buzz(.Firm)                                // a short knock in the hand. `.Good` and `.Bad` are patterns for won and lost
+///     let (x, y) = g.tilt()                        // -1 to 1: to the right and down the screen. 0, 0 on a PC, and lying flat
+///     g.limit = 60                                 // no more pictures a second than this. 30 for a quiet puzzle: the battery lasts longer
+///     if g.saves_power() { g.limit = 30; g.looks(.Least) }     // the player switched the phone to saving
+///     g.steady(60)                                 // draws 3D with fewer dots when the phone cannot keep up, and with more again later
+///     g.share("I reached level 12!")
+///     g.open_link("https://example.com")
+///
+/// On a PC, and where a phone has no such thing, nothing happens. A game in a view of an Android app has no page of its own: only `tilt`, `limit` and `steady` work there.
+namespace games
+
+@derive(Copy, Eq, Show)
+pub enum Buzz { Tick, Soft, Firm, Hard, Good, Bad }
+
+/// What the phone was asked, and when.
+struct PhoneFeel { sensor: u64 = 0, queue: u64 = 0, on: bool = false, none: bool = false, x: f32 = 0.0, y: f32 = 0.0, turn: u32 = 0, turn_at: f64 = -10.0, saves: bool = false, saves_at: f64 = -10.0 }
+
+pub fn Game.buzz(mut g: Game, how: Buzz = .Soft) needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.away { return }
+    match std.os.target() { .Linux => android_buzz(g.os.box, how), .MacOs => iphone_wish(g.os.window, "b${match how { .Tick => 0u32, .Soft => 1u32, .Firm => 2u32, .Hard => 3u32, .Good => 4u32, .Bad => 5u32 }}"), _ => {} }
+}
+/// Opens a page in the phone's browser, or the store's page of an app. The game goes to the background.
+pub fn Game.open_link(mut g: Game, link: str) needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.away { return }
+    match std.os.target() { .Linux => android_link(g.os.box, link), .MacOs => iphone_wish(g.os.window, "o$link"), _ => {} }
+}
+/// The phone's own page for sending words to somebody.
+pub fn Game.share(mut g: Game, words: str) needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.away { return }
+    match std.os.target() { .Linux => android_share(g.os.box, words), .MacOs => iphone_wish(g.os.window, "s$words"), _ => {} }
+}
+/// Whether the player told the phone to save its battery. It is asked every few seconds.
+pub fn Game.saves_power(mut g: Game) -> bool needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.away { return false }
+    if g.real_time - g.os.feel.saves_at > 5.0 {
+        g.os.feel.saves_at = g.real_time
+        g.os.feel.saves = match std.os.target() { .Linux => android_saves(g.os.box), .MacOs => iphone_saves(), _ => false }
+    }
+    g.os.feel.saves
+}
+
+/// How the phone is held, as the way a ball would roll over the screen: 1 is straight to that side. The first call switches the sensor on.
+pub fn Game.tilt(mut g: Game) -> (f32, f32) needs { Os, std.Unsafe } {
+    if !PHONE_APP || g.os.feel.none || g.os.away { return (0.0, 0.0) }
+    // The sensor counts from how the phone was built, and the picture may be turned. That changes rarely.
+    let ask = g.real_time - g.os.feel.turn_at > 1.0
+    if ask { g.os.feel.turn_at = g.real_time }
+    let (box, window) = (g.os.box, g.os.window)
+    match std.os.target() { .Linux => android_tilt(mut g.os.feel, box, ask), .MacOs => iphone_tilt(mut g.os.feel, box, window, ask), _ => {} }
+    // `x` to the right and `y` to the top of the phone held upright. 1: turned to the left, 2: on its head, 3: turned to the right.
+    let (x, y) = (g.os.feel.x, g.os.feel.y)
+    let (right, down) = match g.os.feel.turn { 1u32 => (-y, -x), 2u32 => (-x, y), 3u32 => (y, x), _ => (x, -y) }
+    (std.f32.clamp(right, -1.0, 1.0), std.f32.clamp(down, -1.0, 1.0))
+}
+/// The game goes out of sight: the sensor may sleep.
+priv fn phone_feel_rest(mut f: PhoneFeel) needs { Os, std.Unsafe } {
+    if !f.on { return }
+    match std.os.target() { .Linux => android_tilt_rest(f), .MacOs => iphone_tilt_rest(f), _ => {} }
+    f.on = false
+}
+
+/// Waits before the next picture when there is a limit.
+priv fn limit_wait(g: Game) needs { Os } {
+    if g.limit == 0u32 || g.posing() { return }
+    // A little early, because the screen has the last word on when a picture is shown.
+    let until = g.last + 1000000000 / g.limit.to_u64() - 1200000
+    loop {
+        let now = std.perf.now_ns()
+        if now >= until { return }
+        os_pause(if until - now > 6000000 { 4u32 } else { 1u32 })
+    }
+}
+
+/// How `steady` is doing.
+struct SteadyWork { want: u32 = 0, sum: f32 = 0.0, count: u32 = 0, wait: f32 = 0.0, patience: f32 = 8.0, most: f32 = 1.0 }
+
+/// Keeps so many pictures a second by drawing 3D with fewer dots. Words and menus stay sharp. `g.space.sharp` before this call is the best it will try. 0 ends it.
+pub fn Game.steady(mut g: Game, pictures: u32) { g.kit.steady = SteadyWork { want: pictures, most: g.space.sharp } }
+
+priv fn steady_next(mut g: Game) {
+    let s = g.kit.steady
+    if s.want == 0u32 || g.posing() || !g.painter.solids.ready { return }
+    // A pause or a level that loads says nothing about drawing.
+    if g.real_step >= 0.049f32 || g.came_back { s.sum = 0.0; s.count = 0; g.kit.steady = s; return }
+    s.sum += g.real_step
+    s.count += 1u32
+    s.wait += g.real_step
+    if s.count < 40u32 { g.kit.steady = s; return }
+    let middle = s.sum / s.count.to_f32()
+    s.sum = 0.0
+    s.count = 0
+    let aim = 1.0f32 / s.want.to_f32()
+    if middle > aim * 1.15f32 && g.space.sharp > 0.5f32 {
+        // It had just gone up: wait longer before the next try, or the picture would change to and fro.
+        if s.wait < 4.0f32 { s.patience = std.f32.min(s.patience * 2.0f32, 120.0) }
+        g.space.sharp = std.f32.max(g.space.sharp - 0.1f32, 0.5)
+        s.wait = 0.0
+    } else if middle < aim * 1.05f32 && s.wait > s.patience && g.space.sharp < s.most {
+        g.space.sharp = std.f32.min(g.space.sharp + 0.1f32, s.most)
+        s.wait = 0.0
+    }
+    g.kit.steady = s
+}

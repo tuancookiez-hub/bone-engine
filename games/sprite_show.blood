@@ -114,7 +114,7 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
     let from = p.desk.long(0)
     let _ = Card.c5(v.bind_corners, t.orders, 0, 1, buffer, from)
     // The card reads these when an order is given, so one place serves all runs.
-    let place = p.desk.block(32, 0u32)
+    let place = p.desk.block(56, 0u32)
     let set = p.desk.block(8, 0u32)
     let (pipeline, sheet, view): (u64, u32, u32) = (0, SHAPE_SHEET, 0xffffffffu32)
     p.draws = 0
@@ -124,11 +124,17 @@ priv fn show_runs(mut p: Painter, t: Turn, count: u64, runs: [Run], views: [View
         if run.first >= end { continue }
         let shapes = run.sheet == SHAPE_SHEET
         if !shapes && (run.sheet.to_u64() >= p.sheets.len() || p.sheets[run.sheet.to_u64()].image == 0) { continue }
-        let wanted = if shapes { p.shape_pipeline } else { p.pipeline }
+        let look = views[run.view.to_u64()]
+        let wanted = if shapes { p.shape_pipeline } else if look.effect != 0u32 { effect_flat(mut p, look.effect) } else { p.pipeline }
         if wanted != pipeline { let _ = Card.c3(v.bind, t.orders, 0, wanted); pipeline = wanted }
         if run.view != view {
             show_view(place, views[run.view.to_u64()], k, w, h, wide, high)
             let _ = Card.c6(v.constants, t.orders, p.layout, 1, 0, 28, place)
+            if look.effect != 0u32 {
+                for n in 0u64..4 { put_float(place + 32 + n * 4, look.mine[n]) }
+                put_float(place + 48, look.clock)
+                let _ = Card.c6(v.constants, t.orders, p.layout, 16, 32, 20, place + 32)
+            }
             view = run.view
         }
         if !shapes && run.sheet != sheet {

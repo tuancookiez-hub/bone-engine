@@ -8,3 +8,6 @@ rival-bevy-own/
 __pycache__/
 # Pictures that belong to an example or a game stay.
 !**/assets/**
+*.exe
+# Where this PC keeps Blood and LLVM, for b.ps1.
+b.local.ps1

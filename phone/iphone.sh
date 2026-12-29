@@ -20,9 +20,9 @@ mkdir -p "$out"
 blood build door --release --emit staticlib --target "$target" -o "$kind/libgame.a"
 xcrun --sdk $sdk clang -target $triple -isysroot "$(xcrun --sdk $sdk --show-sdk-path)" "$kind/libgame.a" -o "$out/Game" -Wl,-e,_game_main -Wl,-dead_strip -Wl,-exported_symbol,_blood_last_trap_msg -Wl,-u,_blood_last_trap_msg \
   -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Metal \
-  -framework AudioToolbox -framework AVFAudio -lobjc
+  -framework AudioToolbox -framework AVFAudio -framework CoreMotion -lobjc
 strip -Sx "$out/Game"
-cp Info.plist "$out/Info.plist"
+cp Info.plist PrivacyInfo.xcprivacy "$out/"
 if [ -d "$game/assets" ]; then cp -R "$game/assets/." "$out/"; fi
 # The icon, when the game has an icon.png of 1024 by 1024.
 if [ -f "$game/icon.png" ]; then

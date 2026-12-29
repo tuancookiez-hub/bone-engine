@@ -14,12 +14,12 @@ vec3 sky_mirrored(vec3 d, float rough) {
 }
 // The air between the eye and a place: its colour, and how much of the place still comes through.
 vec4 haze_to(vec3 world) {
-    vec3 way = world - scene.eye.xyz;
+    vec3 eye = scene.eye.xyz - scene.back.xyz * scene.below.w, way = world - eye;
     float far = length(way);
     if (scene.fog.w <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
     float thick = scene.fog.w * far;
     if (scene.haze.y > 0.0) {
-        float low = clamp((scene.eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0), rise = clamp(way.y * scene.haze.y, -60.0, 60.0);
+        float low = clamp((eye.y - scene.haze.x) * scene.haze.y, -4.0, 60.0), rise = clamp(way.y * scene.haze.y, -60.0, 60.0);
         thick *= exp(-low) * (abs(rise) > 0.001 ? (1.0 - exp(-rise)) / rise : 1.0);
     }
     vec3 d = way / max(far, 0.0001);

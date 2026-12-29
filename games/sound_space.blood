@@ -26,7 +26,7 @@ pub struct Hearer {
 
 pub fn Hearer.eye(e: Eye) -> Hearer {
     let (right, _, back) = e.ways()
-    Hearer { place: e.place, right, ahead: back.times(-1.0) }
+    Hearer { place: e.place.minus(back.times(e.behind)), right, ahead: back.times(-1.0) }
 }
 /// Two metres in front of the page, so that what passes the middle does not jump from left to right.
 pub fn Hearer.page(c: Camera) -> Hearer {

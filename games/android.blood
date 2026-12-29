@@ -24,6 +24,7 @@ pub shareable extern service OsAndroid {
     @indirect priv fn play(f: u64, box: u64) -> u64;
     @indirect priv fn why(f: u64) -> u64;
     @indirect priv fn system(f: u64, at: u64) -> i32;
+    @c_symbol("games_android_load") priv fn on_load() -> std.ffi.CFn<fn(u64) -> u64>;
     @c_symbol("games_android_body") priv fn on_body() -> std.ffi.CFn<fn(u64) -> u64>;
     @c_symbol("games_android_log") priv fn on_log() -> std.ffi.CFn<fn(u64) -> u64>;
 
@@ -49,6 +50,7 @@ pub shareable extern service OsAndroid {
     priv fn event_source(event: u64) -> i32 = "AInputEvent_getSource";
     priv fn key_what(event: u64) -> i32 = "AKeyEvent_getAction";
     priv fn key_code(event: u64) -> i32 = "AKeyEvent_getKeyCode";
+    priv fn key_with(event: u64) -> i32 = "AKeyEvent_getMetaState";
     priv fn move_what(event: u64) -> i32 = "AMotionEvent_getAction";
     priv fn move_count(event: u64) -> u64 = "AMotionEvent_getPointerCount";
     priv fn move_id(event: u64, i: u64) -> i32 = "AMotionEvent_getPointerId";
@@ -72,6 +74,17 @@ pub shareable extern service OsAndroid {
     @indirect priv fn java_letters(f: u64, env: u64, text: u64, more: u64) -> u64;
     @indirect priv fn java_find(f: u64, env: u64, class: u64, name: std.ffi.CStr, types: std.ffi.CStr) -> u64;
     @indirect priv fn java_call(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> u64;
+    @indirect priv fn java_join(f: u64, vm: u64, mut env: u64, with: u64) -> i32;
+    @indirect priv fn java_part(f: u64, vm: u64) -> i32;
+
+    /// The sensor for how the phone is held.
+    priv fn looper_here(how: i32) -> u64 = "ALooper_prepare";
+    @indirect priv fn sensors(f: u64) -> u64;
+    @indirect priv fn sensor(f: u64, all: u64, kind: i32) -> u64;
+    @indirect priv fn sensor_queue(f: u64, all: u64, looper: u64, id: i32, call: u64, with: u64) -> u64;
+    @indirect priv fn sensor_do(f: u64, queue: u64, sensor: u64) -> i32;
+    @indirect priv fn sensor_pace(f: u64, queue: u64, sensor: u64, us: i32) -> i32;
+    @indirect priv fn sensor_get(f: u64, queue: u64, out: u64, most: u64) -> i64;
     @indirect priv fn java_float(f: u64, env: u64, o: u64, method: u64, @ptr with: [u64]) -> f32;
 
     @c_symbol("games_android_input") priv fn on_input() -> std.ffi.CFn<fn(i32, i32, u64) -> i32>;

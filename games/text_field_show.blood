@@ -53,6 +53,7 @@ pub fn TextField.show(mut f: TextField, mut g: Game, x: f32, y: f32, w: f32) -> 
 
     field_mouse(mut f, mut g, style, look, TextBox { x, y, w, h: high }, inner_x - f.slid_x, inner_y - f.slid_y)
     if f.active {
+        if !f.rules.locked { g.keyboard() }
         let was = f.at
         for n in 0..g.keys.typed.len() {
             let t = g.keys.typed[n]

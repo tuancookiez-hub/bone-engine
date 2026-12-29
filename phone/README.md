@@ -37,7 +37,10 @@ The same game code runs on Windows, Mac, Linux, Android and the iPhone. Android 
    phone/iphone.sh phone examples/hello    # for a real iPhone; sign it with your own certificate
    ```
 
-   The Android app is signed with a key for trying things out. For a store use your own.
+   The Android app is signed with a key for trying things out.
+
+5. For the stores, with an `icon.png` and your own keys: `phone/store.sh android examples/hello` makes the `.aab` for Google Play, `phone/store.sh iphone examples/hello` the archive for the App Store, and
+   sends it to TestFlight when you give it your team. What they need stands at the top of the file. Not run yet.
 
 ## What a game should know
 
@@ -48,6 +51,12 @@ The same game code runs on Windows, Mac, Linux, Android and the iPhone. Android 
 | `g.fit` | How the page lies on a screen of another shape: `.Whole` shows all of it and more of the world beside it, `.Fill` cuts two edges off, `.Wide` and `.High` keep one side |
 | `g.screen`, `g.safe` | What of the page can be seen, and what of that is free of the camera's hole and round corners. Points and buttons belong into `g.safe` |
 | `g.leaving` | True for one picture when the game goes out of sight: save now. `next` then waits. `g.came_back` is true in the first picture afterwards |
+| `games.Gestures` | Tap, double tap, long press, wipe, and two fingers that pull, turn or enlarge: `games/gestures.blood` |
+| `g.buzz(.Firm)`, `g.tilt()` | A knock in the hand, and how the phone is held |
+| `g.limit = 60`, `g.steady(60)`, `g.saves_power()` | No more pictures than that; 3D with fewer dots when the phone is too slow; whether the player saves the battery |
+| `games.Loading` | Pictures, models and sounds loaded beside the game, with a page that shows how far it is: `games/loading.blood` |
+| `games.TextField`, `games.clip_read()` | The keyboard on the screen comes by itself while a field is typed into, and the clipboard is the phone's. The keyboard covers the lower half |
+| `g.share("...")`, `g.open_link("...")` | The phone's own page for sending words, and its browser |
 | `games.on_phone()`, `games.system()` | Whether this is a phone, and which system: `.Windows`, `.Mac`, `.Linux`, `.Android`, `.Iphone` |
 | `g.looks(.Full)` | Everything that a PC shows. A phone begins with `.Phone`: no shade in corners, two steps of the sun's shadow instead of four. `.Least` is for old ones. See `games/phone_looks.blood` |
 

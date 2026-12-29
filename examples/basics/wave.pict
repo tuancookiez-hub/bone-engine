@@ -1,0 +1,8 @@
+// A flag in the wind.
+vec4 picture(vec2 at, vec4 tint) {
+    at.y += sin(at.x * 9.0 + seconds * 5.0) * mine.x * at.x;
+    if (at.y < 0.0 || at.y > 1.0) return vec4(0.0);
+    vec4 c = texture(sheet, at) * tint;
+    c.rgb *= 0.85 + 0.25 * cos(at.x * 9.0 + seconds * 5.0);
+    return c;
+}

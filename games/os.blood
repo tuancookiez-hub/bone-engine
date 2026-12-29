@@ -43,7 +43,23 @@ struct OsState {
     edges: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     away: bool = false
     away_at: u64 = 0
+    /// What the game wants of the mouse, and what is done with it now: `games/window_game.blood`.
+    hold: MouseHold = .Free
+    held: MouseHold = .Free
+    raw: bool = false
+    shape: Pointer = .Arrow
+    /// All of the screen, and where the window was before.
+    full: bool = false
+    frame: [i32; 4] = [0, 0, 0, 0]
+    style: u32 = 0
+    pads_shake: u64 = 0
+    shakes: [PadShake; 4] = [PadShake {}, PadShake {}, PadShake {}, PadShake {}]
     sound: PhoneSound = PhoneSound {}
+    /// `games/phone_feel.blood`.
+    feel: PhoneFeel = PhoneFeel {}
+    /// The keyboard on the screen: whether somebody wants it, and whether it is there: `games/phone_typing.blood`.
+    typing_want: bool = false
+    typing_there: bool = false
 }
 
 priv fn os_open(title: str, w: u32, h: u32, waits: bool) -> OsState needs { Os, std.Unsafe } {

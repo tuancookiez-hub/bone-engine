@@ -14,6 +14,21 @@ namespace games
 /// Plays a sound: `g.play(hit)`, `g.play(hit, volume: 0.5, side: -0.3, pitch: 1.1)`. What comes back is for changing or stopping it.
 pub fn Game.play(mut g: Game, sound: u32, how: Play = Play {}) -> Playing { if g.kit.speakers.len() == 0 { NOT_PLAYING } else { g.kit.speakers[0].play(sound, how) } }
 
+/// One of several, each time a little different, so that steps and shots never sound the same twice: `g.play_any([step1, step2, step3], pitch: 1.0)`.
+/// `vary` is how much: 0.1 is up to a tenth higher or lower, and up to a fifth quieter.
+pub fn Game.play_any(mut g: Game, sounds: [u32], how: Play = Play {}, vary: f32 = 0.08) -> Playing {
+    if sounds.len() == 0 { return NOT_PLAYING }
+    let dice = Dice.any()
+    let n = dice.pick(sounds.len())
+    // Not the same one again at once.
+    if sounds.len() > 1 && sounds[n] == g.kit.last_any { n = (n + 1) % sounds.len() }
+    g.kit.last_any = sounds[n]
+    let h = how
+    h.pitch = how.pitch * (1.0f32 + dice.between(-vary, vary))
+    h.volume = how.volume * (1.0f32 - dice.between(0.0, vary * 2.0f32))
+    if h.place is .Some(p) { g.play_at(sounds[n], p, h) } else { g.play(sounds[n], h) }
+}
+
 /// Plays it at a place in 3D. `near`, `far` and `wall` go into the same call: `games/sound_space.blood`.
 pub fn Game.play_at(mut g: Game, sound: u32, place: V3, how: Play = Play {}) -> Playing {
     let h = how

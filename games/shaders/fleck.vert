@@ -15,7 +15,7 @@ layout(location = 3) flat out vec4 air;
 layout(location = 4) flat out vec3 around;
 layout(location = 5) out vec3 world;
 void main() {
-    vec2 c = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1), d = (c - 0.5) * place.w;
+    vec2 c = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1), d = (c - 0.5) * place.w * vec2(1.0, how.z < 0.0 ? -how.z : 1.0);
     vec3 x = normalize(scene.right.xyz), y = normalize(scene.up.xyz);
     float s = sin(way.w), k = cos(way.w);
     vec2 q = vec2(d.x * k - d.y * s, d.x * s + d.y * k);

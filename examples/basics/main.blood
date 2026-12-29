@@ -1,0 +1,144 @@
+/// What every game needs, on two pages: a 3D board seen by a camera without perspective, and a 2D page with a runner, free shapes and a menu.
+/// Tab changes the page, Escape opens the menu, F1 shows what the physics feels. `example_basics shot FILE.bmp 2 flat` and `... 2 page` and `... 2 menu` take pictures.
+namespace example_basics
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+struct Wishes { loud: f32 = 0.7, slow: bool = false, full: bool = false, language: u64 = 0, shapes: bool = true }
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Basics")
+    let a = std.os.args()
+    let view = if a.len() > 3 { a[3].clone() } else { "flat" }
+    let (page, open) = (view == "page", view == "menu")
+    g.actions.put("left", [games.KEY_A, games.KEY_LEFT, games.STICK_LEFT])
+    g.actions.put("right", [games.KEY_D, games.KEY_RIGHT, games.STICK_RIGHT])
+    g.actions.put("jump", [games.KEY_SPACE, games.on_pad(games.PAD_A)])
+    let menu = games.Menu.new()
+    let hands = games.Gestures.new()
+    let (zoom, slide): (f32, f32) = (1.0, 0.0)
+    g.thumbs = games.Thumbs { buttons: [games.PAD_A] }
+    if games.on_phone() { g.limit = 60; g.steady(60) }
+    let wish = Wishes {}
+    let pick = games.Pick.new()
+    let cube = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+    let ball = g.model(games.Mesh.ball(0.5))
+    // Programs of its own, made from water.surf and wave.pict beside this file.
+    let water = g.model_in(games.Mesh.box(1.0, 1.0, 1.0), games.Paint { own: g.effect("water.spv"), own_a: 0.12, own_b: 1.6 })
+    let wave = g.effect("wave.spv")
+    let load = games.Loading.new()
+    let flag_file = load.image("flag.png")
+    g.watch(true)
+    // A sign that comes in with a swing, waits and goes again.
+    let sign = games.Timeline.read("again\ny 0 -60 Line\ny 0.8 40 Back End\ny 3.2 40 Line\ny 3.8 -60 Cube Start\nturn 0 0.3 Line\nturn 1.2 0 Spring End\nat 0.8 here")
+    let head = games.Playhead.new()
+    let fast = g.posing()
+    let trail = games.Trail3.new(0.8, 0.12)
+    let rail = games.Curve3.through([games.v3(-5.0, 2.4, 3.0), games.v3(0.0, 3.4, 5.0), games.v3(5.0, 2.4, 2.0), games.v3(1.0, 3.0, -3.0)], true)
+    let hulls = games.Hulls.new()
+    let all = games.Entities.new()
+    hulls.list.put(all.spawn(), games.Hull.wall(games.v3(0.0, -0.5, 0.0), games.v3(16.0, 1.0, 16.0)))
+    for i in 0u32..6u32 { hulls.list.put(all.spawn(), games.Hull.box(games.v3(4.0, 1.0f32 + i.to_f32() * 1.2f32, 3.0f32 + i.to_f32() * 0.1f32), games.v3(1.0, 1.0, 1.0), 10.0)) }
+    let clock = games.Clock.new(60.0)
+    let hero = games.Runner.new(200.0, 300.0, 30.0, 46.0)
+    let map = games.Tiles.new(40, 23, 32.0, 32.0)
+    for x in 0u64..40 { map.set(x, 20, 1u32); if x > 12 && x < 18 { map.set(x, 16, 2u32) } }
+    for y in 17u64..20 { map.set(26, y, 1u32) }
+    let bodies = games.Bodies.new(1200.0)
+    bodies.list.put(all.spawn(), games.Body.wall(1010.0, 610.0, 260.0, 30.0, -0.35))
+    let ground = games.RunnerTiles { solid: [1u32], from_above: [2u32] }
+    while g.next() {
+        if !load.next(mut g) { g.show_loading(load); g.show(); continue }
+        let flag = load.cut(flag_file)
+        hands.next(g)
+        if g.pressed(games.KEY_TAB) && !open { page = !page }
+        // On a phone: two fingers enlarge, a wipe changes the page, a long press opens the menu.
+        if !open {
+            zoom = std.f32.clamp(zoom / hands.zoom, 0.4, 2.0)
+            if hands.wipe is .Some(way) { if way.0.abs() > 0.8f32 { page = !page; g.buzz(.Tick) } }
+            if hands.held is .Some(_) { open = true; g.buzz(.Firm) }
+        }
+        let (tx, _) = g.tilt()
+        slide = slide + (tx * 3.0f32 - slide) * 0.1f32
+        if g.pressed(games.KEY_ESCAPE) && !open { open = true }
+        if g.pressed(games.KEY_F1 + 2u32) { fast = !fast }
+        head.step(sign, g.step)
+        if g.pressed(games.KEY_F1) { wish.shapes = !wish.shapes }
+        g.pace = if open { 0.0 } else if wish.slow { 0.3 } else { 1.0 }
+        clock.add(g.step)
+        while clock.due() {
+            hulls.step(clock.size)
+            bodies.step(clock.size)
+            // For a picture of itself somebody has to walk.
+            if g.posing() { hero.steer(1.0, g.time > 0.6 && g.time < 0.9) } else { hero.steer(g.between("left", "right"), g.does("jump")) }
+            hero.step(clock.size, .Some(map), ground, .Some(bodies))
+        }
+        if page {
+            flat_page(mut g, hero, map, bodies, wish)
+            g.with(wave, [0.12, 0.0, 0.0, 0.0])
+            g.draw(games.Sprite { cut: flag, x: 640.0, y: 330.0, w: 300.0, h: 200.0 })
+            g.without()
+        } else {
+            g.space.eye = games.Eye.flat(games.v3(14.0f32 + slide, 13.0, 14.0f32 - slide), games.v3(0.0, 0.5, 0.0), 13.0f32 * zoom)
+            g.solid(cube, games.Solid { place: games.v3(0.0, -0.5, 0.0), size: games.v3(16.0, 1.0, 16.0), tint: games.tint(0.42, 0.55, 0.36) })
+            g.solid(water, games.Solid { place: games.v3(0.0, -0.9, 0.0), size: games.v3(30.0, 0.6, 30.0) })
+            pick.begin(g)
+            for x in 0u64..5 { for z in 0u64..5 {
+                let high = 0.6f32 + (games.noise(x.to_f32() * 0.63f32, z.to_f32() * 0.63f32, 0.0, 3u32) + 0.6f32) * 1.6f32
+                let t = games.Solid { place: games.v3(x.to_f32() * 1.6f32 - 6.0f32, high / 2.0f32, z.to_f32() * 1.6f32 - 6.0f32), size: games.v3(1.2, high, 1.2), tint: games.tint(0.85, 0.72, 0.55) }
+                let n = x * 5 + z
+                pick.solid(g, n, cube, t)
+                g.solid(cube, if pick.over == .Some(n) { games.Solid { tint: games.tint(1.0, 0.45, 0.3), ..t } } else { t })
+            } }
+            for i in 1..hulls.list.len() { g.solid(cube, games.Solid { tint: games.tint(0.5, 0.62, 0.9), ..hulls.seen(i, clock.rest()) }) }
+            let at = rail.at(g.time.to_f32() * 6.0f32)
+            trail.add(at, g.step)
+            g.trail3(trail, games.tint(1.0, 0.7, 0.3))
+            g.solid(ball, games.Solid { place: at, size: games.v3(0.5, 0.5, 0.5), tint: games.tint(1.0, 0.7, 0.3) })
+            g.curve3(rail, games.tint(0.5, 0.5, 0.5, 0.5), 1.0)
+            g.write3("Harbour", games.v3(-2.8, 3.4, -2.8), 0.8)
+            g.bar3(games.v3(-2.8, 2.8, -2.8), 2.0, 0.18, 0.65)
+            if wish.shapes { g.show_hulls(hulls) }
+        }
+        g.look_page()
+        g.box(1060.0, head.value(sign, "y"), 260.0, 54.0, games.tint(0.8, 0.2, 0.2), turn: head.value(sign, "turn"), round: 10.0)
+        if fast && !open { g.show_speed() }
+        if open {
+            menu.begin(mut g)
+            menu.title("Paused")
+            if menu.button("Go on") || menu.back { open = false }
+            let _ = menu.slider("Music", mut wish.loud)
+            let _ = menu.tick("Slow motion", mut wish.slow)
+            if menu.tick("Full screen", mut wish.full) { g.full_screen(wish.full) }
+            let _ = menu.choice("Language", ["English", "Deutsch", "Español"], mut wish.language)
+            menu.words("Jump: ${g.actions.name_of("jump")}")
+            menu.row()
+            if menu.button("New key") { g.actions.listen("jump") }
+            if menu.button("As before") { g.actions.reset() }
+            menu.done()
+            menu.end(mut g)
+        }
+        g.show()
+    }
+}
+
+fn flat_page(mut g: games.Game, hero: games.Runner, map: games.Tiles, bodies: games.Bodies, wish: Wishes) {
+    // An empty sky in 3D would shine through.
+    g.box(640.0, 360.0, 1280.0, 720.0, games.tint(0.1, 0.11, 0.14))
+    for y in 0..map.rows { for x in 0..map.cols {
+        let t = map.get(x, y)
+        if t != 0u32 { g.box(x.to_f32() * 32.0f32 + 16.0f32, y.to_f32() * 32.0f32 + (if t == 2u32 { 5.0f32 } else { 16.0f32 }), 32.0, if t == 2u32 { 10.0 } else { 32.0 }, games.tint(0.3, 0.34, 0.42)) }
+    } }
+    g.box(hero.x, hero.y, hero.w, hero.h, games.tint(0.95, 0.55, 0.35), round: 8.0)
+    let star: Vec<(f32, f32)> = []
+    for i in 0u32..10u32 { let r = if i % 2u32 == 0u32 { 70.0f32 } else { 30.0f32 }; let (s, c) = std.f32.sin_cos(i.to_f32() * 0.6283185f32 + g.time.to_f32() * 0.3f32); star.push((180.0f32 + s * r, 140.0f32 - c * r)) }
+    g.polygon(star.view_of(), games.tint(1.0, 0.8, 0.25))
+    g.pie(400.0, 140.0, 60.0, -1.57, 2.2, games.tint(0.4, 0.7, 0.95))
+    g.arc(580.0, 140.0, 55.0, -1.57, 3.0, 12.0, games.tint(0.45, 0.85, 0.5))
+    let c = games.Curve3.through([games.v3(700.0, 180.0, 0.0), games.v3(800.0, 80.0, 0.0), games.v3(900.0, 200.0, 0.0), games.v3(1050.0, 100.0, 0.0)])
+    g.curve(c, 5.0, games.tint(0.9, 0.4, 0.6))
+    if wish.shapes { g.show_bodies(bodies) }
+}

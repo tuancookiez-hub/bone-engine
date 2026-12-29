@@ -1,0 +1,168 @@
+/// What the player wants to do, in place of keys: one action has any number of keys and pad buttons, and the player can choose others.
+///
+///     g.actions.put("jump", [games.KEY_SPACE, games.on_pad(games.PAD_A)])
+///     g.actions.put("gas", [games.KEY_W, games.TRIGGER_RIGHT])
+///     while g.next() {
+///         if g.did("jump") { hero.jump() }                 // only in the picture in which it began
+///         car.gas = g.strength("gas")                      // 0 to 1: a trigger gives all between
+///
+///         if chosen { g.actions.listen("jump") }           // the next key or button that is pressed becomes the new one. Escape: never mind
+///         g.write(g.actions.name_of("jump"), 40.0, 40.0)   // "Space, A"
+///     }
+///     save.text("keys", g.actions.text())                  // and later: g.actions.read(save.get_text("keys") ?? "")
+namespace games
+
+const INPUT_PAD: u32 = 0x80000000
+const INPUT_STICK: u32 = 0x40000000
+pub const STICK_LEFT: u32 = 0x40000000
+pub const STICK_RIGHT: u32 = 0x40000001
+pub const STICK_UP: u32 = 0x40000002
+pub const STICK_DOWN: u32 = 0x40000003
+pub const LOOK_LEFT: u32 = 0x40000004
+pub const LOOK_RIGHT: u32 = 0x40000005
+pub const LOOK_UP: u32 = 0x40000006
+pub const LOOK_DOWN: u32 = 0x40000007
+pub const TRIGGER_LEFT: u32 = 0x40000008
+pub const TRIGGER_RIGHT: u32 = 0x40000009
+
+/// A button of a game pad, for `Actions.put`.
+pub fn on_pad(button: u32) -> u32 { INPUT_PAD | button }
+
+priv struct Action { name: str, inputs: Vec<u32>, first: Vec<u32>, now: f32 = 0.0, before: f32 = 0.0 }
+
+pub struct Actions {
+    priv list: Vec<Action> = []
+    /// Which one waits for a new key, and whether it was just given one.
+    priv listens: Option<u64> = .None
+    pub changed: bool = false
+}
+
+priv fn action_at(a: Actions, name: str) -> Option<u64> { a.list.find_index({ x => x.name == name }) }
+
+/// An action and what does it. Given again, it takes the place of the one before.
+pub fn Actions.put(mut a: Actions, name: str, inputs: [u32]) {
+    let (now, first): (Vec<u32>, Vec<u32>) = ([], [])
+    for i in inputs { now.push(i); first.push(i) }
+    let new = Action { name: name.clone(), inputs: now, first }
+    if action_at(a, name) is .Some(i) { a.list[i] = new } else { a.list.push(new) }
+}
+
+/// Waits for the next key or button and gives it to this action, in place of its keys or of its buttons, whichever was pressed.
+pub fn Actions.listen(mut a: Actions, name: str) { a.listens = action_at(a, name) }
+/// The action that waits, or nothing.
+pub fn Actions.listening(a: Actions) -> Option<str> { if a.listens is .Some(i) { .Some(a.list[i].name.clone()) } else { .None } }
+/// As they were given by the game.
+pub fn Actions.reset(mut a: Actions) { for i in 0..a.list.len() { let first = a.list[i].first.clone(); a.list[i].inputs = first } }
+
+/// How strongly one key, button, stick or trigger is pressed now.
+priv fn input_now(k: Keys, pads: [Pad; 4], input: u32) -> f32 {
+    if input < 256u32 { return if k.held(input) || k.pressed(input) { 1.0 } else { 0.0 } }
+    let most: f32 = 0.0
+    for p in pads {
+        let v = if input & INPUT_PAD != 0u32 { if p.held(input & 0xffffu32) { 1.0f32 } else { 0.0f32 } } else {
+            match input {
+                STICK_LEFT => -p.x, STICK_RIGHT => p.x, STICK_UP => -p.y, STICK_DOWN => p.y
+                LOOK_LEFT => -p.look_x, LOOK_RIGHT => p.look_x, LOOK_UP => -p.look_y, LOOK_DOWN => p.look_y
+                TRIGGER_LEFT => p.trigger_left, TRIGGER_RIGHT => p.trigger_right, _ => 0.0f32
+            }
+        }
+        if v > most { most = v }
+    }
+    most
+}
+
+/// The first thing that was pressed since the last picture.
+priv fn input_fresh(k: Keys, pads: [Pad; 4]) -> Option<u32> {
+    for key in 1u32..256u32 { if k.pressed(key) { return .Some(key) } }
+    for p in pads { for bit in 0u32..16u32 { if p.pressed(1u32 << bit) { return .Some(INPUT_PAD | (1u32 << bit)) } } }
+    for n in 0u32..10u32 { if input_now(k, pads, INPUT_STICK | n) > 0.6f32 { return .Some(INPUT_STICK | n) } }
+    .None
+}
+
+/// Once for each picture; `Game.next` does it.
+priv fn actions_next(mut a: Actions, k: Keys, pads: [Pad; 4]) {
+    a.changed = false
+    let given = false
+    if a.listens is .Some(i) {
+        if input_fresh(k, pads) is .Some(input) {
+            if input != KEY_ESCAPE {
+                let kept: Vec<u32> = [input]
+                for old in a.list[i].inputs { if (old < 256u32) != (input < 256u32) { kept.push(old) } }
+                a.list[i].inputs = kept
+                a.changed = true
+            }
+            a.listens = .None
+            given = true
+        }
+    }
+    for i in 0..a.list.len() {
+        let most: f32 = 0.0
+        for input in a.list[i].inputs { let v = input_now(k, pads, input); if v > most { most = v } }
+        a.list[i].before = a.list[i].now
+        a.list[i].now = most
+        // The press that chose a key does nothing else.
+        if given || a.listens is .Some(_) { a.list[i].before = most }
+    }
+}
+
+const ACTION_ON: f32 = 0.4
+priv fn action_pair(g: Game, name: str) -> (f32, f32) { if action_at(g.actions, name) is .Some(i) { (g.actions.list[i].before, g.actions.list[i].now) } else { (0.0, 0.0) } }
+/// It began since the last picture.
+pub fn Game.did(g: Game, name: str) -> bool { let (a, b) = action_pair(g, name); a < ACTION_ON && b >= ACTION_ON }
+/// It goes on.
+pub fn Game.does(g: Game, name: str) -> bool { action_pair(g, name).1 >= ACTION_ON }
+/// It ended since the last picture.
+pub fn Game.did_end(g: Game, name: str) -> bool { let (a, b) = action_pair(g, name); a >= ACTION_ON && b < ACTION_ON }
+/// How strongly, from 0 to 1.
+pub fn Game.strength(g: Game, name: str) -> f32 { action_pair(g, name).1 }
+/// Two opposite ones as one number from -1 to 1: `g.between("left", "right")`.
+pub fn Game.between(g: Game, less: str, more: str) -> f32 { g.strength(more) - g.strength(less) }
+
+/// What does an action, for showing it: "Space, A".
+pub fn Actions.name_of(a: Actions, name: str) -> str {
+    let out = ""
+    if action_at(a, name) is .Some(i) { for input in a.list[i].inputs { if out != "" { out.push(", ") }; out.push(input_name(input)) } }
+    out
+}
+
+/// All of them as a text, for a save file.
+pub fn Actions.text(a: Actions) -> str {
+    let out = ""
+    for x in a.list { out.push("${x.name}="); for i in x.inputs { out.push("$i,") }; out.push(";") }
+    out
+}
+/// Takes what `text` gave. Actions that the game does not have any more are left out, and those that the text does not know stay as they are.
+pub fn Actions.read(mut a: Actions, text: str) {
+    for part in text.split(";") {
+        let at: Option<u64> = try part.find("=")
+        let .Some(at) = at else { continue }
+        let .Some(i) = action_at(a, part[0..at]) else { continue }
+        let inputs: Vec<u32> = []
+        let rest = part[at + 1..part.len()].clone()
+        for n in rest.split(",") { let v: Option<u32> = try std.num.parse_u32(n); if v is .Some(v) { inputs.push(v) } }
+        if inputs.len() > 0 { a.list[i].inputs = inputs }
+    }
+}
+
+/// The name of a key, button or stick, as it is printed on most of them.
+pub fn input_name(input: u32) -> str {
+    if input & INPUT_PAD != 0u32 {
+        return match input & 0xffffu32 {
+            PAD_UP => "Pad up", PAD_DOWN => "Pad down", PAD_LEFT => "Pad left", PAD_RIGHT => "Pad right", PAD_START => "Start", PAD_BACK => "Back"
+            PAD_STICK_LEFT => "Left stick in", PAD_STICK_RIGHT => "Right stick in", PAD_SHOULDER_LEFT => "LB", PAD_SHOULDER_RIGHT => "RB"
+            PAD_A => "A", PAD_B => "B", PAD_X => "X", PAD_Y => "Y", _ => "?"
+        }
+    }
+    if input & INPUT_STICK != 0u32 {
+        let names: [str; 10] = ["Stick left", "Stick right", "Stick up", "Stick down", "Look left", "Look right", "Look up", "Look down", "LT", "RT"]
+        return if input - INPUT_STICK < 10u32 { names[(input - INPUT_STICK).to_u64()].clone() } else { "?" }
+    }
+    if input >= 0x30u32 && input <= 0x5Au32 { return std.text.from_scalar(input) }
+    if input >= 0x70u32 && input <= 0x87u32 { return "F${input - 0x6Fu32}" }
+    if input >= 0x60u32 && input <= 0x69u32 { return "Num ${input - 0x60u32}" }
+    match input {
+        MOUSE_LEFT => "Left mouse", MOUSE_RIGHT => "Right mouse", MOUSE_MIDDLE => "Middle mouse", MOUSE_BACK => "Mouse 4", MOUSE_FORWARD => "Mouse 5"
+        KEY_BACKSPACE => "Backspace", KEY_TAB => "Tab", KEY_ENTER => "Enter", KEY_SHIFT => "Shift", KEY_CONTROL => "Ctrl", KEY_ALT => "Alt", KEY_ESCAPE => "Esc"
+        KEY_SPACE => "Space", KEY_LEFT => "Left", KEY_UP => "Up", KEY_RIGHT => "Right", KEY_DOWN => "Down", KEY_DELETE => "Del", _ => "Key $input"
+    }
+}

@@ -1,0 +1,174 @@
+/// A figure that runs and jumps in 2D, seen from the side: for platform games. It walks over tiles and through `games.Bodies`, up slopes and through floors that hold only from above.
+///
+///     let hero = games.Runner.new(100.0, 100.0, 28.0, 44.0)
+///     let solid = games.RunnerTiles { solid: [1, 2, 3], from_above: [7] }        // numbers of tiles in the map
+///     while clock.due() {
+///         hero.steer(g.between("left", "right"), g.does("jump"))
+///         hero.step(clock.size, .Some(map), solid, .Some(bodies))
+///     }
+///
+/// A jump that is asked for a moment too early, or a moment after the edge, still counts, and a short press gives a small jump: that is what makes it feel right.
+namespace games
+
+pub struct RunnerTiles { pub solid: Vec<u32> = [], pub from_above: Vec<u32> = [] }
+
+@derive(Copy)
+pub struct Runner {
+    /// Its middle, size and speed, in dots.
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    /// The most it runs, and how many seconds until it does; `air` is how well it steers while it flies.
+    pub speed: f32 = 280.0
+    pub start: f32 = 0.08
+    pub air: f32 = 0.6
+    /// How high it jumps, in dots, and how long until it is up there.
+    pub jump: f32 = 110.0
+    pub rise: f32 = 0.36
+    /// How many jumps it has in the air.
+    pub more_jumps: u32 = 0
+    /// Falls no faster than this.
+    pub fall: f32 = 900.0
+    /// Seconds that a jump still counts after the edge, and before the ground.
+    pub late: f32 = 0.09
+    pub early: f32 = 0.12
+    /// Edges up to so many dots are walked over.
+    pub climbs: f32 = 8.0
+    /// What it stands on, and at which side there is a wall: -1, 0 or 1.
+    pub stands: bool = false
+    pub wall: i32 = 0
+    /// True for the step in which it jumped, or landed.
+    pub jumped: bool = false
+    pub landed: bool = false
+    /// Falls through floors that hold only from above.
+    pub drops: bool = false
+    pub meets: u32 = 0xffffffff
+    pub skip: Entity = NOBODY
+    priv want: f32 = 0.0
+    priv hold: bool = false
+    priv was: bool = false
+    priv since: f32 = 1.0
+    priv asked: f32 = 1.0
+    priv left: u32 = 0
+}
+
+/// By its middle and size.
+pub fn Runner.new(x: f32, y: f32, w: f32, h: f32) -> Runner { Runner { x, y, w, h } }
+
+/// Where the player wants to go, from -1 to 1, and whether jump is held.
+pub fn Runner.steer(mut r: Runner, way: f32, jump: bool) {
+    r.want = std.f32.clamp(way, -1.0, 1.0)
+    if jump && !r.was { r.asked = 0.0 }
+    r.hold = jump
+    r.was = jump
+}
+
+pub fn Runner.step(mut r: Runner, step: f32, map: Option<view Tiles>, tiles: RunnerTiles, bodies: Option<view Bodies>) {
+    if step <= 0.0f32 { return }
+    let grip = step / std.f32.max(r.start, 0.001) * (if r.stands { 1.0f32 } else { r.air })
+    let to = r.want * r.speed
+    let most = r.speed * grip
+    r.dx = if (to - r.dx).abs() <= most { to } else if to > r.dx { r.dx + most } else { r.dx - most }
+    // Height and time say how strongly it falls.
+    let pull = 2.0f32 * r.jump / (r.rise * r.rise)
+    r.since = if r.stands { 0.0f32 } else { r.since + step }
+    if r.stands { r.left = r.more_jumps }
+    r.jumped = false
+    let ground = r.since <= r.late
+    if r.asked <= r.early && (ground || r.left > 0u32) {
+        if !ground { r.left -= 1u32 }
+        r.dy = -pull * r.rise
+        r.asked = 1.0
+        r.since = 1.0
+        r.stands = false
+        r.jumped = true
+    }
+    r.asked += step
+    // Let go early: it does not get as high.
+    let heavy = if r.dy < 0.0f32 && !r.hold { 2.6f32 } else { 1.0f32 }
+    r.dy = std.f32.min(r.dy + pull * heavy * step, r.fall)
+
+    let near: Vec<Shape> = []
+    let (ax, ay) = (r.w / 2.0f32 + r.dx.abs() * step + r.climbs + 4.0f32, r.h / 2.0f32 + r.dy.abs() * step + r.climbs + 4.0f32)
+    let foot = r.y + r.h / 2.0f32
+    if map is .Some(m) {
+        let (left, right) = tiles_range(r.x - ax, r.x + ax, m.x, m.wide, m.cols)
+        let (top, bottom) = tiles_range(r.y - ay, r.y + ay, m.y, m.high, m.rows)
+        for row in top..bottom { for col in left..right {
+            let n = m.cells[row * m.cols + col] & 0x1fffffffu32
+            if n == 0u32 { continue }
+            let above = tiles.from_above.contains(n)
+            if !above && !tiles.solid.contains(n) { continue }
+            if above && (r.drops || r.dy < 0.0f32 || foot > m.y + row.to_f32() * m.high + 1.0f32) { continue }
+            near.push(Shape.box(m.x + (col.to_f32() + 0.5f32) * m.wide, m.y + (row.to_f32() + 0.5f32) * m.high, m.wide, m.high))
+        } }
+    }
+    if bodies is .Some(w) {
+        for i in 0..w.list.items.len() {
+            let b = w.list.items[i]
+            if b.hollow || b.layer & r.meets == 0u32 || w.list.owners[i] == r.skip { continue }
+            let s = b.shape()
+            let (bw, bh) = s.around()
+            if (s.x - r.x).abs() < ax + bw && (s.y - r.y).abs() < ay + bh { near.push(s) }
+        }
+    }
+    let (stood, fell) = (r.stands, r.dy)
+    r.stands = false
+    r.wall = 0
+    // In parts no longer than half of it, so that nothing quick goes through a thin floor.
+    let far = std.f32.max(r.dx.abs() / r.w, r.dy.abs() / r.h) * step * 2.0f32
+    let parts = std.num.max(std.f32.ceil(far).to_u64(), 1u64)
+    let small = step / parts.to_f32()
+    for _ in 0..parts {
+        runner_across(mut r, near.view_of(), r.dx * small)
+        runner_down(mut r, near.view_of(), r.dy * small)
+    }
+    // Down a slope it stays on the ground in place of hopping.
+    if stood && !r.stands && !r.jumped && r.dy >= 0.0f32 {
+        let y = r.y
+        runner_down(mut r, near.view_of(), r.climbs)
+        if !r.stands { r.y = y }
+    }
+    r.landed = r.stands && !stood && fell > 0.0f32
+}
+
+priv fn runner_shape(r: Runner) -> Shape { Shape.box(r.x, r.y, r.w, r.h) }
+priv fn runner_blocked(r: Runner, near: [Shape]) -> bool { for s in near { if gap(runner_shape(r), s).far < -0.01f32 { return true } }; false }
+
+priv fn runner_across(mut r: Runner, near: [Shape], way: f32) {
+    if way == 0.0f32 { return }
+    let (x, y) = (r.x, r.y)
+    r.x += way
+    if !runner_blocked(r, near) { return }
+    // Over a small edge, or up a slope.
+    if r.dy >= 0.0f32 {
+        let up: f32 = 1.0
+        while up <= r.climbs { r.y = y - up; if !runner_blocked(r, near) { return }; up += 1.0f32 }
+    }
+    r.y = y
+    r.x = runner_until(r, near, x, way, true)
+    r.wall = if way > 0.0f32 { 1i32 } else { -1i32 }
+    r.dx = 0.0
+}
+priv fn runner_down(mut r: Runner, near: [Shape], way: f32) {
+    if way == 0.0f32 { return }
+    let y = r.y
+    r.y += way
+    if !runner_blocked(r, near) { return }
+    r.y = runner_until(r, near, y, way, false)
+    if way > 0.0f32 { r.stands = true }
+    r.dy = 0.0
+}
+/// How far it gets, by halving the way again and again.
+priv fn runner_until(r: Runner, near: [Shape], from: f32, way: f32, across: bool) -> f32 {
+    let (low, high): (f32, f32) = (0.0, 1.0)
+    for _ in 0..10 {
+        let half = (low + high) / 2.0f32
+        let q = if across { Runner { x: from + way * half, ..r } } else { Runner { y: from + way * half, ..r } }
+        if runner_blocked(q, near) { high = half } else { low = half }
+    }
+    from + way * low
+}

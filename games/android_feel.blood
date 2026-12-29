@@ -1,0 +1,141 @@
+/// Android's part of `phone_feel.blood`. The game's thread asks Java by itself, and leaves it again after each question, because a thread that ends inside of it takes the app along.
+namespace games
+
+/// Java for this thread, and the page of the app. `env` is 0 when there is none.
+priv fn android_java(box: u64) -> (AndroidJava, u64, u64) needs { Os, std.Unsafe } {
+    let b = phone_take(box)
+    let page = b.page
+    phone_put(box, move b)
+    if page == 0 { return (AndroidJava { env: 0 }, 0, 0) }
+    let vm = get_long(page + 8)
+    let env: u64 = 0
+    if OsAndroid.java_join(get_long(get_long(vm) + 32), vm, mut env, 0) != 0i32 { return (AndroidJava { env: 0 }, 0, 0) }
+    let j = AndroidJava { env }
+    j.begin()
+    (j, get_long(page + 24), vm)
+}
+priv fn android_java_end(j: AndroidJava, vm: u64) needs { Os, std.Unsafe } { j.end(); let _ = OsAndroid.java_part(get_long(get_long(vm) + 40), vm) }
+
+/// Words for Java. It writes what lies beyond the first 65,536 letters, such as faces, as two halves of three bytes each.
+priv fn android_words(j: AndroidJava, words: str) -> u64 needs { Os, std.Unsafe } {
+    let out: Vec<u8> = []
+    for c in words.chars() {
+        if c < 0x10000u32 { for b in std.bytes.of_str(std.text.from_scalar(c)) { out.push(b) }; continue }
+        let k = c - 0x10000u32
+        for half in [0xD800u32 + (k >> 10u32), 0xDC00u32 + (k & 1023u32)] { for b in [0xE0u32 | (half >> 12u32), 0x80u32 | ((half >> 6u32) & 63u32), 0x80u32 | (half & 63u32)] { out.push(b.to_u8()) } }
+    }
+    out.push(0u8)
+    let at = OsAndroid.room(1, out.len())
+    let to = std.ffi.MutPtr.from_raw<u8>(at)
+    for i in 0..out.len() { to.write_at(i, out[i]) }
+    let made = OsAndroid.java1(j.f(167), j.env, at)
+    OsAndroid.give_back(at)
+    if j.calm() { made } else { 0 }
+}
+priv fn android_class(j: AndroidJava, name: std.ffi.CStr) -> u64 needs { Os, std.Unsafe } { let c = OsAndroid.java1(j.f(6), j.env, name.as_ptr()); if j.calm() { c } else { 0 } }
+/// An object from a function of a class, or from a method of an object.
+priv fn android_static(j: AndroidJava, class: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } {
+    if class == 0 { return 0 }
+    let m = OsAndroid.java_find(j.f(113), j.env, class, name, types)
+    if !j.calm() || m == 0 { return 0 }
+    let r = OsAndroid.java_call(j.f(116), j.env, class, m, with)
+    if j.calm() { r } else { 0 }
+}
+priv fn android_object(j: AndroidJava, o: u64, name: std.ffi.CStr, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } {
+    let m = j.method(o, name, types)
+    if m == 0 { return 0 }
+    let r = OsAndroid.java_call(j.f(36), j.env, o, m, with)
+    if j.calm() { r } else { 0 }
+}
+priv fn android_new(j: AndroidJava, class: u64, types: std.ffi.CStr, with: [u64]) -> u64 needs { Os, std.Unsafe } {
+    if class == 0 { return 0 }
+    let m = OsAndroid.java_find(j.f(33), j.env, class, c"<init>", types)
+    if !j.calm() || m == 0 { return 0 }
+    let r = OsAndroid.java_call(j.f(30), j.env, class, m, with)
+    if j.calm() { r } else { 0 }
+}
+priv fn android_service(j: AndroidJava, activity: u64, name: str) -> u64 needs { Os, std.Unsafe } { let n = android_words(j, name); android_object(j, activity, c"getSystemService", c"(Ljava/lang/String;)Ljava/lang/Object;", [n]) }
+
+priv fn android_buzz(box: u64, how: Buzz) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let motor = android_service(j, activity, "vibrator")
+    // The phone's own knocks: 0 click, 1 double, 2 tick, 5 heavy. Android 9 has none of them and counts milliseconds.
+    let (kind, ms): (u64, u64) = match how { .Tick => (2, 8), .Soft => (2, 14), .Firm => (0, 26), .Hard => (5, 45), .Good => (1, 40), .Bad => (99, 160) }
+    let knock = if kind == 99 { 0u64 } else { android_static(j, android_class(j, c"android/os/VibrationEffect"), c"createPredefined", c"(I)Landroid/os/VibrationEffect;", [kind]) }
+    if knock != 0 { j.none(motor, c"vibrate", c"(Landroid/os/VibrationEffect;)V", [knock]) } else { j.none(motor, c"vibrate", c"(J)V", [ms]) }
+    android_java_end(j, vm)
+}
+
+priv fn android_link(box: u64, link: str) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let words = android_words(j, link)
+    let to = android_static(j, android_class(j, c"android/net/Uri"), c"parse", c"(Ljava/lang/String;)Landroid/net/Uri;", [words])
+    let view = android_words(j, "android.intent.action.VIEW")
+    let wish = android_new(j, android_class(j, c"android/content/Intent"), c"(Ljava/lang/String;Landroid/net/Uri;)V", [view, to])
+    if to != 0 && wish != 0 { j.none(activity, c"startActivity", c"(Landroid/content/Intent;)V", [wish]) }
+    android_java_end(j, vm)
+}
+priv fn android_share(box: u64, words: str) needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return }
+    let intent = android_class(j, c"android/content/Intent")
+    let send = android_words(j, "android.intent.action.SEND")
+    let wish = android_new(j, intent, c"(Ljava/lang/String;)V", [send])
+    let kind = android_words(j, "text/plain")
+    let _ = android_object(j, wish, c"setType", c"(Ljava/lang/String;)Landroid/content/Intent;", [kind])
+    let (name, text) = (android_words(j, "android.intent.extra.TEXT"), android_words(j, words))
+    let _ = android_object(j, wish, c"putExtra", c"(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", [name, text])
+    let choose = android_static(j, intent, c"createChooser", c"(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;", [wish, 0])
+    if choose != 0 { j.none(activity, c"startActivity", c"(Landroid/content/Intent;)V", [choose]) }
+    android_java_end(j, vm)
+}
+priv fn android_saves(box: u64) -> bool needs { Os, std.Unsafe } {
+    let (j, activity, vm) = android_java(box)
+    if j.env == 0 { return false }
+    let power = android_service(j, activity, "power")
+    let m = j.method(power, c"isPowerSaveMode", c"()Z")
+    let on = m != 0 && OsAndroid.java_call(j.f(39), j.env, power, m, [0]) & 255 != 0
+    let fine = j.calm()
+    android_java_end(j, vm)
+    on && fine
+}
+
+priv fn android_tilt(mut f: PhoneFeel, box: u64, ask: bool) needs { Os, std.Unsafe } {
+    if f.queue == 0 {
+        let all = OsAndroid.sensors(android_own(c"ASensorManager_getInstance"))
+        // 1: how it falls, measured in metres for each second squared.
+        f.sensor = if all == 0 { 0 } else { OsAndroid.sensor(android_own(c"ASensorManager_getDefaultSensor"), all, 1i32) }
+        if f.sensor == 0 { f.none = true; return }
+        f.queue = OsAndroid.sensor_queue(android_own(c"ASensorManager_createEventQueue"), all, OsAndroid.looper_here(1i32), 7i32, 0, 0)
+        if f.queue == 0 { f.none = true; return }
+    }
+    if !f.on {
+        f.on = true
+        let _ = OsAndroid.sensor_do(android_own(c"ASensorEventQueue_enableSensor"), f.queue, f.sensor)
+        let _ = OsAndroid.sensor_pace(android_own(c"ASensorEventQueue_setEventRate"), f.queue, f.sensor, 16667i32)
+    }
+    if ask {
+        let (j, activity, vm) = android_java(box)
+        if j.env != 0 {
+            let screen = j.object(j.object(activity, c"getWindowManager", c"()Landroid/view/WindowManager;"), c"getDefaultDisplay", c"()Landroid/view/Display;")
+            f.turn = j.int(screen, c"getRotation").to_u32()
+            android_java_end(j, vm)
+        }
+    }
+    // Eight answers of 104 bytes at once, the newest last. Android tells what holds the phone up, which is the other way round.
+    let at = OsAndroid.room(8, 104)
+    let get_some = android_own(c"ASensorEventQueue_getEvents")
+    loop {
+        let n = OsAndroid.sensor_get(get_some, f.queue, at, 8)
+        if n <= 0i64 { break }
+        let last = at + (n.to_u64() - 1) * 104
+        // A little softened, or a hand's shaking would be seen.
+        f.x += (-get_float(last + 24) / 9.81f32 - f.x) * 0.35f32
+        f.y += (-get_float(last + 28) / 9.81f32 - f.y) * 0.35f32
+        if n < 8i64 { break }
+    }
+    OsAndroid.give_back(at)
+}
+priv fn android_tilt_rest(f: PhoneFeel) needs { Os } { let _ = OsAndroid.sensor_do(android_own(c"ASensorEventQueue_disableSensor"), f.queue, f.sensor) }

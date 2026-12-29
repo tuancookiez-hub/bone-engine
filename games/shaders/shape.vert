@@ -10,7 +10,16 @@ layout(location = 0) out vec2 at;
 layout(location = 1) flat out vec4 colour;
 layout(location = 2) flat out vec2 half_;
 layout(location = 3) flat out vec4 sizes;   // round, rim, width of the edge, whether that is soft
+// A number of 32 bits from two of 16, from -1 to 1.
+float long_(vec2 v) { return (v.x + v.y / 65535.0) * 2.0 - 1.0; }
 void main() {
+    if (turn > 99999.0) {
+        // A triangle: two corners as they are, the third from the first.
+        vec2 p = gl_VertexIndex == 0 ? box.xy : gl_VertexIndex == 1 ? box.zw : box.xy + vec2(long_(kind.xy), long_(kind.zw)) * (turn - 100000.0);
+        gl_Position = vec4(page.ways.xy * p.x + page.ways.zw * p.y + page.shift, 0.0, 1.0);
+        at = vec2(0.0); half_ = vec2(4.0); sizes = vec4(0.0, 0.0, 1.0, 0.0); colour = tint;
+        return;
+    }
     half_ = abs(box.zw) * 0.5;
     float small = min(half_.x, half_.y);
     float edge = max(page.dot_size, kind.z * small * 2.0);

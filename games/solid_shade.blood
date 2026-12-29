@@ -28,7 +28,7 @@ priv fn shade_suns(mut h: SolidShade, mut views: Vec<SeenBy>, s: Space, sun: V3,
     let steps = shade_steps(s)
     let (_, _, back) = s.eye.ways()
     let start = if s.eye.near > 0.5f32 { s.eye.near } else { 0.5f32 }
-    let end = if s.shadow_reach > start + 1.0f32 { s.shadow_reach } else { start + 1.0f32 }
+    let end = if s.shadow_reach + s.eye.behind > start + 1.0f32 { s.shadow_reach + s.eye.behind } else { start + 1.0f32 }
     let k2 = kx * kx + ky * ky
     let a = s.eye.near
     for i in 0u32..steps {

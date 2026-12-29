@@ -1,0 +1,92 @@
+/// Gives back what a level brought, and shows files that change on the disk at once.
+///
+///     let before = g.remember()                 // the menu, the hero: what stays
+///     load_level(mut g, 3)
+///     ...
+///     g.give_back(before)                       // every picture, surface and model that came since is gone, and its memory free
+///
+///     g.watch(true)                             // while you make the game: save a picture, and the running game has it. Leave it out of the finished one
+///
+/// What was given back must not be drawn any more. Do it between two levels: it waits for the card.
+namespace games
+
+/// How much there was at one moment.
+pub struct Remembered { priv models: u64, priv shapes: u64, priv figures: u64, priv images: Vec<u64> }
+
+pub fn Game.remember(g: Game) -> Remembered {
+    let images: Vec<u64> = []
+    for s in g.painter.sheets { images.push(s.image) }
+    Remembered { models: g.painter.solids.models.len(), shapes: g.painter.solids.skins.shapes.len(), figures: g.space.figures.len(), images }
+}
+
+pub fn Game.give_back(mut g: Game, before: Remembered) needs { Card, std.Unsafe } {
+    g.painter.rest()
+    while g.painter.solids.models.len() > before.models {
+        let n = g.painter.solids.models.len() - 1
+        let m = g.painter.solids.models[n]
+        card_free(g.painter, m.corners)
+        card_free(g.painter, m.order)
+        g.painter.solids.dress_free.push(m.dress)
+        g.painter.solids.models.truncate(n)
+    }
+    while g.painter.solids.skins.shapes.len() > before.shapes {
+        let n = g.painter.solids.skins.shapes.len() - 1
+        let m = g.painter.solids.skins.shapes[n]
+        card_free(g.painter, m.corners)
+        card_free(g.painter, m.order)
+        card_free(g.painter, m.holds)
+        g.painter.solids.dress_free.push(m.dress)
+        g.painter.solids.skins.shapes.truncate(n)
+    }
+    if g.space.things.len() > before.models { g.space.things.truncate(before.models) }
+    if g.space.figures.len() > before.figures { g.space.figures.truncate(before.figures) }
+    for i in 1..g.painter.sheets.len() {
+        let s = g.painter.sheets[i]
+        let n = i.to_u32()
+        if s.image == 0 || i < before.images.len() && before.images[i] == s.image { continue }
+        // The letters and the plain white belong to the engine.
+        if n == g.kit.sheet.n && g.kit.sheet.w > 0u32 || g.painter.solids.ready && n == g.painter.solids.plain.n { continue }
+        g.painter.drop_sheet(Sheet { n, w: s.w, h: s.h })
+    }
+    let kept: Vec<Watched> = []
+    for w in g.kit.watched { if g.painter.sheets[w.sheet.n.to_u64()].image != 0 { kept.push(Watched { path: w.path.clone(), sheet: w.sheet, when: w.when, surface: w.surface }) } }
+    g.kit.watched = kept
+}
+
+/// A picture that came from a file.
+struct Watched { path: str, sheet: Sheet, when: i64, surface: bool }
+
+/// Looks for changed picture files from now on. One of another size than before is not taken.
+pub fn Game.watch(mut g: Game, on: bool) { g.kit.watching = on }
+
+priv fn keep_when(path: str) -> i64 needs { std.sys.Fs } {
+    let s: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    if s is .Some(s) { s.modified.ns } else { 0 }
+}
+/// Remembers where a picture came from.
+priv fn keep_note(mut g: Game, name: str, sheet: Sheet, surface: bool) needs { std.sys.Fs, std.sys.Env } {
+    if on_phone() { return }
+    for p in start_places(name) { let when = keep_when(p); if when != 0 { g.kit.watched.push(Watched { path: p.clone(), sheet, when, surface }); return } }
+}
+/// A few files in each picture, so that nobody notices.
+priv fn keep_next(mut g: Game) needs { std.sys.Fs, std.sys.Stdio } {
+    let n = g.kit.watched.len()
+    if !g.kit.watching || n == 0 { return }
+    for _ in 0..std.num.min(n, 4u64) {
+        g.kit.watch_at = (g.kit.watch_at + 1) % n
+        let i = g.kit.watch_at
+        let when = keep_when(g.kit.watched[i].path)
+        if when == 0 || when == g.kit.watched[i].when { continue }
+        let path = g.kit.watched[i].path.clone()
+        let file: Option<Vec<u8>> = try std.sys.Fs.read(path)
+        let .Some(file) = file else { continue }
+        let read: Option<Image> = try { .Some(Image.any(file.view_of())?) } catch { BadFile { why } => .None }
+        // Half written: the next look takes it.
+        let .Some(image) = read else { continue }
+        g.kit.watched[i].when = when
+        let s = g.kit.watched[i].sheet
+        if image.w != s.w || image.h != s.h { std.sys.Stdio.eprintln("$path: has another size now. Start the game again to see it"); continue }
+        let whole = surface_whole(image)
+        g.painter.change_sheet(s, 0u32, 0u32, s.w, s.h, whole.dots.view_of())
+    }
+}

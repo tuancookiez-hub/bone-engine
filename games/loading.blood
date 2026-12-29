@@ -1,0 +1,201 @@
+/// Loads pictures, surfaces, models and sounds beside the game, so that nothing stands still meanwhile.
+///
+///     let load = games.Loading.new()
+///     let tree = load.model("tree.glb")                        // only numbers, to ask with later
+///     let hero = load.image("hero.png")
+///     let song = load.sound("song.ogg")
+///     while g.next() {
+///         if !load.next(mut g) { g.show_loading(load); g.show(); continue }
+///         g.show_model(load.figure(tree), games.v3(0.0, 0.0, 0.0))
+///         g.draw(load.cut(hero).at(100.0, 100.0))
+///         g.show()
+///     }
+///
+/// Reading and unpacking happen on up to three cores of their own. Only bringing it to the card happens in `next`, which spends about four milliseconds on that and leaves the rest for the
+/// next picture. One very large picture or model may still take longer than that at once.
+///
+/// More can be asked for at any time, so a large world loads what lies ahead: `if load.there(rock) { g.show_model(load.figure(rock), place) }`. What is missing or broken becomes pink or silent, as
+/// with `g.image`, and the reason is written out.
+namespace games
+
+@derive(Copy, Eq)
+enum LoadKind { Image, Surface, Model, Sound }
+struct LoadWant { n: u64, kind: LoadKind, name: str, soft: bool, wrap: Wrap = Wrap {} }
+/// What came out of a file, still in ordinary memory.
+struct LoadDone { n: u64, good: bool, name: str, soft: bool, wrap: Wrap, image: Option<Image> = .None, model: Option<ModelFile> = .None, sound: Option<Sound> = .None }
+/// The game and its helpers take this in turn, never for longer than it takes to move one thing.
+struct LoadBox { wants: Vec<LoadWant> = [], done: Vec<LoadDone> = [], workers: u64 = 0 }
+
+@derive(Copy)
+priv struct LoadSpot { kind: LoadKind, there: bool = false, cut: Option<Cut> = .None, sheet: Option<Sheet> = .None, figure: Option<Figure> = .None, sound: u32 = 0 }
+
+pub struct Loading {
+    priv box: u64 = 0
+    priv spots: Vec<LoadSpot> = []
+    priv fresh: Vec<LoadWant> = []
+    priv finished: u64 = 0
+}
+pub fn Loading.new() -> Loading { Loading {} }
+
+priv fn load_ask(mut l: Loading, kind: LoadKind, name: str, soft: bool, wrap: Wrap) -> u64 {
+    l.spots.push(LoadSpot { kind })
+    l.fresh.push(LoadWant { n: l.spots.len() - 1, kind, name: name.clone(), soft, wrap })
+    l.spots.len() - 1
+}
+pub fn Loading.image(mut l: Loading, name: str, soft: bool = true) -> u64 { load_ask(mut l, .Image, name, soft, Wrap {}) }
+pub fn Loading.surface(mut l: Loading, name: str, wrap: Wrap = Wrap {}) -> u64 { load_ask(mut l, .Surface, name, true, wrap) }
+pub fn Loading.model(mut l: Loading, name: str) -> u64 { load_ask(mut l, .Model, name, true, Wrap {}) }
+pub fn Loading.sound(mut l: Loading, name: str) -> u64 { load_ask(mut l, .Sound, name, true, Wrap {}) }
+
+/// How much is there, from 0 to 1.
+pub fn Loading.share(l: Loading) -> f32 { if l.spots.len() == 0 { 1.0 } else { l.finished.to_f32() / l.spots.len().to_f32() } }
+pub fn Loading.all(l: Loading) -> bool { l.finished == l.spots.len() }
+pub fn Loading.there(l: Loading, n: u64) -> bool { l.spots[n].there }
+
+/// What was loaded. Asking before it is there, or for another kind, is a mistake in the game.
+pub fn Loading.cut(l: Loading, n: u64) -> Cut { assert l.spots[n].cut is .Some(_); l.spots[n].cut ?? Sheet { n: 0u32, w: 0u32, h: 0u32 }.whole() }
+pub fn Loading.sheet(l: Loading, n: u64) -> Sheet { assert l.spots[n].sheet is .Some(_); l.spots[n].sheet ?? Sheet { n: 0u32, w: 0u32, h: 0u32 } }
+pub fn Loading.figure(l: Loading, n: u64) -> Figure { assert l.spots[n].figure is .Some(_); l.spots[n].figure ?? Figure { n: 0u32 } }
+pub fn Loading.heard(l: Loading, n: u64) -> u32 { assert l.spots[n].there; l.spots[n].sound }
+
+/// Once for each picture. True when everything is there.
+pub fn Loading.next(mut l: Loading, mut g: Game) -> bool needs { Machine } {
+    if l.fresh.len() > 0 { load_send(mut l) }
+    if l.finished == l.spots.len() { return true }
+    let began = std.perf.now_ns()
+    loop {
+        let b = load_take(l.box)
+        let got = b.done.try_pop()
+        std.hot.box_put<LoadBox>(l.box, move b)
+        if got is .Some(d) {
+            load_arrives(mut l, mut g, move d)
+            if l.finished == l.spots.len() { break }
+            // For a picture of itself the game waits for all of it, so that it is the same picture every time.
+            if !g.posing() && std.perf.now_ns() - began > 4000000 { break }
+            continue
+        }
+        if !g.posing() { break }
+        os_pause(1u32)
+    }
+    l.finished == l.spots.len()
+}
+
+priv fn load_take(box: u64) -> LoadBox needs { Os } {
+    loop {
+        if std.hot.try_box_take<LoadBox>(box) is .Some(b) { return move b }
+        os_pause(1u32)
+    }
+}
+
+/// Hands over what was asked for, and sees to it that somebody works on it.
+priv fn load_send(mut l: Loading) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
+    if l.box == 0 { l.box = std.hot.box_new_shared<LoadBox>(LoadBox {}) }
+    let b = load_take(l.box)
+    let new: Vec<LoadWant> = std.mem.take(mut l.fresh)
+    // They take the last one first, so what was asked for first goes to the end.
+    let all: Vec<LoadWant> = []
+    while new.try_pop() is .Some(w) { all.push(move w) }
+    for w in b.wants { all.push(LoadWant { n: w.n, kind: w.kind, name: w.name.clone(), soft: w.soft, wrap: w.wrap }) }
+    let missing = std.num.min(all.len(), 3u64) - std.num.min(b.workers, std.num.min(all.len(), 3u64))
+    b.wants = all
+    b.workers += missing
+    std.hot.box_put<LoadBox>(l.box, move b)
+    for _ in 0..missing { if !os_helper(l.box) { load_work(l.box) } }
+}
+
+/// One thing went over to the card.
+priv fn load_arrives(mut l: Loading, mut g: Game, move d: LoadDone) needs { Machine } {
+    let spot = l.spots[d.n]
+    match spot.kind {
+        .Image => if d.image is .Some(i) {
+            let sheet = g.painter.add_image(i, d.soft)
+            if d.good { keep_note(mut g, d.name, sheet, false) }
+            spot.cut = .Some(sheet.whole())
+            spot.sheet = .Some(sheet)
+        }
+        .Surface => if d.image is .Some(i) {
+            let sheet = g.painter.add_surface(i, d.wrap)
+            if d.good { keep_note(mut g, d.name, sheet, true) }
+            spot.sheet = .Some(sheet)
+        }
+        .Model => if d.model is .Some(m) { spot.figure = .Some(g.add_model(m, d.name)) }
+        .Sound => if d.sound is .Some(s) { spot.sound = g.add_sound(s.clone()) }
+    }
+    spot.there = true
+    l.spots[d.n] = spot
+    l.finished += 1
+}
+
+/// What a helper does until nothing is left: one after the other, from the file to what the card and the loudspeakers want.
+priv fn load_work(box: u64) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
+    loop {
+        let b = load_take(box)
+        let got = b.wants.try_pop()
+        if got is .None { b.workers -= 1 }
+        std.hot.box_put<LoadBox>(box, move b)
+        let .Some(w) = got else { return }
+        let d = LoadDone { n: w.n, good: true, name: w.name.clone(), soft: w.soft, wrap: w.wrap }
+        match w.kind {
+            .Image => { let (i, good) = start_image(w.name); d.image = .Some(i); d.good = good }
+            .Surface => { let (i, good) = surface_read(w.name); d.image = .Some(i); d.good = good }
+            .Model => { d.model = .Some(figure_read(w.name)) }
+            .Sound => { d.sound = .Some(start_sound(w.name)) }
+        }
+        let b = load_take(box)
+        b.done.push(move d)
+        std.hot.box_put<LoadBox>(box, move b)
+    }
+}
+
+@c_fn("games_load") @target(os = "windows")
+pub fn load_on_windows(box: u64) -> u32 { provide { std.sys.Host, std.Unsafe } { provide { Os } { load_work(box) } }; 0u32 }
+@c_fn("games_android_load") @target(os = "linux")
+pub fn load_on_linux(box: u64) -> u64 { provide { std.sys.Host, std.Unsafe } { provide { Os } { load_work(box) } }; 0 }
+@c_fn("games_iphone_load") @target(os = "macos")
+pub fn load_on_apple(box: u64) -> u64 { provide { std.sys.Host, std.Unsafe } { provide { Os } { load_work(box) } }; 0 }
+
+/// A thread of the system that helps with a box. False: there is none to be had.
+priv fn os_helper(box: u64) -> bool needs { Os, std.Unsafe } {
+    let thread: u64 = 0
+    match std.os.target() {
+        .Windows => {
+            // Room for large arrays, which is only taken when it is used.
+            thread = OsWindows.helper(0, 8388608, OsWindows.on_load(), box, 0x10000u32, 0)
+            if thread == 0 { return false }
+            // The game goes first.
+            let _ = OsWindows.helper_rank(thread, -1i32)
+            let _ = OsWindows.helper_let(thread)
+            true
+        }
+        .MacOs => {
+            let how = OsIphone.room(1, 256)
+            let _ = OsIphone.thread_how(how)
+            let _ = OsIphone.thread_stack(how, 8388608)
+            let _ = OsIphone.thread_free(how, 2i32)
+            let ok = OsIphone.thread_begin(mut thread, how, OsIphone.on_load().raw(), box) == 0i32
+            OsIphone.give_back(how)
+            ok
+        }
+        _ => {
+            let how = OsAndroid.room(1, 256)
+            let _ = OsAndroid.thread_how(how)
+            let _ = OsAndroid.thread_stack(how, 8388608)
+            let _ = OsAndroid.thread_free(how, 1i32)
+            let ok = OsAndroid.thread_begin(mut thread, how, OsAndroid.on_load().raw(), box) == 0i32
+            OsAndroid.give_back(how)
+            ok
+        }
+    }
+}
+
+/// A plain page while it loads: some words and a bar. Draw your own with `load.share()` when you like.
+pub fn Game.show_loading(mut g: Game, l: Loading, words: str = "Loading") needs { Machine } {
+    g.look_page()
+    let (x, y) = ((g.safe.left + g.safe.right) / 2.0f32, (g.safe.top + g.safe.bottom) / 2.0f32)
+    let wide = std.f32.min((g.safe.right - g.safe.left) * 0.4f32, 420.0)
+    g.box((g.screen.left + g.screen.right) / 2.0f32, (g.screen.top + g.screen.bottom) / 2.0f32, g.screen.right - g.screen.left, g.screen.bottom - g.screen.top, tint(0.045, 0.045, 0.05))
+    if words != "" { g.write(words, x, y - 18.0f32, size: 22.0, side: .Middle, stand: .Bottom, tint: tint(0.8, 0.8, 0.82)) }
+    g.box(x, y, wide, 5.0, tint(1.0, 1.0, 1.0, 0.14), round: 2.5)
+    let long = wide * l.share()
+    if long > 1.0f32 { g.box(x - (wide - long) / 2.0f32, y, long, 5.0, tint(0.93, 0.93, 0.94), round: 2.5) }
+}

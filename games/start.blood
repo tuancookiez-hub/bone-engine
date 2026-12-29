@@ -44,6 +44,15 @@ pub struct Kit {
     priv shot_to: str = ""
     priv shot_after: f64 = 1.0
     priv done: bool = false
+    /// Picture files that may change: `games/keep.blood`.
+    priv watched: Vec<Watched> = []
+    priv watching: bool = false
+    priv watch_at: u64 = 0
+    /// What `play_any` took last.
+    priv last_any: u32 = 0xffffffff
+    /// `games/speed.blood`.
+    priv speed: SpeedWork = SpeedWork {}
+    priv steady: SteadyWork = SteadyWork {}
     priv posed: u64 = 0
 }
 
@@ -65,6 +74,16 @@ pub fn Game.posing(g: Game) -> bool { g.kit.shot_to != "" }
 /// The first place where a file lies.
 priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } {
     if on_phone() { return os_file(name) }
+    for p in start_places(name) {
+        let file: Option<Vec<u8>> = try std.sys.Fs.read(p)
+        if file is .Some(_) { return file }
+    }
+    // A Mac's app has them inside.
+    if system() == .Mac { return os_file(name) }
+    .None
+}
+/// Where it is looked for, in this order.
+priv fn start_places(name: str) -> Vec<str> needs { std.sys.Env } {
     let places: Vec<str> = [name.clone(), "assets/$name"]
     if std.os.argv0_bytes() is .Some(own) {
         let path = own.to_str() ?? ""
@@ -73,13 +92,7 @@ priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys
         for b in std.bytes.of_str(path) { at += 1; if b == 47u8 || b == 92u8 { end = at } }
         if end > 0 { places.push("${path[0..end]}assets/$name") }
     }
-    for p in places {
-        let file: Option<Vec<u8>> = try std.sys.Fs.read(p)
-        if file is .Some(_) { return file }
-    }
-    // A Mac's app has them inside.
-    if system() == .Mac { return os_file(name) }
-    .None
+    places
 }
 
 /// A file of the game as it is, found in the same places as pictures and sounds. On a phone it comes out of the app.
@@ -87,26 +100,31 @@ pub fn Game.file(g: Game, name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, 
 
 /// A PNG file as a sheet of its own. `soft: false` as the second word keeps the dots of pixel art hard. Cut it with `cell` or `cut`, or draw all of it: `g.draw(hero.at(x, y))`.
 pub fn Game.image(mut g: Game, name: str, soft: bool = true) -> Cut needs { Machine } {
+    let (image, good) = start_image(name)
+    let sheet = g.painter.add_image(image, soft)
+    if good { keep_note(mut g, name, sheet, false) }
+    sheet.whole()
+}
+/// The dots of a PNG file, and whether they are really from there and not pink.
+priv fn start_image(name: str) -> (Image, bool) needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
     let image = Image.empty(1u32, 1u32)
     let good = false
     if start_file(name) is .Some(file) {
         image = Image.png(file.view_of()) catch { e => { std.sys.Stdio.eprintln("$name: $e"); Image.empty(1u32, 1u32) } }
         good = image.w > 1u32 || image.h > 1u32 || image.dots[0] != 0u32
     } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
-    if !good {
-        image = Image.empty(64u32, 64u32)
-        for y in 0u32..64u32 { for x in 0u32..64u32 { image.set(x, y, if (x / 16u32 + y / 16u32) % 2u32 == 0u32 { 0xffff00ffu32 } else { 0xff202020u32 }) } }
-    }
-    g.painter.add_image(image, soft).whole()
+    if !good { return (surface_pink(), false) }
+    (image, true)
 }
 
 /// A WAV, Ogg Vorbis or MP3 file, for `play` and `music` (`games/sound_game.blood`).
-pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } {
+pub fn Game.sound(mut g: Game, name: str) -> u32 needs { Machine } { g.add_sound(start_sound(name)) }
+priv fn start_sound(name: str) -> Sound needs { Os, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.Unsafe } {
     if start_file(name) is .Some(file) {
         let read: Option<Sound> = try { .Some(Sound.read(file.view_of())?) } catch { BadSound { why } => { std.sys.Stdio.eprintln("$name: $why"); .None } }
-        if read is .Some(s) { return g.add_sound(s.clone()) }
+        if read is .Some(s) { return s.clone() }
     } else { std.sys.Stdio.eprintln("$name: not found, also not in assets") }
-    g.add_sound(Sound.make(0.0, 0.05, Making { volume: 0.0 }))
+    Sound.make(0.0, 0.05, Making { volume: 0.0 })
 }
 
 /// A sound that was worked out with `Sound.make`.
@@ -117,6 +135,8 @@ pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
 
 /// New letters go to the card, and the sound goes on.
 priv fn start_before_show(mut g: Game) needs { Machine } {
+    keep_next(mut g)
+    effect_next(mut g)
     game_text_next(mut g)
     skin_work(mut g.space)
     game_sound_next(mut g)
@@ -124,7 +144,7 @@ priv fn start_before_show(mut g: Game) needs { Machine } {
 
 /// True when this picture was the one to keep. The game ends with the next `next`.
 priv fn start_pose(mut g: Game) -> bool needs { Machine } {
-    if g.kit.shot_to == "" || g.time < g.kit.shot_after { return false }
+    if g.kit.shot_to == "" || g.real_time < g.kit.shot_after { return false }
     if g.shot() is .Some(s) { std.sys.Fs.write(g.kit.shot_to, s.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
     g.kit.done = true
     true

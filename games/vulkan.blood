@@ -209,6 +209,8 @@ pub struct Painter {
     priv pipeline: u64
     /// The other one, for shapes that are worked out on the card.
     priv shape_pipeline: u64
+    /// Programs of the game: `games/effect.blood`.
+    effects: Vec<EffectCard> = []
     priv set_layout: u64
     /// How dots are read: with soft steps between them, or as they are.
     priv smooth: u64
@@ -454,12 +456,12 @@ priv fn Painter.make_layout(mut p: Painter) needs { Card, std.Unsafe } {
     put_long(sets + 24, sheet)
     good(Card.c4(vk(v, c"vkCreateDescriptorSetLayout"), v.device, sets, 0, out))
     p.set_layout = get_long(out)
-    let range = p.desk.numbers([1u32, 0u32, 28u32])
+    let range = p.desk.numbers([1u32, 0u32, 28u32, 16u32, 32u32, 20u32])
     let set_at = p.desk.long(p.set_layout)
     let layout = p.desk.block(48, 30u32)
     put(layout + 20, 1u32)
     put_long(layout + 24, set_at)
-    put(layout + 32, 1u32)
+    put(layout + 32, 2u32)
     put_long(layout + 40, range)
     good(Card.c4(vk(v, c"vkCreatePipelineLayout"), v.device, layout, 0, out))
     p.layout = get_long(out)
@@ -480,12 +482,12 @@ priv fn Painter.make_sampler(mut p: Painter, soft: u32) -> u64 needs { Card, std
 }
 
 /// Two programs for the card: where the corners go, and what colour each dot has.
-priv fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32]) -> u64 needs { Card, std.Unsafe } {
+fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32], from: u64 = 0) -> u64 needs { Card, std.Unsafe } {
     let v = p.v
-    p.desk.used = 0
+    p.desk.used = from
     let out = p.desk.block(8, 0u32)
     let corners = p.shader(corners_code)
-    let dots = p.shader(dots_code)
+    let dots = solid_shader(mut p, dots_code)
     let stages = p.desk.block(96, 18u32)
     put(stages + 20, 1u32)
     put_long(stages + 24, corners)

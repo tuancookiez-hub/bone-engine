@@ -219,8 +219,9 @@ pub fn AndroidJava.decor(j: AndroidJava, activity: u64) -> u64 needs { OsAndroid
 @c_fn("games_android_queue") @target(os = "linux")
 pub fn android_on_queue(activity: u64, queue: u64) {
     provide { std.Unsafe } { provide { Os } {
-        // Both numbers that the queue's news need, for as long as the app lives.
-        let with = OsAndroid.room(2, 8)
+        // The numbers that the queue's news need, for as long as the app lives.
+        let with = OsAndroid.room(3, 8)
+        put_long(with + 16, activity)
         put_long(with, get_long(activity + 56))
         put_long(with + 8, queue)
         OsAndroid.queue_join(queue, OsAndroid.my_looper(), -2i32, OsAndroid.on_input().raw(), with)
@@ -237,7 +238,7 @@ pub fn android_on_input(fd: i32, what: i32, with: u64) -> i32 {
         while OsAndroid.queue_next(queue, mut event) >= 0i32 {
             // The keyboard on the screen may want it first.
             if OsAndroid.queue_early(queue, event) != 0i32 { continue }
-            let used = if OsAndroid.event_kind(event) == 2i32 { android_motion(box, event) } else { android_key(box, event) }
+            let used = if OsAndroid.event_kind(event) == 2i32 { android_motion(box, event) } else { android_key(box, event, get_long(with + 16)) }
             OsAndroid.queue_done(queue, event, if used { 1i32 } else { 0i32 })
         }
     } }
@@ -278,7 +279,7 @@ priv fn android_motion(box: u64, event: u64) -> bool needs { Os } {
 }
 
 /// True when the game has a use for this key. Going back is Escape.
-priv fn android_key(box: u64, event: u64) -> bool needs { Os } {
+priv fn android_key(box: u64, event: u64, activity: u64) -> bool needs { Os, std.Unsafe } {
     let (down, code) = (OsAndroid.key_what(event) == 0i32, OsAndroid.key_code(event))
     let x: f32 = if down { 1.0 } else { 0.0 }
     let button: u32 = match code {
@@ -292,7 +293,10 @@ priv fn android_key(box: u64, event: u64) -> bool needs { Os } {
         59i32 | 60i32 => KEY_SHIFT, 57i32 | 58i32 => KEY_ALT, 113i32 | 114i32 => KEY_CONTROL
         _ => if code >= 29i32 && code <= 54i32 { code.to_u32() + 36u32 } else if code >= 7i32 && code <= 16i32 { code.to_u32() + 41u32 } else { 0u32 }
     }
-    if key == 0u32 { return false }
+    // 24, 25 and 164: how loud the phone is, which belongs to the phone.
+    let letter = if down && code != 24i32 && code != 25i32 && code != 164i32 { android_letter(activity, event) } else { 0u32 }
+    if letter >= 32u32 { phone_tell(box, PhoneNews { what: PHONE_TYPED, id: letter }) }
+    if key == 0u32 { return letter >= 32u32 }
     phone_tell(box, PhoneNews { what: PHONE_KEY, id: key, x })
     true
 }

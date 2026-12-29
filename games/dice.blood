@@ -1,0 +1,111 @@
+/// Chance and noise. The same seed always gives the same row, so a world can be made again from one number.
+///
+///     let dice = games.Dice.new(7)
+///     let speed = dice.between(80.0, 120.0)
+///     if dice.chance(0.2) { drop_a_gem() }
+///     let card = dice.pick(deck.len())
+///     dice.mix(mut deck)
+///
+///     let high = games.noise(x * 0.02, z * 0.02) * 6.0f32                 // soft hills, from about -1 to 1
+///     let rock = games.noise_rich(x * 0.02, 0.0, z * 0.02, 5)              // with ever finer parts on top
+namespace games
+
+pub struct Dice { priv row: std.rand.Rng }
+
+pub fn Dice.new(seed: u64) -> Dice { Dice { row: std.rand.seeded(seed) } }
+/// Another row in every run of the game.
+pub fn Dice.any() -> Dice { Dice.new(std.perf.now_ns()) }
+
+/// A number from `low` up to, but not, `high`.
+pub fn Dice.between(mut d: Dice, low: f32, high: f32) -> f32 { low + (high - low) * d.row.unit_f32() }
+/// A whole number, both ends included, as with real dice: `whole(1, 6)`.
+pub fn Dice.whole(mut d: Dice, low: i64, high: i64) -> i64 { if high <= low { low } else { d.row.range_i64(low, high + 1) } }
+/// True so often: 0.2 is one time in five.
+pub fn Dice.chance(mut d: Dice, share: f32) -> bool { d.row.unit_f32() < share }
+/// One of `count`, from 0 on. 0 when there is none.
+pub fn Dice.pick(mut d: Dice, count: u64) -> u64 { if count < 2 { 0 } else { d.row.below(count) } }
+/// One of several that are not equally likely: `[70.0, 25.0, 5.0]` gives 0 most of the time.
+pub fn Dice.weighed(mut d: Dice, weights: [f32]) -> u64 {
+    let all: f32 = 0.0
+    for w in weights { if w > 0.0f32 { all += w } }
+    let at = d.row.unit_f32() * all
+    for i in 0..weights.len() { if weights[i] <= 0.0f32 { continue }; at -= weights[i]; if at < 0.0f32 { return i } }
+    0
+}
+/// Around a middle, near it more often than far away.
+pub fn Dice.around(mut d: Dice, middle: f32, wide: f32) -> f32 { middle + d.row.normal_f32() * wide }
+/// Brings a list into another order.
+pub fn Dice.mix<T: ?Discard>(mut d: Dice, mut list: [T]) { d.row.shuffle(mut list) }
+/// A direction on the page, of length 1.
+pub fn Dice.way(mut d: Dice) -> (f32, f32) { let (s, c) = std.f32.sin_cos(d.between(0.0, std.f32.TAU)); (c, s) }
+/// A place in a circle, everywhere equally likely.
+pub fn Dice.in_circle(mut d: Dice, radius: f32) -> (f32, f32) { let far = std.f32.sqrt(d.row.unit_f32()) * radius; let (x, y) = d.way(); (x * far, y * far) }
+/// A direction in 3D, of length 1, and a place in a ball or a box.
+pub fn Dice.way3(mut d: Dice) -> V3 {
+    let y = d.between(-1.0, 1.0)
+    let far = std.f32.sqrt(1.0f32 - y * y)
+    let (x, z) = d.way()
+    v3(x * far, y, z * far)
+}
+pub fn Dice.in_ball(mut d: Dice, radius: f32) -> V3 { let far = std.f32.pow(d.row.unit_f32(), 0.3333333) * radius; d.way3().times(far) }
+pub fn Dice.in_box(mut d: Dice, size: V3) -> V3 { v3(d.between(-0.5, 0.5) * size.x, d.between(-0.5, 0.5) * size.y, d.between(-0.5, 0.5) * size.z) }
+
+@overflow(wrap)
+priv fn noise_mix(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let h = x.to_i64().to_u64().to_u32() * 0x8da6b343u32 ^ y.to_i64().to_u64().to_u32() * 0xd8163841u32 ^ z.to_i64().to_u64().to_u32() * 0xcb1ab31fu32 ^ seed * 0x9e3779b9u32
+    h = (h ^ (h >> 15u32)) * 0x2c1b3c6du32
+    h = (h ^ (h >> 12u32)) * 0x297a2d39u32
+    h ^ (h >> 15u32)
+}
+/// How a corner of the grid slopes, along one of twelve ways.
+@inline
+priv fn noise_slope(h: u32, x: f32, y: f32, z: f32) -> f32 {
+    match h & 15u32 {
+        0u32 | 12u32 => x + y, 1u32 | 13u32 => -x + y, 2u32 => x - y, 3u32 => -x - y
+        4u32 => x + z, 5u32 => -x + z, 6u32 => x - z, 7u32 => -x - z
+        8u32 | 14u32 => y + z, 9u32 | 15u32 => -y + z, 10u32 => y - z, _ => -y - z
+    }
+}
+priv fn noise_soft(t: f32) -> f32 { t * t * t * (t * (t * 6.0f32 - 15.0f32) + 10.0f32) }
+priv fn noise_between(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Soft noise at a place, from about -1 to 1: near places have nearly the same number. One unit is about one hill.
+pub fn noise(x: f32, y: f32, z: f32 = 0.0, seed: u32 = 0) -> f32 {
+    let (fx, fy, fz) = (std.f32.floor(x), std.f32.floor(y), std.f32.floor(z))
+    let (ix, iy, iz) = (fx.to_i32(), fy.to_i32(), fz.to_i32())
+    let (dx, dy, dz) = (x - fx, y - fy, z - fz)
+    let (u, v, k) = (noise_soft(dx), noise_soft(dy), noise_soft(dz))
+    let layer: [f32; 2] = [0.0, 0.0]
+    for n in 0u64..2 {
+        let (zi, zd) = if n == 0 { (iz, dz) } else { (iz + 1i32, dz - 1.0f32) }
+        let a = noise_between(noise_slope(noise_mix(ix, iy, zi, seed), dx, dy, zd), noise_slope(noise_mix(ix + 1i32, iy, zi, seed), dx - 1.0f32, dy, zd), u)
+        let b = noise_between(noise_slope(noise_mix(ix, iy + 1i32, zi, seed), dx, dy - 1.0f32, zd), noise_slope(noise_mix(ix + 1i32, iy + 1i32, zi, seed), dx - 1.0f32, dy - 1.0f32, zd), u)
+        layer[n] = noise_between(a, b, v)
+    }
+    noise_between(layer[0], layer[1], k)
+}
+
+/// Several layers, each twice as fine and `rough` as strong as the one before: clouds, mountains, rust.
+pub fn noise_rich(x: f32, y: f32, z: f32 = 0.0, layers: u32 = 4, rough: f32 = 0.5, seed: u32 = 0) -> f32 {
+    let (sum, all, power, fine): (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 1.0)
+    for i in 0u32..layers {
+        sum += noise(x * fine, y * fine, z * fine, seed + i) * power
+        all += power
+        power *= rough
+        fine *= 2.0f32
+    }
+    if all > 0.0f32 { sum / all } else { 0.0 }
+}
+
+/// Cells as of a honeycomb or cracked mud: how far it is to the nearest of many scattered points, 0 at one, and which one, as a number.
+pub fn noise_cells(x: f32, y: f32, seed: u32 = 0) -> (f32, u32) {
+    let (ix, iy) = (std.f32.floor(x).to_i32(), std.f32.floor(y).to_i32())
+    let (best, who): (f32, u32) = (9.0, 0)
+    for cy in iy - 1i32..iy + 2i32 { for cx in ix - 1i32..ix + 2i32 {
+        let h = noise_mix(cx, cy, 0i32, seed)
+        let (px, py) = (cx.to_f32() + (h & 0xffffu32).to_f32() / 65535.0f32 - x, cy.to_f32() + (h >> 16u32).to_f32() / 65535.0f32 - y)
+        let d = px * px + py * py
+        if d < best { best = d; who = h }
+    } }
+    (std.f32.sqrt(best), who)
+}

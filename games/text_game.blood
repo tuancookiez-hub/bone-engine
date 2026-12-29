@@ -82,12 +82,12 @@ struct GameWrote { sheet: Sheet, count: u64, w: u32, h: u32 }
 
 priv fn game_text_before(mut g: Game) -> GameWrote {
     // Once for each picture: a sheet that was full begins anew, and letters are drawn as large as the window shows them, a moment after it changed its size.
-    if g.time > g.kit.text_at {
-        g.kit.text_at = g.time
+    if g.real_time > g.kit.text_at {
+        g.kit.text_at = g.real_time
         let (w, h) = (g.painter.pages.w.to_f32(), g.painter.pages.h.to_f32())
         let want = if w > 0.0f32 && h > 0.0f32 { std.f32.clamp(fit(w, h, g.wide, g.high), 0.5f32, 4.0f32) } else { g.kit.texts[0].dense }
-        if (want / g.kit.texts[0].dense - 1.0f32).abs() < 0.02f32 { g.kit.sized_at = g.time }
-        if g.kit.texts[0].full { g.kit.texts[0].forget() } else if g.time - g.kit.sized_at > 0.25 { g.kit.texts[0].forget(want) }
+        if (want / g.kit.texts[0].dense - 1.0f32).abs() < 0.02f32 { g.kit.sized_at = g.real_time }
+        if g.kit.texts[0].full { g.kit.texts[0].forget() } else if g.real_time - g.kit.sized_at > 0.25 { g.kit.texts[0].forget(want) }
     }
     let was = GameWrote { sheet: g.sheet_now(), count: g.pictures.len(), w: g.kit.texts[0].w, h: g.kit.texts[0].h }
     g.on(g.kit.sheet)
@@ -99,6 +99,13 @@ priv fn game_text_after(mut g: Game, was: GameWrote) {
     if w == was.w && h == was.h { return }
     // The sheet grew: what was written before in this picture lies on a smaller part of it now.
     let (kx, ky) = (w / was.w, h / was.h)
+    for i in 0..g.space.flecks.len() {
+        let f = g.space.flecks[i]
+        if f.sheet != g.kit.sheet.n { continue }
+        f.from = (f.from & 0xffffu32) / kx | (f.from >> 16u32) / ky << 16u32
+        f.to = (f.to & 0xffffu32) / kx | (f.to >> 16u32) / ky << 16u32
+        g.space.flecks[i] = f
+    }
     for i in 0..g.runs.len() {
         if g.runs[i].sheet != g.kit.sheet.n { continue }
         let end = if i + 1 < g.runs.len() { g.runs[i + 1].first } else { was.count }
@@ -119,6 +126,7 @@ priv fn game_text_next(mut g: Game) needs { Machine } {
         g.painter.drop_sheet(old)
         g.kit.sheet = g.painter.add_sheet(g.kit.texts[0].dots.view_of(), w, h, true)
         for i in 0..g.runs.len() { if g.runs[i].sheet == old.n { g.runs[i].sheet = g.kit.sheet.n } }
+        for i in 0..g.space.flecks.len() { if g.space.flecks[i].sheet == old.n { g.space.flecks[i].sheet = g.kit.sheet.n } }
         g.kit.texts[0].handed_over()
     }
     if g.kit.texts[0].changed {

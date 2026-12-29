@@ -1,0 +1,86 @@
+/// The iPhone's part of `phone_feel.blood`. Pages and knocks belong to its main thread, so the game's thread sends its view a short text: the first letter says what, the rest with what.
+namespace games
+
+priv fn iphone_wish(layer: u64, words: str) needs { Os, std.Unsafe } {
+    if layer == 0 { return }
+    let pool = OsIphone.pool()
+    let view = OsIphone.layer_view(Apple { raw: layer })
+    if view != 0 { OsIphone.later(Apple { raw: view }, OsIphone.word(c"boneWish:"), iphone_text(words), false) }
+    OsIphone.pool_end(pool)
+}
+
+@c_fn("games_iphone_wish") @target(os = "macos")
+pub fn iphone_on_wish(this: u64, word: u64, words: u64) {
+    provide { std.Unsafe } { provide { Os } {
+        let (view, all) = (Apple { raw: this }, iphone_words(words))
+        if all.len() == 0 { return }
+        let rest = all[1..all.len()].clone()
+        if all.starts_with("b") { iphone_knock(rest) }
+        if all.starts_with("k") { let _ = if rest == "1" { OsIphone.typing_on(view) } else { OsIphone.typing_off(view) } }
+        if all.starts_with("o") {
+            let link = OsIphone.link(OsIphone.class(c"NSURL"), iphone_text(rest))
+            if link != 0 { OsIphone.open(OsIphone.app(OsIphone.class(c"UIApplication")), Apple { raw: link }, OsIphone.no_facts(OsIphone.class(c"NSDictionary")), 0) }
+        }
+        let window = OsIphone.window_of(view)
+        if window == 0 { return }
+        if all.starts_with("s") {
+            let root = OsIphone.root(Apple { raw: window })
+            if root == 0 { return }
+            let page = OsIphone.share_page(OsIphone.raw_one(OsIphone.class(c"UIActivityViewController")), OsIphone.one_thing(OsIphone.class(c"NSArray"), iphone_text(rest)), 0)
+            // An iPad shows it as a bubble, which has to come from somewhere.
+            let bubble = OsIphone.bubble(page)
+            if bubble != 0 { OsIphone.bubble_from(Apple { raw: bubble }, view) }
+            OsIphone.show_page(Apple { raw: root }, page, true, 0)
+            OsIphone.release(page.raw)
+        }
+        if all.starts_with("t") {
+            let scene = OsIphone.scene_of(Apple { raw: window })
+            let box = OsIphone.note(view).to_u64()
+            if scene == 0 || box == 0 { return }
+            // As Android counts: 1 is turned to the left, which leaves the lower edge at the right.
+            let turn = match OsIphone.turned(Apple { raw: scene }) { 2i64 => 2u32, 3i64 => 1u32, 4i64 => 3u32, _ => 0u32 }
+            let b = phone_take(box)
+            b.turn = turn
+            phone_put(box, move b)
+        }
+    } }
+}
+
+priv fn iphone_knock(how: str) needs { Os } {
+    if how == "0" { let o = OsIphone.make(OsIphone.class(c"UISelectionFeedbackGenerator")); OsIphone.tick(o); OsIphone.release(o.raw); return }
+    if how == "4" || how == "5" { let o = OsIphone.make(OsIphone.class(c"UINotificationFeedbackGenerator")); OsIphone.news(o, if how == "4" { 0i64 } else { 2i64 }); OsIphone.release(o.raw); return }
+    let o = OsIphone.knock_kind(OsIphone.raw_one(OsIphone.class(c"UIImpactFeedbackGenerator")), if how == "1" { 0i64 } else if how == "2" { 1i64 } else { 2i64 })
+    OsIphone.knock(o)
+    OsIphone.release(o.raw)
+}
+
+priv fn iphone_saves() -> bool needs { Os } {
+    let pool = OsIphone.pool()
+    let on = OsIphone.saves(OsIphone.process(OsIphone.class(c"NSProcessInfo")))
+    OsIphone.pool_end(pool)
+    on
+}
+
+priv fn iphone_tilt(mut f: PhoneFeel, box: u64, layer: u64, ask: bool) needs { Os, std.Unsafe } {
+    if f.sensor == 0 {
+        // An app that was linked without CoreMotion has none.
+        if OsIphone.class_if(c"CMMotionManager") == 0 { f.none = true; return }
+        f.sensor = OsIphone.make(OsIphone.class(c"CMMotionManager")).raw
+        if !OsIphone.tilt_there(Apple { raw: f.sensor }) { f.none = true; return }
+        OsIphone.tilt_pace(Apple { raw: f.sensor }, 0.016667)
+    }
+    if !f.on { f.on = true; OsIphone.tilt_on(Apple { raw: f.sensor }) }
+    if ask { iphone_wish(layer, "t") }
+    let b = phone_take(box)
+    f.turn = b.turn
+    phone_put(box, move b)
+    let pool = OsIphone.pool()
+    let now = OsIphone.tilt_now(Apple { raw: f.sensor })
+    if now != 0 {
+        let a = OsIphone.tilt_ways(Apple { raw: now })
+        f.x += (a.x.to_f32() - f.x) * 0.35f32
+        f.y += (a.y.to_f32() - f.y) * 0.35f32
+    }
+    OsIphone.pool_end(pool)
+}
+priv fn iphone_tilt_rest(f: PhoneFeel) needs { Os } { OsIphone.tilt_off(Apple { raw: f.sensor }) }

@@ -1,0 +1,91 @@
+/// Words and pictures that stand in the 3D world and always face the camera: names over heads, signs, trees far away. What stands before them hides them.
+///
+///     g.write3("Ada", hero.place.plus(games.v3(0.0, 2.2, 0.0)), 0.3)            // letters of 0.3 metres
+///     g.picture3(tree, games.v3(4.0, 1.5, 0.0), 3.0)                            // 3 metres high, its middle there
+///     g.bar3(foe.place.plus(games.v3(0.0, 2.0, 0.0)), 1.0, 0.1, foe.life)       // how much is left, from 0 to 1
+///
+///     let trail = games.Trail3.new(0.6, 0.15)                                   // for 0.6 seconds, 0.15 metres wide
+///     trail.add(sword_tip, g.step)
+///     g.trail3(trail, games.tint(1.0, 0.8, 0.4))
+namespace games
+
+/// One picture. `high` by its own width: the card wants one size and how many times as high it is, which it is told in place of softness.
+priv fn board_put(mut g: Game, sheet: u32, from: u32, to: u32, place: V3, w: f32, h: f32, tint: u32, bright: f32) {
+    if w <= 0.0f32 || h <= 0.0f32 { return }
+    let solid = (tint >> 24u32).to_f32() / 255.0f32
+    // Flecks have colours that are not multiplied by how solid they are.
+    let plain = if tint >> 24u32 == 255u32 || solid <= 0.0f32 { tint } else {
+        let out = tint & 0xff000000u32
+        for part in [0u32, 8u32, 16u32] { out |= std.num.min((((tint >> part) & 255u32).to_f32() / solid).to_u32(), 255u32) << part }
+        out
+    }
+    g.space.flecks.push(Fleck { place, size: w, way: V3 {}, turn: 0.0, tint: plain, from, to, bright, light: 0.0, soft: -h / w, glow: 0.0, sheet })
+}
+
+/// A picture `high` metres high, its middle there. `bright`: above 1 it glows.
+pub fn Game.picture3(mut g: Game, cut: Cut, place: V3, high: f32, tint: u32 = WHITE, bright: f32 = 1.0) needs { Card, std.Unsafe } {
+    g.solid_open()
+    board_put(mut g, cut.sheet.n, cut.from, cut.to, place, high * cut.w / cut.h, high, tint, bright)
+}
+
+/// Words with their middle there, `size` as high as a line is, in metres.
+pub fn Game.write3(mut g: Game, words: str, place: V3, size: f32, tint: u32 = WHITE, bright: f32 = 1.4) needs { Machine } {
+    g.solid_open()
+    let found = game_style(mut g)
+    let .Some(style) = found else { return }
+    // They are laid out as on the page, and taken off it again.
+    let (count, runs) = (g.pictures.len(), g.runs.len())
+    let last = g.runs[runs - 1]
+    let high: f32 = 40.0
+    g.write_in(style, words, 0.0, 0.0, size: high, side: .Middle, stand: .Middle, tint: tint, still: false)
+    let (right, up, _) = g.space.eye.ways()
+    let k = size / high
+    for i in count..g.pictures.len() {
+        let p = g.pictures[i]
+        board_put(mut g, g.kit.sheet.n, p.from, p.to, place.plus(right.times(p.x * k)).minus(up.times(p.y * k)), p.w * k, p.h * k, p.tint, bright)
+    }
+    g.pictures.truncate(count)
+    g.runs.truncate(runs)
+    g.runs[runs - 1] = last
+}
+
+/// A bar that shows a share, for lives and progress.
+pub fn Game.bar3(mut g: Game, place: V3, wide: f32, high: f32, share: f32, tint: u32 = 0xff4ad06a, behind: u32 = 0xc0181414) needs { Card, std.Unsafe } {
+    g.solid_open()
+    let n = g.painter.solids.plain.n
+    let k = std.f32.clamp(share, 0.0, 1.0)
+    let (right, _, back) = g.space.eye.ways()
+    board_put(mut g, n, 0u32, 0xffffffffu32, place, wide + high * 0.3f32, high * 1.3f32, behind, 1.0)
+    // A trace nearer, or both would fight for the same place.
+    board_put(mut g, n, 0u32, 0xffffffffu32, place.plus(right.times((k - 1.0f32) * wide * 0.5f32)).plus(back.times(0.02)), wide * k, high, tint, 1.0)
+}
+
+/// What a moving thing leaves behind for a moment.
+pub struct Trail3 { pub secs: f32, pub width: f32, priv places: Vec<V3> = [], priv ages: Vec<f32> = [] }
+pub fn Trail3.new(secs: f32, width: f32) -> Trail3 { Trail3 { secs, width } }
+pub fn Trail3.clear(mut t: Trail3) { t.places.clear(); t.ages.clear() }
+/// Where the thing is now, once for each picture.
+pub fn Trail3.add(mut t: Trail3, place: V3, step: f32) {
+    let gone: u64 = 0
+    for i in 0..t.ages.len() { t.ages[i] += step; if t.ages[i] > t.secs { gone = i + 1 } }
+    if gone > 0 {
+        let left = t.ages.len() - gone
+        for i in 0..left { t.ages[i] = t.ages[i + gone]; t.places[i] = t.places[i + gone] }
+        t.ages.truncate(left)
+        t.places.truncate(left)
+    }
+    t.places.push(place)
+    t.ages.push(0.0)
+}
+/// Draws it, thinner and paler towards its end.
+pub fn Game.trail3(mut g: Game, t: Trail3, tint: u32, bright: f32 = 1.5) needs { Card, std.Unsafe } {
+    g.solid_open()
+    for i in 1..t.places.len() {
+        let (a, b) = (t.places[i - 1], t.places[i])
+        let way = b.minus(a)
+        if way.long() < 0.0001f32 { continue }
+        let k = std.f32.clamp(1.0f32 - t.ages[i] / t.secs, 0.0, 1.0)
+        let solid = ((tint >> 24u32).to_f32() * k).to_u32()
+        g.space.flecks.push(Fleck { place: a.plus(b).times(0.5), size: t.width * k, way, turn: 0.0, tint: (tint & 0xffffffu32) | (solid << 24u32), from: 0u32, to: 0xffffffffu32, bright, light: 0.0, soft: 0.0, glow: 1.0, sheet: g.painter.solids.plain.n })
+    }
+}

@@ -1,0 +1,106 @@
+/// Soft curves through places, in 2D and 3D: rails, flights of a camera, the way of a foe, a rope to draw.
+///
+///     let rail = games.Curve3.through([games.v3(0.0, 1.0, 0.0), games.v3(4.0, 2.0, 1.0), games.v3(8.0, 1.0, 0.0)])
+///     far += 3.0f32 * g.step                                    // three metres a second, however the places lie
+///     cart.place = rail.at(far)
+///     cart.spin = games.Spin.between(games.v3(0.0, 0.0, -1.0), rail.way(far))
+///
+/// On a page `z` is 0: `games.v3(x, y, 0.0)`. `g.curve(rail, 4.0, tint)` draws it there, `g.curve3(rail)` in the world.
+namespace games
+
+pub struct Curve3 {
+    /// The places it goes through.
+    pub points: Vec<V3>
+    /// The end goes over into the start.
+    pub closed: bool = false
+    /// Close steps along it, and how far each is from the start.
+    priv steps: Vec<V3> = []
+    priv fars: Vec<f32> = []
+}
+
+const CURVE_FINE: u64 = 16
+
+pub fn Curve3.through(points: [V3], closed: bool = false) -> Curve3 {
+    let own: Vec<V3> = []
+    for p in points { own.push(p) }
+    let c = Curve3 { points: own, closed }
+    c.settle()
+    c
+}
+
+/// After `points` were changed.
+pub fn Curve3.settle(mut c: Curve3) {
+    c.steps.clear()
+    c.fars.clear()
+    let n = c.points.len()
+    if n == 0 { return }
+    let parts = if c.closed && n > 2 { n } else { n - 1 }
+    c.steps.push(c.points[0])
+    c.fars.push(0.0)
+    let far: f32 = 0.0
+    for i in 0..parts { for k in 1..CURVE_FINE + 1 {
+        let p = curve_part(c, i, k.to_f32() / CURVE_FINE.to_f32())
+        far += p.minus(c.steps[c.steps.len() - 1]).long()
+        c.steps.push(p)
+        c.fars.push(far)
+    } }
+}
+priv fn curve_point(c: Curve3, i: i64) -> V3 {
+    let n = c.points.len().to_i64()
+    if c.closed { return c.points[((i + n) % n).to_u64()] }
+    // Before the first and behind the last it goes straight on.
+    if i < 0 { return c.points[0].times(2.0).minus(c.points[if n > 1 { 1u64 } else { 0u64 }]) }
+    if i >= n { return c.points[(n - 1).to_u64()].times(2.0).minus(c.points[if n > 1 { (n - 2).to_u64() } else { 0u64 }]) }
+    c.points[i.to_u64()]
+}
+priv fn curve_part(c: Curve3, i: u64, t: f32) -> V3 {
+    let k = i.to_i64()
+    let (a, b, d, e) = (curve_point(c, k - 1), curve_point(c, k), curve_point(c, k + 1), curve_point(c, k + 2))
+    let (t2, t3) = (t * t, t * t * t)
+    a.times((-t3 + 2.0f32 * t2 - t) * 0.5f32).plus(b.times((3.0f32 * t3 - 5.0f32 * t2 + 2.0f32) * 0.5f32)).plus(d.times((-3.0f32 * t3 + 4.0f32 * t2 + t) * 0.5f32)).plus(e.times((t3 - t2) * 0.5f32))
+}
+
+/// How long it is.
+pub fn Curve3.long(c: Curve3) -> f32 { if c.fars.len() == 0 { 0.0 } else { c.fars[c.fars.len() - 1] } }
+
+/// Which step comes before `far`, and how far on the way to the next one.
+priv fn curve_find(c: Curve3, far: f32) -> (u64, f32) {
+    let long = c.long()
+    let f = if c.closed && long > 0.0f32 { std.f32.rem_euclid(far, long) } else { std.f32.clamp(far, 0.0, long) }
+    let (low, high): (u64, u64) = (0, c.fars.len() - 1)
+    while low + 1 < high { let half = (low + high) / 2; if c.fars[half] <= f { low = half } else { high = half } }
+    let wide = c.fars[high] - c.fars[low]
+    (low, if wide > 0.0f32 { (f - c.fars[low]) / wide } else { 0.0 })
+}
+/// The place so far from the start. Beyond the ends it stays there, or goes round when it is closed.
+pub fn Curve3.at(c: Curve3, far: f32) -> V3 {
+    if c.steps.len() == 0 { return V3 {} }
+    let (i, t) = curve_find(c, far)
+    if i + 1 >= c.steps.len() { return c.steps[i] }
+    c.steps[i].plus(c.steps[i + 1].minus(c.steps[i]).times(t))
+}
+/// Which way it goes there, of length 1.
+pub fn Curve3.way(c: Curve3, far: f32) -> V3 {
+    if c.steps.len() < 2 { return v3(0.0, 0.0, -1.0) }
+    let (i, _) = curve_find(c, far)
+    let k = if i + 1 < c.steps.len() { i } else { i - 1 }
+    c.steps[k + 1].minus(c.steps[k]).unit()
+}
+/// How far along it is nearest to a place.
+pub fn Curve3.near(c: Curve3, place: V3) -> f32 {
+    let (best, at): (f32, f32) = (1.0e30, 0.0)
+    for i in 0..c.steps.len() {
+        if i + 1 == c.steps.len() { break }
+        let (a, along) = (c.steps[i], c.steps[i + 1].minus(c.steps[i]))
+        let all = along.dot(along)
+        let t = if all > 0.0f32 { std.f32.clamp(place.minus(a).dot(along) / all, 0.0, 1.0) } else { 0.0f32 }
+        let d = place.minus(a.plus(along.times(t)))
+        if d.dot(d) < best { best = d.dot(d); at = c.fars[i] + (c.fars[i + 1] - c.fars[i]) * t }
+    }
+    at
+}
+
+/// Draws it on the page, or in the world of a 2D camera.
+pub fn Game.curve(mut g: Game, c: Curve3, thick: f32, tint: u32) { for i in 1..c.steps.len() { g.line(c.steps[i - 1].x, c.steps[i - 1].y, c.steps[i].x, c.steps[i].y, thick, tint) } }
+/// Draws it in 3D, to see where it goes.
+pub fn Game.curve3(mut g: Game, c: Curve3, tint: u32 = LINE_TINT, width: f32 = 2.0) { for i in 1..c.steps.len() { g.line3(c.steps[i - 1], c.steps[i], tint, width) } }

@@ -11,7 +11,7 @@ layout(location = 1) noperspective out float side;
 layout(location = 2) flat out float half_;
 layout(location = 3) out float far;
 void main() {
-    vec2 size = vec2(scene.right.w, scene.up.w);
+    vec2 size = vec2(scene.right.w, scene.up.w) / scene.sun.w;
     vec4 a = scene.see * vec4(from, 1.0), b = scene.see * vec4(to, 1.0);
     // What is behind the camera is cut off where it begins to see.
     float near = max(a.z, 0.0001);

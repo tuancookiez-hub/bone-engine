@@ -3,12 +3,17 @@
 **A 2D and 3D game engine in pure [Blood](https://blood-lang.org).** Inspired by Bevy, written from scratch. No C, no Rust, no SDL: it talks straight to the system and to the graphics
 card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
-Early work. Windows is where it is made and tried most. Mac and Linux run too, and Android and the iPhone in an emulator and a simulator, not yet on a real phone, also as a view inside a
-[Bone Native](https://github.com/tuancookiez-hub/bone-native) app: see [phone/README.md](phone/README.md).
+> **Early preview.** Good for small 2D and 3D games on Windows, and for trying things out. It will still change, and so will Blood. Mac, Linux, an Android emulator and an iPhone simulator ran an
+> earlier version; the present one was only compiled for phones, and no real phone has run it yet. What is missing beside Godot, Bevy and Fyrox is written down openly in
+> [docs/COMPARE.md](docs/COMPARE.md).
+
+![Nine examples: coins, 3D, models, physics, a lake at night, 2D physics, people, finding ways, playing together](docs/pictures/examples.jpg)
+
+Games for phones are the main aim now: see [phone/README.md](phone/README.md). A game can also be a view inside a [Bone Native](https://github.com/tuancookiez-hub/bone-native) app.
 
 ## A whole game
 
-Catch the coins, from [`examples/hello`](examples/hello/main.blood). The finished program is 1.3 MB.
+Catch the coins, from [`examples/hello`](examples/hello/main.blood). The finished program is 1.6 MB.
 
 ```blood
 pub fn main() -> u8 {
@@ -75,6 +80,8 @@ want, where Bevy works that out while the game runs.
 
 ## The editor
 
+![The editor with an island, trees, torches and a gate](docs/pictures/editor.jpg)
+
     blood build editor.main --release -o editor.exe
     editor.exe                      # or: editor.exe MY-PROJECT
 
@@ -139,6 +146,16 @@ Each file has a sample on top.
 | Physics in 3D: bodies, ground from a mesh, rays; joints, cars, rag dolls; a character that walks | `hull`, `hull_shape`, `hull_ground`, `hull_ask`, `hull_joint`, `hull_walk` |
 | Sparks, smoke and rain, fewer when the PC is too slow | `particles` |
 | Buttons, saved progress | `button`, `save` |
+| Menus that place themselves, for mouse, fingers, keys and pads | `menu` |
+| What the player wants to do, with keys that can be changed | `actions` |
+| Full screen, holding the mouse, title, icon, pointer | `window_game` |
+| Your own shaders in GLSL | `effect` |
+| Free shapes, curves, words and bars in the 3D world, clicking on things | `shape_free`, `curve`, `board`, `pick` |
+| A figure that runs and jumps in 2D | `runner` |
+| Any value over time, with events; chance and noise | `timeline`, `dice` |
+| Loading beside the game, giving a level back, taking changed files | `loading`, `keep` |
+| Gestures, vibration, tilt, sharing, battery, the keyboard on the screen | `gestures`, `phone_feel`, `phone_typing` |
+| How fast it goes; what the physics feels | `speed`, `show_shapes` |
 | Finding ways on tile maps and in 3D, crowds that keep apart, doors that shut | `path`, `path_map`, `path_crowd` and the files beside them |
 | Walk and run mixed, legs and arms apart, looking and reaching, faces, footsteps | `skin_move`, `skin_reach` |
 | A car, water that carries, rag dolls | `hull_car`, `hull_water`, `skin_doll` |
@@ -178,7 +195,13 @@ A horde that chases the player, pushes itself apart, is shot at and leaves spark
 
 Blood 0.0.26. Windows and Linux need a Vulkan driver, a Mac has Metal:
 
-    blood build example_hello.main --release -o hello.exe
-    blood test
+    blood build example_hello.main --release -o examples/hello/hello.exe
+    cd examples/hello
+    ./hello.exe
 
-On the PC this is made on, `b.ps1` sets the compiler's paths first: `powershell -File b.ps1 test`.
+A program looks for its pictures in the folder `assets` beside it or where it was started, so it belongs into the folder of its example. `blood test` runs the tests.
+Without the tools of Microsoft in the PATH, `powershell -File b.ps1 build ...` finds them first. Keep the project outside of your user folder: Blood refused to compile in there.
+
+## Licence
+
+[MIT](LICENSE). The fox and other files of the examples: [examples/models/assets/LICENSES.md](examples/models/assets/LICENSES.md).
