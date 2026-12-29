@@ -11,3 +11,6 @@ __pycache__/
 *.exe
 # Where this PC keeps Blood and LLVM, for b.ps1.
 b.local.ps1
+!rivals/phaser/sheet.png
+rivals/monogame/obj/
+rivals/monogame/bin/

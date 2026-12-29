@@ -40,7 +40,7 @@ priv fn figure_tint(a: u32, b: u32) -> u32 {
 
 /// A surface from a file, as the card draws it.
 priv fn figure_paint(p: ModelPaint, sheets: [Sheet]) -> Paint {
-    let on = Paint { bump: p.bump, glow: p.glow, cut: p.hole }
+    let on = Paint { bump: p.bump, glow: p.glow, cut: p.hole, kind: p.kind }
     if p.picture is .Some(i) { on.sheet = .Some(sheets[i]) }
     if p.bumps is .Some(i) { on.bumps = .Some(sheets[i]) }
     if p.parts is .Some(i) { on.parts = .Some(sheets[i]) }

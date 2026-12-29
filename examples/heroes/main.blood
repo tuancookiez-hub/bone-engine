@@ -1,0 +1,181 @@
+/// Five heroes and an army: models from files, their movements mixed into each other, and 180 skeletons that each go their own way.
+/// The first seconds they walk toward the camera, then they are surrounded. The characters are KayKit's, see `assets/LICENSES.md`.
+namespace example_heroes
+
+const WALKS: f32 = 5.0
+const MANY: u64 = 180
+const WALK_SPEED: f32 = 1.35
+const RUN_SPEED: f32 = 3.25
+
+@derive(Copy, Eq)
+enum Does { Run, Fight, Down }
+struct Bone { place: games.V3, turn: f32, does: Does, since: f32, kind: u64, mover: games.Mover, pace: f32 }
+struct Hero { place: games.V3, turn: f32, mover: games.Mover, blow: games.Motion, long: f32, reach: f32, since: f32, struck: bool, most: u64 }
+
+fn dice(n: u64, k: u64) -> f32 { let v = std.f32.sin((n * 7 + k * 131).to_f32() * 12.9898f32) * 43758.547f32; v - std.f32.floor(v) }
+/// Outside, all around.
+fn begin_at(n: u64, round: u64, near: f32) -> games.V3 {
+    let a = dice(n, round * 3 + 1) * 6.2831855f32
+    let r = near + dice(n, round * 3 + 2) * 15.0f32
+    games.v3(std.f32.sin(a) * r, 0.0, std.f32.cos(a) * r)
+}
+fn toward(turn: f32, want: f32, much: f32) -> f32 {
+    let d = std.f32.rem_euclid(want - turn + 3.1415927f32, 6.2831855) - 3.1415927f32
+    turn + std.f32.clamp(d, -much, much)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } {
+        let g = games.Game.start("Heroes")
+        let up = games.v3(0.0, 1.0, 0.0)
+        g.space.shadow_reach = 60.0
+        g.space.sun = games.v3(-0.55, 0.62, 0.6).unit()
+        g.space.sun_colour = games.v3(1.0, 0.90, 0.74)
+        g.space.sun_power = 3.4
+        g.space.fog = 0.006
+        g.space.air.clouds = 0.4
+        g.space.finish.rim = 0.12
+        let floor = g.model(games.Mesh.floor(500.0, 500.0))
+        let (cone, trunk) = (g.model(games.Mesh.cone(1.0, 1.0, 7u32)), g.model(games.Mesh.cylinder(0.5, 1.0, 7u32)))
+        let stone = g.model(games.Mesh.ball(1.0, 4u32))
+        let tuft = g.model(games.Mesh.cone(0.5, 1.0, 4u32))
+        let heroes: Vec<games.Figure> = []
+        for n in ["knight", "barbarian", "mage", "rogue", "rogue_hooded"] { heroes.push(g.load_model("$n.glb")) }
+        let bones: Vec<games.Figure> = []
+        for n in ["skeleton_minion", "skeleton_warrior", "skeleton_rogue", "skeleton_mage"] { bones.push(g.load_model("$n.glb")) }
+        let blows: Vec<str> = ["1H_Melee_Attack_Slice_Diagonal", "2H_Melee_Attack_Spin", "Spellcast_Shoot", "Dualwield_Melee_Attack_Chop", "2H_Ranged_Shoot"]
+        let longs = [1.0f32, 2.4f32, 0.93f32, 1.27f32, 1.07f32]
+        let reaches = [4.3f32, 5.0f32, 8.0f32, 4.2f32, 10.0f32]
+        let party: Vec<Hero> = []
+        let walks: Vec<games.Motion> = []
+        let spots = [(0.0f32, 0.0f32), (1.7f32, -0.9f32), (-1.7f32, -0.9f32), (3.3f32, -1.9f32), (-3.3f32, -1.9f32)]
+        for i in 0u64..5 {
+            let m = games.Mover.new()
+            let walk = g.motion(heroes[i], "Walking_A")
+            walks.push(walk)
+            m.play(walk, 0.0, games.Moving { at: i.to_f32() * 0.23f32 })
+            party.push(Hero { place: games.v3(spots[i].0, 0.0, spots[i].1), turn: 0.0, mover: m, blow: g.motion(heroes[i], blows[i]), long: longs[i], reach: reaches[i], since: 0.0, struck: false, most: if i == 1 { 14 } else if i == 2 { 6 } else { 4 } })
+        }
+        let (runs, hits, falls): (Vec<games.Motion>, Vec<games.Motion>, Vec<games.Motion>) = ([], [], [])
+        for b in bones { runs.push(g.motion(b, "Running_A")); hits.push(g.motion(b, "Unarmed_Melee_Attack_Punch_A")); falls.push(g.motion(b, "Death_A")) }
+        let army: Vec<Bone> = []
+        for i in 0..MANY {
+            let k = i % 4
+            let m = games.Mover.new()
+            m.play(runs[k], 0.0, games.Moving { at: dice(i, 77) * 0.8f32 })
+            army.push(Bone { place: begin_at(i, 0, 8.5), turn: 0.0, does: .Run, since: 0.0, kind: k, mover: m, pace: 0.85f32 + 0.3f32 * dice(i, 78) })
+        }
+        let shots: Vec<(games.V3, games.V3, f32, u64)> = []
+        let (gone, rounds): (f32, u64) = (0.0, 1)
+        while g.next() {
+            let t = g.time.to_f32()
+            g.solid(floor, games.Solid { place: games.v3(0.0, 0.0, 0.0), tint: games.tint(0.42, 0.55, 0.27), kind: games.made(0.95) })
+            for i in 0u64..150 {
+                let a = dice(i, 1) * 6.2831855f32
+                let r = 24.0f32 + dice(i, 2) * 70.0f32
+                let (at, k) = (games.v3(std.f32.sin(a) * r, 0.0, std.f32.cos(a) * r), 0.8f32 + dice(i, 3) * 0.9f32)
+                let green = games.tint(0.20f32 + 0.10f32 * dice(i, 4), 0.40f32 + 0.10f32 * dice(i, 5), 0.24)
+                g.solid(trunk, games.Solid { place: at.plus(up.times(0.6f32 * k)), size: games.v3(0.5f32 * k, 1.3f32 * k, 0.5f32 * k), tint: games.tint(0.42, 0.28, 0.18), kind: games.made(0.95) })
+                for j in 0u64..3 { let w = j.to_f32(); g.solid(cone, games.Solid { place: at.plus(up.times((2.1f32 + 1.25f32 * w) * k)), size: games.v3((1.9f32 - 0.45f32 * w) * k, 2.1f32 * k, (1.9f32 - 0.45f32 * w) * k), tint: green, kind: games.made(0.95) }) }
+            }
+            for i in 0u64..420 {
+                let at = games.v3((dice(i, 11) - 0.5f32) * 70.0f32, 0.0, (dice(i, 12) - 0.5f32) * 70.0f32)
+                if i % 12 == 0 { let k = 0.12f32 + 0.3f32 * dice(i, 13); g.solid(stone, games.Solid { place: at, size: games.v3(k * 1.3f32, k, k), spin: games.Spin.around(up, dice(i, 14) * 6.0f32), tint: games.tint(0.56, 0.56, 0.58), kind: games.made(0.9) }) }
+                else { let k = 0.10f32 + 0.14f32 * dice(i, 13); g.solid(tuft, games.Solid { place: at.plus(up.times(k * 0.5f32)), size: games.v3(k, k, k), tint: games.tint(0.34f32 + 0.1f32 * dice(i, 15), 0.52, 0.22), kind: games.made(0.95) }) }
+            }
+            if t < WALKS {
+                gone += WALK_SPEED * g.step
+                for i in 0u64..5 { party[i].mover.step(g.step); g.show_moving(heroes[i], party[i].mover, party[i].place.plus(games.v3(0.0, 0.0, gone))) }
+                let (s, c) = std.f32.sin_cos(0.5f32 - t * 0.16f32)
+                g.space.eye = games.Eye { place: games.v3(s * 7.6f32, 1.9f32 - t * 0.08f32, gone + c * 7.6f32 - 0.6f32), to: games.v3(0.0, 1.05, gone - 0.6f32) }
+                g.show()
+                continue
+            }
+            let u = t - WALKS
+            // They stand back to back.
+            for i in 0u64..5 {
+                let h = party[i]
+                let a = i.to_f32() * 1.2566371f32
+                let here = games.v3(std.f32.sin(a) * 1.9f32, 0.0, std.f32.cos(a) * 1.9f32)
+                if h.since == 0.0f32 && !h.struck { h.turn = a; h.since = 0.001f32 + dice(i, 90) * 0.5f32 }
+                let (best, near): (Option<u64>, f32) = (.None, 1000.0)
+                for k in 0..MANY { if army[k].does != .Down { let d = army[k].place.minus(here).long(); if d < near { near = d; best = .Some(k) } } }
+                if best is .Some(k) { let to = army[k].place.minus(here); h.turn = toward(h.turn, std.f32.atan2(to.x, to.z), g.step * 7.0f32) }
+                h.since += g.step
+                if h.since >= h.long { h.since -= h.long; h.struck = false }
+                h.mover.play(h.blow, 0.15)
+                h.mover.step(g.step)
+                if !h.struck && h.since > h.long * 0.42f32 {
+                    h.struck = true
+                    let left = h.most
+                    for k in 0..MANY {
+                        if left == 0 || army[k].does == .Down { continue }
+                        let d = army[k].place.minus(here)
+                        if d.long() > h.reach { continue }
+                        // Only the axe goes all the way round.
+                        if i != 1 && d.unit().x * std.f32.sin(h.turn) + d.unit().z * std.f32.cos(h.turn) < 0.6f32 { continue }
+                        left -= 1
+                        let b = army[k]
+                        b.does = .Down
+                        b.since = 0.0
+                        b.mover.play(falls[b.kind], 0.08, games.Moving { again: false })
+                        army[k] = b
+                        if i == 2 || i == 4 { shots.push((here.plus(games.v3(std.f32.sin(h.turn) * 0.8f32, 1.2, std.f32.cos(h.turn) * 0.8f32)), army[k].place.plus(up), 0.0, i)) }
+                    }
+                }
+                h.place = here
+                g.show_moving(heroes[i], h.mover, here, games.Spin.around(up, h.turn))
+                party[i] = h
+            }
+            for i in 0..MANY {
+                let b = army[i]
+                b.since += g.step
+                if b.does == .Down {
+                    // Thrown back, then it sinks, and another one comes.
+                    if b.since < 0.3f32 { b.place = b.place.plus(b.place.unit().times(g.step * 4.0f32)) }
+                    if b.since > 2.6f32 { rounds += 1; b.place = begin_at(i, rounds, 15.0); b.does = .Run; b.since = 0.0; b.mover.play(runs[b.kind], 0.0) }
+                } else {
+                    let far = b.place.long()
+                    let push = games.V3 {}
+                    for k in 0..MANY {
+                        if k == i || army[k].does == .Down { continue }
+                        let d = b.place.minus(army[k].place)
+                        let l = d.long()
+                        if l < 1.55f32 && l > 0.001f32 { push = push.plus(d.times((1.55f32 - l) / l)) }
+                    }
+                    let near = far < 5.0f32
+                    if near { b.mover.play(hits[b.kind], 0.2); b.does = .Fight } else { b.mover.play(runs[b.kind], 0.2, games.Moving { speed: b.pace }); b.does = .Run }
+                    let way = b.place.times(-1.0).unit()
+                    let step = if near { games.V3 {} } else { way.times(RUN_SPEED * b.pace * g.step) }
+                    b.place = b.place.plus(step).plus(games.v3(push.x, 0.0, push.z).times(0.26))
+                    // Nobody gets closer: the heroes keep their ring.
+                    if b.place.long() < 4.3f32 { b.place = b.place.unit().times(4.3) }
+                    b.turn = std.f32.atan2(way.x, way.z)
+                }
+                b.mover.step(g.step)
+                let deep = if b.does == .Down && b.since > 1.8f32 { (b.since - 1.8f32) * 0.8f32 } else { 0.0f32 }
+                g.show_moving(bones[b.kind], b.mover, b.place.minus(up.times(deep)), games.Spin.around(up, b.turn))
+                army[i] = b
+            }
+            // The mage's light and the bolts.
+            g.space.lamps.clear()
+            let on: Vec<(games.V3, games.V3, f32, u64)> = []
+            for s in shots {
+                let k = s.2 + g.step * (if s.3 == 2 { 5.0f32 } else { 9.0f32 })
+                if k >= 1.0f32 { continue }
+                let at = s.0.plus(s.1.minus(s.0).times(k))
+                if s.3 == 2 {
+                    g.solid(stone, games.Solid { place: at, size: games.v3(0.13, 0.13, 0.13), tint: games.tint(0.55, 0.8, 1.0), kind: games.made(0.5, 0.0, 1.0) })
+                    if g.space.lamps.len() < 4 { g.space.lamps.push(games.Lamp { place: at, colour: games.v3(0.4, 0.7, 1.0), power: 12.0, reach: 7.0 }) }
+                } else { g.solid(stone, games.Solid { place: at, size: games.v3(0.035, 0.035, 0.3), spin: games.Spin.around(up, std.f32.atan2(s.1.x - s.0.x, s.1.z - s.0.z)), tint: games.tint(0.5, 0.35, 0.2), kind: games.made(0.8) }) }
+                on.push((s.0, s.1, k, s.3))
+            }
+            shots = on
+            let (s, c) = std.f32.sin_cos(0.35f32 + u * 0.16f32)
+            let r = 8.2f32 + u * 0.55f32
+            g.space.eye = games.Eye { place: games.v3(s * r, 6.0f32 + u * 0.75f32, c * r), to: games.v3(0.0, 0.7, 0.0) }
+            g.show()
+        }
+        0u8
+    } }
+}

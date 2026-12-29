@@ -1,0 +1,13 @@
+config_version=5
+[application]
+config/name="Godot: the horde"
+run/main_scene="res://main.tscn"
+run/low_processor_mode=false
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/no_focus=true
+window/vsync/vsync_mode=0
+[rendering]
+renderer/rendering_method="forward_plus"
+environment/defaults/default_clear_color=Color(0.065, 0.08, 0.085, 1)

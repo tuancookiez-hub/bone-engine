@@ -154,6 +154,7 @@ priv fn skin_shape(mut p: Painter, part: ModelPart, paint: Paint) -> u64 needs {
     if paint.bumps is .Some(_) { has |= 1u32 }
     if paint.parts is .Some(_) { has |= 2u32 }
     if paint.glows is .Some(_) { has |= 4u32 }
+    if paint.kind == .Cartoon { has |= 32u32 } else if paint.kind == .Lacquer { has |= 64u32 } else if paint.kind == .Skin { has |= 128u32 } else if paint.kind == .Brushed { has |= 256u32 }
     p.solids.skins.shapes.push(SkinShape {
         corners, order, holds, count: part.mesh.order.len().to_u32(), dress, cut: paint.cover is .Cut, through: paint.cover is .Through
         paint: [paint.cut, has.to_f32(), paint.bump, paint.glow, paint.times, 0.0, 0.0, 0.0]

@@ -177,17 +177,21 @@ To begin: [six short lessons](docs/GUIDE.md). Every part has a page in [docs/par
 
 ## Speed
 
-A horde that chases the player, pushes itself apart, is shot at and leaves sparks, with the same rules in both engines. Pictures a second on one PC (RTX 3070, 12 threads),
-median of 3 rounds in turns, while other programs also used the PC. 50,000: 30 December 2026. 10,000: 28 December, not measured again since the engine grew.
+A horde of 50,000 that chases the player, pushes itself apart, is shot at and leaves sparks, with the same rules in six engines. Frames per second on one PC (RTX 3070, 12 threads),
+median of 5 rounds in turns, 30 December 2026, while other programs also used the PC.
 
-| Enemies | Ours, with entities | Bevy 0.20.1 |
-|---|---|---|
-| 10,000 | **922** | 94 |
-| 50,000 | **180** | 21 |
+| Engine | Language | Frames per second | Lowest to highest |
+|---|---|---|---|
+| **Bone Engine**, with entities | Blood | **160** | 151 to 192 |
+| MonoGame 3.8 | C# | 139 | 129 to 156 |
+| Phaser 4.3, in Chrome | JavaScript | 25 | 21 to 30 |
+| Bevy 0.20.1 | Rust | 18 | 16 to 23 |
+| LÖVE 11.5 | Lua | 11 | 10 to 12 |
+| Godot 4.8 | GDScript | 11 | 11 to 12 |
 
-- Bevy draws its normal sprites here. An expert's own drawing code for Bevy could come closer.
-- Hand-made lists instead of entities reach 215 with 50,000 enemies.
-- Run it yourself: `python bench/horde.py`. The rules are in `survivors/` and `rival-bevy/src/bin/horde.rs`.
+- MonoGame is close: the slowest rounds of ours and its fastest ones overlap.
+- LÖVE and Phaser run the rules on one core, the others on all. Godot in C++ and an expert's own drawing code for Bevy could be faster.
+- Run it yourself: `python bench/market.py`. The rules are in `survivors/`, `rivals/` and `rival-bevy/src/bin/horde.rs`.
 
 ## Not yet
 

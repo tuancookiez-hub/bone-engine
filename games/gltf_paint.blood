@@ -21,6 +21,7 @@ priv fn gltf_paint(mut pictures: Vec<ModelPicture>, mut made: Vec<(u64, bool)>, 
     p.sheer = if how == "MASK" { .Holes } else if how == "BLEND" { .Glass } else { .Solid }
     p.hole = gltf_number(n, "alphaCutoff", 0.5)?
     if n.get("doubleSided") is .Some(v) { p.both_sides = v.as_bool() ?? false }
+    if n.get("extras") is .Some(x) { let w = gltf_text(x, "paint") ?? ""; p.kind = if w == "cartoon" { .Cartoon } else if w == "lacquer" { .Lacquer } else if w == "skin" { .Skin } else if w == "brushed" { .Brushed } else { .Usual } }
     let base: Vec<f32> = [1.0f32, 1.0f32, 1.0f32, 1.0f32].to_vec()
     if n.get("pbrMetallicRoughness") is .Some(s) {
         let factor = gltf_numbers(s, "baseColorFactor", 4)?

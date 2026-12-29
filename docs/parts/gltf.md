@@ -63,6 +63,8 @@ pub struct ModelPaint {
     /// Below this a dot is a hole.
     pub hole: f32 = 0.5
     pub both_sides: bool = false
+    /// From the extras of the material: `"paint": "cartoon"`, or lacquer, skin, brushed.
+    pub kind: PaintKind = .Usual
 }
 ```
 
