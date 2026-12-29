@@ -8,6 +8,7 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [button](button.md): Buttons and panels in the game, drawn as plain pictures
 - [clock](clock.md): Time for the rules
 - [clock_ease](clock_ease.md): The usual curves for movement that starts or ends softly, and values that move by themselves
+- [clock_now](clock_now.md): The time, in billionths of a second from some beginning, on every system
 - [crash](crash.md): What happened when the game stopped by itself, told at its next start; and a quicker start
 - [dice](dice.md): Chance and noise
 - [film](film.md): Every game that begins with `start` can make a film of itself
@@ -220,3 +221,4 @@ Written from the code by `python docs/parts.py`. To begin, read the [lessons](..
 - [still](still.md): Things that never move
 - [vulkan](vulkan.md): The graphics card, spoken to directly through Vulkan
 - [web](web.md): Fetching something from the web, beside the game
+- [web_door](web_door.md): The browser

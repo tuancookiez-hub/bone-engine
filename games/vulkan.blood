@@ -3,6 +3,18 @@
 namespace games
 
 pub shareable extern service Card {
+    // The browser's WebGL, `games/web_door.blood`.
+    priv fn web_sheet(n: u32, w: u32, h: u32, smooth: u32, steps: u32) = "bone_sheet";
+    priv fn web_sheet_dots(n: u32, x: u32, y: u32, w: u32, h: u32, dots: [u32]) = "bone_sheet_dots";
+    priv fn web_sheet_drop(n: u32) = "bone_sheet_drop";
+    priv fn web_begin(all: [Picture], count: u32, r: f32, g: f32, b: f32) = "bone_begin";
+    priv fn web_view(at: u64) = "bone_view";
+    /// `how`: 0 pictures, 1 shapes, 2 light over everything.
+    priv fn web_draw(how: u32, sheet: u32, first: u32, count: u32) = "bone_draw";
+    /// Rests until the browser wants the next picture.
+    priv fn web_frame() = "bone_frame";
+    priv fn web_why(words: std.ffi.CStr) = "bone_why";
+    priv fn web_state(mut out: [u32]) = "bone_state";
     priv fn library(name: std.ffi.CStr) -> u64 = "LoadLibraryA";
     priv fn find_in(library: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
     priv fn room(count: u64, size: u64) -> u64 = "calloc";
@@ -174,6 +186,7 @@ struct Vk {
 priv fn vk(v: Vk, name: std.ffi.CStr) -> u64 needs { Card } {
     // Apple's systems have none.
     if std.os.target() is .MacOs { return 0 }
+    if std.os.target() is .Wasm { return 0 }
     let f = Card.find(v.get, v.instance, name)
     assert f != 0
     f
@@ -297,7 +310,7 @@ priv fn card_buffer(mut p: Painter, bytes: u64, use_: u32, wants: u32) -> (u64, 
 
 /// Opens the card for a window. `waits`: whether a picture waits for the screen, as games do. Without, it goes as fast as it can, for measuring.
 pub fn Painter.open(window: u64, module: u64, waits: bool) -> Painter needs { Card, std.Unsafe } {
-    match std.os.target() { .MacOs => metal_open(window), _ => card_open(window, module, waits) }
+    match std.os.target() { .MacOs => metal_open(window), .Wasm => web_open(window), _ => card_open(window, module, waits) }
 }
 priv fn card_open(window: u64, module: u64, waits: bool) -> Painter needs { Card, std.Unsafe } {
     let find = card_door()
@@ -601,6 +614,6 @@ priv fn card_send(mut p: Painter, orders: u64, after: u64, done: u64, fence: u64
 
 /// Waits until the card has nothing left to do.
 pub fn Painter.rest(p: Painter) needs { Card } {
-    match std.os.target() { .MacOs => metal_rest(p), _ => card_rest(p) }
+    match std.os.target() { .MacOs => metal_rest(p), .Wasm => {}, _ => card_rest(p) }
 }
 priv fn card_rest(p: Painter) needs { Card } { let _ = Card.c1(vk(p.v, c"vkDeviceWaitIdle"), p.v.device) }

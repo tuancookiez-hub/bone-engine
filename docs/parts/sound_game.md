@@ -22,7 +22,7 @@ pub fn Game.play(mut g: Game, sound: u32, how: Play = Play
 One of several, each time a little different, so that steps and shots never sound the same twice: `g.play_any([step1, step2, step3], pitch: 1.0)`. `vary` is how much: 0.1 is up to a tenth higher or lower, and up to a fifth quieter.
 
 ```blood
-pub fn Game.play_any(mut g: Game, sounds: [u32], how: Play = Play
+pub fn Game.play_any(mut g: Game, sounds: [u32], how: Play = Play {}, vary: f32 = 0.08) -> Playing needs { Os }
 ```
 
 Plays it at a place in 3D. `near`, `far` and `wall` go into the same call: `games/sound_space.blood`.

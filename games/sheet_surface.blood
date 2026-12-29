@@ -78,6 +78,7 @@ priv fn surface_edge(e: Edge) -> u32 { match e { .Again => 0u32, .Mirror => 1u32
 priv fn surface_reads(mut p: Painter, wrap: Wrap) -> u64 needs { Card, std.Unsafe } {
     let key = surface_edge(wrap.across) | (surface_edge(wrap.down) << 2u32) | (if wrap.soft { 16u32 } else { 0u32 })
     for r in p.surfaces.reads { if r.0 == key { return r.1 } }
+    if std.os.target() is .Wasm { return if wrap.soft { p.smooth } else { p.crisp } }
     if std.os.target() is .MacOs {
         let reads = metal_sampler(p.metal.device, wrap.soft, surface_edge(wrap.across), surface_edge(wrap.down), true, false, wrap.soft)
         p.surfaces.reads.push((key, reads))

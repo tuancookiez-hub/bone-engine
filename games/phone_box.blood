@@ -22,6 +22,9 @@ pub const PHONE_PAD: u32 = 5
 pub const PHONE_STICK: u32 = 6
 /// A letter in `id`, or 0 and a key in `x` that is only for typing, such as erasing.
 pub const PHONE_TYPED: u32 = 7
+/// Only from a browser: the wheel, and a mouse without a button.
+pub const PHONE_WHEEL: u32 = 8
+pub const PHONE_HOVER: u32 = 9
 
 /// Taken as a whole by one thread at a time, never for longer than it takes to read or write it.
 pub struct PhoneBox {
@@ -160,6 +163,7 @@ pub const PHONE_BOX_NAME: std.ffi.CStr = c"BONE_GAME"
 /// In the same way the folder for what a game keeps.
 const PHONE_HOME_NAME: std.ffi.CStr = c"BONE_HOME"
 pub fn phone_box() -> u64 needs { Os, std.Unsafe } {
+    if std.os.target() is .Wasm { return OsWeb.box(0) }
     let at: u64 = match std.os.target() { .Linux => android_setting(PHONE_BOX_NAME), .MacOs => iphone_setting(PHONE_BOX_NAME), _ => 0 }
     let n: u64 = 0
     if at == 0 { return 0 }
@@ -192,6 +196,7 @@ priv fn phone_leave() needs { Os } { match std.os.target() { .Linux => android_l
 priv fn phone_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
     let box = g.os.box
     loop {
+        if std.os.target() is .Wasm { web_news(box) }
         let b = phone_take(box)
         let (window, front, quit) = (b.window, b.front, b.quit)
         g.os.edges = b.edges
@@ -221,7 +226,7 @@ priv fn phone_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
         g.os.news.clear()
         if !g.os.away {
             g.os.away = true
-            g.os.away_at = std.perf.now_ns()
+            g.os.away_at = now_ns()
             g.keys.let_go()
             fingers_let_go(mut g)
             os_sound_end(mut g.os.sound)
@@ -237,10 +242,10 @@ priv fn phone_news(mut g: Game) -> bool needs { Os, Card, std.Unsafe } {
         g.os.away = false
         g.came_back = true
         // The time away does not count.
-        let gone = std.perf.now_ns() - g.os.away_at
+        let gone = now_ns() - g.os.away_at
         g.began += gone
         // One more picture was made after `away_at`, so its time cannot simply be moved on.
-        g.last = std.perf.now_ns()
+        g.last = now_ns()
     }
     // What the card draws on has the size of the screen; Android says so by itself.
     if std.os.target() is .MacOs { metal_size(mut g.painter, g.os.w.to_u32(), g.os.h.to_u32()) }
@@ -256,6 +261,13 @@ priv fn phone_one(mut g: Game, n: PhoneNews) {
         finger_news(mut g, n.id, n.what, x, y)
         // The first finger is the left mouse button too.
         if n.id == g.touch_id && n.what != PHONE_MOVE && !finger_taken(g, n.id) { g.keys.turn(MOUSE_LEFT, n.what == PHONE_DOWN) }
+    } else if n.what == PHONE_WHEEL { g.wheel += n.x } else if n.what == PHONE_HOVER {
+        // A mouse that is only moved.
+        let (x, y) = page_place(g, n.x, n.y, g.os.w, g.os.h)
+        g.mouse_dx += x - g.touch.x
+        g.mouse_dy += y - g.touch.y
+        g.touch.x = x
+        g.touch.y = y
     } else if n.what == PHONE_TYPED {
         phone_typed(mut g, n.id, n.x.to_u32())
     } else if n.what == PHONE_KEY {

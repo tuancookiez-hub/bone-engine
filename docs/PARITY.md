@@ -124,7 +124,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 
 | | | What | Size | Has it |
 |---|---|---|---|---|
-| [ ] | **I1** | ★ Web version (WebGPU). The largest single piece | L | Godot, Bevy |
+| [~] | **I1** | ★ Web version (WebGPU). The largest single piece | L | Godot, Bevy |
 | [ ] | **I2** | Direct3D 12 for PCs with poor Vulkan drivers, OpenGL for old phones | L | Godot, Bevy |
 | [ ] | **I3** | Encrypted network, finding games, getting through routers, WebSocket | L | Godot |
 | [~] | **I4** | A server without a window or graphics card | S | Godot, Bevy |

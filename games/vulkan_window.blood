@@ -128,9 +128,9 @@ priv fn card_forget_pages(mut p: Painter) needs { Card } {
 }
 
 /// The three things that phones ask for: the window goes, another one comes, and the end.
-priv fn card_leave_window(mut p: Painter) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_leave_window(mut p), _ => card_window_goes(mut p) } }
-priv fn card_take_window(mut p: Painter, window: u64) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_take_window(mut p, window), _ => card_window_comes(mut p, window) } }
-priv fn card_end(mut p: Painter) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_end(mut p), _ => card_gives_back(mut p) } }
+priv fn card_leave_window(mut p: Painter) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_leave_window(mut p), .Wasm => {}, _ => card_window_goes(mut p) } }
+priv fn card_take_window(mut p: Painter, window: u64) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_take_window(mut p, window), .Wasm => {}, _ => card_window_comes(mut p, window) } }
+priv fn card_end(mut p: Painter) needs { Card, std.Unsafe } { match std.os.target() { .MacOs => metal_end(mut p), .Wasm => {}, _ => card_gives_back(mut p) } }
 
 /// The window goes. Until the next one, `show` draws nothing.
 priv fn card_window_goes(mut p: Painter) needs { Card, std.Unsafe } {

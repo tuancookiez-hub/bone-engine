@@ -84,7 +84,7 @@ pub fn Game.posing(g: Game) -> bool { g.kit.shot_to != "" }
 
 /// The first place where a file lies.
 priv fn start_file(name: str) -> Option<Vec<u8>> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } {
-    if on_phone() { return os_file(name) }
+    if on_phone() || system() == .Web { return os_file(name) }
     for p in start_places(name) {
         let file: Option<Vec<u8>> = try std.sys.Fs.read(p)
         if file is .Some(_) { return file }
@@ -142,7 +142,7 @@ priv fn start_sound(name: str) -> Sound needs { Os, std.sys.Fs, std.sys.Env, std
 
 /// A sound that was worked out with `Sound.make`.
 pub fn Game.add_sound(mut g: Game, move sound: Sound) -> u32 needs { Machine } {
-    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() || on_phone() { .Nowhere } else { .Loudspeakers })) }
+    if g.kit.speakers.len() == 0 { g.kit.speakers.push(Speaker.open(if g.posing() || on_phone() || system() == .Web { .Nowhere } else { .Loudspeakers })) }
     g.kit.speakers[0].add(sound)
 }
 

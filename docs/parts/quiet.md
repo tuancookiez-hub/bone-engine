@@ -21,7 +21,7 @@ pub struct Quiet { pub step: f32, pub time: f64 = 0.0, pub done: bool = false}
 ```
 
 ```blood
-pub fn Quiet.new(each_second: u64) -> Quiet
+pub fn Quiet.new(each_second: u64) -> Quiet needs { Os }
 ```
 
 ```blood

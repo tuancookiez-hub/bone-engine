@@ -14,7 +14,7 @@ pub struct Dice { priv row: std.rand.Rng }
 
 pub fn Dice.new(seed: u64) -> Dice { Dice { row: std.rand.seeded(seed) } }
 /// Another row in every run of the game.
-pub fn Dice.any() -> Dice { Dice.new(std.perf.now_ns()) }
+pub fn Dice.any() -> Dice needs { Os } { Dice.new(now_ns()) }
 
 /// A number from `low` up to, but not, `high`.
 pub fn Dice.between(mut d: Dice, low: f32, high: f32) -> f32 { low + (high - low) * d.row.unit_f32() }

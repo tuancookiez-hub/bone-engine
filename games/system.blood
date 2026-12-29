@@ -8,12 +8,13 @@
 namespace games
 
 @derive(Copy, Eq)
-pub enum System { Windows, Mac, Linux, Android, Iphone }
+pub enum System { Windows, Mac, Linux, Android, Iphone, Web }
 
 pub fn system() -> System {
     match std.os.target() {
         .Windows => .Windows
         .MacOs => if PHONE_APP { .Iphone } else { .Mac }
+        .Wasm => .Web
         _ => if PHONE_APP { .Android } else { .Linux }
     }
 }

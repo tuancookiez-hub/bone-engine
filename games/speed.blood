@@ -13,11 +13,11 @@ priv struct SpeedPart { name: str, now: f64 = 0.0, sum: f64 = 0.0, shown: f64 = 
 struct SpeedWork { parts: Vec<SpeedPart> = [], at: u64 = 0, on: u64 = 0, frames: Vec<f32> = [], count: u64 = 0, begun: u64 = 0, on_now: bool = false }
 
 /// What follows belongs to this part.
-pub fn Game.mark(mut g: Game, name: str) { speed_mark(mut g.kit.speed, name) }
-priv fn speed_mark(mut s: SpeedWork, name: str) {
+pub fn Game.mark(mut g: Game, name: str) needs { Os } { speed_mark(mut g.kit.speed, name) }
+priv fn speed_mark(mut s: SpeedWork, name: str) needs { Os } {
     // Nobody looks: it costs nothing.
     if !s.on_now { return }
-    let now = std.perf.now_ns()
+    let now = now_ns()
     if s.at != 0 && s.on < s.parts.len() { s.parts[s.on].now += (now - s.at).to_f64() / 1000000.0 }
     s.at = now
     let found: Option<u64> = s.parts.find_index({ x => x.name == name })
@@ -25,13 +25,13 @@ priv fn speed_mark(mut s: SpeedWork, name: str) {
 }
 
 /// Before each picture is shown, and right after it.
-priv fn speed_shown(mut g: Game) { speed_mark(mut g.kit.speed, "waiting") }
-priv fn speed_next(mut g: Game) {
+priv fn speed_shown(mut g: Game) needs { Os } { speed_mark(mut g.kit.speed, "waiting") }
+priv fn speed_next(mut g: Game) needs { Os } {
     if !g.kit.speed.on_now { return }
     speed_mark(mut g.kit.speed, "game")
     if g.kit.speed.frames.len() >= 180 { for i in 0u64..179 { g.kit.speed.frames[i] = g.kit.speed.frames[i + 1] }; g.kit.speed.frames.truncate(179) }
-    g.kit.speed.frames.push(((std.perf.now_ns() - std.num.min(g.kit.speed.begun, std.perf.now_ns())).to_f64() / 1000000.0).to_f32())
-    g.kit.speed.begun = std.perf.now_ns()
+    g.kit.speed.frames.push(((now_ns() - std.num.min(g.kit.speed.begun, now_ns())).to_f64() / 1000000.0).to_f32())
+    g.kit.speed.begun = now_ns()
     g.kit.speed.count += 1
     let anew = g.kit.speed.count >= 60
     for i in 0..g.kit.speed.parts.len() {

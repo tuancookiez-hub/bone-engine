@@ -53,6 +53,8 @@ Package {
             "stringForType:", "stringWithUTF8String:", "supportsFamily:", "tag", "texture", "traitCollection", "triggerWithDateMatchingComponents:repeats:",
             "triggerWithTimeInterval:repeats:", "type", "usleep", "valueForKeyPath:", "waitUntilCompleted", "window", "windowScene",
             // End of phones.
+            // The browser, written in web/page.js.
+            "bone_frame", "bone_rest", "bone_box", "bone_state", "bone_event", "bone_file", "bone_file_read", "bone_sound", "bone_sound_waits", "bone_sheet", "bone_sheet_dots", "bone_sheet_drop", "bone_begin", "bone_view", "bone_draw", "bone_say", "bone_now", "bone_why",
             "@indirect", "games_window", "LoadLibraryA", "GetProcAddress", "calloc", "memcpy", "SetProcessDpiAwarenessContext", "GetModuleHandleW", "RegisterClassExW", "AdjustWindowRectEx",
             "CreateWindowExW", "ShowWindow", "DestroyWindow", "GetClientRect", "PeekMessageW", "DispatchMessageW", "LoadCursorW", "SetCapture", "ReleaseCapture", "Sleep", "DefWindowProcW", "PostQuitMessage", "GetCurrentProcess", "SetPriorityClass", "GetFocus", "waveOutOpen", "waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite", "waveOutReset", "waveOutClose",
             "GetDpiForSystem",

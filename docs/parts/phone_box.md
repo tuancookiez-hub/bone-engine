@@ -54,6 +54,16 @@ A letter in `id`, or 0 and a key in `x` that is only for typing, such as erasing
 pub const PHONE_TYPED: u32
 ```
 
+Only from a browser: the wheel, and a mouse without a button.
+
+```blood
+pub const PHONE_WHEEL: u32
+```
+
+```blood
+pub const PHONE_HOVER: u32
+```
+
 Taken as a whole by one thread at a time, never for longer than it takes to read or write it.
 
 ```blood

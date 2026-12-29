@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 66 partly, 45 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 67 partly, 44 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -267,7 +267,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Windows | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Mac and Linux | 🟡 | ✅ | ✅ | ✅ | Ran before the join. Not since |  |
 |  | Android and iPhone | 🟡 | ✅ | ✅ | ✅ | Emulator and simulator only, before the join |  |
-| ★ | Web browser | ❌ | ✅ | ✅ | ✅ |  | I1 |
+| ★ | Web browser | 🟡 | ✅ | ✅ | ✅ | 2D, words, menus and sound; builds, never run; no 3D and no saving yet | I1 |
 |  | Windows on ARM | ❌ | ✅ | · | · |  | new |
 |  | Consoles | ❌ | 🟡 | · | · | Godot: through other companies | new |
 |  | Direct3D 12, OpenGL for old devices | ❌ | ✅ | 🟡 | · |  | I2 |

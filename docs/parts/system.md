@@ -10,7 +10,7 @@ It is known when the game is built: `PHONE_APP` in `phone_mark.blood`.
 
 
 ```blood
-pub enum System { Windows, Mac, Linux, Android, Iphone }
+pub enum System { Windows, Mac, Linux, Android, Iphone, Web }
 ```
 
 ```blood

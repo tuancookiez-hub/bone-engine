@@ -16,7 +16,7 @@ pub fn Game.play(mut g: Game, sound: u32, how: Play = Play {}) -> Playing { if g
 
 /// One of several, each time a little different, so that steps and shots never sound the same twice: `g.play_any([step1, step2, step3], pitch: 1.0)`.
 /// `vary` is how much: 0.1 is up to a tenth higher or lower, and up to a fifth quieter.
-pub fn Game.play_any(mut g: Game, sounds: [u32], how: Play = Play {}, vary: f32 = 0.08) -> Playing {
+pub fn Game.play_any(mut g: Game, sounds: [u32], how: Play = Play {}, vary: f32 = 0.08) -> Playing needs { Os } {
     if sounds.len() == 0 { return NOT_PLAYING }
     let dice = Dice.any()
     let n = dice.pick(sounds.len())

@@ -1,0 +1,106 @@
+/// The browser. `web/app.py` makes a folder that any web server can give out: the page, the game as WebAssembly, and its files. A game does not use this file itself.
+///
+/// The game's loop stays as it is: when a picture is done, the browser lets the whole program rest until the next one. That takes a browser that knows "JavaScript Promise Integration".
+/// There is 2D, words, menus, sound, keys, mouse, fingers and game pads. 3D and the shaders of a game's own are not there yet.
+namespace games
+
+pub shareable extern service OsWeb {
+    priv fn rest(ms: u32) = "bone_rest";
+    /// Billionths of a second since the page was opened. Blood has no clock of its own there.
+    priv fn now() -> f64 = "bone_now";
+    /// Keeps the number of the box; 0 only asks for it.
+    priv fn box(n: u64) -> u64 = "bone_box";
+    /// Width, height and whether it is seen, as three numbers of 32 bits.
+    priv fn state(mut out: [u32]) = "bone_state";
+    /// The next thing that happened, as in `PhoneNews`. 0: nothing more.
+    priv fn event(mut out: [u32]) -> u32 = "bone_event";
+    priv fn file(name: [u8], long: u32) -> u32 = "bone_file";
+    priv fn file_read(mut to: [u8]) = "bone_file_read";
+    priv fn sound(all: [i16], count: u32) = "bone_sound";
+    priv fn sound_waits() -> u32 = "bone_sound_waits";
+    priv fn say(words: [u8], long: u32) = "bone_say";
+}
+
+/// Before the game: called by what `web/app.py` writes.
+pub fn web_begin() -> u64 needs { Os, std.Unsafe } {
+    let box = phone_box_new(true)
+    let _ = OsWeb.box(box)
+    let b = phone_take(box)
+    b.window = 1
+    phone_put(box, move b)
+    web_news(box)
+    box
+}
+/// Brings what the browser heard into the box, so that the rest is as on a phone.
+priv fn web_news(box: u64) needs { Os, std.Unsafe } {
+    let at = [0u32; 4]
+    OsWeb.state(mut at)
+    let b = phone_take(box)
+    b.w = at[0].to_f32()
+    b.h = at[1].to_f32()
+    b.front = at[2] != 0u32
+    while OsWeb.event(mut at) != 0u32 { if b.news.len() < 1024 { b.news.push(PhoneNews { what: at[0], id: at[1], x: std.f32.from_bits(at[2]), y: std.f32.from_bits(at[3]) }) } }
+    phone_put(box, move b)
+}
+priv fn web_file(name: str) -> Option<Vec<u8>> needs { OsWeb, std.Unsafe } {
+    let words = phone_text(name)
+    let long = OsWeb.file(words.view_of(), name.len().to_u32())
+    if long == 0xffffffffu32 { return .None }
+    let out: Vec<u8> = Vec.filled(long.to_u64(), 0u8)
+    if long > 0u32 { OsWeb.file_read(mut out[0..long.to_u64()]) }
+    .Some(out)
+}
+priv fn web_sound(mut m: Mixer) needs { OsWeb, std.Unsafe } {
+    let waits = OsWeb.sound_waits()
+    // Never more than an eighth of a second ahead. Before the first click a browser lets nothing be heard.
+    while waits < 6144u32 {
+        m.mix(PHONE_PIECE)
+        OsWeb.sound(m.out[0..PHONE_PIECE * 2], PHONE_PIECE.to_u32())
+        waits += PHONE_PIECE.to_u32()
+    }
+}
+
+priv fn web_open(window: u64) -> Painter needs { Card, std.Unsafe } {
+    Painter {
+        v: Vk { get: 0, instance: 0, device: 0 }, desk: Desk { at: Card.room(1, 65536), used: 0 }, physical: 0, queue: 0, family: 0u32, surface: window, kinds: 0, format: 44u32, space: 0u32
+        pass: 0, layout: 0, pipeline: 0, shape_pipeline: 0, set_layout: 1, smooth: 1, crisp: 2, pool: 0, turns: [], pages: Pages {}, waits: true, name: "WebGL", most: 4096
+        surfaces: SurfaceCard { sharp: false }
+    }
+}
+priv fn web_sheet(mut p: Painter, n: u32, dots: [u32], w: u32, h: u32, reads: u64, steps: u32) needs { Card } {
+    Card.web_sheet(n, w, h, if reads == p.crisp { 0u32 } else { 1u32 }, steps)
+    p.sheets[n.to_u64()] = OnCard { image: n.to_u64() + 1, view: n.to_u64() + 1, set: reads, w, h, steps }
+    p.change_sheet(Sheet { n, w, h }, 0u32, 0u32, w, h, dots)
+}
+priv fn web_show(mut p: Painter, pictures: [Picture], runs: [Run], views: [View], wide: f32, high: f32, back: (f32, f32, f32)) needs { Card, std.Unsafe } {
+    let at = [0u32; 4]
+    Card.web_state(mut at)
+    p.pages.w = at[0]
+    p.pages.h = at[1]
+    for i in 0..p.changes.len() {
+        let c = p.changes[i]
+        if c.step == 0u32 && p.sheets[c.sheet.to_u64()].image != 0 { Card.web_sheet_dots(c.sheet, c.x, c.y, c.w, c.h, p.staged[c.at..c.at + c.w.to_u64() * c.h.to_u64()]) }
+    }
+    p.changes.clear()
+    p.staged.clear()
+    let (w, h) = (p.pages.w.to_f32(), p.pages.h.to_f32())
+    let k = page_zoom(p.fit, w, h, wide, high)
+    Card.web_begin(pictures, pictures.len().to_u32(), back.0, back.1, back.2)
+    p.desk.used = 0
+    let place = p.desk.block(56, 0u32)
+    let view: u32 = 0xffffffff
+    p.draws = 0
+    for i in 0..runs.len() {
+        let run = runs[i]
+        let end = std.num.min(if i + 1 < runs.len() { runs[i + 1].first } else { pictures.len() }, pictures.len())
+        if run.first >= end { continue }
+        let shapes = run.sheet == SHAPE_SHEET
+        if !shapes && (run.sheet.to_u64() >= p.sheets.len() || p.sheets[run.sheet.to_u64()].image == 0) { continue }
+        if run.view != view { show_view(place, views[run.view.to_u64()], k, w, h, wide, high); Card.web_view(place); view = run.view }
+        Card.web_draw(if shapes { 1u32 } else if views[run.view.to_u64()].effect == LIGHTS_EFFECT { 2u32 } else { 0u32 }, if shapes { 0u32 } else { run.sheet }, run.first.to_u32(), (end - run.first).to_u32())
+        p.draws += 1
+    }
+    Card.web_frame()
+}
+/// Words for the page: why something is not there.
+pub fn web_say(words: str) needs { OsWeb } { let b = phone_text(words); OsWeb.say(b.view_of(), words.len().to_u32()) }

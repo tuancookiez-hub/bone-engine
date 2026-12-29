@@ -62,7 +62,7 @@ pub fn Loading.heard(l: Loading, n: u64) -> u32 { assert l.spots[n].there; l.spo
 pub fn Loading.next(mut l: Loading, mut g: Game) -> bool needs { Machine } {
     if l.fresh.len() > 0 { load_send(mut l, pack_wish(g)) }
     if l.finished == l.spots.len() { return true }
-    let began = std.perf.now_ns()
+    let began = now_ns()
     loop {
         let b = load_take(l.box)
         let got = b.done.try_pop()
@@ -71,7 +71,7 @@ pub fn Loading.next(mut l: Loading, mut g: Game) -> bool needs { Machine } {
             load_arrives(mut l, mut g, move d)
             if l.finished == l.spots.len() { break }
             // For a picture of itself the game waits for all of it, so that it is the same picture every time.
-            if !g.posing() && std.perf.now_ns() - began > 4000000 { break }
+            if !g.posing() && now_ns() - began > 4000000 { break }
             continue
         }
         if !g.posing() { break }
@@ -160,6 +160,8 @@ pub fn load_on_apple(box: u64) -> u64 { provide { std.sys.Host, std.Unsafe } { p
 priv fn os_helper(box: u64) -> bool needs { Os, std.Unsafe } {
     let thread: u64 = 0
     match std.os.target() {
+        // One thread is all there is: loading then happens at once.
+        .Wasm => false
         .Windows => {
             // Room for large arrays, which is only taken when it is used.
             thread = OsWindows.helper(0, 8388608, OsWindows.on_load(), box, 0x10000u32, 0)

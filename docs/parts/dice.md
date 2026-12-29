@@ -23,7 +23,7 @@ pub fn Dice.new(seed: u64) -> Dice
 Another row in every run of the game.
 
 ```blood
-pub fn Dice.any() -> Dice
+pub fn Dice.any() -> Dice needs { Os }
 ```
 
 A number from `low` up to, but not, `high`.

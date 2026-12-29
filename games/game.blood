@@ -143,7 +143,7 @@ pub struct Game {
 pub fn Game.open(title: str, w: u32, h: u32, waits: bool = true) -> Game needs { Os, Card, std.Unsafe } {
     let os = os_open(title, w, h, waits)
     let painter = Painter.open(os.window, os.module, waits)
-    let now = std.perf.now_ns()
+    let now = now_ns()
     let g = Game { wide: w.to_f32(), high: h.to_f32(), back: (0.05, 0.05, 0.06), painter, os, began: now, last: now }
     if on_phone() { g.looks(.Phone); g.pack = .Surfaces }
     g
@@ -164,7 +164,7 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe, std.s
     g.keys.next()
     fingers_next(mut g)
     if !os_news(mut g) { game_sound_end(mut g); crash_end(mut g); return false }
-    let now = std.perf.now_ns()
+    let now = now_ns()
     let step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.real_time = (now - g.began).to_f64() / 1000000000.0
     g.last = now

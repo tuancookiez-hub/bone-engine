@@ -138,7 +138,11 @@ pub struct Space {
 }
 
 /// Makes 3D ready without a model of its own, for games that only draw lines.
-pub fn Game.solid_open(mut g: Game) needs { Card, std.Unsafe } { if !g.painter.solids.ready { solid_begin(mut g.painter) } }
+pub fn Game.solid_open(mut g: Game) needs { Card, std.Unsafe } {
+    // The page shows this as the reason why the game stopped.
+    if std.os.target() is .Wasm { Card.web_why(c"3D is not there in the browser yet."); assert false }
+    if !g.painter.solids.ready { solid_begin(mut g.painter) }
+}
 
 /// Brings a shape to the card. Without a sheet it is plain, and `Solid.tint` gives its colour.
 pub fn Game.model(mut g: Game, mesh: Mesh, sheet: Option<Sheet> = .None) -> Model needs { Card, std.Unsafe } { g.model_in(mesh, Paint { sheet }) }

@@ -1,0 +1,4 @@
+/// The time, in billionths of a second from some beginning, on every system.
+namespace games
+
+pub fn now_ns() -> u64 needs { Os } { if std.os.target() is .Wasm { OsWeb.now().to_u64() } else { std.perf.now_ns() } }

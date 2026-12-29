@@ -14,7 +14,7 @@ The rows are milliseconds on the processor, the middle of the last second. "wait
 What follows belongs to this part.
 
 ```blood
-pub fn Game.mark(mut g: Game, name: str)
+pub fn Game.mark(mut g: Game, name: str) needs { Os }
 ```
 
 Draws the panel. The first call begins the counting.
