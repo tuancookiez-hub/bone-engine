@@ -51,6 +51,7 @@ priv fn picture(mut e: Edit, mut g: games.Game) needs { games.Machine, std.sys.P
     e.view = games.area(LEFT, BAR, g.wide - LEFT - RIGHT, tall - LOW)
     if !e.fitted { e.fitted = true; fit_page(mut e) }
     go_through(mut e)
+    make_look(mut e)
     if e.stale { e.stale = false; e.level.silent = true; e.level.sketch = true; e.level.again(mut g, e.doc) }
     if e.live { e.level.live(g.step) }
     time_live(mut e, g)

@@ -1,0 +1,58 @@
+/// The game of the lessons in docs/GUIDE.md: collect the stars, do not touch the red ones.
+namespace example_lesson
+
+@derive(Copy)
+struct Star { x: f32, y: f32, speed: f32, bad: bool }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Stars")
+    g.back = (0.02, 0.025, 0.05)
+    let x: f32 = 640.0
+    let stars: Vec<Star> = []
+    let dice = games.Dice.any()
+    let wait: f32 = 0.0
+    let score: u64 = 0
+    let ding = g.add_sound(games.Sound.make(880.0, 0.2, wave: .Square, volume: 0.2, end: 0.2))
+    let menu = games.Menu.new()
+    let over = false
+
+    while g.next() {
+        if over {
+            menu.begin(mut g)
+            menu.title("Game over")
+            menu.words("Stars: $score")
+            if menu.button("Again") { over = false; score = 0; stars.clear() }
+            if menu.button("Quit") { break }
+            menu.end(mut g)
+            g.show()
+            continue
+        }
+        x = std.f32.clamp(x + g.steer().0 * 600.0f32 * g.step, 60.0, 1220.0)
+
+        wait -= g.step
+        if wait <= 0.0f32 {
+            wait = 0.5
+            stars.push(Star { x: dice.between(60.0, 1220.0), y: -30.0, speed: dice.between(150.0, 350.0), bad: dice.chance(0.3) })
+        }
+
+        for i in 0..stars.len() {
+            stars[i].y += stars[i].speed * g.step
+            let s = stars[i]
+            if (s.x - x).abs() < 80.0f32 && (s.y - 650.0f32).abs() < 30.0f32 {
+                stars[i].y = 2000.0
+                if s.bad { over = true } else { score += 1; let _ = g.play(ding) }
+            }
+        }
+        stars.retain { s => s.y < 800.0f32 }
+
+        for s in stars { g.circle(s.x, s.y, 18.0, if s.bad { games.tint(0.85, 0.2, 0.2) } else { games.tint(1.0, 0.85, 0.35) }) }
+        g.box(x, 650.0, 120.0, 24.0, games.tint(0.8, 0.85, 0.95), round: 12.0)
+        g.write("Stars: $score", 40.0, 30.0)
+        g.show()
+    }
+}

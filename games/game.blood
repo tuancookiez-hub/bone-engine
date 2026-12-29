@@ -192,7 +192,7 @@ pub fn Game.show(mut g: Game) needs { Machine } {
     thumbs_draw(mut g)
     speed_shown(mut g)
     start_before_show(mut g)
-    if start_pose(mut g) { return }
+    if film_next(mut g) || start_pose(mut g) { if g.kit.film.path != "" { let _ = start_pose(mut g) }; return }
     g.painter.fit = g.fit
     if g.painter.show(g.pictures.view_of(), g.runs.view_of(), g.views.view_of(), mut g.space, g.wide, g.high, g.back, false) is .None { os_pause(5u32) }
 }

@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **88 there, 58 partly, 59 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **91 there, 60 partly, 54 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -109,7 +109,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | One animation used on other figures (retargeting) | 🟡 | ✅ | · | ✅ | Written, not tried; both need bones with the same axes | new |
 |  | FBX, OBJ, Draco, WebP, KTX2, lamps in files, over four bones | 🟡 | 🟡 | 🟡 | 🟡 | OBJ works, the others are missing | G6 |
 |  | Save a scene as a glTF file | 🟡 | ✅ | · | · | Written, not opened elsewhere yet; no pictures or bones | new |
-| ★ | Move any value over time, with sounds and events | 🟡 | ✅ | ✅ | · | In code and text files, no editor | D3 |
+| ★ | Move any value over time, with sounds and events | ✅ | ✅ | ✅ | · | Also in the editor | D3 |
 
 ## Physics
 
@@ -233,11 +233,11 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | New project in 2D or 3D that builds | ✅ | ✅ | · | · |  |  |
 | ★ | Change the rules and see it without a new build | ❌ | ✅ | ✅ | ✅ |  | D1 |
 | ★ | Changed pictures, models, sounds and scenes appear at once | 🟡 | ✅ | ✅ | · | Pictures and own shaders; built, not run yet | D2 |
-| ★ | Editor for animations over time | ❌ | ✅ | · | · |  | D3 |
-| ★ | Editor for menus | ❌ | ✅ | · | · |  | D4 |
+| ★ | Editor for animations over time | 🟡 | ✅ | · | · | Works by script, not pressed by hand | D3 |
+| ★ | Editor for menus | 🟡 | ✅ | · | · | Works by script, not pressed by hand | D4 |
 |  | Particle editor with every setting live | 🟡 | ✅ | · | · | Main settings and live view are there | D5 |
-| ★ | One button that makes the finished game, icon and name | 🟡 | ✅ | · | · | One command for both phone stores, not run; not in the editor | D6 |
-|  | Look into the running game, pause, step by step | ❌ | ✅ | ✅ | · |  | D7 |
+| ★ | One button that makes the finished game, icon and name | 🟡 | ✅ | · | · | "Make the game" in the editor for Windows; no icon of its own. One command for each phone store, not run | D6 |
+|  | Look into the running game, pause, step by step | 🟡 | ✅ | ✅ | · | Pause and single steps are written, not tried; no looking into it | D7 |
 |  | Shader editor | ❌ | ✅ | · | · |  | D8 |
 |  | Painted ground, 3D blocks on a grid, cutting shapes | ❌ | 🟡 | · | 🟡 | Godot: blocks and cutting. Fyrox: ground | D9 |
 |  | Extensions for the editor | ❌ | ✅ | · | · |  | D10 |
@@ -245,7 +245,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Write code and find faults in it inside the editor | ❌ | ✅ | · | · |  | new |
 |  | Several copies of the game at once, for multiplayer | ❌ | ✅ | · | · |  | new |
 |  | Measuring, snapping to corners | ❌ | ✅ | · | · |  | new |
-|  | Record a film of the game | ❌ | ✅ | · | · | Single pictures work | new |
+|  | Record a film of the game | ✅ | ✅ | · | · | `mygame film out.avi 10`, without sound | new |
 |  | Help pages inside the editor; editor in other languages | ❌ | ✅ | · | · | Only a page of keys | new |
 |  | A shop or list of add-ons | ❌ | ✅ | · | · | Kits can be plugged in since today, and the list has one. Bevy has a list on its site, from memory | new |
 
@@ -285,7 +285,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Game pad, second PC, AMD or Intel card tried | ❌ | ✅ | ✅ | ✅ |  | J2 |
 | ★ | Run on real phones | ❌ | ✅ | ✅ | · |  | J3 |
 | ★ | A finished game made with it | ❌ | ✅ | ✅ | ✅ | From general knowledge, not from the lists | J4 |
-| ★ | Guide with lessons, a page for every part | ❌ | ✅ | ✅ | ✅ |  | J5 |
+| ★ | Guide with lessons, a page for every part | ✅ | ✅ | ✅ | ✅ | Six lessons, and a page for each of 175 parts | J5 |
 | ★ | Public, with ready programs to download | ❌ | ✅ | ✅ | ✅ | On GitHub with a licence, but private until the owner opens it; no programs to download | J6 |
 
 ## For phone games

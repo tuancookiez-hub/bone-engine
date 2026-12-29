@@ -124,7 +124,7 @@ A broken file names its line, and what a newer engine wrote is kept.
 
 ## What there is
 
-Each file has a sample on top.
+To begin: [six short lessons](docs/GUIDE.md). Every part has a page in [docs/parts](docs/parts/README.md), and each file has a sample on top.
 
 | For | Look at |
 |---|---|

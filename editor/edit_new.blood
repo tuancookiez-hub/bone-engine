@@ -13,6 +13,9 @@ pub struct Fresh {
     dirs: Vec<str> = []
     /// The program of the open project, or "".
     program: str = ""
+    /// The finished game is being made: when that began.
+    makes: Option<u64> = .None
+    looked: u64 = 0
 }
 
 priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
@@ -65,6 +68,61 @@ fn start_program(mut e: Edit) needs { games.Machine, std.sys.Process } {
         match move std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) } }
         say(mut e, "Started ${file_stem(e.fresh.program)}")
     } catch { _ => say(mut e, "${e.fresh.program} could not be started", true) }
+}
+
+/// The script that makes the finished game: a folder that can be given to others. It stands in the project, so it can also be started without the editor.
+const MAKE_SCRIPT: str = r#"# Makes the finished game in the folder "finished":  powershell -ExecutionPolicy Bypass -File make.ps1
+param([string]$Engine = '')
+if ($Engine) { $Engine = (Resolve-Path $Engine).Path }
+Set-Location $PSScriptRoot
+Remove-Item made.txt -ErrorAction SilentlyContinue
+function Done($words) { Set-Content -Path made.tmp -Value $words -Encoding ascii; Move-Item made.tmp made.txt -Force; exit }
+if (-not (Test-Path build.cmd) -or -not ((Get-Content build.cmd -Raw) -match 'blood build (\S+) --release -o "(.+?)\.exe"')) { Done 'build.cmd of the project was not found' }
+$entry = $matches[1]; $name = $matches[2]
+$Blood = $null; $Llvm = $null
+if ($Engine -and (Test-Path "$Engine\b.local.ps1")) { . "$Engine\b.local.ps1" }
+$where = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = if (Test-Path $where) { & $where -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath }
+if ($vs) { cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && set" | ForEach-Object { if ($_ -match '^(PATH|INCLUDE|LIB|LIBPATH|WindowsSdkDir|WindowsSDKVersion|VCToolsInstallDir)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] } } }
+if ($Llvm) { $env:PATH = "$Llvm\bin;$env:PATH"; $env:BLOOD_CC = "$Llvm\bin\clang.exe" }
+if ($Blood) { $env:PATH = "$Blood;$env:PATH" }
+if (-not (Get-Command blood -ErrorAction SilentlyContinue)) { Done 'Blood was not found. It is needed to make a game: https://blood-lang.org' }
+cmd /c "blood build $entry --release -o `"$name.exe`" > build.log 2>&1"
+if ($LASTEXITCODE -ne 0) { Done 'It could not be built: build.log says why' }
+$to = "finished\$name"
+if (Test-Path $to) { Remove-Item $to -Recurse -Force }
+New-Item -ItemType Directory -Force $to | Out-Null
+Copy-Item "$name.exe" $to
+if (Test-Path assets) { Copy-Item assets $to -Recurse }
+Done 'ok'
+"#
+
+fn make_program(mut e: Edit) needs { games.Machine, std.sys.Process } {
+    if e.fresh.makes is .Some(_) { return }
+    if e.unsaved { save(mut e) }
+    let engine = std.path.parent(find_engine() ?? "") ?? ""
+    let _ = std.sys.Fs.remove("${e.project}/made.txt") ?? ()
+    std.sys.write_text("${e.project}/make.ps1", MAKE_SCRIPT) catch { _ => { say(mut e, "${e.project} cannot be written", true); return } }
+    let c = std.sys.command("powershell.exe")
+    for a in ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "${e.project}/make.ps1", "-Engine", if engine == "" { "." } else { engine.clone() }] { std.sys.arg(mut c, a) }
+    try {
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })?
+        match move std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) } }
+        e.fresh.makes = .Some(std.perf.now_ns())
+        say(mut e, "Making the game. This takes a minute or two; go on working")
+    } catch { _ => say(mut e, "Windows could not start the script make.ps1", true) }
+}
+/// Looks now and then whether it is finished.
+fn make_look(mut e: Edit) needs { games.Machine } {
+    let .Some(began) = e.fresh.makes else { return }
+    let now = std.perf.now_ns()
+    if now < e.fresh.looked + 500000000 { return }
+    e.fresh.looked = now
+    let words: Option<str> = try std.sys.Fs.read_text("${e.project}/made.txt")
+    if words is .Some(w) {
+        e.fresh.makes = .None
+        if w.trim() == "ok" { find_program(mut e); say(mut e, "The game is finished: ${e.project}/finished") } else { let why = w.trim(); say(mut e, why, true) }
+    } else if now > began + 1200000000000 { e.fresh.makes = .None; say(mut e, "Making the game took too long: see build.log", true) }
 }
 
 fn read_recent(mut e: Edit) needs { games.Machine } {

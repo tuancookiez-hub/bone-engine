@@ -27,6 +27,8 @@ pub bundle Machine = { Os, Card, Audio, std.sys.Fs, std.sys.Stdio, std.sys.Env, 
 
 /// Everything beyond the pictures, made when it is first asked for.
 pub struct Kit {
+    /// `games/film.blood`.
+    priv film: GameFilm = GameFilm {}
     /// `games/crash.blood`.
     priv crash: Crash = Crash {}
     /// The letters. Empty until the first word.
@@ -62,7 +64,14 @@ pub struct Kit {
 pub fn Game.start(title: str, w: u32 = 1280, h: u32 = 720) -> Game needs { Machine } {
     let a = std.os.args()
     let shot = a.len() > 1 && a[0] == "shot"
-    let g = Game.open(title, w, h, !shot)
+    let film = a.len() > 1 && a[0] == "film"
+    let g = Game.open(title, w, h, !shot && !film)
+    if film {
+        g.kit.film.path = a[1].clone()
+        g.kit.shot_to = a[1].clone()
+        g.kit.shot_after = if a.len() > 2 { std.num.parse_f64(a[2]) ?? 10.0 } else { 10.0 }
+        if a.len() > 3 { g.kit.film.every = std.num.clamp(60 / std.num.max((std.num.parse_f64(a[3]) ?? 30.0).to_u64(), 1), 1, 60) }
+    }
     if shot {
         g.kit.shot_to = a[1].clone()
         if a.len() > 2 { g.kit.shot_after = std.num.parse_f64(a[2]) ?? 1.0 }
@@ -149,6 +158,7 @@ priv fn start_before_show(mut g: Game) needs { Machine } {
 /// True when this picture was the one to keep. The game ends with the next `next`.
 priv fn start_pose(mut g: Game) -> bool needs { Machine } {
     if g.kit.shot_to == "" || g.real_time < g.kit.shot_after { return false }
+    if g.kit.film.path != "" { film_end(mut g); g.kit.done = true; return true }
     if g.shot() is .Some(s) { std.sys.Fs.write(g.kit.shot_to, s.bmp().into_vec()) catch { e => std.sys.Stdio.eprintln("not written: $e") } }
     g.kit.done = true
     true
