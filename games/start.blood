@@ -70,8 +70,17 @@ pub fn Game.start(title: str, w: u32 = 1280, h: u32 = 720) -> Game needs { Machi
     let a = std.os.args()
     let shot = a.len() > 1 && a[0] == "shot"
     let film = a.len() > 1 && a[0] == "film"
-    let g = Game.open(title, w, h, !shot && !film)
+    // A film can have more dots than the page has units: the same page, only finer.
+    let (film_w, film_h) = (w, h)
+    if film && a.len() > 4 {
+        let parts: Vec<str> = []
+        for x in a[4].split("x") { parts.push(x.clone()) }
+        if parts.len() == 2 { film_w = std.num.clamp((std.num.parse_u64(parts[0]) ?? 0).to_u32(), 160u32, 3840u32); film_h = std.num.clamp((std.num.parse_u64(parts[1]) ?? 0).to_u32(), 90u32, 2160u32) }
+    }
+    let g = Game.open(title, film_w, film_h, !shot && !film)
     if film {
+        g.wide = w.to_f32()
+        g.high = h.to_f32()
         g.kit.film.path = a[1].clone()
         g.kit.shot_to = a[1].clone()
         g.kit.shot_after = if a.len() > 2 { std.num.parse_f64(a[2]) ?? 10.0 } else { 10.0 }

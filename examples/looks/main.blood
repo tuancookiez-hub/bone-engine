@@ -140,7 +140,7 @@ pub fn play() needs { games.Machine } {
     let words = std.os.args()
     let start: f32 = 15.5
     let still = false
-    if g.posing() && words.len() > 3 { start = (std.num.parse_f64(words[3]) ?? 15.5).to_f32(); still = true }
+    if g.posing() && words.len() > 3 && words[0] == "shot" { start = (std.num.parse_f64(words[3]) ?? 15.5).to_f32(); still = true }
     let k = kinds(mut g)
     let s = scene()
     let fine = games.Particles3.new(3000)

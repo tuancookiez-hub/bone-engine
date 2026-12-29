@@ -178,15 +178,15 @@ To begin: [six short lessons](docs/GUIDE.md). Every part has a page in [docs/par
 ## Speed
 
 A horde that chases the player, pushes itself apart, is shot at and leaves sparks, with the same rules in both engines. Pictures a second on one PC (RTX 3070, 12 threads),
-28 December 2026, median of 3 rounds in turns, while other programs also used the PC. The engine has grown since, and was not measured again.
+median of 3 rounds in turns, while other programs also used the PC. 50,000: 30 December 2026. 10,000: 28 December, not measured again since the engine grew.
 
 | Enemies | Ours, with entities | Bevy 0.20.1 |
 |---|---|---|
 | 10,000 | **922** | 94 |
-| 50,000 | **217** | 23 |
+| 50,000 | **180** | 21 |
 
 - Bevy draws its normal sprites here. An expert's own drawing code for Bevy could come closer.
-- Hand-made lists instead of entities reach 271 with 50,000 enemies.
+- Hand-made lists instead of entities reach 215 with 50,000 enemies.
 - Run it yourself: `python bench/horde.py`. The rules are in `survivors/` and `rival-bevy/src/bin/horde.rs`.
 
 ## Not yet
