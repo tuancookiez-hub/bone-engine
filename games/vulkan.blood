@@ -200,6 +200,8 @@ pub struct Painter {
     priv surface: u64
     priv kinds: u64
     priv format: u32
+    /// `games/lights2.blood`, made when it is first used.
+    priv lights: u64 = 0
     priv space: u32
     priv pass: u64
     /// The same, over what 3D has drawn already.
@@ -484,7 +486,7 @@ priv fn Painter.make_sampler(mut p: Painter, soft: u32) -> u64 needs { Card, std
 }
 
 /// Two programs for the card: where the corners go, and what colour each dot has.
-fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32], from: u64 = 0) -> u64 needs { Card, std.Unsafe } {
+fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32], from: u64 = 0, lights: bool = false) -> u64 needs { Card, std.Unsafe } {
     let v = p.v
     p.desk.used = from
     let out = p.desk.block(8, 0u32)
@@ -516,7 +518,7 @@ fn Painter.make_pipeline(mut p: Painter, corners_code: [u32], dots_code: [u32], 
     put_float(fill + 56, 1.0)
     let samples = p.desk.block(48, 24u32)
     put(samples + 20, 1u32)
-    let mix = p.desk.numbers([1u32, 1u32, 7u32, 0u32, 1u32, 7u32, 0u32, 15u32])
+    let mix = p.desk.numbers(if lights { [1u32, 4u32, 2u32, 0u32, 0u32, 1u32, 0u32, 15u32] } else { [1u32, 1u32, 7u32, 0u32, 1u32, 7u32, 0u32, 15u32] })
     let blend = p.desk.block(56, 26u32)
     put(blend + 28, 1u32)
     put_long(blend + 32, mix)

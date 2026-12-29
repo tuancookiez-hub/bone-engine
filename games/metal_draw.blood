@@ -50,7 +50,7 @@ priv fn metal_use(mut p: Painter, program: u64) needs { Card } {
     Card.metal_use_nearer(e, Apple { raw: m.fars })
     // Seen from outside its corners run against the clock.
     Card.metal_front(e, 1)
-    Card.metal_leave_out(e, if m.outside { 2 } else { 0 })
+    Card.metal_leave_out(e, if m.outside { 2 } else if m.inside { 1 } else { 0 })
     if m.off { Card.metal_farther(e, 1.0, 1.5, 0.0) } else { Card.metal_farther(e, 0.0, 0.0, 0.0) }
 }
 

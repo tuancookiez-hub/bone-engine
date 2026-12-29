@@ -113,7 +113,7 @@ priv fn metal_effect(p: Painter, text: str) -> u64 needs { Card, std.Unsafe } {
 priv fn metal_picture_fields() -> Apple needs { Card } {
     metal_fields([(31, 0, METAL_FIRST), (28, 16, METAL_FIRST), (9, 20, METAL_FIRST), (21, 24, METAL_FIRST)], [(METAL_FIRST, 32, 2)])
 }
-priv fn metal_pipeline(device: u64, corners: Shader, dots: Shader, fields: Apple, own: str = "") -> u64 needs { Card, std.Unsafe } {
+priv fn metal_pipeline(device: u64, corners: Shader, dots: Shader, fields: Apple, own: str = "", lights: bool = false) -> u64 needs { Card, std.Unsafe } {
     let d = Card.metal_new(Card.metal_class(c"MTLRenderPipelineDescriptor"))
     let (v, f) = (metal_shader(device, shader_metal(corners)), if own == "" { metal_shader(device, shader_metal(dots)) } else { metal_shader(device, own) })
     Card.metal_set_corners(d, v)
@@ -124,6 +124,7 @@ priv fn metal_pipeline(device: u64, corners: Shader, dots: Shader, fields: Apple
     let colour = Card.metal_at(Card.metal_colours(d), 0)
     Card.metal_set_pixels(colour, METAL_SCREEN)
     metal_mixes(colour, 5)
+    if lights { Card.metal_set_from(colour, 6); Card.metal_set_onto(colour, 2); Card.metal_set_from_solid(colour, 0); Card.metal_set_onto_solid(colour, 1) }
     metal_state(device, d)
 }
 /// Colours are multiplied by how solid they are already. `onto`: 5 covers what is behind by that much, 1 adds to it.

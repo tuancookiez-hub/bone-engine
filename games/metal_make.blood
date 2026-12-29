@@ -11,14 +11,14 @@ struct MetalFrame { used: bool = false, images: [u64; 3] = [0, 0, 0] }
 @derive(Copy)
 struct MetalSet { pool: u64 = 0, images: [u64; 9] = [0; 9], reads: [u64; 9] = [0; 9], buffers: [u64; 9] = [0; 9] }
 @derive(Copy)
-struct MetalProgram { state: u64, fars: u64, outside: bool, off: bool, strip: bool }
+struct MetalProgram { state: u64, fars: u64, outside: bool, off: bool, strip: bool, inside: bool = false }
 
 /// Where the rows of memory for corners begin, and the few numbers of `push_constant`.
 const METAL_ROWS: u64 = 26
 const METAL_PUSH: u64 = 30
 
 /// The first number of a set of the shaders, as in shaders/build_metal.py.
-priv fn metal_slot(n: u64) -> u64 { if n == 0 { 0 } else if n == 1 { 4 } else { 13 } }
+priv fn metal_slot(n: u64) -> u64 { if n == 0 { 0 } else if n == 1 { 4 } else { 14 } }
 
 priv fn metal_pixels(format: u32) -> u64 {
     match format { 37u32 => 70, 44u32 => 80, 83u32 => 65, 97u32 => 115, 100u32 => 55, 126u32 => 252, _ => { assert false; 0 } }
@@ -92,7 +92,7 @@ priv fn metal_solid_program(mut p: Painter, corners: Shader, dots: Shader, rows:
     let fars = Card.metal_far_state(Apple { raw: device }, f)
     metal_free(f.raw)
     Card.metal_pool_end(pool)
-    p.metal.programs.push(MetalProgram { state, fars, outside: how.outside, off: how.off, strip: how.strip })
+    p.metal.programs.push(MetalProgram { state, fars, outside: how.outside, off: how.off, strip: how.strip, inside: how.inside })
     p.metal.programs.len()
 }
 

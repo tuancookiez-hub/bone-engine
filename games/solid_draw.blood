@@ -11,7 +11,7 @@ priv fn put_v3(at: u64, a: V3, k: f32, last: f32) needs { std.Unsafe } {
 priv fn put_four(at: u64, a: f32, b: f32, c: f32, d: f32) needs { std.Unsafe } { put_v3(at, v3(a, b, c), 1.0, d) }
 
 /// Whether distances are drawn before everything else.
-priv fn solid_wants_far(p: Painter, s: Space) -> bool { p.solids.deep || s.finish.occlusion > 0.0f32 || s.lines.len() > 0 || s.flecks.len() > 0 }
+priv fn solid_wants_far(p: Painter, s: Space) -> bool { p.solids.deep || s.finish.occlusion > 0.0f32 || s.lines.len() > 0 || s.flecks.len() > 0 || p.solids.decals || glow_after(p, s.finish) }
 
 /// Brings the scene and all things that are seen to the card. Comes before any order of this picture is written, because it uses the desk from the front.
 priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Card, std.Unsafe, std.tasks.Tasks } {
@@ -43,7 +43,7 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     t.flecks = card_room(mut p, t.flecks, s.flecks.len() * 64, 0x80u32)
     p.solids.turns[p.turn] = t
     fleck_ready(mut p, s, t.flecks.at)
-    solid_hand_over(mut p.solids.seen, s.things.view_of(), s.eye.place, t.things.at)
+    solid_hand_over(mut p.solids.seen, p.solids.models.view_of(), s.things.view_of(), s.eye.place, ky, t.things.at)
     for i in 0..s.lines.len() { std.ffi.MutPtr.from_raw<Line3>(t.lines.at + i * 32).write(s.lines[i]) }
     if s.lamps.len() > 0 { shade_cells(mut p.solids.light_plan, s.eye, kx, ky, p.solids.shade_dots, t.lamps.at) }
 
@@ -79,6 +79,11 @@ priv fn solid_ready(mut p: Painter, s: Space, back: (f32, f32, f32)) needs { Car
     put_four(to + 576, a.clouds, a.stars, s.time * 0.006f32 * a.wind, s.time * 0.0035f32 * a.wind)
     put_v3(to + 592, now.moon, 1.0, now.night)
     put_four(to + 608, s.finish.occlusion, if solid_wants_far(p, s) { 1.0 } else { 0.0 }, a.turn, a.night)
+    let was = if p.solids.after_good && p.solids.aim == 0 { p.solids.see_was } else { see }
+    for i in 0u64..16 { put_float(to + 624 + i * 4, was[i]) }
+    let after = glow_after(p, s.finish)
+    put_four(to + 688, if after && p.solids.after_good { s.finish.reflections } else { 0.0 }, s.finish.focus, if after { s.finish.blur } else { 0.0 }, if after { s.finish.motion } else { 0.0 })
+    if p.solids.aim == 0 { p.solids.see_was = see }
     skin_ready(mut p, s)
 }
 /// The colour of the page as light, so that it comes out of the last step as it was given.
@@ -103,6 +108,7 @@ priv fn solid_things(mut p: Painter, orders: u64, view: u64, kind: u32) needs { 
         let side: u64 = if m.both_sides { 1 } else { 0 }
         let wanted = if kind == 0u32 { if m.cut { p.solids.shade_cut } else { p.solids.shade } }
             else if kind == 1u32 { if m.cut { p.solids.fars_cut } else { p.solids.fars[side] } }
+            else if m.decal { p.solids.decal }
             else if m.own != 0u32 && !m.cut { p.effects[(m.own - 1u32).to_u64()].solid[(if kind == 3u32 { 2 } else { 0 }) + side] }
             else if kind == 2u32 { if m.cut { p.solids.solid_cut } else { p.solids.solid[side] } }
             else { p.solids.solid[2 + side] }
@@ -129,6 +135,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
     let used = p.desk.used
     let see = s.eye.matrix(screen_shape(p))
     sky_orders(mut p, s, orders)
+    if p.solids.after_fresh { p.solids.after_fresh = false; let f = Finish {}; after_orders(mut p, f, orders) }
 
     // Shadows: four steps of the sun in the upper part of the image, sixteen tiles for lamps below.
     let dots = p.solids.shade_dots
@@ -192,6 +199,7 @@ priv fn solid_orders(mut p: Painter, s: Space, orders: u64, page: u64, back: (f3
     card_pass_end(mut p, orders)
 
     p.desk.used = used
+    if p.solids.aim == 0 { let after = glow_after(p, s.finish); if after { after_orders(mut p, s.finish, orders) }; p.solids.after_good = after }
     glow_orders(mut p, s.finish, orders)
     let (all_w, all_h) = screen_size(p)
     let (pass, frame) = if p.solids.aim == 0 { (p.solids.finish_pass, p.solids.frames[page]) } else { (p.solids.screen_pass, p.solids.screens[p.solids.aim - 1].frame) }

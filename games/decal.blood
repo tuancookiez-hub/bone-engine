@@ -1,0 +1,38 @@
+/// Pictures that lie on whatever is there: bullet holes, dirt, posters, blood. They bend around corners and over bumps.
+///
+///     let hole = g.decal_make(g.picture("hole.png"))
+///     if g.solids.ray(...) is .Some(hit) { holes.push(games.Decal { place: hit.place, way: hit.normal, w: 0.2, h: 0.2, turn: chance }) }
+///     for d in holes { g.decal(hole, d) }                               // in each picture, as with everything
+///
+/// Where two overlap, the one whose `decal_make` came later lies on top. They lie on still things and on figures with bones, on everything that is not see-through itself, and on whatever is within `deep`. Things that move away from under one leave it in the air, where it is not seen.
+namespace games
+
+@derive(Copy)
+pub struct Decal {
+    pub place: V3
+    /// Away from the wall, as `normal` of a ray that hits it.
+    pub way: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub w: f32 = 1.0
+    pub h: f32 = 1.0
+    /// How far before and behind `place` it is seen, in metres.
+    pub deep: f32 = 0.3
+    /// To the left, in radians. At 0 the picture stands upright on walls.
+    pub turn: f32 = 0.0
+    /// Less solid is fading away.
+    pub tint: u32 = WHITE
+    pub kind: u32 = 0x99
+}
+
+/// The model of a picture that lies on others. `lit: false` gives it its own colour without light.
+pub fn Game.decal_make(mut g: Game, sheet: Sheet, lit: bool = true) -> Model needs { Card, std.Unsafe } {
+    let m = g.model_in(Mesh.box(1.0, 1.0, 1.0), Paint { sheet: .Some(sheet), throws_shadows: false, lit })
+    g.painter.solids.models[m.n.to_u64()].decal = true
+    g.painter.solids.decals = true
+    m
+}
+pub fn Game.decal(mut g: Game, m: Model, d: Decal) {
+    let n = d.way.unit()
+    let (x, y, _) = space_ways(n)
+    let spin = SkinMatrix { a: [x.x, y.x, n.x, 0.0], b: [x.y, y.y, n.y, 0.0], c: [x.z, y.z, n.z, 0.0] }.spin()
+    g.solid(m, Solid { place: d.place, spin: if d.turn == 0.0f32 { spin } else { Spin.around(n, d.turn).then(spin) }, size: v3(d.w, d.h, d.deep * 2.0f32), tint: d.tint, kind: d.kind })
+}

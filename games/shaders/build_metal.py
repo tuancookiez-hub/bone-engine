@@ -1,13 +1,13 @@
 """Turns the shaders into text for Apple's Metal in ../shaders_metal.blood: python build_metal.py
 Needs glslc and spirv-cross of the Vulkan SDK, only when a shader changes. The list of programs is that of build.py.
 
-What the text calls things: Metal has one row of buffers, one of images and one of samplers, where Vulkan has sets. Set 0 begins at 0, set 1 at 4 and set 2 at 13.
+What the text calls things: Metal has one row of buffers, one of images and one of samplers, where Vulkan has sets. Set 0 begins at 0, set 1 at 4 and set 2 at 14.
 The few numbers of `push_constant` are buffer 30. `metal_slot` in metal_make.blood says the same."""
 import ast, json, pathlib, re, struct, subprocess, tempfile
 
 here = pathlib.Path(__file__).parent
 PUSH = "30"
-SETS = {0: 0, 1: 4, 2: 13}
+SETS = {0: 0, 1: 4, 2: 14}
 
 
 def run(*words):

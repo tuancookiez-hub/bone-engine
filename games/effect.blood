@@ -65,6 +65,7 @@ pub fn Game.without(mut g: Game) { g.with(NO_EFFECT) }
 
 /// Made when it is first used: only then it is known what for.
 priv fn effect_flat(mut p: Painter, n: u32) -> u64 needs { Card, std.Unsafe } {
+    if n == LIGHTS_EFFECT { return lights_program(mut p) }
     let i = (n - 1u32).to_u64()
     if p.effects[i].flat == 0 {
         if std.os.target() is .MacOs { let made = metal_effect(p, p.effects[i].text); p.effects[i].flat = made; return made }

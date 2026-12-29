@@ -13,6 +13,7 @@ struct SolidRun { model: u32, first: u32, count: u32 }
 const SEEN_SUN: u64 = 1
 const SEEN_LAMPS: u64 = 5
 const SEEN_THROUGH: u64 = 21
+const SEEN_DECAL: u64 = 0xff00000000000000
 
 struct SolidSeen {
     /// Who looks this time, and for each thing one bit for everybody who sees it.
@@ -67,7 +68,7 @@ priv fn solid_mask(t: Solid, m: ModelRoom, views: [SeenBy]) -> u32 {
     let most = if x > y { if x > z { x } else { z } } else if y > z { y } else { z }
     let at = t.place.plus(t.spin.turn(v3(m.middle.x * t.size.x, m.middle.y * t.size.y, m.middle.z * t.size.z)))
     let radius = m.radius * most
-    let through = m.through || t.tint >> 24u32 != 255u32 && !m.cut
+    let through = m.through || m.decal || t.tint >> 24u32 != 255u32 && !m.cut
     let mask: u32 = if through { 0x80000000 } else { 0 }
     for i in 0..views.len() {
         if i > 0 && (through || !m.shades) { break }
@@ -102,7 +103,7 @@ priv fn solid_look_at(mut masks: [u32], list: [Solid], m: ModelRoom, views: [See
 }
 
 /// Writes the things to the card, one view after the other, and notes what has to be drawn. See-through ones come last, the farthest first.
-priv fn solid_hand_over(mut e: SolidSeen, things: [Vec<Solid>], eye: V3, to: u64) needs { std.Unsafe } {
+priv fn solid_hand_over(mut e: SolidSeen, models: [ModelRoom], things: [Vec<Solid>], eye: V3, ky: f32, to: u64) needs { std.Unsafe } {
     let next: u64 = 0
     e.runs.clear()
     e.from.clear()
@@ -112,20 +113,28 @@ priv fn solid_hand_over(mut e: SolidSeen, things: [Vec<Solid>], eye: V3, to: u64
         if view >= e.views.len() { continue }
         let bit = 1u32 << view.to_u32()
         for i in 0..things.len() {
-            let (first, start) = (next, e.starts[i])
+            if things[i].len() == 0 { continue }
+            let (m, start) = (models[i], e.starts[i])
+            let levels: u64 = if m.next[0] == 0u32 { 0 } else if m.next[1] == 0u32 { 1 } else if m.next[2] == 0u32 { 2 } else { 3 }
+            for level in 0..levels + 1 {
+            let first = next
             for k in 0..things[i].len() {
                 let mask = e.masks[start + k]
                 if mask & bit == 0u32 { continue }
                 let t = things[i][k]
+                if levels > 0 && mask >> 31u32 == 0u32 && solid_level(t, m, eye, ky, levels) != level { continue }
+                if level > 0 && mask >> 31u32 == 1u32 { continue }
                 if mask >> 31u32 == 1u32 {
                     let d = t.place.minus(eye)
-                    e.through.push((std.f32.to_bits(d.dot(d)).to_u64() << 32) | (start + k))
+                    // What lies on others comes before all glass, and that of later models over that of earlier ones.
+                    e.through.push(if m.decal { SEEN_DECAL | (0xffffffff - (start + k)) } else { (std.f32.to_bits(d.dot(d)).to_u64() << 32) | (start + k) })
                     continue
                 }
                 std.ffi.MutPtr.from_raw<Solid>(to + next * 48).write(t)
                 next += 1
             }
-            if next > first { e.runs.push(SolidRun { model: i.to_u32(), first: first.to_u32(), count: (next - first).to_u32() }) }
+            if next > first { e.runs.push(SolidRun { model: if level == 0 { i.to_u32() } else { m.next[level - 1] }, first: first.to_u32(), count: (next - first).to_u32() }) }
+            }
         }
     }
     e.from.push(e.runs.len())
@@ -133,7 +142,7 @@ priv fn solid_hand_over(mut e: SolidSeen, things: [Vec<Solid>], eye: V3, to: u64
     let k = e.through.len()
     while k > 0 {
         k -= 1
-        let n = e.through[k] & 0xffffffff
+        let n = if e.through[k] >= SEEN_DECAL { 0xffffffff - (e.through[k] & 0xffffffff) } else { e.through[k] & 0xffffffff }
         let i = things.len() - 1
         while e.starts[i] > n || things[i].len() == 0 { i -= 1 }
         std.ffi.MutPtr.from_raw<Solid>(to + next * 48).write(things[i][n - e.starts[i]])

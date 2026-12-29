@@ -1,0 +1,200 @@
+/// Lamps and shadows in 2D. Draw the world as always, then the light over it, then the page with words and buttons:
+///
+///     let night = games.Lights2 {}
+///     while g.next() {
+///         g.look(cam)
+///         ... draw the world ...
+///         night.lamp(games.Lamp2 { x: hero.x, y: hero.y, reach: 400.0 })
+///         night.wall_box(crate.x, crate.y, 40.0, 40.0)                  // its middle and size: it throws a shadow
+///         g.draw_lights(mut night)                                       // everything so far is lit, and the lists are empty again
+///         g.look_page()
+///         g.show()
+///     }
+///
+/// `dark` is the light where no lamp reaches; (1, 1, 1) is as bright as the pictures are. Lamps can make things up to twice as bright. The light is worked out on all cores in a coarse picture that is
+/// enlarged softly, so it costs the same on every card. Pictures have no bumps yet.
+namespace games
+
+@derive(Copy)
+pub struct Lamp2 {
+    pub x: f32
+    pub y: f32
+    pub reach: f32 = 300.0
+    pub colour: V3 = V3 { x: 1.0, y: 0.85, z: 0.6 }
+    pub power: f32 = 1.0
+    pub shadows: bool = true
+    /// How soft the edges of shadows are, 0 for hard ones.
+    pub soft: f32 = 1.0
+    /// A cone: where it points, and how wide it is, in radians. 0: to all sides.
+    pub way: f32 = 0.0
+    pub wide: f32 = 0.0
+}
+
+pub struct Lights2 {
+    pub dark: V3 = V3 { x: 0.12, y: 0.13, z: 0.22 }
+    /// How many dots across the light has.
+    pub fine: u32 = 360
+    lamps: Vec<Lamp2> = []
+    walls: Vec<[f32; 4]> = []
+    /// For each lamp how far it sees, all around.
+    rays: Vec<f32> = []
+    dots: Vec<u32> = []
+    sheet: Option<Sheet> = .None
+}
+
+/// In how many directions a lamp looks.
+const LAMP2_RAYS: u64 = 1024
+/// The way of laying one picture over another that is used here, in the place where the number of a game's own program stands.
+const LIGHTS_EFFECT: u32 = 0xffffffff
+
+pub fn Lights2.lamp(mut l: Lights2, lamp: Lamp2) { l.lamps.push(lamp) }
+/// Something that light does not pass, from one place to another.
+pub fn Lights2.wall(mut l: Lights2, ax: f32, ay: f32, bx: f32, by: f32) { l.walls.push([ax, ay, bx, by]) }
+pub fn Lights2.wall_box(mut l: Lights2, x: f32, y: f32, w: f32, h: f32, turn: f32 = 0.0) {
+    let (s, c) = std.f32.sin_cos(turn)
+    let (ax, ay, bx, by) = (c * w / 2.0f32, s * w / 2.0f32, -s * h / 2.0f32, c * h / 2.0f32)
+    let p: [(f32, f32); 4] = [(x - ax - bx, y - ay - by), (x + ax - bx, y + ay - by), (x + ax + bx, y + ay + by), (x - ax + bx, y - ay + by)]
+    for i in 0u64..4 { let q = p[(i + 1) % 4]; l.wall(p[i].0, p[i].1, q.0, q.1) }
+}
+/// The edges of all tiles of which `solid` says that they stop light. Edges between two such tiles are left out, and straight ones are put together.
+pub fn Lights2.wall_tiles(mut l: Lights2, t: Tiles, seen: Sight, solid: u32 -> bool) {
+    let (c0, c1) = (((seen.left - t.x) / t.wide).to_i64() - 1, ((seen.right - t.x) / t.wide).to_i64() + 2)
+    let (r0, r1) = (((seen.top - t.y) / t.high).to_i64() - 1, ((seen.bottom - t.y) / t.high).to_i64() + 2)
+    for r in r0..r1 + 1 {
+        let from: Option<i64> = .None
+        for c in c0..c1 + 1 {
+            let edge = c < c1 && lights2_stops(t, c, r, solid) != lights2_stops(t, c, r - 1, solid)
+            if edge { if from is .None { from = .Some(c) } } else if from is .Some(a) { let y = t.y + r.to_f32() * t.high; l.wall(t.x + a.to_f32() * t.wide, y, t.x + c.to_f32() * t.wide, y); from = .None }
+        }
+    }
+    for c in c0..c1 + 1 {
+        let from: Option<i64> = .None
+        for r in r0..r1 + 1 {
+            let edge = r < r1 && lights2_stops(t, c, r, solid) != lights2_stops(t, c - 1, r, solid)
+            if edge { if from is .None { from = .Some(r) } } else if from is .Some(a) { let x = t.x + c.to_f32() * t.wide; l.wall(x, t.y + a.to_f32() * t.high, x, t.y + r.to_f32() * t.high); from = .None }
+        }
+    }
+}
+
+priv fn lights2_stops(t: Tiles, c: i64, r: i64, solid: u32 -> bool) -> bool {
+    if c < 0 || r < 0 || c >= t.cols.to_i64() || r >= t.rows.to_i64() { return false }
+    let k = t.get(c.to_u64(), r.to_u64())
+    k != 0u32 && solid(k)
+}
+
+/// Fills how far one lamp sees in each direction.
+priv fn lamp2_look(l: Lamp2, walls: [[f32; 4]], mut rays: [f32]) {
+    for i in 0..rays.len() { rays[i] = 1000000.0 }
+    if !l.shadows { return }
+    let n = LAMP2_RAYS.to_f32()
+    let k = n / 6.2831855f32
+    for w in walls {
+        let (ax, ay, bx, by) = (w[0] - l.x, w[1] - l.y, w[2] - l.x, w[3] - l.y)
+        if std.f32.max(ax, bx) < -l.reach || std.f32.min(ax, bx) > l.reach || std.f32.max(ay, by) < -l.reach || std.f32.min(ay, by) > l.reach { continue }
+        let (from, to) = (std.f32.atan2(ay, ax) * k, std.f32.atan2(by, bx) * k)
+        let long = to - from
+        if long > n / 2.0f32 { long -= n } else if long < -n / 2.0f32 { long += n }
+        if long < 0.0f32 { from += long; long = -long }
+        let (dx, dy) = (bx - ax, by - ay)
+        let top = ax * dy - ay * dx
+        let first = std.f32.ceil(from).to_i64()
+        for j in first..std.f32.floor(from + long).to_i64() + 1 {
+            let (s, c) = std.f32.sin_cos(j.to_f32() / k)
+            let under = c * dy - s * dx
+            if under.abs() < 0.00001f32 { continue }
+            let d = top / under
+            let at = ((j + LAMP2_RAYS.to_i64() * 2) % LAMP2_RAYS.to_i64()).to_u64()
+            if d > 0.0f32 && d < rays[at] { rays[at] = d }
+        }
+    }
+}
+
+/// Lights everything that was drawn so far. Call it with the same `look` as the world.
+pub fn Game.draw_lights(mut g: Game, mut l: Lights2) needs { Machine } {
+    let (left, top, pw, ph) = (g.seen.left, g.seen.top, g.seen.right - g.seen.left, g.seen.bottom - g.seen.top)
+    if pw <= 0.0f32 || ph <= 0.0f32 { return }
+    let w = std.num.clamp(l.fine, 16u32, 1024u32)
+    let h = std.num.clamp((w.to_f32() * ph / pw).round().to_u32(), 1u32, 2048u32)
+    let there: Option<Sheet> = .None
+    if l.sheet is .Some(s) { if s.w == w && s.h == h { there = .Some(s) } else { g.painter.rest(); g.painter.drop_sheet(s) } }
+    let count = w.to_u64() * h.to_u64()
+    if l.dots.len() != count { l.dots = Vec.filled(count, 0u32) }
+    if there is .None { there = .Some(g.painter.add_sheet(l.dots.view_of(), w, h, true)); l.sheet = there }
+    let need = l.lamps.len() * LAMP2_RAYS
+    if l.rays.len() != need { l.rays = Vec.filled(need, 0.0f32) }
+    let (lamps, walls, dark) = (l.lamps.view_of(), l.walls.view_of(), l.dark)
+    if need > 0 { std.tasks.par_for_chunks_mut(mut l.rays, LAMP2_RAYS) { n, mut some => lamp2_look(lamps[n], walls, mut some) } }
+    let rays = l.rays.view_of()
+    let (sx, sy) = (pw / w.to_f32(), ph / h.to_f32())
+    std.tasks.par_for_chunks_mut(mut l.dots, w.to_u64()) { row, mut some => lights2_row(mut some, lamps, rays, dark, left + sx * 0.5f32, sx, top + (row.to_f32() + 0.5f32) * sy) }
+    let .Some(sheet) = there else { return }
+    g.painter.change_sheet(sheet, 0u32, 0u32, w, h, l.dots.view_of())
+    let usual = g.views[run_view(g).to_u64()]
+    g.views.push(View { effect: LIGHTS_EFFECT, ..usual })
+    run_change(mut g.runs, g.pictures.len(), run_sheet(g), (g.views.len() - 1).to_u32())
+    g.draw(Sprite { cut: sheet.whole(), x: left + pw / 2.0f32, y: top + ph / 2.0f32, w: pw, h: ph })
+    g.views.push(usual)
+    run_change(mut g.runs, g.pictures.len(), run_sheet(g), (g.views.len() - 1).to_u32())
+    l.lamps.clear()
+    l.walls.clear()
+}
+
+priv fn lights2_row(mut some: [u32], lamps: [Lamp2], rays: [f32], dark: V3, x0: f32, sx: f32, y: f32) {
+    let k = LAMP2_RAYS.to_f32() / 6.2831855f32
+    let sum: Vec<V3> = Vec.filled(some.len(), dark)
+    for n in 0..lamps.len() {
+        let l = lamps[n]
+        let dy = y - l.y
+        if dy.abs() >= l.reach || l.reach <= 0.0f32 { continue }
+        let half = std.f32.sqrt(l.reach * l.reach - dy * dy)
+        let from = std.f32.max((l.x - half - x0) / sx, 0.0).to_u64()
+        let until = std.num.min(std.f32.max((l.x + half - x0) / sx + 1.0f32, 0.0).to_u64(), some.len())
+        for i in from..until {
+            let dx = x0 + i.to_f32() * sx - l.x
+            let d2 = dx * dx + dy * dy
+            let fall = 1.0f32 - d2 / (l.reach * l.reach)
+            if fall <= 0.0f32 { continue }
+            let power = fall * fall * l.power
+            let d = std.f32.sqrt(d2)
+            let angle = if l.shadows || l.wide > 0.0f32 { std.f32.atan2(dy, dx) } else { 0.0f32 }
+            if l.wide > 0.0f32 {
+                let off = angle - l.way
+                off = (off - std.f32.floor(off / 6.2831855f32 + 0.5f32) * 6.2831855f32).abs()
+                power *= std.f32.clamp((l.wide / 2.0f32 - off) / (l.wide * 0.12f32) + 0.5f32, 0.0, 1.0)
+            }
+            if l.shadows && power > 0.0f32 {
+                // Five looks beside each other. What stops the light is itself lit a little way in.
+                let (at, open) = (angle * k + LAMP2_RAYS.to_f32() * 2.0f32, 0.0f32)
+                for j in 0u64..5 {
+                    let r = at + (j.to_f32() - 2.0f32) * l.soft * 2.0f32
+                    let whole = std.f32.floor(r)
+                    let (p, q) = (rays[n * LAMP2_RAYS + whole.to_u64() % LAMP2_RAYS], rays[n * LAMP2_RAYS + (whole.to_u64() + 1) % LAMP2_RAYS])
+                    let part = r - whole
+                    let into = sx * 3.0f32
+                    open += std.f32.clamp((p + into - d) / sx, 0.0, 1.0) * (1.0f32 - part) + std.f32.clamp((q + into - d) / sx, 0.0, 1.0) * part
+                }
+                power *= open * 0.2f32
+            }
+            sum[i] = sum[i].plus(l.colour.times(power))
+        }
+    }
+    for i in 0..some.len() { let c = sum[i]; some[i] = byte(c.x * 0.5f32) | (byte(c.y * 0.5f32) << 8u32) | (byte(c.z * 0.5f32) << 16u32) | 0xff000000u32 }
+}
+
+/// Twice what is there times what comes: half bright leaves everything as it is.
+priv fn lights_program(mut p: Painter) -> u64 needs { Card, std.Unsafe } {
+    if p.lights == 0 {
+        if std.os.target() is .MacOs {
+            let pool = Card.metal_pool()
+            let fields = metal_picture_fields()
+            p.lights = metal_pipeline(p.metal.device, .PictureCorners, .PictureDots, fields, "", true)
+            metal_free(fields.raw)
+            Card.metal_pool_end(pool)
+        } else {
+            let used = p.desk.used
+            p.lights = p.make_pipeline(PICTURE_CORNERS, PICTURE_DOTS, used, true)
+            p.desk.used = used
+        }
+    }
+    p.lights
+}

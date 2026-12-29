@@ -5,6 +5,8 @@ layout(set = 1, binding = 0) uniform sampler2D glow;
 layout(push_constant) uniform How { vec4 a; vec4 b; vec4 tint; };   // brightness, glow, film, dark rim; contrast, colour, warmth, 1 when the light has fewer dots than the screen
 layout(location = 0) in vec2 at;
 layout(location = 0) out vec4 dot_;
+// Light as the eye tells edges apart in it.
+vec4 seen(vec2 uv) { vec3 c = textureLod(light, uv, 0.0).rgb; float l = dot(c, vec3(0.2126, 0.7152, 0.0722)) * a.x; return vec4(c, sqrt(l / (1.0 + l))); }
 void main() {
     vec3 c = texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb;
     if (b.w > 0.0) {
@@ -14,6 +16,18 @@ void main() {
         vec3 l = textureLod(light, at - vec2(one.x, 0.0), 0.0).rgb, r = textureLod(light, at + vec2(one.x, 0.0), 0.0).rgb;
         vec3 u = textureLod(light, at - vec2(0.0, one.y), 0.0).rgb, d = textureLod(light, at + vec2(0.0, one.y), 0.0).rgb;
         c = clamp(c + (c * 4.0 - l - r - u - d) * 0.2, min(c, min(min(l, r), min(u, d))), max(c, max(max(l, r), max(u, d))));
+    }
+    if (tint.w > 0.0) {
+        // Steps in slanted edges are drawn along the edge.
+        vec2 one = 1.0 / vec2(textureSize(light, 0));
+        vec4 m = seen(at), p = seen(at + vec2(-0.5, -0.5) * one), q = seen(at + vec2(0.5, -0.5) * one), r = seen(at + vec2(-0.5, 0.5) * one), s = seen(at + vec2(0.5, 0.5) * one);
+        float low = min(m.a, min(min(p.a, q.a), min(r.a, s.a))), high = max(m.a, max(max(p.a, q.a), max(r.a, s.a)));
+        if (high - low > max(0.04, high * 0.12)) {
+            vec2 way = vec2((r.a + s.a) - (p.a + q.a), (p.a + r.a) - (q.a + s.a));
+            way = clamp(way / (min(abs(way.x), abs(way.y)) + 0.01), vec2(-6.0), vec2(6.0)) * one;
+            vec4 u = (seen(at - way / 6.0) + seen(at + way / 6.0)) * 0.5, w = u * 0.5 + (seen(at - way * 0.5) + seen(at + way * 0.5)) * 0.25;
+            c = w.a < low || w.a > high ? u.rgb : w.rgb;
+        }
     }
     if (a.y > 0.0) c += textureLod(glow, at, 0.0).rgb * a.y;
     c *= a.x * tint.rgb * vec3(1.0 + b.z * 0.25, 1.0, 1.0 - b.z * 0.25);

@@ -3,7 +3,7 @@
 /// Weak cards: `finish.occlusion = 0` leaves out the pass that draws distances beforehand, `finish.glow = 0` eleven small ones; then fewer and smaller steps of shadows.
 namespace games
 
-const SCENE_BYTES: u64 = 624
+const SCENE_BYTES: u64 = 704
 /// How distances are kept: one number with a point for each dot. And colours: four numbers of 16 bits with a point, without an upper end.
 const FAR_FORMAT: u32 = 126
 const LIGHT_FORMAT: u32 = 97
@@ -19,6 +19,10 @@ struct ModelRoom {
     /// A ball around it, for what is seen.
     middle: V3, radius: f32, half: V3
     cut: bool, through: bool, both_sides: bool, shades: bool, own: u32 = 0
+    /// Lies on what is behind it: `games/decal.blood`.
+    decal: bool = false
+    /// Simpler ones for far away, 0 for none.
+    next: [u32; 3] = [0, 0, 0]
     /// Eight numbers for the programs: `Paint` in solid.frag.
     paint: [f32; 8]
 }
@@ -35,6 +39,8 @@ struct SpaceCard {
     ready: bool = false
     /// Some water asks how deep it is.
     deep: bool = false
+    /// There is something that lies on others.
+    decals: bool = false
     /// The names and numbers programs are given, and rooms for them.
     scene_names: u64 = 0, dress_names: u64 = 0
     layout: u64 = 0, glow_layout: u64 = 0
@@ -48,7 +54,7 @@ struct SpaceCard {
     paint_pass: u64 = 0, over_pass: u64 = 0, metres_pass: u64 = 0, corner_pass: u64 = 0, finish_pass: u64 = 0
     /// Programs. Where there are four: from outside or from both sides, then the same for what can be seen through.
     solid: [u64; 4] = [0, 0, 0, 0], solid_cut: u64 = 0
-    fars: [u64; 2] = [0, 0], fars_cut: u64 = 0
+    fars: [u64; 2] = [0, 0], fars_cut: u64 = 0, decal: u64 = 0
     shade: u64 = 0, shade_cut: u64 = 0
     sky: u64 = 0, sky_globe: u64 = 0, sky_soft_program: u64 = 0
     metres: u64 = 0, corner: u64 = 0, corner_soft: u64 = 0
@@ -76,6 +82,9 @@ struct SpaceCard {
     glow_frames: Vec<u64> = []
     frames: Vec<u64> = []
     light_set: u64 = 0
+    /// The finished light once more, for blur and for what the next picture mirrors: `glow.blood`.
+    after_image: CardImage = CardImage {}, after_frame: u64 = 0, after_set: u64 = 0, after_from: u64 = 0, after: u64 = 0, after_fresh: bool = true, after_good: bool = false
+    see_was: [f32; 16] = [0.0; 16]
     glow_sets: Vec<u64> = []
 
     seen: SolidSeen = SolidSeen {}
@@ -170,7 +179,7 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
     // The scene: 0 its numbers, 1 shadows, 2 lamps, 3 and 4 the sky, 5 shade in corners, 6 metres, 7 distances, 8 the raw shade.
     p.solids.scene_names = solid_names(mut p, [
         0u32, 6u32, 1u32, 17u32, 1u32, 1u32, 1u32, 16u32, 2u32, 7u32, 1u32, 16u32, 3u32, 1u32, 1u32, 17u32, 4u32, 1u32, 1u32, 17u32,
-        5u32, 1u32, 1u32, 16u32, 6u32, 1u32, 1u32, 16u32, 7u32, 1u32, 1u32, 16u32, 8u32, 1u32, 1u32, 16u32,
+        5u32, 1u32, 1u32, 16u32, 6u32, 1u32, 1u32, 16u32, 7u32, 1u32, 1u32, 16u32, 8u32, 1u32, 1u32, 16u32, 9u32, 1u32, 1u32, 16u32,
     ])
     p.solids.dress_names = solid_names(mut p, [0u32, 1u32, 1u32, 16u32, 1u32, 1u32, 1u32, 16u32, 2u32, 1u32, 1u32, 16u32, 3u32, 1u32, 1u32, 16u32])
     let names = [p.solids.dress_names, p.solids.scene_names]
@@ -202,7 +211,7 @@ priv fn solid_begin(mut p: Painter) needs { Card, std.Unsafe } {
 
 /// Makes so many more of what belongs to one picture.
 priv fn solid_turns(mut p: Painter, count: u64) needs { Card, std.Unsafe } {
-    let pool = solid_pool(mut p, count.to_u32(), 7u32, [6u32, count.to_u32(), 7u32, count.to_u32()])
+    let pool = solid_pool(mut p, count.to_u32(), 8u32, [6u32, count.to_u32(), 7u32, count.to_u32()])
     for _ in 0..count {
         let scene = card_room(mut p, Room {}, SCENE_BYTES, 0x10u32)
         let lamps = card_room(mut p, Room {}, LAMP_BYTES, 0x20u32)
@@ -271,6 +280,7 @@ priv fn solid_programs(mut p: Painter) needs { Card, std.Unsafe } {
     p.solids.fars_cut = solid_program(mut p, .ShadeCorners, .CutDots, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: far, layout, samples: 4, colours: 0, far_test: 6, keep_far: true })
     p.solids.shade = solid_program(mut p, .ShadeCorners, .Nothing, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
     p.solids.shade_cut = solid_program(mut p, .ShadeCorners, .CutDots, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass: shade, layout, colours: 0, far_test: 3, keep_far: true, off: true })
+    p.solids.decal = solid_program(mut p, .DecalCorners, .DecalDots, SOLID_ROWS, SOLID_FIELDS, SolidPlan { pass, layout, samples: 4, inside: true, far_test: 7, mix: 1 })
     // What covers a whole image.
     p.solids.sky = solid_program(mut p, .FullCorners, .SkyDots, [], [], SolidPlan { pass, layout, samples: 4, far_test: 6 })
     p.solids.sky_globe = solid_program(mut p, .FullCorners, .SkyGlobeDots, [], [], SolidPlan { pass: paint, layout })
@@ -279,6 +289,7 @@ priv fn solid_programs(mut p: Painter) needs { Card, std.Unsafe } {
     p.solids.metres = solid_program(mut p, .FullCorners, .FarDots, [], [], SolidPlan { pass: metres_pass, layout })
     p.solids.corner = solid_program(mut p, .FullCorners, .CornerDots, [], [], SolidPlan { pass: corner_pass, layout })
     p.solids.corner_soft = solid_program(mut p, .FullCorners, .CornerSoftDots, [], [], SolidPlan { pass: corner_pass, layout })
+    p.solids.after = solid_program(mut p, .FullCorners, .AfterDots, [], [], SolidPlan { pass: paint, layout })
     let (glow_layout, over, finish_pass) = (p.solids.glow_layout, p.solids.over_pass, p.solids.finish_pass)
     p.solids.glow_down = solid_program(mut p, .FullCorners, .GlowDownDots, [], [], SolidPlan { pass: paint, layout: glow_layout })
     p.solids.glow_up = solid_program(mut p, .FullCorners, .GlowUpDots, [], [], SolidPlan { pass: over, layout: glow_layout, mix: 2 })
@@ -292,9 +303,9 @@ priv fn solid_forget(mut p: Painter) needs { Card } {
     if p.solids.frames.len() == 0 { return }
     for i in 0..p.solids.frames.len() { let f = p.solids.frames[i]; solid_frame_free(mut p, f) }
     for i in 0..p.solids.glow_frames.len() { let f = p.solids.glow_frames[i]; solid_frame_free(mut p, f) }
-    for f in [p.solids.light_frame, p.solids.far_frame, p.solids.metre_frame, p.solids.corner_raw_frame, p.solids.corner_frame] { solid_frame_free(mut p, f) }
+    for f in [p.solids.light_frame, p.solids.far_frame, p.solids.metre_frame, p.solids.corner_raw_frame, p.solids.corner_frame, p.solids.after_frame] { solid_frame_free(mut p, f) }
     for i in p.solids.glows { solid_image_free(p, i) }
-    for i in [p.solids.colours, p.solids.depths, p.solids.light, p.solids.metre, p.solids.corner_raw, p.solids.corners] { solid_image_free(p, i) }
+    for i in [p.solids.colours, p.solids.depths, p.solids.light, p.solids.metre, p.solids.corner_raw, p.solids.corners, p.solids.after_image] { solid_image_free(p, i) }
     let pool = p.solids.page_pool
     solid_pool_free(mut p, pool)
     p.solids.frames.clear()
@@ -352,9 +363,18 @@ priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
         let frame = solid_frame(mut p, p.solids.finish_pass, [p.pages.views[i]], all_w, all_h)
         p.solids.frames.push(frame)
     }
-    p.solids.page_pool = solid_pool(mut p, 8u32, 1u32, [])
+    p.solids.page_pool = solid_pool(mut p, 9u32, 2u32, [])
     p.solids.light_set = solid_set(mut p, p.solids.page_pool, p.set_layout)
     solid_name_image(mut p, p.solids.light_set, 0u32, p.smooth, p.solids.light.view)
+    let (after, after_frame) = solid_paper(mut p, LIGHT_FORMAT, p.solids.paint_pass, w, h)
+    p.solids.after_image = after
+    p.solids.after_frame = after_frame
+    p.solids.after_fresh = true
+    p.solids.after_good = false
+    p.solids.after_set = solid_set(mut p, p.solids.page_pool, p.set_layout)
+    solid_name_image(mut p, p.solids.after_set, 0u32, p.smooth, after.view)
+    p.solids.after_from = solid_set(mut p, p.solids.page_pool, p.solids.dress_names)
+    for n in 0u32..4u32 { solid_name_image(mut p, p.solids.after_from, n, p.smooth, p.solids.light.view) }
     for i in 0..GLOW_STEPS {
         let (image, frame) = solid_paper(mut p, LIGHT_FORMAT, p.solids.paint_pass, solid_part(w, i + 1), solid_part(h, i + 1))
         let set = solid_set(mut p, p.solids.page_pool, p.set_layout)
@@ -369,5 +389,6 @@ priv fn solid_sizes(mut p: Painter, s: Space) needs { Card, std.Unsafe } {
         solid_name_image(mut p, set, 6u32, p.crisp, p.solids.metre.view)
         solid_name_image(mut p, set, 7u32, p.crisp, p.solids.depths.view, 4u32)
         solid_name_image(mut p, set, 8u32, p.crisp, p.solids.corner_raw.view)
+        solid_name_image(mut p, set, 9u32, p.smooth, p.solids.after_image.view)
     }
 }

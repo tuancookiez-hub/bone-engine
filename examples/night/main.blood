@@ -1,0 +1,32 @@
+/// 2D at night: lamps, a torch that follows the mouse, and shadows of crates and walls.
+namespace example_night
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Night")
+    let floor = games.Image.empty(64u32, 64u32)
+    for y in 0u32..64u32 { for x in 0u32..64u32 { let edge = x % 32u32 == 0u32 || y % 32u32 == 0u32; floor.set(x, y, if edge { games.tint(0.36, 0.33, 0.3) } else if (x / 32u32 + y / 32u32) % 2u32 == 0u32 { games.tint(0.55, 0.51, 0.46) } else { games.tint(0.5, 0.46, 0.42) }) } }
+    let tile = g.painter.add_image(floor, false).whole()
+    let walls = games.Tiles.new(20, 12, 64.0, 64.0)
+    for i in 0u64..6 { walls.set(9, i, 1u32); walls.set(9 + i, 8, 1u32) }
+    let crates = [(260.0f32, 220.0f32, 0.3f32), (420.0f32, 470.0f32, 0.0f32), (820.0f32, 260.0f32, 0.8f32), (1010.0f32, 380.0f32, 0.1f32)]
+    let night = games.Lights2 {}
+    while g.next() {
+        for y in 0..12 { for x in 0..20 { g.draw(games.Sprite { cut: tile, x: x.to_f32() * 64.0f32 + 32.0f32, y: y.to_f32() * 64.0f32 + 32.0f32, w: 64.0, h: 64.0 }) } }
+        for y in 0u64..12 { for x in 0u64..20 { if walls.get(x, y) != 0u32 { g.box(x.to_f32() * 64.0f32 + 32.0f32, y.to_f32() * 64.0f32 + 32.0f32, 64.0, 64.0, games.tint(0.72, 0.7, 0.68)) } } }
+        for (x, y, turn) in crates { g.box(x, y, 60.0, 60.0, games.tint(0.66, 0.46, 0.27), turn: turn); night.wall_box(x, y, 60.0, 60.0, turn) }
+        night.wall_tiles(walls, g.seen, { k => k == 1u32 })
+        let (s, c) = std.f32.sin_cos(g.time.to_f32() * 0.7f32)
+        night.lamp(games.Lamp2 { x: 330.0f32 + c * 60.0f32, y: 330.0f32 + s * 40.0f32, reach: 420.0 })
+        night.lamp(games.Lamp2 { x: 1120.0, y: 190.0, reach: 380.0, colour: games.v3(0.35, 0.55, 1.0), power: 1.3 })
+        let (mx, my) = if g.posing() { (700.0f32, 640.0f32) } else { (g.touch.x, g.touch.y) }
+        night.lamp(games.Lamp2 { x: 640.0, y: 690.0, reach: 700.0, colour: games.v3(1.0, 0.96, 0.85), way: std.f32.atan2(my - 690.0f32, mx - 640.0f32), wide: 0.7 })
+        g.draw_lights(mut night)
+        g.write("The torch follows the mouse", 24.0, 16.0)
+        g.show()
+    }
+}

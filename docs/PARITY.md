@@ -14,8 +14,8 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **A1** | ★ The 2D horde measured slower after 3D went in (217, then about 183 pictures a second at 50,000, PC busy). Never cleared up: compare the old and the new program side by side | S | own |
 | [~] | **A2** | ★ A performance panel: time of each step on the processor and on the card. Without it everything below is guesswork. **Now:** `speed`: time on the processor. Missing: time on the card | M | Godot, Bevy |
 | [ ] | **A3** | ★ 3D physics: try bbox3d (Blood, MIT) in place of our own. Ours is too slow for 60 pictures a second at about 3,000 moving bodies | L | Godot |
-| [ ] | **A4** | ★ Game rules over entities on all cores, with one short call. Today only physics, bones and what is seen do that | M | Bevy |
-| [ ] | **A5** | ★ Simpler versions of models far away, made by the engine when a model is loaded | L | Godot, Bevy |
+| [~] | **A4** | ★ Game rules over entities on all cores, with one short call. Today only physics, bones and what is seen do that | M | Bevy |
+| [x] | **A5** | ★ Simpler versions of models far away, made by the engine when a model is loaded | L | Godot, Bevy |
 | [ ] | **A6** | Leave out what stands behind walls. Today only what is outside the view is left out | L | Godot, Bevy |
 | [ ] | **A7** | ★ Things that never move are kept on the card. Today every visible thing is copied again for every picture | M | Bevy |
 | [ ] | **A8** | The card decides by itself what to draw (compute and indirect drawing) | L | Bevy |
@@ -38,12 +38,12 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | | | What | Size | Has it |
 |---|---|---|---|---|
 | [~] | **B1** | ★ Your own shaders for things, sky and the whole picture. **Now:** `effect`: surfaces and pictures, seen on Windows, compiled for phones. Missing: figures with bones, holes | L | Godot, Bevy |
-| [ ] | **B2** | ★ Reflections of nearby things: in the picture first, then probes | L | Godot, Bevy |
+| [x] | **B2** | ★ Reflections of nearby things: in the picture first, then probes | L | Godot, Bevy |
 | [ ] | **B3** | Bounced light: baked for still scenes first, then live | L | Godot, Bevy |
-| [ ] | **B4** | ★ Decals: bullet holes, dirt, posters | M | Godot, Bevy |
+| [x] | **B4** | ★ Decals: bullet holes, dirt, posters | M | Godot, Bevy |
 | [ ] | **B5** | Shafts of light and fog with a shape | M | Godot, Bevy |
-| [ ] | **B6** | Steadier edges: TAA or FXAA. Today four samples for each dot only | M | Godot, Bevy |
-| [ ] | **B7** | Blur for near and far, and for quick movement | M | Godot, Bevy |
+| [x] | **B6** | Steadier edges: TAA or FXAA. Today four samples for each dot only | M | Godot, Bevy |
+| [x] | **B7** | Blur for near and far, and for quick movement | M | Godot, Bevy |
 | [ ] | **B8** | Brightness that follows the scene, more film looks, colour tables (LUT) | S | Godot, Bevy |
 | [ ] | **B9** | Softer shadows farther from their thing, small contact shadows, lamps with a size or a flat shape | M | Godot, Bevy |
 | [ ] | **B10** | More surfaces: car paint, skin and wax, brushed metal, cartoon, deep bumps | M | Godot, Bevy |
@@ -56,7 +56,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 
 | | | What | Size | Has it |
 |---|---|---|---|---|
-| [ ] | **C1** | ★ Lights and shadows in 2D, with bumps on pictures | L | Godot |
+| [x] | **C1** | ★ Lights and shadows in 2D, with bumps on pictures | L | Godot |
 | [~] | **C2** | Glow and own shaders in 2D. **Now:** `effect` for pictures. Missing: glow in 2D | M | Godot, Bevy |
 | [~] | **C3** | Free polygons and lines with pictures on them. **Now:** `shape_free`, seen. Missing: lines with pictures on them | S | Godot, Bevy |
 | [ ] | **C4** | Backgrounds that move at different speeds (parallax) as a ready thing | S | Godot |

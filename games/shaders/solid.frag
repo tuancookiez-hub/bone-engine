@@ -10,6 +10,7 @@ layout(set = 0, binding = 2) uniform sampler2D parts;
 layout(set = 0, binding = 3) uniform sampler2D glows;
 layout(set = 1, binding = 5) uniform sampler2D corners;
 layout(set = 1, binding = 6) uniform sampler2D fars;
+layout(set = 1, binding = 9) uniform sampler2D before;
 layout(push_constant) uniform Paint { layout(offset = 64) vec4 paint; vec4 more; };  // cut at, what there is, bumps, glow; how often the picture repeats, how deep water has to be for its colour
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 normal;
@@ -31,6 +32,40 @@ float open_here(float far) {
         sum += s.r * w; all += w;
     }
     return sum / all;
+}
+
+// What a mirroring surface shows of things that are in the picture themselves: goes along the way of the light until it is behind something, and takes the colour that stood there in the picture before.
+// The last number is how much of that is to be believed.
+vec4 near_mirrored(vec3 from, vec3 n, vec3 r, float rough, float far) {
+    float much = scene.last.x * clamp(1.5 - rough * 3.0, 0.0, 1.0);
+    if (much <= 0.0) return vec4(0.0);
+    float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float long_ = max(far, 1.0) * 0.02, t = long_ * (0.5 + turn), was = 0.0;
+    vec3 start = from + n * far * 0.004;
+    for (int i = 0; i < 32; i++) {
+        vec3 p = start + r * t;
+        vec4 s = scene.see * vec4(p, 1.0);
+        if (s.w <= 0.0 || abs(s.x) > s.w || abs(s.y) > s.w) return vec4(0.0);
+        float deep = dot(scene.eye.xyz - p, scene.back.xyz), there = textureLod(fars, s.xy / s.w * 0.5 + 0.5, 0.0).r;
+        if (deep > there) {
+            // Between the last step and this one.
+            float a = was, b = t;
+            for (int k = 0; k < 5; k++) {
+                float m = (a + b) * 0.5;
+                p = start + r * m; s = scene.see * vec4(p, 1.0);
+                deep = dot(scene.eye.xyz - p, scene.back.xyz); there = textureLod(fars, s.xy / s.w * 0.5 + 0.5, 0.0).r;
+                if (deep > there) b = m; else a = m;
+            }
+            // Behind something thin, and not on it.
+            if (abs(deep - there) > 0.05 * deep + 0.02) { was = t; t += long_; long_ *= 1.18; continue; }
+            vec4 q = scene.before_see * vec4(p, 1.0);
+            if (q.w <= 0.0) return vec4(0.0);
+            vec2 uv = q.xy / q.w * 0.5 + 0.5, rim = smoothstep(vec2(0.0), vec2(0.12), uv) * smoothstep(vec2(0.0), vec2(0.12), 1.0 - uv);
+            return vec4(min(textureLod(before, uv, 0.0).rgb, vec3(40.0)), much * rim.x * rim.y * (1.0 - float(i) / 32.0));
+        }
+        was = t; t += long_; long_ *= 1.18;
+    }
+    return vec4(0.0);
 }
 
 #ifdef OWN
@@ -126,6 +161,8 @@ void main() {
         around = mix(scene.below.rgb, scene.above.rgb, n.y * 0.5 + 0.5);
         mirrored = mix(scene.below.rgb, scene.above.rgb, smoothstep(-rough - 0.1, rough + 0.1, r.y));
     }
+    vec4 beside = near_mirrored(world, flat_, r, rough, far);
+    mirrored = mix(mirrored, beside.rgb, beside.a);
     float nv = max(dot(n, v), 0.001);
     vec4 q = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     float w = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;

@@ -1,0 +1,110 @@
+/// Recording what the player does, and playing it again: to find a fault that comes only sometimes, for a film, or for a ghost to race against.
+///
+///     g.take_begin(seed)                                                // from the next picture on
+///     g.take_save("run.take")                                           // ends it and writes it to a file
+///
+///     if g.take_play("run.take") is .Some(seed) { world = World.new(seed) }      // from now on keys, mouse, fingers, pads and time come from the file
+///     if !g.take_plays() { ... it is over, and the player has the game again ... }
+///
+/// The same comes out only when the game starts the same way and takes its chance from `Dice` with this seed, not from the clock.
+///
+/// And one picture at a time:
+///
+///     g.halted = true                                                   // `g.step` is 0, everything that counts with it stands still
+///     g.step_once()                                                     // a sixtieth of a second goes by
+///     g.step_keys()                                                     // F8 halts and goes on, F9 does one step
+namespace games
+
+struct Take { bytes: Vec<u8> = [], at: u64 = 0, writing: bool = false, playing: bool = false, once: bool = false }
+
+pub fn Game.take_begin(mut g: Game, seed: u64 = 0) {
+    let b: Vec<u8> = []
+    b.push_str("BONETAKE")
+    b.push_u32_le(1u32)
+    b.push_u32_le((seed & 0xffffffff).to_u32())
+    b.push_u32_le((seed >> 32).to_u32())
+    g.take = Take { bytes: b, writing: true }
+}
+/// The bytes of what was recorded, and the end of it.
+pub fn Game.take_end(mut g: Game) -> Vec<u8> { g.take.writing = false; std.mem.take(mut g.take.bytes) }
+pub fn Game.take_save(mut g: Game, path: str) -> bool needs { std.sys.Fs } {
+    let b = g.take_end()
+    std.sys.Fs.write(path, b) catch { _ => return false }
+    true
+}
+/// Gives back the seed.
+pub fn Game.take_play_bytes(mut g: Game, move b: Vec<u8>) -> Option<u64> {
+    let head = std.bytes.of_str("BONETAKE")
+    if b.len() < 20 { return .None }
+    for i in 0u64..8 { if b[i] != head[i] { return .None } }
+    if save_u32(b.view_of(), 8) != 1u32 { return .None }
+    let seed = save_u32(b.view_of(), 12).to_u64() | save_u32(b.view_of(), 16).to_u64() << 32
+    g.keys.let_go()
+    g.take = Take { bytes: b, at: 20, playing: true }
+    .Some(seed)
+}
+pub fn Game.take_play(mut g: Game, path: str) -> Option<u64> needs { Os, std.sys.Fs, std.sys.Env, std.Unsafe } { if start_file(path) is .Some(b) { g.take_play_bytes(b) } else { .None } }
+pub fn Game.take_plays(g: Game) -> bool { g.take.playing }
+pub fn Game.take_stop(mut g: Game) { g.take.playing = false; g.keys.let_go() }
+
+priv fn take_real(mut b: Vec<u8>, v: f32) { b.push_u32_le(std.f32.to_bits(v)) }
+priv fn take_u32(mut t: Take) -> u32 { if t.at + 4 > t.bytes.len() { t.at = t.bytes.len(); return 0u32 }; let v = save_u32(t.bytes.view_of(), t.at); t.at += 4; v }
+priv fn take_f32(mut t: Take) -> f32 { std.f32.from_bits(take_u32(mut t)) }
+priv fn take_bits(list: [bool]) -> u32 { let n: u32 = 0; for i in 0..list.len() { if list[i] { n |= 1u32 << i.to_u32() } }; n }
+
+/// Between reading what happened and using it. Gives back how long this step is.
+priv fn take_next(mut g: Game, step: f32) -> f32 {
+    if g.take.playing {
+        let long = take_f32(mut g.take)
+        g.key = take_u32(mut g.take)
+        g.wheel = take_f32(mut g.take)
+        g.mouse_dx = take_f32(mut g.take)
+        g.mouse_dy = take_f32(mut g.take)
+        let (x, y, how) = (take_f32(mut g.take), take_f32(mut g.take), take_u32(mut g.take))
+        g.touch = Touch { x, y, down: how & 1u32 != 0u32, began: how & 2u32 != 0u32, ended: how & 4u32 != 0u32 }
+        // What the real keyboard says in the meantime does not count.
+        for i in 0u64..256 { g.keys.marks[i] = g.keys.marks[i] & KEY_IS_DOWN }
+        g.keys.changed.clear()
+        for _ in 0u32..take_u32(mut g.take) % 512u32 { let k = take_u32(mut g.take); let key = k & 255u32; g.keys.marks[key.to_u64()] = ((k >> 8u32) & 255u32).to_u8(); g.keys.changed.push(key) }
+        g.keys.typed.clear()
+        for _ in 0u32..take_u32(mut g.take) % 512u32 { let (letter, k) = (take_u32(mut g.take), take_u32(mut g.take)); g.keys.typed.push(Typed { letter, key: k & 0xffffu32, shift: k & 0x10000u32 != 0u32, control: k & 0x20000u32 != 0u32 }) }
+        g.fingers.clear()
+        for _ in 0u32..take_u32(mut g.take) % 64u32 {
+            let (id, x, y, from_x, from_y, how) = (take_u32(mut g.take), take_f32(mut g.take), take_f32(mut g.take), take_f32(mut g.take), take_f32(mut g.take), take_u32(mut g.take))
+            g.fingers.push(Finger { id, x, y, from_x, from_y, down: how & 1u32 != 0u32, began: how & 2u32 != 0u32, ended: how & 4u32 != 0u32, taken: how & 8u32 != 0u32 })
+        }
+        let there = take_u32(mut g.take)
+        for i in 0u64..4 {
+            if (there >> i.to_u32()) & 1u32 == 0u32 { g.pads[i] = Pad {}; continue }
+            g.pads[i] = Pad { there: true, x: take_f32(mut g.take), y: take_f32(mut g.take), look_x: take_f32(mut g.take), look_y: take_f32(mut g.take), trigger_left: take_f32(mut g.take), trigger_right: take_f32(mut g.take), now: take_u32(mut g.take), before: take_u32(mut g.take) }
+        }
+        if g.take.at >= g.take.bytes.len() { g.take_stop() }
+        return if long >= 0.0f32 && long <= 0.05f32 { long } else { 0.0 }
+    }
+    if g.take.writing {
+        let b: Vec<u8> = []
+        for v in [step] { take_real(mut b, v) }
+        b.push_u32_le(g.key)
+        for v in [g.wheel, g.mouse_dx, g.mouse_dy, g.touch.x, g.touch.y] { take_real(mut b, v) }
+        b.push_u32_le(take_bits([g.touch.down, g.touch.began, g.touch.ended]))
+        b.push_u32_le(g.keys.changed.len().to_u32() % 512u32)
+        for i in 0..g.keys.changed.len() % 512 { let k = g.keys.changed[i]; b.push_u32_le(k | g.keys.marks[k.to_u64()].to_u32() << 8u32) }
+        b.push_u32_le(g.keys.typed.len().to_u32() % 512u32)
+        for i in 0..g.keys.typed.len() % 512 { let t = g.keys.typed[i]; b.push_u32_le(t.letter); b.push_u32_le(t.key & 0xffffu32 | (if t.shift { 0x10000u32 } else { 0u32 }) | (if t.control { 0x20000u32 } else { 0u32 })) }
+        b.push_u32_le(g.fingers.len().to_u32() % 64u32)
+        for i in 0..g.fingers.len() % 64 {
+            let f = g.fingers[i]
+            b.push_u32_le(f.id)
+            for v in [f.x, f.y, f.from_x, f.from_y] { take_real(mut b, v) }
+            b.push_u32_le(take_bits([f.down, f.began, f.ended, f.taken]))
+        }
+        b.push_u32_le(take_bits([g.pads[0].there, g.pads[1].there, g.pads[2].there, g.pads[3].there]))
+        for i in 0u64..4 { let p = g.pads[i]; if p.there { for v in [p.x, p.y, p.look_x, p.look_y, p.trigger_left, p.trigger_right] { take_real(mut b, v) }; b.push_u32_le(p.now); b.push_u32_le(p.before) } }
+        for x in b { g.take.bytes.push(x) }
+    }
+    step
+}
+
+pub fn Game.step_once(mut g: Game) { g.take.once = true }
+/// Before anything of the game itself, once for each picture.
+pub fn Game.step_keys(mut g: Game) { if g.pressed(0x77u32) { g.halted = !g.halted }; if g.pressed(0x78u32) { g.halted = true; g.step_once() } }

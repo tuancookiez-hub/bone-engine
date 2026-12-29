@@ -130,6 +130,9 @@ pub struct Game {
     pub eager: bool = false
     /// What belongs to the system: `games/os.blood`.
     priv os: OsState
+    /// Everything that counts with `step` stands still: `games/replay.blood`.
+    pub halted: bool = false
+    priv take: Take = Take {}
     /// Seconds that the game lost to a slower pace.
     priv behind: f64 = 0.0
     priv began: u64
@@ -165,14 +168,16 @@ pub fn Game.next(mut g: Game) -> bool needs { Os, Card, Audio, std.Unsafe } {
     let step = std.num.min((now - g.last).to_f32() / 1000000000.0f32, 0.05f32)
     g.real_time = (now - g.began).to_f64() / 1000000000.0
     g.last = now
+    os_pads(mut g)
+    step = take_next(mut g, step)
     // For a picture of itself, the game runs the same each time.
     if g.posing() { step = 1.0f32 / 60.0f32; g.kit.posed += 1; g.real_time = g.kit.posed.to_f64() / 60.0 }
     g.real_step = step
     g.step = if g.pace > 0.0f32 { step * g.pace } else { 0.0f32 }
+    if g.halted { g.step = if g.take.once { 1.0f32 / 60.0f32 } else { 0.0 }; g.take.once = false }
     // At the usual pace both clocks are the same one, to the last digit.
     g.behind += (step - g.step).to_f64()
     g.time = g.real_time - g.behind
-    os_pads(mut g)
     g.clear()
     speed_next(mut g)
     steady_next(mut g)

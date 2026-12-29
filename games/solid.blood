@@ -109,6 +109,8 @@ pub struct Space {
     pub fog_high: f32 = 0.0
     /// The first 1024 that can be seen are used.
     pub lamps: Vec<Lamp> = []
+    /// Models with many triangles get simpler ones for far away, from now on: `games/mesh_simpler.blood`. Takes a moment while loading.
+    pub simpler: bool = false
     /// Glow, brightness, colours and the shade in corners.
     pub finish: Finish = Finish {}
     /// Seconds since the start, for the wind in the clouds.
@@ -140,7 +142,9 @@ pub fn Game.model_in(mut g: Game, mesh: Mesh, paint: Paint) -> Model needs { Car
     solid_model(mut g.painter, mesh, paint)
     let models = g.painter.solids.models.len()
     while g.space.things.len() < models { g.space.things.push([]) }
-    Model { n: (g.space.things.len() - 1).to_u32() }
+    let made = Model { n: (g.space.things.len() - 1).to_u32() }
+    if g.space.simpler && mesh.order.len() >= 3000 && !(paint.cover is .Cut) { solid_levels(mut g, made, mesh, paint) }
+    made
 }
 
 /// Shows a thing in the picture that is being made.

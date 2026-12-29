@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **81 there, 43 partly, 81 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **88 there, 46 partly, 71 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -20,7 +20,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Tile maps: draw, mirror, only what is seen | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Large tile maps kept on the card in pieces | ❌ | · | ✅ | · |  | A17 |
 |  | Tiles that choose their own edges; Tiled, LDtk and Aseprite files | 🟡 | · | · | · | Edges, Tiled and Aseprite seen working; LDtk written, not tried | C5 |
-| ★ | Lights and shadows in 2D | ❌ | ✅ | · | · |  | C1 |
+| ★ | Lights and shadows in 2D | ✅ | ✅ | · | · | No bumps on pictures yet | C1 |
 |  | Glow and your own shaders in 2D | 🟡 | ✅ | ✅ | · | Own shaders yes, glow no | C2 |
 |  | Backgrounds at different speeds (parallax) | 🟡 | ✅ | · | · | By hand with several cameras, no ready part | C4 |
 |  | Curves to draw and follow | ✅ | ✅ | ✅ | · |  | C6 |
@@ -51,21 +51,21 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Shade in corners | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Brightness, contrast, colour, warmth, dark rim | ✅ | ✅ | ✅ | ✅ |  |  |
 |  | Brightness that follows the scene, film looks, colour tables | 🟡 | ✅ | ✅ | ✅ | One film look only | B8 |
-|  | Blur for near and far, and for movement | ❌ | ✅ | ✅ | · | Godot lists near and far only | B7 |
-| ★ | Reflections of nearby things | ❌ | ✅ | ✅ | · | Only the sky is mirrored | B2 |
+|  | Blur for near and far, and for movement | ✅ | ✅ | ✅ | · | Movement: of the camera only | B7 |
+| ★ | Reflections of nearby things | ✅ | ✅ | ✅ | · | In the picture, and flat mirrors; no probes | B2 |
 |  | Bounced light, baked or live | ❌ | ✅ | ✅ | ✅ |  | B3 |
 |  | Ray tracing | ❌ | · | ✅ | · | Bevy: Solari | new |
-| ★ | Decals: bullet holes, dirt, posters | ❌ | ✅ | ✅ | ✅ |  | B4 |
+| ★ | Decals: bullet holes, dirt, posters | ✅ | ✅ | ✅ | ✅ |  | B4 |
 | ★ | Your own shaders | 🟡 | ✅ | ✅ | ✅ | Seen on Windows, compiled for phones; not for figures with bones | B1 |
 |  | Smooth edges, four samples a dot | ✅ | ✅ | ✅ | · |  |  |
-|  | Steadier edges: TAA or FXAA | ❌ | ✅ | ✅ | ✅ |  | B6 |
+|  | Steadier edges: TAA or FXAA | ✅ | ✅ | ✅ | ✅ | FXAA | B6 |
 |  | More surfaces: car paint, skin, brushed metal, cartoon, deep bumps | ❌ | ✅ | ✅ | 🟡 |  | B10 |
 | ★ | Camera without perspective | ✅ | ✅ | ✅ | · |  | B11 |
 | ★ | Several cameras, split screen, mirrors, a screen inside the game | ✅ | ✅ | ✅ | ✅ | Up to six further ones; each costs about one more picture | B12 |
 |  | Words, pictures and trails standing in the 3D world | ✅ | ✅ | ✅ | · |  | B13 |
 |  | Particles in 3D: fire, smoke, rain, soft edges | ✅ | ✅ | · | ✅ |  |  |
 |  | Particles that touch the world; glass sorted among particles | 🟡 | ✅ | · | · | Only a flat floor | B14 |
-|  | Drawing only the wire of a mesh, to look for faults | ❌ | · | ✅ | · |  | new |
+|  | Drawing only the wire of a mesh, to look for faults | ✅ | · | ✅ | · |  | new |
 |  | Output for HDR screens | ❌ | ✅ | · | · | New in Godot 4.7 | new |
 
 ## Speed and memory
@@ -74,7 +74,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |---|---|---|---|---|---|---|---|
 |  | Leave out what is outside the view | ✅ | ✅ | ✅ | · |  |  |
 |  | Leave out what stands behind walls | ❌ | ✅ | ✅ | · |  | A6 |
-| ★ | Simpler models far away, made by the engine | ❌ | ✅ | 🟡 | · | Fyrox has levels of detail, not said who makes them | A5 |
+| ★ | Simpler models far away, made by the engine | ✅ | ✅ | 🟡 | · | Not for figures with bones | A5 |
 | ★ | Still things stay on the card | ❌ | · | ✅ | ✅ |  | A7 |
 |  | The card decides itself what to draw | ❌ | · | ✅ | · |  | A8 |
 |  | Nearest first, distances first everywhere | 🟡 | ✅ | · | · | Distances first only when shade in corners is on | A9 |
@@ -84,7 +84,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Keep prepared card programs between starts | ❌ | ✅ | · | · |  | A13 |
 |  | Draw 3D smaller and scale it up (FSR, DLSS) | 🟡 | ✅ | ✅ | · | Enlarged and sharpened, chooses by itself; no FSR or DLSS | A14 |
 |  | Particles on the card, hundreds of thousands | ❌ | ✅ | · | · |  | A15 |
-| ★ | Game rules on all cores with one short call | ❌ | · | ✅ | · | Physics, bones and seeing already use all cores | A4 |
+| ★ | Game rules on all cores with one short call | 🟡 | · | ✅ | · | Written, not tried | A4 |
 |  | Drawing orders on several cores | ❌ | · | ✅ | · |  | A16 |
 |  | 2D physics on all cores | ❌ | · | · | · | Our own weak spot | A20 |
 | ★ | Find why the 2D horde got slower | ❌ | · | · | · | Our own weak spot | A1 |
@@ -214,11 +214,11 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 |  | Equal steps, timers, soft curves | ✅ | ✅ | ✅ | · |  |  |
 |  | Slow motion and pause for everything at once | ✅ | ✅ | ✅ | · |  | new |
 |  | Notice when a part was changed, added or removed | 🟡 | · | ✅ | · | Written, not tried | new |
-|  | Try all systems step by step | ❌ | · | ✅ | · |  | new |
+|  | Try all systems step by step | 🟡 | · | ✅ | · | Halts and goes on picture by picture, not system by system | new |
 |  | Saved progress that survives a crash | ✅ | 🟡 | · | · | Godot reads and writes files, nothing crash-proof listed |  |
 |  | Locked or packed save files | 🟡 | ✅ | · | · | Written, not tried | new |
 |  | Random numbers, noise, shapes to sample | ✅ | · | ✅ | · |  | new |
-|  | Record a run, go back, play it again | ❌ | · | · | · | Rakt, another Blood engine, has it | new |
+|  | Record a run, go back, play it again | 🟡 | · | · | · | Written, not tried; no going back | new |
 |  | Steer a running game from the command line | 🟡 | · | ✅ | · | Scripted clicks work. Pulse, another Blood engine, goes further | new |
 
 ## Editor

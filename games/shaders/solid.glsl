@@ -27,4 +27,6 @@ layout(set = 1, binding = 0) uniform Scene {
     vec4 cloud;      // how much is covered, stars, how far the wind has come
     vec4 night;      // the way to the moon, how much it is night
     vec4 extra;      // shade in corners, whether distances are known, how a picture of the sky is turned, brightness of the night
+    mat4 before_see; // how the camera stood in the picture before
+    vec4 last;       // how much nearby things are mirrored; which distance is sharp, how blurred the rest is; how blurred quick movement is
 } scene;

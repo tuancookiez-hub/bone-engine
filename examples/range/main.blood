@@ -1,0 +1,46 @@
+/// Pictures that lie on things, and models that get simpler far away. W shows the wire of the nearest statue, S makes all of them whole.
+namespace example_range
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe } { provide { games.Os, games.Card, games.Audio } { play() } }
+    0u8
+}
+
+pub fn play() needs { games.Machine } {
+    let g = games.Game.start("Range")
+    let floor = g.model(games.Mesh.floor(1.0, 1.0))
+    let cube = g.model(games.Mesh.box(1.0, 1.0, 1.0))
+    let ball = g.model(games.Mesh.ball(0.5, 32u32))
+    let ring = games.Mesh.torus(0.7, 0.28, 96u32, 40u32)
+    let statue = g.model_far(ring, games.Paint {})
+    // A hole and a target, drawn here.
+    let hole = games.Image.empty(64u32, 64u32)
+    let aim = games.Image.empty(256u32, 256u32)
+    for y in 0u32..256u32 { for x in 0u32..256u32 {
+        let d = std.f32.sqrt((x.to_f32() - 127.5f32) * (x.to_f32() - 127.5f32) + (y.to_f32() - 127.5f32) * (y.to_f32() - 127.5f32))
+        if d < 124.0f32 { aim.set(x, y, if (d / 25.0f32).to_u32() % 2u32 == 0u32 { games.tint(0.8, 0.12, 0.1) } else { games.WHITE }) }
+        if x < 64u32 && y < 64u32 { let e = std.f32.sqrt((x.to_f32() - 31.5f32) * (x.to_f32() - 31.5f32) + (y.to_f32() - 31.5f32) * (y.to_f32() - 31.5f32)); if e < 30.0f32 { let a = std.f32.clamp((30.0f32 - e) / 16.0f32, 0.0, 1.0); hole.set(x, y, (a * 255.0f32).to_u32() << 24u32) } }
+    } }
+    let target = g.decal_make(g.painter.add_image(aim))
+    let shot = g.decal_make(g.painter.add_image(hole))
+    let wire = g.posing()
+    g.space.eye = games.Eye.at(games.v3(0.6, 1.9, 5.4), games.v3(0.0, 1.2, -2.0))
+    while g.next() {
+        if g.pressed(games.KEY_W) { wire = !wire }
+        g.solid(floor, games.Solid { place: games.V3 {}, size: games.v3(200.0, 1.0, 200.0), tint: games.tint(0.5, 0.52, 0.46), kind: games.made(0.9) })
+        g.solid(cube, games.Solid { place: games.v3(-1.6, 1.0, 0.0), size: games.v3(2.0, 2.0, 0.4), tint: games.tint(0.75, 0.73, 0.7), kind: games.made(0.8) })
+        g.solid(ball, games.Solid { place: games.v3(0.7, 0.6, 0.4), size: games.v3(1.2, 1.2, 1.2), tint: games.tint(0.35, 0.5, 0.7), kind: games.made(0.4) })
+        g.decal(target, games.Decal { place: games.v3(-1.9, 1.2, 0.2), way: games.v3(0.0, 0.0, 1.0), w: 1.1, h: 1.1 })
+        // This one lies around the wall's corner, and the next on a ball.
+        g.decal(target, games.Decal { place: games.v3(-0.6, 0.6, 0.2), way: games.v3(1.0, 0.0, 1.0), w: 0.7, h: 0.7, deep: 0.5 })
+        g.decal(target, games.Decal { place: games.v3(0.7, 0.7, 1.0), way: games.v3(0.0, 0.2, 1.0), w: 0.6, h: 0.6 })
+        for i in 0..5 { g.decal(shot, games.Decal { place: games.v3(-2.2f32 + i.to_f32() * 0.27f32, 1.5f32 - (i % 3).to_f32() * 0.3f32, 0.2), way: games.v3(0.0, 0.0, 1.0), w: 0.14, h: 0.14 }) }
+        g.decal(target, games.Decal { place: games.v3(1.9, 0.0, 1.6), w: 1.2, h: 1.2 })
+        for z in 0..24 { for x in 0..24 {
+            let at = games.v3((x.to_f32() - 11.5f32) * 2.2f32 + 1.0f32, 1.0, -4.0f32 - z.to_f32() * 2.6f32)
+            g.solid(statue, games.Solid { place: at, tint: games.tint(0.8, 0.62, 0.35), kind: games.made(0.35, 1.0) })
+        } }
+        if wire { g.wire(ring.simpler(0.4), games.Solid { place: games.v3(2.6, 1.2, 0.0), size: games.v3(0.9, 0.9, 0.9) }, games.WHITE) }
+        g.show()
+    }
+}

@@ -87,6 +87,8 @@ struct SolidPlan {
     strip: bool = false
     /// Leaves out what looks away.
     outside: bool = false
+    /// Leaves out what looks here, so that it is also drawn with the camera inside.
+    inside: bool = false
     /// 0 covers, 1 lies over by how solid it is, 2 adds.
     mix: u32 = 0
     colours: u32 = 1
@@ -144,7 +146,7 @@ priv fn solid_program(mut p: Painter, corners: Shader, dots: Shader, rows: [u32]
     put(view + 20, 1u32)
     put(view + 32, 1u32)
     let fill = p.desk.block(64, 23u32)
-    if how.outside { put(fill + 32, 2u32) }
+    if how.outside { put(fill + 32, 2u32) } else if how.inside { put(fill + 32, 1u32) }
     if how.off {
         put(fill + 40, 1u32)
         put_float(fill + 44, 1.0)

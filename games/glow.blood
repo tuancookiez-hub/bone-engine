@@ -26,6 +26,29 @@ pub struct Finish {
     /// How dark corners get and how far that reaches in metres. 0: off. Then distances are not drawn beforehand either, unless lines or soft particles need them.
     pub occlusion: f32 = 1.0
     pub occlusion_reach: f32 = 0.7
+    /// How much smooth surfaces mirror things that are in the picture themselves, from 0 to 1. What lies outside of it, or behind something, cannot be mirrored that way: the sky is seen there. Not in further cameras.
+    pub reflections: f32 = 0.0
+    /// Which distance is sharp, in metres, and how blurred everything else is: 1 as with a usual lens. 0: all is sharp.
+    pub focus: f32 = 5.0
+    pub blur: f32 = 0.0
+    /// How much a quick turn of the camera blurs, from 0 to 1. Things that move by themselves stay sharp.
+    pub motion: f32 = 0.0
+    /// Smooths edges once more, also those inside of pictures with holes and of bright shine.
+    pub smooth: bool = false
+}
+/// Whether the picture is needed once more after it is done.
+priv fn glow_after(p: Painter, f: Finish) -> bool { p.solids.aim == 0 && (f.reflections > 0.0f32 || f.blur > 0.0f32 || f.motion > 0.0f32) }
+priv fn glow_light(p: Painter, f: Finish) -> u64 { if glow_after(p, f) { p.solids.after_set } else { p.solids.light_set } }
+/// Makes it ready for that, or only the room for it when that was never used.
+priv fn after_orders(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Unsafe } {
+    solid_pass_begin(mut p, orders, p.solids.paint_pass, p.solids.after_frame, p.solids.w, p.solids.h, 0, 0u32)
+    if glow_after(p, f) {
+        card_use(mut p, orders, p.solids.after)
+        solid_bind(mut p, orders, 0, p.solids.after_from)
+        solid_bind(mut p, orders, 1, p.solids.turns[p.turn].set)
+        card_draw(p, orders, 3, 1, 0)
+    }
+    card_pass_end(mut p, orders)
 }
 
 /// What `film` in finish.frag makes darker or brighter, the other way round: the light that ends as this colour of the page.
@@ -47,7 +70,7 @@ priv fn glow_orders(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Un
         p.desk.used = used
         let (w, h) = (solid_part(p.solids.w, i + 1), solid_part(p.solids.h, i + 1))
         solid_pass_begin(mut p, orders, p.solids.paint_pass, p.solids.glow_frames[i], w, h, 0, 0u32)
-        glow_paint(mut p, orders, p.solids.glow_down, if i == 0 { p.solids.light_set } else { p.solids.glow_sets[i - 1] })
+        glow_paint(mut p, orders, p.solids.glow_down, if i == 0 { glow_light(p, f) } else { p.solids.glow_sets[i - 1] })
         let how = p.desk.block(16, 0u32)
         put_float(how, f.glow_from)
         put_float(how + 4, if i == 0 { 1.0 } else { 0.0 })
@@ -74,14 +97,14 @@ priv fn glow_paint(mut p: Painter, orders: u64, program: u64, set: u64) needs { 
 
 /// Puts light and glow together into the window's image. The pass must have begun.
 priv fn glow_finish(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Unsafe } {
-    glow_paint(mut p, orders, p.solids.finish, p.solids.light_set)
+    glow_paint(mut p, orders, p.solids.finish, glow_light(p, f))
     // Without a glow its image was never drawn, so the light itself stands in and counts nothing.
     let (layout, second) = (p.solids.glow_layout, if f.glow > 0.0f32 { p.solids.glow_sets[0] } else { p.solids.light_set })
     card_set(mut p, orders, layout, 1, second)
     let how = p.desk.block(48, 0u32)
     // A screen inside the world gives plain light, as the last step comes over it once more.
     if p.solids.aim > 0 && p.solids.screens[p.solids.aim - 1].inside {
-        for n in 0u64..12 { put_float(how + n * 4, if n == 0 || n == 4 || n == 5 || n >= 7 { 1.0 } else { 0.0 }) }
+        for n in 0u64..12 { put_float(how + n * 4, if n == 0 || n == 4 || n == 5 || n >= 7 && n < 11 { 1.0 } else { 0.0 }) }
         card_numbers(mut p, orders, p.solids.glow_layout, true, 0, 48, how)
         card_draw(p, orders, 3, 1, 0)
         return
@@ -94,7 +117,7 @@ priv fn glow_finish(mut p: Painter, f: Finish, orders: u64) needs { Card, std.Un
     put_float(how + 20, f.colour)
     put_float(how + 24, f.warmth)
     put_float(how + 28, if p.solids.w < p.pages.w || p.solids.aim > 0 { 1.0 } else { 0.0 })
-    put_v3(how + 32, f.tint, 1.0, 1.0)
+    put_v3(how + 32, f.tint, 1.0, if f.smooth { 1.0 } else { 0.0 })
     card_numbers(mut p, orders, p.solids.glow_layout, true, 0, 48, how)
     card_draw(p, orders, 3, 1, 0)
 }
