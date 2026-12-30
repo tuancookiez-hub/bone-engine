@@ -143,7 +143,7 @@ Size: S small, M medium, L large. **★ = first**: a game maker misses it soon, 
 | [ ] | **J3** | ★ A real iPhone and a real Android phone | M | Godot, Bevy |
 | [ ] | **J4** | ★ One small game finished from start to end | L | Godot, Bevy |
 | [ ] | **J5** | ★ A guide with lessons, and a page for every part | L | Godot, Bevy |
-| [ ] | **J6** | ★ Public on GitHub, with ready programs to download | S | Godot, Bevy |
+| [~] | **J6** | ★ Public on GitHub, with ready programs to download | S | Godot, Bevy |
 
 ## The order I would build in
 

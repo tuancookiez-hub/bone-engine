@@ -1,6 +1,6 @@
 # Bone Engine beside its competitors
 
-Made on 29 December 2026. 205 points: **94 there, 99 partly, 12 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
+Made on 29 December 2026. 205 points: **94 there, 100 partly, 11 missing.** The work list with sizes and order stays [PARITY.md](PARITY.md); its letters stand in the last column. `new` = found now and not in that list yet (42).
 
 ✅ there, 🟡 partly, ❌ missing. For the others: ✅ on their own list, 🟡 partly, `·` not on it (it may still exist, for example as an add-on). ★ = first.
 
@@ -286,7 +286,7 @@ The same as a page to look at: `python docs/compare_page.py` writes `out/compare
 | ★ | Run on real phones | ❌ | ✅ | ✅ | · |  | J3 |
 | ★ | A finished game made with it | ❌ | ✅ | ✅ | ✅ | From general knowledge, not from the lists | J4 |
 | ★ | Guide with lessons, a page for every part | ✅ | ✅ | ✅ | ✅ | Six lessons, and a page for each of 175 parts | J5 |
-| ★ | Public, with ready programs to download | ❌ | ✅ | ✅ | ✅ | On GitHub with a licence, but private until the owner opens it; no programs to download | J6 |
+| ★ | Public, with ready programs to download | 🟡 | ✅ | ✅ | ✅ | Public on GitHub with a licence; no programs to download yet | J6 |
 
 ## For phone games
 
