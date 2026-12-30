@@ -2,7 +2,7 @@
 
 Six short steps to a small game: stars fall, you catch the yellow ones, and a red one ends the game. The whole of it is in [`examples/lesson/main.blood`](../examples/lesson/main.blood), and every piece below is taken from there.
 
-You need Blood 0.0.26. Copy the folder `examples/lesson`, or let the editor make a new project.
+You need Blood 0.0.28. Copy the folder `examples/lesson`, or let the editor make a new project.
 
 ## 1. A window
 

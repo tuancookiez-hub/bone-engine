@@ -1,4 +1,4 @@
-# Runs Blood 0.0.26 on Windows with Microsoft's build tools: powershell -File b.ps1 check | test | build editor.main --release -o editor.exe
+# Runs Blood 0.0.28 on Windows with Microsoft's build tools: powershell -File b.ps1 check | test | build editor.main --release -o editor.exe
 # Blood is taken from the PATH. When it or LLVM lies elsewhere, say so in a file b.local.ps1 beside this one:
 #   $Blood = 'D:\blood\bin'
 #   $Llvm = 'D:\llvm'

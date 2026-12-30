@@ -228,7 +228,7 @@ The open list beside Godot, Bevy and Fyrox: [docs/COMPARE.md](docs/COMPARE.md).
 
 ## Build
 
-Blood 0.0.26. Windows and Linux need a Vulkan driver, a Mac has Metal:
+Blood 0.0.28. Windows and Linux need a Vulkan driver, a Mac has Metal:
 
     blood build example_hello.main --release -o examples/hello/hello.exe
     cd examples/hello

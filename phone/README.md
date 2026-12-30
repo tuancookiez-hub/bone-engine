@@ -72,7 +72,7 @@ The app has its own menus around the game, and both send each other words. `in_a
 3. In the app's `draw`: `v.canvas("game", !s.menu, bone.Style { flex: 1.0 }) { move news => .Game(move news) }`. While the second value is false the game rests. It rests by itself when the app goes out of sight or the view leaves the window.
 4. Words: the game says `g.say("coins 3")`, and the app gets `.Says`. The app says `cmds.canvas_say("page/game", "again")`, and the game finds it in `g.heard()`.
 
-Then build the app with Bone Native's `tools/android.sh` or `tools/iphone.sh`. This needs Blood 0.0.26 and the view `canvas`, which is in the branch `game-view` of Bone Native and not in a release yet. One game at a time.
+Then build the app with Bone Native's `tools/android.sh` or `tools/iphone.sh`. This needs Blood 0.0.28 and the view `canvas`, which is in the branch `game-view` of Bone Native and not in a release yet. One game at a time.
 
 ## For work on the engine
 
