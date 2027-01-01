@@ -7,6 +7,13 @@
 </picture>
 </h1>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/tuancookiez-hub/bone-engine?label=license&color=2d6a4f" alt="MIT license"></a>
+  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written%20in-Blood-7a1e2c" alt="Written in Blood"></a>
+  <a href="#build"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-e8dcc8?style=flat&labelColor=4a4036" alt="Windows, Linux, macOS"></a>
+  <a href="https://github.com/tuancookiez-hub/bone-engine/commits/master"><img src="https://img.shields.io/github/last-commit/tuancookiez-hub/bone-engine/master?color=6b5b4f" alt="Last commit"></a>
+</p>
+
 **Bone Engine is a 2D and 3D engine for making phone games in the [Blood](https://blood-lang.org) language.** You build on Windows today; Mac and Linux may follow.
 No C, no Rust, no SDL: it talks straight to the system and to the graphics card. Only the shaders are GLSL, and they are already inside, so a game is Blood from its first line to its last.
 
